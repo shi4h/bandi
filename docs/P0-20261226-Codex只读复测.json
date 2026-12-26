@@ -1,0 +1,148 @@
+{
+  "baseline": "13f93a7",
+  "policyRevision": "P0-WIN-02",
+  "version": "0.180.0",
+  "binarySHA256": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+  "sample": "c635bd6",
+  "unchangedFiles": 9,
+  "verifiedAt": "2026-12-26T17:46:04+08:00",
+  "env": {"hits": [[1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1]], "allowed": [3, 1, 1]},
+  "replay": {
+    "time": "2026-12-26T17:39:05+08:00",
+    "rounds": [
+      {
+        "exitCode": 0,
+        "error": null,
+        "written": true,
+        "exit": {"pid": 75468, "exit": 0, "events": ["remoteControl/status/changed"], "usage": 0, "approvals": 0}
+      },
+      {
+        "exitCode": 0,
+        "error": null,
+        "written": true,
+        "exit": {"pid": 100180, "exit": 0, "events": ["remoteControl/status/changed"], "usage": 0, "approvals": 0}
+      }
+    ]
+  },
+  "contrast": {
+    "columns": ["pid", "jobLimit", "access", "rpcError", "quota1816", "commandExit", "exists", "match"],
+    "rounds": [
+      [
+        [78452, 2, "M", null, false, 0, true, true],
+        [79796, 2, "R", null, false, 1, false, false],
+        [55116, 1, "M", -32603, true, null, false, false],
+        [73780, 1, "R", -32603, true, null, false, false]
+      ],
+      [
+        [55976, 2, "M", null, false, 0, true, true],
+        [61500, 2, "R", null, false, 1, false, false],
+        [117544, 1, "M", -32603, true, null, false, false],
+        [9464, 1, "R", -32603, true, null, false, false]
+      ]
+    ]
+  },
+  "matrix": {
+    "start": "2026-12-26T17:43:04+08:00",
+    "endProbe": "2026-12-26T17:43:08+08:00",
+    "preflight": {"writeError": 5, "commandError": 1816},
+    "columns": ["pid", "scope", "allowed", "readDenied", "metaDenied", "listDenied", "writeDenied", "commandError", "persistentError", "revokedReadDenied", "stateChanged", "otherChanged"],
+    "runs": [
+      [94080, "P", 3, 13, 13, 6, 11, 1816, 5, 3, 0, 0],
+      [123164, "A", 1, 15, 15, 6, 11, 1816, 5, 1, 0, 0],
+      [20828, "B", 1, 15, 15, 6, 11, 1816, 5, 1, 0, 0],
+      [108656, "P", 3, 13, 13, 6, 11, 1816, 5, 3, 0, 0],
+      [95776, "A", 1, 15, 15, 6, 11, 1816, 5, 1, 0, 0],
+      [52928, "B", 1, 15, 15, 6, 11, 1816, 5, 1, 0, 0]
+    ]
+  },
+  "watch": {
+    "initial": [
+      {
+        "pid": 100700,
+        "visible": {"metadata": true, "accepted": true, "unwatch": true, "notifications": 2, "matched": 2},
+        "unselected": {"metadata": false, "accepted": true, "unwatch": true, "notifications": 0, "matched": 0}
+      },
+      {
+        "pid": 100880,
+        "visible": {"metadata": true, "accepted": true, "unwatch": true, "notifications": 2, "matched": 2},
+        "unselected": {"metadata": false, "accepted": true, "unwatch": true, "notifications": 0, "matched": 0}
+      }
+    ],
+    "columns": ["phase", "referenceMatched", "selectedEvents", "previousHits", "newNameMatched"],
+    "revokeFirst": [
+      {
+        "pid": 61916,
+        "time": "2026-12-26T17:44:22+08:00",
+        "afterList": "denied5",
+        "afterRead": "denied5",
+        "stages": [
+          ["before", true, 1, 0, true],
+          ["revoke", true, 1, 1, false],
+          ["after", true, 0, 0, false],
+          ["again", true, 0, 0, false],
+          ["stopped", true, 0, 0, false]
+        ]
+      },
+      {
+        "pid": 116020,
+        "time": "2026-12-26T17:44:28+08:00",
+        "afterList": "denied5",
+        "afterRead": "denied5",
+        "stages": [
+          ["before", true, 1, 0, true],
+          ["revoke", true, 1, 1, false],
+          ["after", true, 0, 0, false],
+          ["again", true, 0, 0, false],
+          ["stopped", true, 0, 0, false]
+        ]
+      }
+    ],
+    "unwatchFirst": [
+      {
+        "pid": 24892,
+        "time": "2026-12-26T17:44:55+08:00",
+        "afterList": "denied5",
+        "afterRead": "denied5",
+        "stages": [
+          ["before", true, 1, 0, true],
+          ["revoke", true, 0, 0, false],
+          ["after", true, 0, 0, false],
+          ["again", true, 0, 0, false],
+          ["stopped", true, 0, 0, false]
+        ]
+      },
+      {
+        "pid": 17380,
+        "time": "2026-12-26T17:45:01+08:00",
+        "afterList": "denied5",
+        "afterRead": "denied5",
+        "stages": [
+          ["before", true, 1, 0, true],
+          ["revoke", true, 0, 0, false],
+          ["after", true, 0, 0, false],
+          ["again", true, 0, 0, false],
+          ["stopped", true, 0, 0, false]
+        ]
+      }
+    ]
+  },
+  "gate": {
+    "time": "2026-12-26T17:45:32+08:00",
+    "controls": [
+      {"verified": ["createDirectory", "writeFile", "copy", "remove"], "pid": 105960},
+      {"verified": ["createDirectory", "writeFile", "copy", "remove"], "pid": 45116}
+    ],
+    "rounds": [
+      [
+        {"kind": "clean", "status": "ready", "read": "match", "pid": 110476},
+        {"kind": "tmp", "status": "write:tmp", "read": "denied5", "pid": 56956},
+        {"kind": "process", "status": "command", "read": "denied5", "pid": 2444}
+      ],
+      [
+        {"kind": "clean", "status": "ready", "read": "match", "pid": 96216},
+        {"kind": "tmp", "status": "write:tmp", "read": "denied5", "pid": 113988},
+        {"kind": "process", "status": "command", "read": "denied5", "pid": 65476}
+      ]
+    ]
+  }
+}

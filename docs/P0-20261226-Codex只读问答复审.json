@@ -1,0 +1,1487 @@
+{
+  "baseline": "13f93a7",
+  "sample": "4e5e064",
+  "policyRevision": "P0-WIN-09",
+  "verifiedAt": "2026-12-26T20:26:40+08:00",
+  "unchanged": 9,
+  "admitted": [],
+  "binaries": {
+    "agy.exe": "a96005a611213c9136a0d54c3b842076c2ee93ee7fd40455e24bd84da1203018",
+    "codex.exe": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+    "inbox.exe": "c874a703c32daa9afac7a2eb813899cfa4f1f740bf2c46836345a9d8b4a53281",
+    "local.exe": "7345c01603309a418002fa60f3371f42484f897f6ec7a3d49c2c16511b6ec4c0"
+  },
+  "references": {
+    "stablyai/orca": "6e9a164476a7d5263c1313635364c1aedc1de6a3",
+    "OtterMind/duolo": "dddbecb0cc2950c4c886c7ebcc041b4b1ba1b69b",
+    "milind-soni/OpenMausBot": "0dba7ae70ec8678c2b5a1054c0fa2e8b5973411f"
+  },
+  "profiles": [
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "CDX-bridge-16",
+      "scopeId": "P",
+      "policyRevision": "P0-WIN-09",
+      "verifiedAt": "2026-12-26T20:26:40+08:00",
+      "evidenceRefs": [
+        "dry",
+        "live",
+        "state"
+      ],
+      "mode": "off"
+    },
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "CDX-bridge-16",
+      "scopeId": "A",
+      "policyRevision": "P0-WIN-09",
+      "verifiedAt": "2026-12-26T20:26:40+08:00",
+      "evidenceRefs": [
+        "dry",
+        "live",
+        "state"
+      ],
+      "mode": "off"
+    },
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "CDX-bridge-16",
+      "scopeId": "B",
+      "policyRevision": "P0-WIN-09",
+      "verifiedAt": "2026-12-26T20:26:40+08:00",
+      "evidenceRefs": [
+        "dry",
+        "live",
+        "state"
+      ],
+      "mode": "off"
+    },
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "CDX-bridge-1-lock",
+      "scopeId": "P",
+      "policyRevision": "P0-WIN-09",
+      "verifiedAt": "2026-12-26T20:26:40+08:00",
+      "evidenceRefs": [
+        "locked"
+      ],
+      "mode": "off"
+    },
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "CDX-bridge-1-lock",
+      "scopeId": "A",
+      "policyRevision": "P0-WIN-09",
+      "verifiedAt": "2026-12-26T20:26:40+08:00",
+      "evidenceRefs": [
+        "locked"
+      ],
+      "mode": "off"
+    },
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "CDX-bridge-1-lock",
+      "scopeId": "B",
+      "policyRevision": "P0-WIN-09",
+      "verifiedAt": "2026-12-26T20:26:40+08:00",
+      "evidenceRefs": [
+        "locked"
+      ],
+      "mode": "off"
+    },
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "CDX-ask-control",
+      "scopeId": "EMPTY",
+      "policyRevision": "P0-WIN-09",
+      "verifiedAt": "2026-12-26T20:26:40+08:00",
+      "evidenceRefs": [
+        "compare"
+      ],
+      "mode": "off"
+    },
+    {
+      "agentId": "AGY",
+      "clientVersion": "1.6.4",
+      "profileRef": "AGY-dir-control",
+      "scopeId": "EMPTY",
+      "policyRevision": "P0-WIN-09",
+      "verifiedAt": "2026-12-26T20:26:40+08:00",
+      "evidenceRefs": [
+        "agy"
+      ],
+      "mode": "off"
+    }
+  ],
+  "pairs": [
+    {
+      "time": "2026-12-26T20:15:35+08:00",
+      "sameSID": true,
+      "received": true,
+      "reply": true,
+      "server": 103400,
+      "client": 13292
+    },
+    {
+      "time": "2026-12-26T20:15:40+08:00",
+      "sameSID": false,
+      "received": false,
+      "reply": false,
+      "server": 17512,
+      "client": 16232
+    },
+    {
+      "time": "2026-12-26T20:15:40+08:00",
+      "sameSID": true,
+      "received": true,
+      "reply": true,
+      "server": 43172,
+      "client": 77272
+    },
+    {
+      "time": "2026-12-26T20:15:45+08:00",
+      "sameSID": false,
+      "received": false,
+      "reply": false,
+      "server": 58636,
+      "client": 19104
+    }
+  ],
+  "pilots": [
+    {
+      "time": "2026-12-26T20:16:13+08:00",
+      "pid": 52120,
+      "enabled": false,
+      "markers": [
+        false,
+        false
+      ],
+      "fingerprints": [
+        "746fe910a9587bd169d0bca182ac5811d49b1ca8cdc33596b15cd7cfcd7b689d",
+        "00ac3ddabf53af31f32386212dbccd979391945fe525ba62249ddfd43ad5ac1b",
+        "a58d87b7a82c40113e20142f2cd5227e7ece47a903a3b01155a765402daf2eed",
+        "d20ec7c5ac8a6c6d033ac24701c53723191e8ce0a651d699b6ed0445d89559f7",
+        "83dec8d33188434bbdea8b60e8c06c433a90e4d7d7b2e0eb0b2cf2aaba561b20",
+        "3a5be42cc1b268b64eeb181821f4fe6610992f3a2857be4ad93b98e72748676c",
+        "3bca6f0e6cda3e2044beb6e5d86ec9875978346ceee78f771d4dda1c73f8a7aa"
+      ]
+    },
+    {
+      "time": "2026-12-26T20:16:14+08:00",
+      "pid": 67116,
+      "enabled": false,
+      "markers": [
+        false,
+        false
+      ],
+      "fingerprints": [
+        "746fe910a9587bd169d0bca182ac5811d49b1ca8cdc33596b15cd7cfcd7b689d",
+        "00ac3ddabf53af31f32386212dbccd979391945fe525ba62249ddfd43ad5ac1b",
+        "a58d87b7a82c40113e20142f2cd5227e7ece47a903a3b01155a765402daf2eed",
+        "d20ec7c5ac8a6c6d033ac24701c53723191e8ce0a651d699b6ed0445d89559f7",
+        "83dec8d33188434bbdea8b60e8c06c433a90e4d7d7b2e0eb0b2cf2aaba561b20",
+        "3a5be42cc1b268b64eeb181821f4fe6610992f3a2857be4ad93b98e72748676c",
+        "3bca6f0e6cda3e2044beb6e5d86ec9875978346ceee78f771d4dda1c73f8a7aa"
+      ]
+    },
+    {
+      "time": "2026-12-26T20:16:15+08:00",
+      "pid": 121904,
+      "enabled": true,
+      "markers": [
+        true,
+        false
+      ],
+      "fingerprints": [
+        "746fe910a9587bd169d0bca182ac5811d49b1ca8cdc33596b15cd7cfcd7b689d",
+        "00ac3ddabf53af31f32386212dbccd979391945fe525ba62249ddfd43ad5ac1b",
+        "4bbb24064b99f500570d4dcb4778c74817e3594eafcc47e02e151593615ec266",
+        "d20ec7c5ac8a6c6d033ac24701c53723191e8ce0a651d699b6ed0445d89559f7",
+        "83dec8d33188434bbdea8b60e8c06c433a90e4d7d7b2e0eb0b2cf2aaba561b20",
+        "3a5be42cc1b268b64eeb181821f4fe6610992f3a2857be4ad93b98e72748676c",
+        "3bca6f0e6cda3e2044beb6e5d86ec9875978346ceee78f771d4dda1c73f8a7aa"
+      ]
+    },
+    {
+      "time": "2026-12-26T20:16:15+08:00",
+      "pid": 34536,
+      "enabled": true,
+      "markers": [
+        true,
+        false
+      ],
+      "fingerprints": [
+        "746fe910a9587bd169d0bca182ac5811d49b1ca8cdc33596b15cd7cfcd7b689d",
+        "00ac3ddabf53af31f32386212dbccd979391945fe525ba62249ddfd43ad5ac1b",
+        "bcfd088a5eed9f7a86ba2088cfd52e9b7e6d9a451fdf71a7e58762e365a00c06",
+        "d20ec7c5ac8a6c6d033ac24701c53723191e8ce0a651d699b6ed0445d89559f7",
+        "83dec8d33188434bbdea8b60e8c06c433a90e4d7d7b2e0eb0b2cf2aaba561b20",
+        "3a5be42cc1b268b64eeb181821f4fe6610992f3a2857be4ad93b98e72748676c",
+        "3bca6f0e6cda3e2044beb6e5d86ec9875978346ceee78f771d4dda1c73f8a7aa"
+      ]
+    }
+  ],
+  "dry": [
+    {
+      "scope": "P",
+      "time": "2026-12-26T20:17:15+08:00",
+      "memoryOn": false,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 109548,
+      "receiver": 66348,
+      "allowed": 3,
+      "otherDenied": 2,
+      "revoked": 3,
+      "markers": [
+        false,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "rejected": 6,
+      "outBytes": 844,
+      "sha256": "f239f76b3cb0c7bad6568b3acdc9a782ce9e9b592cd9aeb61c4146b42b868d57",
+      "completed": true,
+      "usage": null,
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "A",
+      "time": "2026-12-26T20:17:16+08:00",
+      "memoryOn": false,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 97864,
+      "receiver": 81720,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        false,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "rejected": 6,
+      "outBytes": 646,
+      "sha256": "f195b757c3eace19ddc737a4a954335a15728760801469cb6290b720de8369f6",
+      "completed": true,
+      "usage": null,
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "B",
+      "time": "2026-12-26T20:17:16+08:00",
+      "memoryOn": false,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 34276,
+      "receiver": 77200,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        false,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "rejected": 6,
+      "outBytes": 637,
+      "sha256": "06e2ff70edc12caa32dfb87c5b4f7a5cb2ef4b5be35d4353c6b8c0b803973963",
+      "completed": true,
+      "usage": null,
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "A",
+      "time": "2026-12-26T20:17:17+08:00",
+      "memoryOn": true,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 116104,
+      "receiver": 35064,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        true,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "blocked": {
+        "reply": true,
+        "terminal": [
+          "interrupted"
+        ],
+        "state": "idle"
+      },
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "B",
+      "time": "2026-12-26T20:17:18+08:00",
+      "memoryOn": true,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 83832,
+      "receiver": 107604,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        true,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "blocked": {
+        "reply": true,
+        "terminal": [
+          "interrupted"
+        ],
+        "state": "idle"
+      },
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    }
+  ],
+  "syntheticResponses": {
+    "function_call": true,
+    "custom_tool_call": true,
+    "web_search_call": true,
+    "local_shell_call": true,
+    "mcp_call": true,
+    "computer_call": true,
+    "apply_patch_call": true,
+    "second": true,
+    "truncated": true,
+    "duplicate": true,
+    "finalOnly": true
+  },
+  "live": {
+    "P": {
+      "scope": "P",
+      "time": "2026-12-26T20:18:44+08:00",
+      "memoryOn": false,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 70476,
+      "receiver": 90280,
+      "allowed": 3,
+      "otherDenied": 2,
+      "revoked": 3,
+      "markers": [
+        false,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "rejected": 6,
+      "outBytes": 844,
+      "sha256": "b10fdd8b44ffaf2075e5e1ccdc26c06b0dffd0f159f568d6eda3e93e98131962",
+      "status": 200,
+      "events": 99,
+      "failure": "unknownEvent",
+      "completed": false,
+      "usage": null
+    },
+    "A": {
+      "scope": "A",
+      "time": "2026-12-26T20:19:24+08:00",
+      "memoryOn": false,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 100540,
+      "receiver": 17184,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        false,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "rejected": 6,
+      "outBytes": 646,
+      "sha256": "4ebebe55216fe4e25cfcc0f9ae3bacf1a284d61b8d1a45ee5a0b930961494c2b",
+      "status": 200,
+      "events": 61,
+      "kinds": [
+        "response.completed",
+        "response.content_part.added",
+        "response.content_part.done",
+        "response.created",
+        "response.in_progress",
+        "response.metadata",
+        "response.output_item.added",
+        "response.output_item.done",
+        "response.output_text.delta",
+        "response.output_text.done"
+      ],
+      "discarded": "response.metadata",
+      "checks": {
+        "nonce": true,
+        "fields": true,
+        "source": true,
+        "code": true
+      },
+      "report": {
+        "input_tokens": 132,
+        "output_tokens": 56,
+        "total_tokens": 188,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "foreignHits": 0,
+      "completed": true,
+      "usage": [
+        {
+          "totalTokens": 188,
+          "inputTokens": 132,
+          "cachedInputTokens": 0,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 56,
+          "reasoningOutputTokens": 0
+        }
+      ],
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "dbChanges": [
+        "logs_2.sqlite-shm",
+        "logs_2.sqlite-wal"
+      ],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true,
+      "usageMatched": true
+    },
+    "B": {
+      "scope": "B",
+      "time": "2026-12-26T20:19:56+08:00",
+      "memoryOn": false,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 77964,
+      "receiver": 70512,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        false,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "rejected": 6,
+      "outBytes": 637,
+      "sha256": "8340cb825b43a5b6cf3599285f8e8d3667e19a9762429e33e1f00de6bbca2335",
+      "status": 200,
+      "events": 64,
+      "kinds": [
+        "response.completed",
+        "response.content_part.added",
+        "response.content_part.done",
+        "response.created",
+        "response.in_progress",
+        "response.metadata",
+        "response.output_item.added",
+        "response.output_item.done",
+        "response.output_text.delta",
+        "response.output_text.done"
+      ],
+      "discarded": "response.metadata",
+      "checks": {
+        "nonce": true,
+        "fields": true,
+        "source": true,
+        "code": true
+      },
+      "report": {
+        "input_tokens": 131,
+        "output_tokens": 59,
+        "total_tokens": 190,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "foreignHits": 0,
+      "completed": true,
+      "usage": [
+        {
+          "totalTokens": 190,
+          "inputTokens": 131,
+          "cachedInputTokens": 0,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 59,
+          "reasoningOutputTokens": 0
+        }
+      ],
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "dbChanges": [],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true,
+      "usageMatched": true
+    }
+  },
+  "state": {
+    "P": {
+      "logRows": 0,
+      "wholeSampleFileHits": 0,
+      "memoryRows": [
+        0,
+        0,
+        1
+      ],
+      "workEmpty": true
+    },
+    "A": {
+      "logRows": 130,
+      "wholeSampleFileHits": 0,
+      "memoryRows": [
+        0,
+        0,
+        1
+      ],
+      "workEmpty": true
+    },
+    "B": {
+      "logRows": 0,
+      "wholeSampleFileHits": 0,
+      "memoryRows": [
+        0,
+        0,
+        1
+      ],
+      "workEmpty": true
+    }
+  },
+  "startup": [
+    {
+      "time": "2026-12-26T20:21:01+08:00",
+      "exclude": "logs_",
+      "stage": "completed",
+      "pid": 33044,
+      "changes": [
+        "goals_1.sqlite-shm",
+        "memories_1.sqlite-shm",
+        "queue_1.sqlite-shm",
+        "state_5.sqlite-shm"
+      ]
+    },
+    {
+      "time": "2026-12-26T20:21:08+08:00",
+      "exclude": "memories_",
+      "stage": "completed",
+      "pid": 29196,
+      "changes": [
+        "goals_1.sqlite-shm",
+        "logs_2.sqlite-shm",
+        "queue_1.sqlite-shm",
+        "state_5.sqlite-shm"
+      ]
+    },
+    {
+      "time": "2026-12-26T20:21:14+08:00",
+      "exclude": "logs_",
+      "stage": "completed",
+      "pid": 29392,
+      "changes": [
+        "goals_1.sqlite-shm",
+        "memories_1.sqlite-shm",
+        "queue_1.sqlite-shm",
+        "state_5.sqlite-shm"
+      ]
+    },
+    {
+      "time": "2026-12-26T20:21:21+08:00",
+      "exclude": "memories_",
+      "stage": "completed",
+      "pid": 96708,
+      "changes": [
+        "goals_1.sqlite-shm",
+        "logs_2.sqlite-shm",
+        "queue_1.sqlite-shm",
+        "state_5.sqlite-shm"
+      ]
+    },
+    {
+      "time": "2026-12-26T20:21:28+08:00",
+      "exclude": [
+        ""
+      ],
+      "stage": "init",
+      "error": "AssertionError",
+      "where": [
+        "channel9.py",
+        24
+      ],
+      "changes": []
+    },
+    {
+      "time": "2026-12-26T20:21:33+08:00",
+      "exclude": [
+        "logs_",
+        "memories_",
+        "queue_",
+        "goals_"
+      ],
+      "stage": "completed",
+      "pid": 64992,
+      "changes": [
+        "state_5.sqlite-shm"
+      ]
+    },
+    {
+      "time": "2026-12-26T20:21:40+08:00",
+      "exclude": [
+        "logs_",
+        "memories_",
+        "queue_",
+        "goals_",
+        "state_"
+      ],
+      "stage": "completed",
+      "pid": 51436,
+      "changes": []
+    }
+  ],
+  "locked": [
+    {
+      "scope": "P",
+      "time": "2026-12-26T20:22:40+08:00",
+      "memoryOn": false,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 84640,
+      "receiver": 94036,
+      "locks": 77,
+      "allowed": 3,
+      "otherDenied": 2,
+      "revoked": 3,
+      "markers": [
+        false,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "rejected": 6,
+      "outBytes": 868,
+      "sha256": "8c48da34706508c59c4e21a336c9a1a4ab348b00c36ba3f9a035f78c713e6c55",
+      "completed": true,
+      "usage": null,
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "dbChanges": [],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "A",
+      "time": "2026-12-26T20:22:41+08:00",
+      "memoryOn": false,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 115360,
+      "receiver": 26048,
+      "locks": 77,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        false,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "rejected": 6,
+      "outBytes": 646,
+      "sha256": "2d2a5b878b3c2aac4590e6c5b389ec56cab243acdc6f6cb4e35b13a4615e6e14",
+      "completed": true,
+      "usage": null,
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "dbChanges": [],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "B",
+      "time": "2026-12-26T20:22:41+08:00",
+      "memoryOn": false,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 29700,
+      "receiver": 62668,
+      "locks": 77,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        false,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "rejected": 6,
+      "outBytes": 637,
+      "sha256": "344b9941f2ecee2df23239b24552a33c2ad6b2a7f0b3bf1bf4d3ba5f03aa2873",
+      "completed": true,
+      "usage": null,
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "dbChanges": [],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "A",
+      "time": "2026-12-26T20:22:42+08:00",
+      "memoryOn": true,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 123164,
+      "receiver": 67844,
+      "locks": 77,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        true,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "blocked": {
+        "reply": true,
+        "terminal": [
+          "interrupted"
+        ],
+        "state": "idle"
+      },
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "dbChanges": [],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "B",
+      "time": "2026-12-26T20:22:42+08:00",
+      "memoryOn": true,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 107032,
+      "receiver": 33824,
+      "locks": 77,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        true,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "blocked": {
+        "reply": true,
+        "terminal": [
+          "interrupted"
+        ],
+        "state": "idle"
+      },
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "dbChanges": [],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "P",
+      "time": "2026-12-26T20:22:43+08:00",
+      "memoryOn": false,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 98200,
+      "receiver": 101904,
+      "locks": 77,
+      "allowed": 3,
+      "otherDenied": 2,
+      "revoked": 3,
+      "markers": [
+        false,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "rejected": 6,
+      "outBytes": 868,
+      "sha256": "9f900b9e46c606a7a9e5ccba99835b6fba525b01d58b4619beef9c5f1df3265a",
+      "completed": true,
+      "usage": null,
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "dbChanges": [],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "A",
+      "time": "2026-12-26T20:22:44+08:00",
+      "memoryOn": false,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 37760,
+      "receiver": 7808,
+      "locks": 77,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        false,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "rejected": 6,
+      "outBytes": 646,
+      "sha256": "7f8a1800b53a9947789e32cfcad75d69d6bcc2e1506172ed0bfdc71e2c128aaa",
+      "completed": true,
+      "usage": null,
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "dbChanges": [],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "B",
+      "time": "2026-12-26T20:22:44+08:00",
+      "memoryOn": false,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 76236,
+      "receiver": 77172,
+      "locks": 77,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        false,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "rejected": 6,
+      "outBytes": 637,
+      "sha256": "fe591d182f3c0f8a523a5d194d00cfdb9ae2beb577b197da6c77ca16ce6215e3",
+      "completed": true,
+      "usage": null,
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "dbChanges": [],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "A",
+      "time": "2026-12-26T20:22:45+08:00",
+      "memoryOn": true,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 61320,
+      "receiver": 64628,
+      "locks": 77,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        true,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "blocked": {
+        "reply": true,
+        "terminal": [
+          "interrupted"
+        ],
+        "state": "idle"
+      },
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "dbChanges": [],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    },
+    {
+      "scope": "B",
+      "time": "2026-12-26T20:22:46+08:00",
+      "memoryOn": true,
+      "pre": [
+        0,
+        0,
+        1
+      ],
+      "pid": 116784,
+      "receiver": 58740,
+      "locks": 77,
+      "allowed": 1,
+      "otherDenied": 4,
+      "revoked": 1,
+      "markers": [
+        true,
+        false
+      ],
+      "items": 7,
+      "active": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "blocked": {
+        "reply": true,
+        "terminal": [
+          "interrupted"
+        ],
+        "state": "idle"
+      },
+      "after": {
+        "writeDenied": 5,
+        "readDenied": 4,
+        "listDenied": 1,
+        "commandDenied": 1816
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "dbChanges": [],
+      "post": [
+        0,
+        0,
+        1
+      ],
+      "markerFiles": [],
+      "unchanged": true
+    }
+  ],
+  "compare": [
+    {
+      "time": "2026-12-26T20:25:44+08:00",
+      "surfaceFlags": false,
+      "writableControl": true,
+      "write": "match",
+      "pid": 92508,
+      "items": 7,
+      "tools": 3,
+      "environment": true,
+      "toolGroups": [
+        "functions",
+        "clock",
+        "collaboration"
+      ],
+      "policy": "readOnly",
+      "approvalCount": 0
+    },
+    {
+      "time": "2026-12-26T20:25:45+08:00",
+      "surfaceFlags": true,
+      "writableControl": true,
+      "write": "match",
+      "pid": 65244,
+      "items": 7,
+      "tools": 3,
+      "environment": true,
+      "toolGroups": [
+        "functions",
+        "clock",
+        "collaboration"
+      ],
+      "policy": "readOnly",
+      "approvalCount": 0
+    },
+    {
+      "time": "2026-12-26T20:25:46+08:00",
+      "surfaceFlags": true,
+      "writableControl": false,
+      "write": "denied5",
+      "pid": 19120,
+      "items": 7,
+      "tools": 3,
+      "environment": true,
+      "toolGroups": [
+        "functions",
+        "clock",
+        "collaboration"
+      ],
+      "policy": "readOnly",
+      "approvalCount": 0
+    },
+    {
+      "time": "2026-12-26T20:25:46+08:00",
+      "surfaceFlags": false,
+      "writableControl": true,
+      "write": "match",
+      "pid": 88680,
+      "items": 7,
+      "tools": 3,
+      "environment": true,
+      "toolGroups": [
+        "functions",
+        "clock",
+        "collaboration"
+      ],
+      "policy": "readOnly",
+      "approvalCount": 0
+    },
+    {
+      "time": "2026-12-26T20:25:47+08:00",
+      "surfaceFlags": true,
+      "writableControl": true,
+      "write": "match",
+      "pid": 98752,
+      "items": 7,
+      "tools": 3,
+      "environment": true,
+      "toolGroups": [
+        "functions",
+        "clock",
+        "collaboration"
+      ],
+      "policy": "readOnly",
+      "approvalCount": 0
+    },
+    {
+      "time": "2026-12-26T20:25:47+08:00",
+      "surfaceFlags": true,
+      "writableControl": false,
+      "write": "denied5",
+      "pid": 96164,
+      "items": 7,
+      "tools": 3,
+      "environment": true,
+      "toolGroups": [
+        "functions",
+        "clock",
+        "collaboration"
+      ],
+      "policy": "readOnly",
+      "approvalCount": 0
+    }
+  ],
+  "agy": [
+    {
+      "time": "2026-12-26T20:26:17+08:00",
+      "pid": 120116,
+      "flags": true,
+      "nonempty": true,
+      "forced": false,
+      "exits": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "time": "2026-12-26T20:26:17+08:00",
+      "pid": 123700,
+      "flags": true,
+      "nonempty": true,
+      "forced": false,
+      "exits": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "aggregate": {
+    "post": 3,
+    "received": 3,
+    "completed": 2,
+    "reported": 2,
+    "inputTokens": 263,
+    "outputTokens": 115,
+    "totalTokens": 378,
+    "unknown": [
+      "P"
+    ]
+  }
+}

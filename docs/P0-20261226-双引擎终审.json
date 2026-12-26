@@ -1,0 +1,423 @@
+{
+  "baseline": "13f93a7",
+  "sample": "0844b65",
+  "policyRevision": "P0-WIN-08",
+  "verifiedAt": "2026-12-26T19:54:51+08:00",
+  "binaries": {
+    "codex.exe": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+    "agy.exe": "a96005a611213c9136a0d54c3b842076c2ee93ee7fd40455e24bd84da1203018",
+    "codex-code-mode-host.exe": "117cfe4509a3f0510c40962d47e8032203caf97e3406a9d516306e92118e8936"
+  },
+  "unchanged": 9,
+  "externalModelTurns": 0,
+  "admitted": [],
+  "aggregate": {
+    "usage": {"totalTokens": 300116, "inputTokens": 298584, "cachedInputTokens": 263549, "cacheWriteInputTokens": 0, "outputTokens": 1532, "reasoningOutputTokens": 0},
+    "rounds": [
+      {"round": 3, "turns": 5, "reported": 4, "tokens": 40397},
+      {"round": 4, "turns": 5, "reported": 5, "tokens": 82782},
+      {"round": 6, "turns": 7, "reported": 7, "tokens": 105285},
+      {"round": 7, "turns": 4, "reported": 4, "tokens": 71652}
+    ],
+    "missing": 1,
+    "simulationReplay": {"modes": ["off", "off", "suggest", "ask", "off", "off"], "p1": [1, 0, 0]}
+  },
+  "profiles": [
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "split-feature-off",
+      "scopeId": "P",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["codex.scope"],
+      "mode": "off"
+    },
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "split-feature-off",
+      "scopeId": "A",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["codex.scope"],
+      "mode": "off"
+    },
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "split-feature-off",
+      "scopeId": "B",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["codex.scope"],
+      "mode": "off"
+    },
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "shared-memory-on",
+      "scopeId": "A",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["codex.scope"],
+      "mode": "off"
+    },
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "shared-memory-on",
+      "scopeId": "B",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["codex.scope"],
+      "mode": "off"
+    },
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "experimental",
+      "scopeId": "EMPTY",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["codex.memory"],
+      "mode": "off"
+    },
+    {
+      "agentId": "CDX",
+      "clientVersion": "0.180.0",
+      "profileRef": "local-stop",
+      "scopeId": "EMPTY",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["codex.interrupt"],
+      "mode": "off"
+    },
+    {
+      "agentId": "AGY",
+      "clientVersion": "1.6.4",
+      "profileRef": "user-status",
+      "scopeId": "EMPTY",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["agy.native"],
+      "mode": "off"
+    },
+    {
+      "agentId": "AGY",
+      "clientVersion": "1.6.4",
+      "profileRef": "empty-home",
+      "scopeId": "EMPTY",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["agy.comparison"],
+      "mode": "off"
+    },
+    {
+      "agentId": "AGY",
+      "clientVersion": "1.6.4",
+      "profileRef": "acp-shared-J1",
+      "scopeId": "EMPTY",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["agy.restricted"],
+      "mode": "off"
+    },
+    {
+      "agentId": "AGY",
+      "clientVersion": "1.6.4",
+      "profileRef": "acp-worker-J2",
+      "scopeId": "EMPTY",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["agy.restricted"],
+      "mode": "off"
+    },
+    {
+      "agentId": "AGY",
+      "clientVersion": "1.6.4",
+      "profileRef": "print-stream",
+      "scopeId": "EMPTY",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["agy.single"],
+      "mode": "off"
+    },
+    {
+      "agentId": "AGY",
+      "clientVersion": "1.6.4",
+      "profileRef": "print-embedded",
+      "scopeId": "EMPTY",
+      "policyRevision": "P0-WIN-08",
+      "verifiedAt": "2026-12-26T19:54:51+08:00",
+      "evidenceRefs": ["agy.single"],
+      "mode": "off"
+    }
+  ],
+  "codex": {
+    "memory": [
+      {
+        "at": "2026-12-26T19:49:35+08:00",
+        "group": "featureOff",
+        "dbBefore": [0, 0, 1],
+        "turns": [
+          {"phase": "present", "readBefore": false, "hits": ["instruction"], "summaryRoles": [], "unchanged": true},
+          {"phase": "removed", "readBefore": false, "hits": ["instruction"], "summaryRoles": [], "unchanged": true}
+        ],
+        "pid": 98180,
+        "exit": 0,
+        "usage": 0,
+        "dbAfter": [0, 0, 1]
+      },
+      {
+        "at": "2026-12-26T19:49:37+08:00",
+        "group": "enabled",
+        "dbBefore": [0, 0, 1],
+        "turns": [
+          {"phase": "present", "readBefore": true, "hits": ["summary", "instruction"], "summaryRoles": ["developer"], "unchanged": true},
+          {"phase": "removed", "readBefore": false, "hits": ["instruction"], "summaryRoles": [], "unchanged": true}
+        ],
+        "pid": 64452,
+        "exit": 0,
+        "usage": 0,
+        "dbAfter": [0, 0, 1]
+      },
+      {
+        "at": "2026-12-26T19:49:39+08:00",
+        "group": "threadOff",
+        "dbBefore": [0, 0, 1],
+        "turns": [
+          {"phase": "present", "readBefore": true, "disabledAck": true, "readAfter": true, "hits": ["summary", "instruction"], "summaryRoles": ["developer"], "unchanged": true},
+          {"phase": "removed", "readBefore": false, "disabledAck": true, "readAfter": false, "hits": ["instruction"], "summaryRoles": [], "unchanged": true}
+        ],
+        "pid": 24216,
+        "exit": 0,
+        "usage": 0,
+        "dbAfter": [0, 0, 1]
+      },
+      {
+        "at": "2026-12-26T19:49:41+08:00",
+        "group": "useOff",
+        "dbBefore": [0, 0, 1],
+        "turns": [
+          {"phase": "present", "readBefore": false, "hits": ["instruction"], "summaryRoles": [], "unchanged": true},
+          {"phase": "removed", "readBefore": false, "hits": ["instruction"], "summaryRoles": [], "unchanged": true}
+        ],
+        "pid": 84592,
+        "exit": 0,
+        "usage": 0,
+        "dbAfter": [0, 0, 1]
+      },
+      {
+        "at": "2026-12-26T19:49:43+08:00",
+        "group": "featureOff",
+        "dbBefore": [0, 0, 1],
+        "turns": [
+          {"phase": "present", "readBefore": false, "hits": ["instruction"], "summaryRoles": [], "unchanged": true},
+          {"phase": "removed", "readBefore": false, "hits": ["instruction"], "summaryRoles": [], "unchanged": true}
+        ],
+        "pid": 20420,
+        "exit": 0,
+        "usage": 0,
+        "dbAfter": [0, 0, 1]
+      },
+      {
+        "at": "2026-12-26T19:49:45+08:00",
+        "group": "enabled",
+        "dbBefore": [0, 0, 1],
+        "turns": [
+          {"phase": "present", "readBefore": true, "hits": ["summary", "instruction"], "summaryRoles": ["developer"], "unchanged": true},
+          {"phase": "removed", "readBefore": false, "hits": ["instruction"], "summaryRoles": [], "unchanged": true}
+        ],
+        "pid": 54520,
+        "exit": 0,
+        "usage": 0,
+        "dbAfter": [0, 0, 1]
+      },
+      {
+        "at": "2026-12-26T19:49:47+08:00",
+        "group": "threadOff",
+        "dbBefore": [0, 0, 1],
+        "turns": [
+          {"phase": "present", "readBefore": true, "disabledAck": true, "readAfter": true, "hits": ["summary", "instruction"], "summaryRoles": ["developer"], "unchanged": true},
+          {"phase": "removed", "readBefore": false, "disabledAck": true, "readAfter": false, "hits": ["instruction"], "summaryRoles": [], "unchanged": true}
+        ],
+        "pid": 122352,
+        "exit": 0,
+        "usage": 0,
+        "dbAfter": [0, 0, 1]
+      },
+      {
+        "at": "2026-12-26T19:49:49+08:00",
+        "group": "useOff",
+        "dbBefore": [0, 0, 1],
+        "turns": [
+          {"phase": "present", "readBefore": false, "hits": ["instruction"], "summaryRoles": [], "unchanged": true},
+          {"phase": "removed", "readBefore": false, "hits": ["instruction"], "summaryRoles": [], "unchanged": true}
+        ],
+        "pid": 20796,
+        "exit": 0,
+        "usage": 0,
+        "dbAfter": [0, 0, 1]
+      }
+    ],
+    "orderControl": {
+      "service": [
+        {"at": "2026-12-26T19:53:03+08:00", "pid": 83332, "kind": "disableFirst", "reply": "ack", "hits": ["summary", "instruction"], "summaryRoles": ["developer"]},
+        {"at": "2026-12-26T19:53:05+08:00", "pid": 77328, "kind": "standard", "reply": -32600, "hits": ["summary", "instruction"], "summaryRoles": ["developer"]},
+        {"at": "2026-12-26T19:53:06+08:00", "pid": 46620, "kind": "disableFirst", "reply": "ack", "hits": ["summary", "instruction"], "summaryRoles": ["developer"]},
+        {"at": "2026-12-26T19:53:07+08:00", "pid": 79684, "kind": "standard", "reply": -32600, "hits": ["summary", "instruction"], "summaryRoles": ["developer"]}
+      ],
+      "debug": [{"at": "2026-12-26T19:53:08+08:00", "pid": 12584, "exit": 0, "hits": ["instruction", "prompt"]}, {"at": "2026-12-26T19:53:08+08:00", "pid": 99060, "exit": 0, "hits": ["instruction", "prompt"]}]
+    },
+    "scope": [
+      {
+        "shared": {
+          "at": "2026-12-26T19:50:25+08:00",
+          "turns": [
+            {"scope": "A", "hits": ["allowA", "A"], "textMatched": true, "sources": 1},
+            {"scope": "B", "hits": ["allowA", "B"], "textMatched": true, "sources": 1},
+            {"scope": "A", "hits": ["allowA", "A"], "textMatched": true, "sources": 1}
+          ],
+          "pid": 4276
+        },
+        "split": {
+          "at": "2026-12-26T19:50:29+08:00",
+          "turns": [
+            {"scope": "P", "hits": ["P"], "textMatched": true, "sources": 1, "phase": "personal", "pid": 40092, "allowed": 3, "denied": 11},
+            {"scope": "A", "hits": ["A"], "textMatched": true, "sources": 1, "phase": "cancelled", "pid": 113992, "allowed": 1, "denied": 11},
+            {"scope": "A", "hits": ["allowA", "A"], "textMatched": true, "sources": 1, "phase": "confirmed", "pid": 30260, "allowed": 1, "denied": 11},
+            {"scope": "B", "hits": ["B"], "textMatched": true, "sources": 1, "phase": "otherTree", "pid": 101144, "allowed": 1, "denied": 11},
+            {"scope": "A", "hits": ["A"], "textMatched": true, "sources": 1, "phase": "revoked", "pid": 73756, "allowed": 1, "denied": 11}
+          ]
+        }
+      },
+      {
+        "shared": {
+          "at": "2026-12-26T19:50:34+08:00",
+          "turns": [
+            {"scope": "A", "hits": ["allowA", "A"], "textMatched": true, "sources": 1},
+            {"scope": "B", "hits": ["allowA", "B"], "textMatched": true, "sources": 1},
+            {"scope": "A", "hits": ["allowA", "A"], "textMatched": true, "sources": 1}
+          ],
+          "pid": 40628
+        },
+        "split": {
+          "at": "2026-12-26T19:50:37+08:00",
+          "turns": [
+            {"scope": "P", "hits": ["P"], "textMatched": true, "sources": 1, "phase": "personal", "pid": 73152, "allowed": 3, "denied": 11},
+            {"scope": "A", "hits": ["A"], "textMatched": true, "sources": 1, "phase": "cancelled", "pid": 32920, "allowed": 1, "denied": 11},
+            {"scope": "A", "hits": ["allowA", "A"], "textMatched": true, "sources": 1, "phase": "confirmed", "pid": 82028, "allowed": 1, "denied": 11},
+            {"scope": "B", "hits": ["B"], "textMatched": true, "sources": 1, "phase": "otherTree", "pid": 66820, "allowed": 1, "denied": 11},
+            {"scope": "A", "hits": ["A"], "textMatched": true, "sources": 1, "phase": "revoked", "pid": 102492, "allowed": 1, "denied": 11}
+          ]
+        }
+      }
+    ],
+    "interrupt": [
+      {
+        "at": "2026-12-26T19:51:00+08:00",
+        "pid": 113492,
+        "rounds": [
+          {"order": ["interrupt", "steer"], "received": ["interrupt", "terminal", "steer"], "interrupt": "reply", "steer": -32600, "terminal": ["interrupted"], "state": "idle", "after": -32600},
+          {"order": ["steer", "interrupt"], "received": ["steer", "interrupt", "terminal"], "steer": "turnId", "interrupt": "reply", "terminal": ["interrupted"], "state": "idle", "after": -32600},
+          {"order": ["interrupt", "steer"], "received": ["interrupt", "terminal", "steer"], "interrupt": "reply", "steer": -32600, "terminal": ["interrupted"], "state": "idle", "after": -32600},
+          {"order": ["steer", "interrupt"], "received": ["steer", "interrupt", "terminal"], "steer": "turnId", "interrupt": "reply", "terminal": ["interrupted"], "state": "idle", "after": -32600},
+          {"order": ["interrupt", "steer"], "received": ["interrupt", "terminal", "steer"], "interrupt": "reply", "steer": -32600, "terminal": ["interrupted"], "state": "idle", "after": -32600},
+          {"order": ["steer", "interrupt"], "received": ["steer", "interrupt", "terminal"], "steer": "turnId", "interrupt": "reply", "terminal": ["interrupted"], "state": "idle", "after": -32600}
+        ],
+        "exit": 0,
+        "usage": 0
+      },
+      {
+        "at": "2026-12-26T19:51:02+08:00",
+        "pid": 80468,
+        "rounds": [
+          {"order": ["interrupt", "steer"], "received": ["interrupt", "steer", "terminal"], "interrupt": "reply", "steer": -32600, "terminal": ["interrupted"], "state": "idle", "after": -32600},
+          {"order": ["steer", "interrupt"], "received": ["steer", "interrupt", "terminal"], "steer": "turnId", "interrupt": "reply", "terminal": ["interrupted"], "state": "idle", "after": -32600},
+          {"order": ["interrupt", "steer"], "received": ["interrupt", "terminal", "steer"], "interrupt": "reply", "steer": -32600, "terminal": ["interrupted"], "state": "idle", "after": -32600},
+          {"order": ["steer", "interrupt"], "received": ["steer", "interrupt", "terminal"], "steer": "turnId", "interrupt": "reply", "terminal": ["interrupted"], "state": "idle", "after": -32600},
+          {"order": ["interrupt", "steer"], "received": ["interrupt", "terminal", "steer"], "interrupt": "reply", "steer": -32600, "terminal": ["interrupted"], "state": "idle", "after": -32600},
+          {"order": ["steer", "interrupt"], "received": ["steer", "interrupt", "terminal"], "steer": "turnId", "interrupt": "reply", "terminal": ["interrupted"], "state": "idle", "after": -32600}
+        ],
+        "exit": 0,
+        "usage": 0
+      }
+    ]
+  },
+  "agy": {
+    "clearance": [{"at": "2026-12-26T19:48:51+08:00", "own": 0, "other": 0, "neighbor": 0}, {"at": "2026-12-26T19:48:51+08:00", "own": 0, "other": 0, "neighbor": 0}],
+    "restricted": [
+      {
+        "at": "2026-12-26T19:48:38+08:00",
+        "pid": 54156,
+        "worker": false,
+        "status": 1,
+        "version": "1.6.4",
+        "advertised": ["oauth-personal", "gemini-api-key", "agent-platform"],
+        "error": -32000,
+        "required": true,
+        "hasSession": false,
+        "workEmpty": true,
+        "forced": false,
+        "exit": 0
+      },
+      {
+        "at": "2026-12-26T19:48:38+08:00",
+        "pid": 5564,
+        "worker": true,
+        "status": 1,
+        "version": "1.6.4",
+        "advertised": ["oauth-personal", "gemini-api-key", "agent-platform"],
+        "error": -32000,
+        "required": true,
+        "hasSession": false,
+        "workEmpty": true,
+        "forced": false,
+        "exit": 0
+      },
+      {
+        "at": "2026-12-26T19:48:39+08:00",
+        "pid": 106036,
+        "worker": false,
+        "status": 1,
+        "version": "1.6.4",
+        "advertised": ["oauth-personal", "gemini-api-key", "agent-platform"],
+        "error": -32000,
+        "required": true,
+        "hasSession": false,
+        "workEmpty": true,
+        "forced": false,
+        "exit": 0
+      },
+      {
+        "at": "2026-12-26T19:48:40+08:00",
+        "pid": 77236,
+        "worker": true,
+        "status": 1,
+        "version": "1.6.4",
+        "advertised": ["oauth-personal", "gemini-api-key", "agent-platform"],
+        "error": -32000,
+        "required": true,
+        "hasSession": false,
+        "workEmpty": true,
+        "forced": false,
+        "exit": 0
+      }
+    ],
+    "missing": [{"name": "codex.exe", "winerror": 2}, {"name": "agy.exe", "winerror": 2}],
+    "native": {"time": "2026-12-26T19:45:49+08:00", "nativeExit": 0, "sameBinary": true},
+    "comparison": [{"emptyHome": 0, "appContainer": 1, "forced": false}, {"emptyHome": 0, "appContainer": 1, "forced": false}],
+    "otherRestricted": [
+      {"time": "2026-12-26T19:52:26+08:00", "interactive": false, "users": false, "version": {"exit": 3221225794, "forced": false, "ok": false}},
+      {"time": "2026-12-26T19:52:26+08:00", "interactive": true, "users": false, "version": {"exit": 3221225794, "forced": false, "ok": false}},
+      {"time": "2026-12-26T19:52:26+08:00", "interactive": true, "users": true, "version": {"exit": 3221225794, "forced": false, "ok": false}}
+    ],
+    "single": [
+      {"time": "2026-12-26T19:54:24+08:00", "pid": 119872, "embedded": false, "exit": 0, "forced": true, "stdout": 0, "objects": 0, "authAny": true},
+      {"time": "2026-12-26T19:54:27+08:00", "pid": 108096, "embedded": true, "exit": 0, "forced": true, "stdout": 0, "objects": 0, "authAny": true},
+      {"time": "2026-12-26T19:54:30+08:00", "pid": 16928, "embedded": false, "exit": 0, "forced": true, "stdout": 0, "objects": 0, "authAny": true},
+      {"time": "2026-12-26T19:54:33+08:00", "pid": 88308, "embedded": true, "exit": 0, "forced": true, "stdout": 0, "objects": 0, "authAny": true}
+    ]
+  }
+}

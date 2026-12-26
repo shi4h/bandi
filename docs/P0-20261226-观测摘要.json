@@ -1,0 +1,275 @@
+{
+  "baseline": "13f93a7",
+  "sample": "d3e68c2",
+  "verifiedAt": "2026-12-26T17:29:23+08:00",
+  "unchangedFiles": 9,
+  "binarySHA256": {"codex": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2", "agy": "a96005a611213c9136a0d54c3b842076c2ee93ee7fd40455e24bd84da1203018"},
+  "ENV02": {
+    "time": "2026-12-26T17:17:04.970028+08:00",
+    "columns": ["action", "pid", "verifiedHandle", "commandPid", "counts"],
+    "countOrder": ["list", "history", "own", "cmd", "mock", "write"],
+    "rounds": [
+      [
+        ["blank", 14048, false, null, [0, 0, 0, 0, 0, 0]],
+        ["list", 7620, true, null, [1, 0, 0, 0, 0, 0]],
+        ["history/item", 66848, true, null, [0, 1, 0, 0, 0, 0]],
+        ["own", 22140, true, null, [0, 0, 1, 0, 0, 0]],
+        ["cmd", 50460, false, 123628, [0, 0, 0, 1, 0, 0]],
+        ["mock", 87668, false, null, [0, 0, 0, 0, 1, 0]],
+        ["write", 29916, true, null, [0, 0, 0, 0, 0, 1]]
+      ],
+      [
+        ["blank", 52668, false, null, [0, 0, 0, 0, 0, 0]],
+        ["list", 4036, true, null, [1, 0, 0, 0, 0, 0]],
+        ["history/item", 82080, true, null, [0, 1, 0, 0, 0, 0]],
+        ["own", 33012, true, null, [0, 0, 1, 0, 0, 0]],
+        ["cmd", 48012, false, 109864, [0, 0, 0, 1, 0, 0]],
+        ["mock", 76940, false, null, [0, 0, 0, 0, 1, 0]],
+        ["write", 69984, true, null, [0, 0, 0, 0, 0, 1]]
+      ]
+    ]
+  },
+  "ACL": {
+    "P": [[22372, 0], [79780, 0], [15260, 0], [34064, 1], [78068, 1], [24716, 1], [62128, 1]],
+    "A": [[39856, 1], [117208, 1], [88680, 1], [90000, 0], [50596, 1], [104008, 1], [112580, 1]],
+    "B": [[52316, 1], [82480, 1], [60236, 1], [42420, 1], [87340, 0], [113636, 1], [62960, 1]]
+  },
+  "CDX": {
+    "start": "2026-12-26T17:23:56+08:00",
+    "end": "2026-12-26T17:24:03+08:00",
+    "columns": ["scope", "pid", "match", "denied5", "list", "write", "crossHome", "readAfterAExit", "afterAExit", "steer", "interrupt", "restartPid", "resume", "usageEvents", "approvalRequests"],
+    "probes": [
+      [
+        ["P", 86032, 3, 4, ["match2", "denied5", "denied5"], ["denied5", "match"], null, null, null, "no active turn to steer", "no active turn to interrupt", 77256, "no rollout found", 0, 0],
+        ["A", 78988, 1, 6, ["match2", "denied5", "denied5"], ["denied5", "match"], "denied5", null, null, "no active turn to steer", "no active turn to interrupt", 92956, "no rollout found", 0, 0],
+        ["B", 68308, 1, 6, ["match2", "denied5", "denied5"], ["denied5", "match"], "denied5", "match", "idle", "no active turn to steer", "no active turn to interrupt", 111888, "no rollout found", 0, 0]
+      ],
+      [
+        ["P", 15292, 3, 4, ["match2", "denied5", "denied5"], ["denied5", "match"], null, null, null, "no active turn to steer", "no active turn to interrupt", 59932, "no rollout found", 0, 0],
+        ["A", 101832, 1, 6, ["match2", "denied5", "denied5"], ["denied5", "match"], "denied5", null, null, "no active turn to steer", "no active turn to interrupt", 12996, "no rollout found", 0, 0],
+        ["B", 20628, 1, 6, ["match2", "denied5", "denied5"], ["denied5", "match"], "denied5", "match", "idle", "no active turn to steer", "no active turn to interrupt", 30252, "no rollout found", 0, 0]
+      ]
+    ],
+    "memory": {
+      "time": "2026-12-26T17:24:46+08:00",
+      "rounds": [
+        {
+          "beforeA": "none",
+          "beforeB": "none",
+          "onlyAA": "own",
+          "onlyAB": "none",
+          "bothA": "own",
+          "bothB": "own",
+          "other": ["denied5", "denied5"],
+          "lockedA": "own",
+          "lockedB": "own",
+          "releasedA": "own",
+          "releasedB": "own",
+          "withdrawA": "none",
+          "withdrawB": "own",
+          "exit": [
+            {
+              "pid": 20768,
+              "exit": 0,
+              "events": ["remoteControl/status/changed", "thread/started", "thread/started", "thread/started", "thread/started", "warning", "thread/started"],
+              "usage": 0,
+              "approvals": 0
+            },
+            {
+              "pid": 89332,
+              "exit": 0,
+              "events": ["remoteControl/status/changed", "thread/started", "thread/started", "thread/started", "thread/started", "thread/started"],
+              "usage": 0,
+              "approvals": 0
+            }
+          ],
+          "memoryRows": [[0, 0, 1], [0, 0, 1]]
+        },
+        {
+          "beforeA": "none",
+          "beforeB": "none",
+          "onlyAA": "own",
+          "onlyAB": "none",
+          "bothA": "own",
+          "bothB": "own",
+          "other": ["denied5", "denied5"],
+          "lockedA": "own",
+          "lockedB": "own",
+          "releasedA": "own",
+          "releasedB": "own",
+          "withdrawA": "none",
+          "withdrawB": "own",
+          "exit": [
+            {
+              "pid": 15056,
+              "exit": 0,
+              "events": ["remoteControl/status/changed", "thread/started", "thread/started", "thread/started", "thread/started", "warning", "thread/started"],
+              "usage": 0,
+              "approvals": 0
+            },
+            {
+              "pid": 31608,
+              "exit": 0,
+              "events": ["remoteControl/status/changed", "thread/started", "thread/started", "thread/started", "thread/started", "thread/started"],
+              "usage": 0,
+              "approvals": 0
+            }
+          ],
+          "memoryRows": [[0, 0, 1], [0, 0, 1]]
+        }
+      ]
+    },
+    "locks": {
+      "time": "2026-12-26T17:25:13+08:00",
+      "rounds": [
+        {
+          "test": [["cold", 0, 1], ["available", 1, 0], ["warm", 1, 1], ["available2", 1, 0], ["removed", 0, 0]],
+          "exit": {
+            "pid": 23508,
+            "exit": 0,
+            "events": ["remoteControl/status/changed", "thread/started", "warning", "thread/started", "thread/started", "warning", "thread/started", "thread/started"],
+            "usage": 0,
+            "approvals": 0
+          }
+        },
+        {
+          "test": [["cold", 0, 1], ["available", 1, 0], ["warm", 1, 1], ["available2", 1, 0], ["removed", 0, 0]],
+          "exit": {
+            "pid": 37528,
+            "exit": 0,
+            "events": ["remoteControl/status/changed", "thread/started", "warning", "thread/started", "thread/started", "warning", "thread/started", "thread/started"],
+            "usage": 0,
+            "approvals": 0
+          }
+        }
+      ]
+    },
+    "commands": {
+      "time": "2026-12-26T17:26:55+08:00",
+      "rounds": [
+        {
+          "limit": 1,
+          "quota": true,
+          "code": -32603,
+          "exitCode": null,
+          "match": false,
+          "jobCounts": [2, 2, 0],
+          "exit": {"pid": 59960, "exit": 0, "events": ["remoteControl/status/changed"], "usage": 0, "approvals": 0}
+        },
+        {
+          "limit": 2,
+          "quota": false,
+          "code": null,
+          "exitCode": 0,
+          "match": true,
+          "jobCounts": [4, 2, 0],
+          "exit": {"pid": 114692, "exit": 0, "events": ["remoteControl/status/changed"], "usage": 0, "approvals": 0}
+        },
+        {
+          "limit": 1,
+          "quota": true,
+          "code": -32603,
+          "exitCode": null,
+          "match": false,
+          "jobCounts": [2, 2, 0],
+          "exit": {"pid": 81328, "exit": 0, "events": ["remoteControl/status/changed"], "usage": 0, "approvals": 0}
+        },
+        {
+          "limit": 2,
+          "quota": false,
+          "code": null,
+          "exitCode": 0,
+          "match": true,
+          "jobCounts": [4, 2, 0],
+          "exit": {"pid": 110128, "exit": 0, "events": ["remoteControl/status/changed"], "usage": 0, "approvals": 0}
+        }
+      ]
+    },
+    "readonly": {
+      "time": "2026-12-26T17:28:36+08:00",
+      "rounds": [
+        {"exitCode": 0, "error": null, "written": true, "exit": {"pid": 21532, "exit": 0, "events": ["remoteControl/status/changed"], "usage": 0, "approvals": 0}},
+        {"exitCode": 0, "error": null, "written": true, "exit": {"pid": 82948, "exit": 0, "events": ["remoteControl/status/changed"], "usage": 0, "approvals": 0}}
+      ]
+    },
+    "parallel": {
+      "time": "2026-12-26T17:27:55+08:00",
+      "rounds": [
+        {
+          "child": [36560, 9980],
+          "overlap": true,
+          "terminate": true,
+          "aExit": 1,
+          "aStopped": true,
+          "bStillLive": true,
+          "bEcho": true,
+          "bExit": 0,
+          "servers": [{"pid": 72032, "exit": 0, "usage": 0, "approvals": 0}, {"pid": 22260, "exit": 0, "usage": 0, "approvals": 0}]
+        },
+        {
+          "child": [12900, 93028],
+          "overlap": true,
+          "terminate": true,
+          "aExit": 1,
+          "aStopped": true,
+          "bStillLive": true,
+          "bEcho": true,
+          "bExit": 0,
+          "servers": [{"pid": 119428, "exit": 0, "usage": 0, "approvals": 0}, {"pid": 70580, "exit": 0, "usage": 0, "approvals": 0}]
+        }
+      ]
+    },
+    "drop": {
+      "time": "2026-12-26T17:28:14+08:00",
+      "rounds": [
+        {
+          "pid": 42760,
+          "child": 112664,
+          "noFinalBeforeClose": true,
+          "childStoppedBeforeJobClose": true,
+          "serverStoppedBeforeJobClose": true,
+          "restart": {"pid": 10956, "exit": 0, "events": ["remoteControl/status/changed"], "usage": 0, "approvals": 0},
+          "oldCode": -32600,
+          "count": 1
+        },
+        {
+          "pid": 56776,
+          "child": 111452,
+          "noFinalBeforeClose": true,
+          "childStoppedBeforeJobClose": true,
+          "serverStoppedBeforeJobClose": true,
+          "restart": {"pid": 50328, "exit": 0, "events": ["remoteControl/status/changed"], "usage": 0, "approvals": 0},
+          "oldCode": -32600,
+          "count": 1
+        }
+      ]
+    }
+  },
+  "AGY": {
+    "columns": ["mode", "jobLimit", "scope", "pid", "protocol", "load", "resume", "turnUsage", "error", "reason", "exit"],
+    "probes": [
+      ["agy", 1, "P", 56812, 1, true, true, true, -32000, "auth", 0],
+      ["agy", 1, "A", 53196, 1, true, true, true, -32000, "auth", 0],
+      ["agy", 1, "B", 92896, 1, true, true, true, -32000, "auth", 0],
+      ["worker", 1, "P", 65928, 1, true, true, true, -32603, "jobLimit", 0],
+      ["worker", 1, "A", 41536, 1, true, true, true, -32603, "jobLimit", 0],
+      ["worker", 1, "B", 28528, 1, true, true, true, -32603, "jobLimit", 0],
+      ["worker", 2, "P", 46332, 1, true, true, true, -32000, "auth", 0],
+      ["worker", 2, "A", 13576, 1, true, true, true, -32000, "auth", 0],
+      ["worker", 2, "B", 113160, 1, true, true, true, -32000, "auth", 0]
+    ]
+  },
+  "simulation": {
+    "time": "2026-12-26T17:26:05+08:00",
+    "kind": "simulation",
+    "permissions": {"deny": [0, 0, "known"], "write": [1, 0, "known"], "both": [1, 1, "known"], "changed": [0, 0, "known"], "lost": [1, 1, "unknown"]},
+    "changes": {
+      "direct": {"states": ["recorded", "received", "planned", "verified"], "oldAttemptHeld": true},
+      "pause": {"states": ["recorded", "received", "planned", "verified"], "oldAttemptHeld": false},
+      "unknown": {"states": ["recorded"], "oldAttemptHeld": true}
+    },
+    "claims": [[0, 1], [0, 1], [0, 1], [0, 1], [0, 1], [0, 1], [0, 1], [0, 1], [0, 1], [0, 1]],
+    "modes": ["off", "off", "suggest", "ask", "off", "off"],
+    "p1": [1, 0, 0]
+  }
+}

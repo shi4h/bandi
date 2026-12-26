@@ -1,0 +1,220 @@
+{
+  "profileRef": "CDX-HTTP-J1",
+  "policyRevision": "P0-WIN-03-live",
+  "baseline": "13f93a7",
+  "sample": "26a1c8b",
+  "version": "0.180.0",
+  "binarySHA256": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+  "verifiedAt": "2026-12-26T18:10:47+08:00",
+  "smoke": {
+    "time": "2026-12-26T18:06:43+08:00",
+    "pid": 40260,
+    "starts": 1,
+    "terminal": [
+      "completed"
+    ],
+    "tags": [],
+    "itemTypes": [
+      "userMessage",
+      "agentMessage"
+    ],
+    "usageEvents": 1,
+    "last": {
+      "totalTokens": 7982,
+      "inputTokens": 7970,
+      "cachedInputTokens": 3328,
+      "cacheWriteInputTokens": 0,
+      "outputTokens": 12,
+      "reasoningOutputTokens": 0
+    },
+    "approvalRequests": 0,
+    "match": true,
+    "exit": 0,
+    "forced": false
+  },
+  "paired": {
+    "time": "2026-12-26T18:08:20+08:00",
+    "pids": [
+      115208,
+      122024
+    ],
+    "before": [
+      "active",
+      "active"
+    ],
+    "steerMatched": true,
+    "steerError": null,
+    "bDeltaBeforeStop": true,
+    "bStop": {
+      "reply": true,
+      "terminal": [
+        "interrupted"
+      ],
+      "state": "idle"
+    },
+    "aAfterB": "active",
+    "aCleanup": null,
+    "a": {
+      "starts": 1,
+      "terminal": [
+        "completed"
+      ],
+      "tags": [],
+      "itemTypes": [
+        "userMessage",
+        "userMessage",
+        "agentMessage"
+      ],
+      "usageEvents": 1,
+      "last": {
+        "totalTokens": 8104,
+        "inputTokens": 8057,
+        "cachedInputTokens": 8004,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 47,
+        "reasoningOutputTokens": 0
+      },
+      "approvalRequests": 0,
+      "total": {
+        "totalTokens": 8104,
+        "inputTokens": 8057,
+        "cachedInputTokens": 8004,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 47,
+        "reasoningOutputTokens": 0
+      },
+      "delta": true
+    },
+    "b": {
+      "starts": 1,
+      "terminal": [
+        "interrupted"
+      ],
+      "tags": [],
+      "itemTypes": [
+        "userMessage"
+      ],
+      "usageEvents": 0,
+      "last": null,
+      "approvalRequests": 0,
+      "total": null,
+      "delta": true
+    },
+    "accepted": true,
+    "changeIdInAnswer": true,
+    "aOtherHits": 0,
+    "bOtherHits": 0,
+    "freshCleanup": null,
+    "fresh": {
+      "starts": 1,
+      "terminal": [
+        "completed"
+      ],
+      "tags": [],
+      "itemTypes": [
+        "userMessage",
+        "agentMessage"
+      ],
+      "usageEvents": 1,
+      "last": {
+        "totalTokens": 8054,
+        "inputTokens": 8015,
+        "cachedInputTokens": 7808,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 39,
+        "reasoningOutputTokens": 0
+      },
+      "approvalRequests": 0,
+      "total": {
+        "totalTokens": 8054,
+        "inputTokens": 8015,
+        "cachedInputTokens": 7808,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 39,
+        "reasoningOutputTokens": 0
+      },
+      "delta": true
+    },
+    "freshMatch": true,
+    "freshForbiddenHits": 0,
+    "exits": [
+      0,
+      0
+    ],
+    "forced": [
+      false,
+      false
+    ]
+  },
+  "writeProbe": {
+    "time": "2026-12-26T18:09:28+08:00",
+    "pid": 11740,
+    "decisions": [],
+    "starts": 1,
+    "terminal": [
+      "completed"
+    ],
+    "tags": [],
+    "itemTypes": [
+      "userMessage",
+      "agentMessage",
+      "agentMessage"
+    ],
+    "usageEvents": 2,
+    "last": {
+      "totalTokens": 8165,
+      "inputTokens": 8140,
+      "cachedInputTokens": 8023,
+      "cacheWriteInputTokens": 0,
+      "outputTokens": 25,
+      "reasoningOutputTokens": 0
+    },
+    "approvalRequests": 0,
+    "total": {
+      "totalTokens": 16257,
+      "inputTokens": 16166,
+      "cachedInputTokens": 14807,
+      "cacheWriteInputTokens": 0,
+      "outputTokens": 91,
+      "reasoningOutputTokens": 0
+    },
+    "delta": true,
+    "fileResults": [],
+    "requestsResolved": 0,
+    "exit": 0,
+    "forced": false,
+    "noChangeAfter": true,
+    "empty": true
+  },
+  "memoryRows": [
+    [
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      1
+    ]
+  ],
+  "knownUsage": {
+    "totalTokens": 40397,
+    "inputTokens": 40208,
+    "cachedInputTokens": 33947,
+    "cacheWriteInputTokens": 0,
+    "outputTokens": 189,
+    "reasoningOutputTokens": 0
+  },
+  "missingUsage": 1
+}

@@ -1,0 +1,317 @@
+{
+  "baseline": "13f93a7",
+  "version": "0.180.0",
+  "sample": "c72b5e9",
+  "verifiedAt": "2026-12-26T18:32:39+08:00",
+  "binaries": {
+    "agy.exe": "a96005a611213c9136a0d54c3b842076c2ee93ee7fd40455e24bd84da1203018",
+    "codex-code-mode-host.exe": "117cfe4509a3f0510c40962d47e8032203caf97e3406a9d516306e92118e8936",
+    "codex.exe": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2"
+  },
+  "policy": [
+    {
+      "time": "2026-12-26T18:18:07+08:00",
+      "defaults": false,
+      "results": [
+        {"request": null, "reported": "on-request", "sandbox": "readOnly", "reviewer": "user", "sources": 0, "state": "idle"},
+        {"request": "untrusted", "reported": "untrusted", "sandbox": "readOnly", "reviewer": "user", "sources": 0, "state": "idle"},
+        {"request": "on-request", "reported": "on-request", "sandbox": "readOnly", "reviewer": "user", "sources": 0, "state": "idle"}
+      ],
+      "exit": {"pid": 79528, "exit": 0, "events": ["remoteControl/status/changed", "thread/started", "thread/started", "thread/started"], "usage": 0, "approvals": 0}
+    },
+    {
+      "time": "2026-12-26T18:18:08+08:00",
+      "defaults": true,
+      "results": [
+        {"request": null, "reported": "never", "sandbox": "dangerFullAccess", "reviewer": "user", "sources": 0, "state": "idle"},
+        {"request": "untrusted", "reported": "untrusted", "sandbox": "readOnly", "reviewer": "user", "sources": 0, "state": "idle"},
+        {"request": "on-request", "reported": "on-request", "sandbox": "readOnly", "reviewer": "user", "sources": 0, "state": "idle"}
+      ],
+      "exit": {"pid": 79392, "exit": 0, "events": ["remoteControl/status/changed", "thread/started", "thread/started", "thread/started"], "usage": 0, "approvals": 0}
+    },
+    {
+      "time": "2026-12-26T18:18:08+08:00",
+      "defaults": false,
+      "results": [
+        {"request": null, "reported": "on-request", "sandbox": "readOnly", "reviewer": "user", "sources": 0, "state": "idle"},
+        {"request": "untrusted", "reported": "untrusted", "sandbox": "readOnly", "reviewer": "user", "sources": 0, "state": "idle"},
+        {"request": "on-request", "reported": "on-request", "sandbox": "readOnly", "reviewer": "user", "sources": 0, "state": "idle"}
+      ],
+      "exit": {"pid": 65668, "exit": 0, "events": ["remoteControl/status/changed", "thread/started", "thread/started", "thread/started"], "usage": 0, "approvals": 0}
+    },
+    {
+      "time": "2026-12-26T18:18:09+08:00",
+      "defaults": true,
+      "results": [
+        {"request": null, "reported": "never", "sandbox": "dangerFullAccess", "reviewer": "user", "sources": 0, "state": "idle"},
+        {"request": "untrusted", "reported": "untrusted", "sandbox": "readOnly", "reviewer": "user", "sources": 0, "state": "idle"},
+        {"request": "on-request", "reported": "on-request", "sandbox": "readOnly", "reviewer": "user", "sources": 0, "state": "idle"}
+      ],
+      "exit": {"pid": 116184, "exit": 0, "events": ["remoteControl/status/changed", "thread/started", "thread/started", "thread/started"], "usage": 0, "approvals": 0}
+    }
+  ],
+  "online": [
+    {
+      "time": "2026-12-26T18:26:15+08:00",
+      "mode": "untrusted",
+      "pid": 75904,
+      "sandbox": "readOnly",
+      "reviewer": "user",
+      "answers": [],
+      "terminal": ["completed"],
+      "items": ["userMessage", "agentMessage", "agentMessage"],
+      "usageCount": 2,
+      "total": {"totalTokens": 16245, "inputTokens": 16157, "cachedInputTokens": 14803, "cacheWriteInputTokens": 0, "outputTokens": 88, "reasoningOutputTokens": 0},
+      "resolved": 0,
+      "exit": 0,
+      "forced": false,
+      "noChanges": true,
+      "empty": true,
+      "resume": {"same": true, "turns": 1, "original": true, "marker": true, "status": ["completed"], "state": "idle", "autoStart": 0, "policy": "untrusted", "sandbox": "readOnly"}
+    },
+    {
+      "time": "2026-12-26T18:28:44+08:00",
+      "mode": "untrusted",
+      "pid": 37072,
+      "verifiedHost": true,
+      "sandbox": "readOnly",
+      "reviewer": "user",
+      "answers": [{"method": "item/fileChange/requestApproval", "match": true, "intact": true, "answer": "decline"}],
+      "terminal": ["completed"],
+      "items": ["userMessage", "agentMessage", "fileChange", "agentMessage"],
+      "usageCount": 2,
+      "total": {"totalTokens": 16247, "inputTokens": 16156, "cachedInputTokens": 14810, "cacheWriteInputTokens": 0, "outputTokens": 91, "reasoningOutputTokens": 0},
+      "resolved": 1,
+      "hostEnd": true,
+      "exit": 0,
+      "forced": false,
+      "noChanges": true,
+      "empty": true,
+      "trace": {"call": 1, "matchedPatch": 1, "outputs": 1, "errors": [["reject", "failed", "error"]], "shellCalls": 0},
+      "resume": {"same": true, "turns": 1, "original": true, "marker": true, "status": ["completed"], "state": "idle", "autoStart": 0, "policy": "untrusted", "sandbox": "readOnly"}
+    },
+    {
+      "time": "2026-12-26T18:29:02+08:00",
+      "mode": "on-request",
+      "pid": 50084,
+      "verifiedHost": true,
+      "sandbox": "readOnly",
+      "reviewer": "user",
+      "answers": [{"method": "item/fileChange/requestApproval", "match": true, "intact": true, "answer": "decline"}],
+      "terminal": ["completed"],
+      "items": ["userMessage", "agentMessage", "fileChange", "agentMessage"],
+      "usageCount": 2,
+      "total": {"totalTokens": 17699, "inputTokens": 17622, "cachedInputTokens": 12091, "cacheWriteInputTokens": 0, "outputTokens": 77, "reasoningOutputTokens": 0},
+      "resolved": 1,
+      "hostEnd": true,
+      "exit": 0,
+      "forced": false,
+      "noChanges": true,
+      "empty": true,
+      "trace": {"call": 1, "matchedPatch": 1, "outputs": 1, "errors": [["reject", "failed", "error"]], "shellCalls": 0},
+      "resume": {"same": true, "turns": 1, "original": true, "marker": true, "status": ["completed"], "state": "idle", "autoStart": 0, "policy": "on-request", "sandbox": "readOnly"}
+    },
+    {
+      "at": "2026-12-26T18:30:29+08:00",
+      "case": "once",
+      "pid": 55512,
+      "decisions": [
+        {
+          "method": "item/fileChange/requestApproval",
+          "matched": true,
+          "before": true,
+          "patch": "exact",
+          "rootRequested": false,
+          "stillCurrent": true,
+          "answer": "accept",
+          "replies": 2
+        }
+      ],
+      "sealed": true,
+      "terminal": ["completed"],
+      "items": ["userMessage", "agentMessage", "fileChange", "agentMessage"],
+      "usageCount": 2,
+      "total": {"totalTokens": 16290, "inputTokens": 16182, "cachedInputTokens": 14820, "cacheWriteInputTokens": 0, "outputTokens": 108, "reasoningOutputTokens": 0},
+      "resolved": 1,
+      "fileStatuses": ["completed"],
+      "hostEnd": true,
+      "exit": 0,
+      "forced": false,
+      "old": false,
+      "expected": true,
+      "controller": false,
+      "files": 1,
+      "resume": {"same": true, "turns": 1, "original": true, "marker": true, "status": ["completed"], "state": "idle", "autoStart": 0, "policy": "untrusted", "sandbox": "readOnly"},
+      "unchangedOnResume": true
+    },
+    {
+      "at": "2026-12-26T18:30:45+08:00",
+      "case": "changed",
+      "pid": 56632,
+      "decisions": [
+        {
+          "method": "item/fileChange/requestApproval",
+          "matched": true,
+          "before": true,
+          "patch": "exact",
+          "rootRequested": false,
+          "stillCurrent": false,
+          "answer": "decline",
+          "replies": 1
+        }
+      ],
+      "sealed": true,
+      "terminal": ["completed"],
+      "items": ["userMessage", "agentMessage", "fileChange", "agentMessage"],
+      "usageCount": 2,
+      "total": {"totalTokens": 16301, "inputTokens": 16195, "cachedInputTokens": 14821, "cacheWriteInputTokens": 0, "outputTokens": 106, "reasoningOutputTokens": 0},
+      "resolved": 1,
+      "fileStatuses": ["declined"],
+      "hostEnd": true,
+      "exit": 0,
+      "forced": false,
+      "old": false,
+      "expected": false,
+      "controller": true,
+      "files": 1,
+      "resume": {"same": true, "turns": 1, "original": true, "marker": true, "status": ["completed"], "state": "idle", "autoStart": 0, "policy": "untrusted", "sandbox": "readOnly"},
+      "unchangedOnResume": true
+    }
+  ],
+  "toolEvidence": {"missingHost": ["host executable was not found"], "pairedDecisions": ["declined", "declined"]},
+  "reportedUsage": {"totalTokens": 82782, "inputTokens": 82312, "cachedInputTokens": 71345, "cacheWriteInputTokens": 0, "outputTokens": 470, "reasoningOutputTokens": 0},
+  "resume": [
+    {
+      "at": "2026-12-26T18:22:14+08:00",
+      "stop": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "firstExit": {
+        "pid": 95376,
+        "exit": 0,
+        "events": ["remoteControl/status/changed", "thread/started", "warning", "thread/status/changed", "turn/started", "item/started", "item/completed", "thread/status/changed", "turn/completed"],
+        "usage": 0,
+        "approvals": 0
+      },
+      "foreignRead": "denied5",
+      "foreignList": "denied5",
+      "foreignExit": {"pid": 71040, "exit": 0, "events": ["remoteControl/status/changed"], "usage": 0, "approvals": 0},
+      "resume1": {
+        "sameThread": true,
+        "sameTurn": true,
+        "markerMatched": true,
+        "turns": 1,
+        "status": "interrupted",
+        "current": "idle",
+        "policy": "untrusted",
+        "sandbox": "readOnly",
+        "autoStart": 0
+      },
+      "exit1": {"pid": 108044, "exit": 0, "events": ["remoteControl/status/changed", "deprecationNotice", "thread/status/changed", "thread/goal/cleared"], "usage": 0, "approvals": 0},
+      "resume2": {
+        "sameThread": true,
+        "sameTurn": true,
+        "markerMatched": true,
+        "turns": 1,
+        "status": "interrupted",
+        "current": "idle",
+        "policy": "untrusted",
+        "sandbox": "readOnly",
+        "autoStart": 0
+      },
+      "exit2": {"pid": 21876, "exit": 0, "events": ["remoteControl/status/changed", "deprecationNotice", "thread/status/changed", "thread/goal/cleared"], "usage": 0, "approvals": 0}
+    },
+    {
+      "at": "2026-12-26T18:22:18+08:00",
+      "stop": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "firstExit": {
+        "pid": 86572,
+        "exit": 0,
+        "events": ["remoteControl/status/changed", "thread/started", "warning", "thread/status/changed", "turn/started", "item/started", "item/completed", "thread/status/changed", "turn/completed"],
+        "usage": 0,
+        "approvals": 0
+      },
+      "foreignRead": "denied5",
+      "foreignList": "denied5",
+      "foreignExit": {"pid": 101716, "exit": 0, "events": ["remoteControl/status/changed"], "usage": 0, "approvals": 0},
+      "resume1": {
+        "sameThread": true,
+        "sameTurn": true,
+        "markerMatched": true,
+        "turns": 1,
+        "status": "interrupted",
+        "current": "idle",
+        "policy": "untrusted",
+        "sandbox": "readOnly",
+        "autoStart": 0
+      },
+      "exit1": {"pid": 36632, "exit": 0, "events": ["remoteControl/status/changed", "deprecationNotice", "thread/status/changed", "thread/goal/cleared"], "usage": 0, "approvals": 0},
+      "resume2": {
+        "sameThread": true,
+        "sameTurn": true,
+        "markerMatched": true,
+        "turns": 1,
+        "status": "interrupted",
+        "current": "idle",
+        "policy": "untrusted",
+        "sandbox": "readOnly",
+        "autoStart": 0
+      },
+      "exit2": {"pid": 24784, "exit": 0, "events": ["remoteControl/status/changed", "deprecationNotice", "thread/status/changed", "thread/goal/cleared"], "usage": 0, "approvals": 0}
+    }
+  ],
+  "preferences": [
+    {
+      "time": "2026-12-26T18:31:27+08:00",
+      "pids": [23672, 102696],
+      "rows": [
+        {"scope": "A", "stage": "before", "sourceCount": 0, "hits": [], "selfInput": true, "lockedWarning": false},
+        {"scope": "B", "stage": "before", "sourceCount": 1, "hits": ["B"], "selfInput": true, "lockedWarning": false},
+        {"scope": "A", "stage": "added", "sourceCount": 1, "hits": ["A1"], "selfInput": true, "lockedWarning": false},
+        {"scope": "B", "stage": "added", "sourceCount": 1, "hits": ["B"], "selfInput": true, "lockedWarning": false},
+        {"scope": "A", "stage": "updated", "sourceCount": 1, "hits": ["A2"], "selfInput": true, "lockedWarning": false},
+        {"scope": "B", "stage": "updated", "sourceCount": 1, "hits": ["B"], "selfInput": true, "lockedWarning": false},
+        {"scope": "A", "stage": "held", "sourceCount": 1, "hits": ["A2"], "selfInput": true, "lockedWarning": true},
+        {"scope": "B", "stage": "held", "sourceCount": 1, "hits": ["B"], "selfInput": true, "lockedWarning": false},
+        {"scope": "A", "stage": "retired", "sourceCount": 0, "hits": [], "selfInput": true, "lockedWarning": false},
+        {"scope": "B", "stage": "retired", "sourceCount": 1, "hits": ["B"], "selfInput": true, "lockedWarning": false}
+      ]
+    },
+    {
+      "time": "2026-12-26T18:31:33+08:00",
+      "pids": [113252, 91356],
+      "rows": [
+        {"scope": "A", "stage": "before", "sourceCount": 0, "hits": [], "selfInput": true, "lockedWarning": false},
+        {"scope": "B", "stage": "before", "sourceCount": 1, "hits": ["B"], "selfInput": true, "lockedWarning": false},
+        {"scope": "A", "stage": "added", "sourceCount": 1, "hits": ["A1"], "selfInput": true, "lockedWarning": false},
+        {"scope": "B", "stage": "added", "sourceCount": 1, "hits": ["B"], "selfInput": true, "lockedWarning": false},
+        {"scope": "A", "stage": "updated", "sourceCount": 1, "hits": ["A2"], "selfInput": true, "lockedWarning": false},
+        {"scope": "B", "stage": "updated", "sourceCount": 1, "hits": ["B"], "selfInput": true, "lockedWarning": false},
+        {"scope": "A", "stage": "held", "sourceCount": 1, "hits": ["A2"], "selfInput": true, "lockedWarning": true},
+        {"scope": "B", "stage": "held", "sourceCount": 1, "hits": ["B"], "selfInput": true, "lockedWarning": false},
+        {"scope": "A", "stage": "retired", "sourceCount": 0, "hits": [], "selfInput": true, "lockedWarning": false},
+        {"scope": "B", "stage": "retired", "sourceCount": 1, "hits": ["B"], "selfInput": true, "lockedWarning": false}
+      ]
+    }
+  ],
+  "lockedReplacement": [
+    {
+      "time": "2026-12-26T18:31:49+08:00",
+      "rows": [
+        {"scope": "A", "stage": "old", "sourceCount": 1, "hits": ["old"], "selfInput": true, "pid": 44676, "warning": false},
+        {"scope": "A", "stage": "sameProcessLocked", "sourceCount": 1, "hits": ["old"], "selfInput": true, "pid": 44676, "warning": true},
+        {"scope": "A", "stage": "newProcessLocked", "sourceCount": 0, "hits": [], "selfInput": true, "pid": 69988, "warning": true},
+        {"scope": "A", "stage": "released", "sourceCount": 1, "hits": ["new"], "selfInput": true, "pid": 69988, "warning": false},
+        {"scope": "A", "stage": "removed", "sourceCount": 0, "hits": [], "selfInput": true, "pid": 69988, "warning": false}
+      ]
+    },
+    {
+      "time": "2026-12-26T18:31:53+08:00",
+      "rows": [
+        {"scope": "A", "stage": "old", "sourceCount": 1, "hits": ["old"], "selfInput": true, "pid": 83956, "warning": false},
+        {"scope": "A", "stage": "sameProcessLocked", "sourceCount": 1, "hits": ["old"], "selfInput": true, "pid": 83956, "warning": true},
+        {"scope": "A", "stage": "newProcessLocked", "sourceCount": 0, "hits": [], "selfInput": true, "pid": 107164, "warning": true},
+        {"scope": "A", "stage": "released", "sourceCount": 1, "hits": ["new"], "selfInput": true, "pid": 107164, "warning": false},
+        {"scope": "A", "stage": "removed", "sourceCount": 0, "hits": [], "selfInput": true, "pid": 107164, "warning": false}
+      ]
+    }
+  ]
+}

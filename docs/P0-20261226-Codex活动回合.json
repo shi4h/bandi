@@ -1,0 +1,93 @@
+{
+  "baseline": "13f93a7",
+  "sample": "26a1c8b",
+  "client": "0.180.0",
+  "sha256": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+  "policy": "P0-WIN-03-local",
+  "parallel": [
+    {
+      "time": "2026-12-26T17:54:21+08:00",
+      "independent": true,
+      "before": ["active", "active"],
+      "foreign": -32600,
+      "current": "turnId",
+      "aStop": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "afterStop": -32600,
+      "bAfterA": "active",
+      "bStop": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "starts": [1, 1],
+      "servers": [
+        {"pid": 123264, "requests": 0, "usage": 0, "exit": 0, "forced": false},
+        {"pid": 118996, "requests": 0, "usage": 0, "exit": 0, "forced": false}
+      ]
+    },
+    {
+      "time": "2026-12-26T17:54:23+08:00",
+      "independent": true,
+      "before": ["active", "active"],
+      "foreign": -32600,
+      "current": "turnId",
+      "aStop": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "afterStop": -32600,
+      "bAfterA": "active",
+      "bStop": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "starts": [1, 1],
+      "servers": [
+        {"pid": 5884, "requests": 0, "usage": 0, "exit": 0, "forced": false},
+        {"pid": 41320, "requests": 0, "usage": 0, "exit": 0, "forced": false}
+      ]
+    }
+  ],
+  "expired": [
+    {
+      "at": "2026-12-26T17:55:00+08:00",
+      "first": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "distinct": true,
+      "stale": -32600,
+      "current": "turnId",
+      "end": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "server": {"pid": 30868, "requests": 0, "usage": 0, "exit": 0, "forced": false}
+    },
+    {
+      "at": "2026-12-26T17:55:01+08:00",
+      "first": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "distinct": true,
+      "stale": -32600,
+      "current": "turnId",
+      "end": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "server": {"pid": 77040, "requests": 0, "usage": 0, "exit": 0, "forced": false}
+    }
+  ],
+  "lateStop": [
+    {
+      "time": "2026-12-26T17:55:13+08:00",
+      "first": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "distinct": true,
+      "staleStopCode": -32600,
+      "staleAck": false,
+      "after": "active",
+      "prior": [],
+      "final": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "server": {"pid": 62196, "requests": 0, "usage": 0, "exit": 0, "forced": false}
+    },
+    {
+      "time": "2026-12-26T17:55:15+08:00",
+      "first": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "distinct": true,
+      "staleStopCode": -32600,
+      "staleAck": false,
+      "after": "active",
+      "prior": [],
+      "final": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+      "server": {"pid": 52620, "requests": 0, "usage": 0, "exit": 0, "forced": false}
+    }
+  ],
+  "observation18s": {
+    "time": "2026-12-26T17:59:59+08:00",
+    "observed": [],
+    "state": "active",
+    "errorEvents": 0,
+    "cleanup": {"reply": true, "terminal": ["interrupted"], "state": "idle"},
+    "server": {"pid": 93872, "requests": 0, "usage": 0, "exit": 0, "forced": false}
+  }
+}
