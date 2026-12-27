@@ -1,0 +1,122 @@
+[
+  {
+    "width": 1440,
+    "index": {
+      "changed": 1,
+      "unchanged": 2
+    },
+    "before": {
+      "states": [
+        "waiting",
+        "waiting",
+        "running",
+        "waiting"
+      ],
+      "calls": 0,
+      "count": 2,
+      "vacant": false
+    },
+    "after": {
+      "states": [
+        "paused",
+        "paused",
+        "unknown",
+        "waiting"
+      ],
+      "calls": 0,
+      "count": 2,
+      "vacant": true
+    },
+    "final": {
+      "states": [
+        "withdrawn",
+        "paused",
+        "unknown",
+        "waiting"
+      ],
+      "calls": 0,
+      "count": 1,
+      "vacant": true
+    }
+  },
+  {
+    "width": 1280,
+    "index": {
+      "changed": 1,
+      "unchanged": 2
+    },
+    "before": {
+      "states": [
+        "waiting",
+        "waiting",
+        "running",
+        "waiting"
+      ],
+      "calls": 0,
+      "count": 2,
+      "vacant": false
+    },
+    "after": {
+      "states": [
+        "paused",
+        "paused",
+        "unknown",
+        "waiting"
+      ],
+      "calls": 0,
+      "count": 2,
+      "vacant": true
+    },
+    "final": {
+      "states": [
+        "withdrawn",
+        "paused",
+        "unknown",
+        "waiting"
+      ],
+      "calls": 0,
+      "count": 1,
+      "vacant": true
+    }
+  },
+  {
+    "width": 1024,
+    "index": {
+      "changed": 1,
+      "unchanged": 2
+    },
+    "before": {
+      "states": [
+        "waiting",
+        "waiting",
+        "running",
+        "waiting"
+      ],
+      "calls": 0,
+      "count": 2,
+      "vacant": false
+    },
+    "after": {
+      "states": [
+        "paused",
+        "paused",
+        "unknown",
+        "waiting"
+      ],
+      "calls": 0,
+      "count": 2,
+      "vacant": true
+    },
+    "final": {
+      "states": [
+        "withdrawn",
+        "paused",
+        "unknown",
+        "waiting"
+      ],
+      "calls": 0,
+      "count": 1,
+      "vacant": true
+    }
+  }
+]

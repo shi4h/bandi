@@ -1,0 +1,14 @@
+/* 沿用工作空间的核对卡、字段和紫色按钮。角色名允许换行，收件人入口在窄屏保持完整。 */
+.feed>.leadTasks{margin:0 auto;flex:none}
+.leadTask{overflow-wrap:anywhere}
+.leadTask h3{margin:3px 0 0}
+.leadTask .taskRoles{margin:12px 0}
+.leadTask .taskRoles>.spread{min-height:39px;font-size:13px}
+.leadTask .taskRoles .btn{padding:5px 10px}
+.leadTask .taskSteps .source{margin-top:10px;padding-block:10px 0;font-size:13px}
+.leadTask .taskSteps p{margin-top:4px}
+.leadTask .taskPlanLinks,.decision .taskContactActions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.leadTask .taskPlanLinks{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.decision .taskContactActions{justify-content:flex-end}
+.decision .taskModes{flex-wrap:wrap;margin:16px 0 10px}
+.decision .taskModes .btn[aria-pressed=true]{color:var(--purple);background:var(--pale);border-color:var(--purple)}

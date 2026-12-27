@@ -1,0 +1,16 @@
+/* 复用任务决定卡与资料选择行。消息和多行分句在正文区滚动，避免长消息挤出确认入口。 */
+.planSplit{padding:3px 8px 3px 3px}
+.planSplit .splitHint{margin:10px 0 14px}
+.planSplit .splitRow{display:grid;grid-template-columns:minmax(0,1fr) 210px;gap:16px;padding-block:12px}
+.planSplit .splitRow label{align-items:flex-start;gap:4px;min-width:0}
+.planSplit .splitRow input{margin-top:4px}
+.planSplit .splitRow .excerpt{display:block;font-size:14px;overflow-wrap:anywhere}
+.planSplit .splitTarget{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:4px}
+.picker .planSplit .splitTarget select{margin:0;width:100%;max-width:100%;min-width:0;text-overflow:ellipsis}
+.planSplit .splitTarget select:disabled{color:var(--dim)}
+.splitActions{flex:none}
+@media(max-width:640px){
+  .planSplit .splitRow{grid-template-columns:minmax(0,1fr);gap:8px}
+  .planSplit .splitTarget{padding-left:29px}
+  .splitActions{flex-wrap:wrap}
+}

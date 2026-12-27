@@ -1,6 +1,12 @@
 {
   "name":"craft-workbench","productName":"Craft","private":true,"version":"0.1.0","main":"dist/main.cjs","packageManager":"pnpm@10.33.0",
-  "scripts":{"build":"tsc --noEmit && vite build && node scripts/build.mjs","start":"electron .","dev":"pnpm build && pnpm start","pack":"pnpm build && node scripts/portable.mjs","test":"node scripts/test.mjs","smoke":"node scripts/smoke.mjs","smoke:draft":"node scripts/draft-race.mjs","smoke:history":"node scripts/history-smoke.mjs","smoke:send":"node scripts/send-smoke.mjs","smoke:task":"node scripts/task-smoke.mjs","smoke:recovery":"node scripts/task-smoke.mjs --recovery","smoke:revision":"node scripts/task-smoke.mjs --revision","smoke:export":"node scripts/export-smoke.mjs"},
+  "scripts":{"build":"tsc --noEmit && vite build && node scripts/build.mjs","start":"electron .","dev":"pnpm build && pnpm start","pack":"pnpm build && node scripts/portable.mjs","test":"node scripts/test.mjs","smoke":"node scripts/smoke.mjs","smoke:draft":"node scripts/draft-race.mjs","smoke:history":"node scripts/history-smoke.mjs","smoke:send":"node scripts/send-smoke.mjs","smoke:task":"node scripts/task-smoke.mjs","smoke:recovery":"node scripts/task-smoke.mjs --recovery","smoke:revision":"node scripts/task-smoke.mjs --revision","smoke:export":"node scripts/export-smoke.mjs",
+    "smoke:org":"node scripts/org-smoke.mjs","preview:org":"npm run build && node scripts/org-smoke.mjs --preview",
+    "smoke:lead":"node scripts/lead-smoke.mjs","preview:lead":"npm run build && node scripts/lead-smoke.mjs --preview",
+    "smoke:plan":"node scripts/plan-smoke.mjs","preview:plan":"npm run build && node scripts/plan-smoke.mjs --preview",
+    "smoke:queue":"node scripts/queue-smoke.mjs","preview:queue":"npm run build && node scripts/queue-smoke.mjs --preview",
+    "smoke:home":"node scripts/home-smoke.mjs && node scripts/home-navigation.mjs && node scripts/home-windows.mjs && node scripts/home-documents.mjs && node scripts/home-pages.mjs && node scripts/home-approval.mjs && node scripts/home-reconnect.mjs",
+    "preview:home":"npm run build && node scripts/home-smoke.mjs --preview"},
   "dependencies":{"react":"^19.2.0","react-dom":"^19.2.0","lucide-react":"^0.577.0","@xterm/xterm":"^6.0.0","@xterm/addon-fit":"^0.11.0","node-pty":"1.1.0","monaco-editor":"0.55.1","react-markdown":"^10.1.0","zod":"^4.1.0","zustand":"^5.0.0"},
   "devDependencies":{"@types/node":"^24.10.0","@types/react":"^19.2.0","@types/react-dom":"^19.2.0","electron":"45.8.2","esbuild":"^0.27.0","vite":"^7.3.0","typescript":"~5.9.3","playwright":"^1.58.0","vitest":"^4.0.0"},
   "pnpm":{"onlyBuiltDependencies":["electron","esbuild"]}

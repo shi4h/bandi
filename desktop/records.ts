@@ -15,8 +15,9 @@ import {randomUUID} from 'node:crypto'
 import {existsSync} from 'node:fs'
 import {join} from 'node:path'
 
-const signature = 0x42445031
-const schemaVersion=7
+const personalFile={name:'bandi-p1.sqlite',appId:0x42445031,version:7}
+// W12 分开保存队列、尝试、占用和额度。仅创建新测试库，旧记录不补建预留或推定执行结果。
+const trialFile={name:'bandi-p2.sqlite',appId:0x42445032,version:4}
 export type Address = {scopeId:string; chatId:string}
 export type Chat = {chatId:string; title:string; revision:number}
 type Identity = {
@@ -46,8 +47,11 @@ const schema = `
   CREATE INDEX pending_attempts ON attempts(scope,chat) WHERE state IN ('unknown','running');
 `
 
+// 隔离试验使用独立文件和标记，只有创建新库时允许在同一事务建立组织表。
+type Extension={initialize:(db:DatabaseSync,scope:string)=>void}
+
 /** 只初始化全新库。历史骨架打开即改写 pending，故不复用其构造函数或猜测旧库版本。 */
-function initialize(db:DatabaseSync) {
+function initialize(db:DatabaseSync,extension?:Extension) {
   const scope = randomUUID()
   db.exec('BEGIN')
   db.exec(schema)
@@ -79,38 +83,41 @@ function initialize(db:DatabaseSync) {
   for (const title of ['主会话','资料 Bot']) {
     db.prepare("INSERT INTO chats(scope,id,bot,title) VALUES(?,?,'research',?)").run(scope,randomUUID(),title)
   }
-  db.exec(`PRAGMA application_id=${signature}; PRAGMA user_version=${schemaVersion}; COMMIT`)
+  extension?.initialize(db,scope)
+  const {appId,version}=extension?trialFile:personalFile
+  db.exec(`PRAGMA application_id=${appId}; PRAGMA user_version=${version}; COMMIT`)
 }
 
-/** 用户决定本轮不处理上一版 P1 库。已存在的同名文件先只读核对版本，不补表或清理。 */
-function checkVersion(path:string) {
+/** 对本入口同名文件先只读核对库标识与版本。版本不符不补表、不迁移或清理。 */
+function checkVersion(path:string,appId:number,version:number) {
   const probe=new DatabaseSync(path,{readOnly:true})
   try {
-    if (probe.prepare('PRAGMA application_id').get()?.application_id!==signature ||
-        probe.prepare('PRAGMA user_version').get()?.user_version!==schemaVersion) throw Error('DATABASE_CONFLICT')
+    if (probe.prepare('PRAGMA application_id').get()?.application_id!==appId ||
+        probe.prepare('PRAGMA user_version').get()?.user_version!==version) throw Error('DATABASE_CONFLICT')
   } catch {
     // 版本不明和非本产品文件均须保留原件，不重建同名库。
     throw Error('DATABASE_CONFLICT')
   } finally {probe.close()}
 }
 
-/** 仅允许明确的 P1 文件，版本不匹配时保持现场，等待单独的兼容决定。 */
+/** P1 与 P2 试验分别核验文件及版本，不向已有库补表或转移原有业务记录。 */
 export class Records {
   readonly db:DatabaseSync
   readonly sources:Sources
 
-  /** directory 为本地服务的数据目录，不从页面接收数据库路径。 */
-  constructor(directory:string) {
-    const path = join(directory,'bandi-p1.sqlite')
+  /** directory 由本地服务提供，只有独立测试入口指定扩展，窗口不能选择库名或版本。 */
+  constructor(directory:string,extension?:Extension) {
+    const {name,appId,version}=extension?trialFile:personalFile
+    const path = join(directory,name)
     const exists = existsSync(path)
-    if (exists) checkVersion(path)
+    if (exists) checkVersion(path,appId,version)
     this.db = new DatabaseSync(path)
     this.sources=new Sources(this.db)
     try {
       // 新建和重启严格分离，启动过程中不更新任何已有尝试。
-      if (!exists) initialize(this.db)
-      if (this.db.prepare('PRAGMA application_id').get()?.application_id !== signature ||
-          this.db.prepare('PRAGMA user_version').get()?.user_version !== schemaVersion) throw Error('DATABASE_CONFLICT')
+      if (!exists) initialize(this.db,extension)
+      if (this.db.prepare('PRAGMA application_id').get()?.application_id !== appId ||
+          this.db.prepare('PRAGMA user_version').get()?.user_version !== version) throw Error('DATABASE_CONFLICT')
     } catch (error) {
       // 关闭连接同时回滚未完成初始化，禁止自动重建。
       this.db.close()

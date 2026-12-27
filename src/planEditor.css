@@ -1,0 +1,34 @@
+/* 沿用决定卡的宽度与页脚，长步骤和接手清单各自滚动，确认入口不随正文移出视口。 */
+.picker.decision:has(.planEditor){width:min(928px,calc(100vw - 64px))}
+.planEditor{display:grid;grid-template-columns:minmax(0,1fr) 260px;grid-template-rows:minmax(0,1fr);gap:18px;min-height:0}
+.planEditor>.choices{min-width:0;padding:3px 10px 3px 3px}
+.planEditor>.planSummary{font-size:13px;border-left:1px solid var(--line);padding-left:18px}
+.planEditor .planGroup{border-top:1px solid var(--line);padding-top:12px;margin:14px 0}
+.planEditor p+p,.planEditor .planGroup>p{margin-top:6px}
+.planEditor .spread>h3,.planEditor .reviewBox:last-child{margin-bottom:0}
+.planEditor .reviewBox>.spread{margin-bottom:8px}
+.planEditor .reviewBox>label,.planEditor .choices>label{display:block;margin-top:10px}
+.planEditor label{font-size:13px;min-width:0}
+.planGrid,.planText{display:grid;gap:10px 12px;margin-bottom:14px}
+.planEditor .reviewBox .planGrid{margin:10px 0}
+.planGrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.planText{grid-template-columns:repeat(2,minmax(0,1fr))}
+.decision .planGrid select{display:block;margin:5px 0 0;width:100%;height:34px}
+.planEditor textarea,.planEditor input[type=text]{width:100%;resize:vertical}
+.planEditor input[type=text]{display:block;margin-top:5px;border:1px solid #d9dae3;border-radius:8px;padding:7px 12px;font:inherit;color:inherit}
+.planEditor .planOptions,.planOptions label,.planVersions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.planEditor .planOptions{font-size:13px;margin-block:9px;gap:8px 14px}
+.planOptions input{accent-color:var(--purple);margin:0}
+.planOptions label,.planEditor label.planOptions{cursor:pointer}
+.planOptions span:first-child{color:var(--dim)}
+.planEditor .reviewBox .planOptions:last-child{margin-bottom:0}
+.planVersions{margin-bottom:14px;justify-content:space-between}
+.planActions{justify-content:flex-end}
+.planActions>.link{margin-right:auto}
+.planActions>.small{min-width:0}
+.planActions .btn:not(.primary):disabled{color:var(--dim);background:#f7f8fb}
+@media(max-width:880px){
+  .planEditor{grid-template-columns:minmax(0,1fr) 215px;gap:10px}
+  .planGrid,.planText{grid-template-columns:1fr}
+  .planActions{flex-wrap:wrap}
+}

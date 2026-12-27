@@ -1,0 +1,4334 @@
+[
+  {
+    "width": 1440,
+    "capacity": 1,
+    "submitted": [
+      {
+        "scope": "A 商城",
+        "owner": "小林",
+        "title": "A 商城新增登录",
+        "acceptance": "登录页可提交虚构用户名",
+        "submitClickedAt": "2026-12-27T09:40:04.738Z",
+        "draftObservedAt": "2026-12-27T09:40:04.783Z",
+        "marker": "b8c4c76f",
+        "confirmClickedAt": "2026-12-27T09:40:04.892Z",
+        "cardObservedAt": "2026-12-27T09:40:04.938Z"
+      },
+      {
+        "scope": "B 订单",
+        "owner": "小谭",
+        "title": "B 订单修复分页",
+        "acceptance": "翻到第二页时保留筛选条件",
+        "submitClickedAt": "2026-12-27T09:40:04.985Z",
+        "draftObservedAt": "2026-12-27T09:40:05.031Z",
+        "marker": "e971f53c",
+        "confirmClickedAt": "2026-12-27T09:40:05.127Z",
+        "cardObservedAt": "2026-12-27T09:40:05.175Z"
+      },
+      {
+        "scope": "个人空间",
+        "owner": "AI 总管",
+        "title": "个人空间列清单",
+        "acceptance": "列出三件个人待办",
+        "submitClickedAt": "2026-12-27T09:40:05.212Z",
+        "draftObservedAt": "2026-12-27T09:40:05.250Z",
+        "marker": "911dd506",
+        "confirmClickedAt": "2026-12-27T09:40:05.346Z",
+        "cardObservedAt": "2026-12-27T09:40:05.391Z"
+      }
+    ],
+    "stages": [
+      {
+        "label": "单项执行",
+        "at": "2026-12-27T09:40:05.814Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "等待名额",
+            "attempt": "小谭 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "普通问题独立排队",
+        "at": "2026-12-27T09:40:05.986Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "等待名额",
+            "attempt": "小谭 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "请求暂停仍占用",
+        "at": "2026-12-27T09:40:06.480Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "停止中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "已请求打断，收到明确结束回执前仍占用名额。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已撤回",
+            "attempt": "小林 · Codex · 尝试 0 次",
+            "reason": "用户已撤回，未启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "等待名额",
+            "attempt": "小谭 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "暂停后另一项开始",
+        "at": "2026-12-27T09:40:06.682Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已停止",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "已核实停止，原调用仍计入已用次数。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已撤回",
+            "attempt": "小林 · Codex · 尝试 0 次",
+            "reason": "用户已撤回，未启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "结束占用归零",
+        "at": "2026-12-27T09:40:06.947Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已停止",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "已核实停止，原调用仍计入已用次数。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已撤回",
+            "attempt": "小林 · Codex · 尝试 0 次",
+            "reason": "用户已撤回，未启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "已完成",
+            "attempt": "小谭 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          }
+        ]
+      }
+    ],
+    "tasks": [
+      {
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "version": 1,
+        "delivery": "小林",
+        "lead": "小林",
+        "receivedAt": "2026-12-27T09:40:04.751Z",
+        "confirmedAt": "2026-12-27T09:40:04.907Z",
+        "sources": 0
+      },
+      {
+        "scope": "B 订单",
+        "title": "B 订单修复分页",
+        "version": 1,
+        "delivery": "小谭",
+        "lead": "小谭",
+        "receivedAt": "2026-12-27T09:40:04.995Z",
+        "confirmedAt": "2026-12-27T09:40:05.136Z",
+        "sources": 0
+      },
+      {
+        "scope": "个人空间",
+        "title": "个人空间列清单",
+        "version": 1,
+        "delivery": "AI 总管",
+        "lead": null,
+        "receivedAt": "2026-12-27T09:40:05.223Z",
+        "confirmedAt": "2026-12-27T09:40:05.359Z",
+        "sources": 0
+      }
+    ],
+    "items": [
+      {
+        "n": 1,
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "executor": "小林",
+        "engine": "Codex",
+        "state": "stopped",
+        "stepState": "paused",
+        "question": 0
+      },
+      {
+        "n": 2,
+        "scope": "B 订单",
+        "title": "B 订单修复分页",
+        "executor": "小谭",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 3,
+        "scope": "个人空间",
+        "title": "个人空间列清单",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 4,
+        "scope": "个人空间",
+        "title": "普通问答",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": null,
+        "question": 1
+      },
+      {
+        "n": 5,
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "executor": "小林",
+        "engine": "Codex",
+        "state": "withdrawn",
+        "stepState": "paused",
+        "question": 0
+      },
+      {
+        "n": 6,
+        "scope": "个人空间",
+        "title": "普通问答",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": null,
+        "question": 1
+      }
+    ],
+    "attempts": [
+      {
+        "n": 1,
+        "item": 1,
+        "state": "stopped",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:05.701Z",
+        "startedAt": "2026-12-27T09:40:05.709Z",
+        "endedAt": "2026-12-27T09:40:06.558Z"
+      },
+      {
+        "n": 2,
+        "item": 2,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:06.566Z",
+        "startedAt": "2026-12-27T09:40:06.573Z",
+        "endedAt": "2026-12-27T09:40:06.758Z"
+      },
+      {
+        "n": 3,
+        "item": 3,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:06.766Z",
+        "startedAt": "2026-12-27T09:40:06.772Z",
+        "endedAt": "2026-12-27T09:40:06.813Z"
+      },
+      {
+        "n": 4,
+        "item": 4,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:06.820Z",
+        "startedAt": "2026-12-27T09:40:06.827Z",
+        "endedAt": "2026-12-27T09:40:06.862Z"
+      },
+      {
+        "n": 5,
+        "item": 6,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:06.871Z",
+        "startedAt": "2026-12-27T09:40:06.878Z",
+        "endedAt": "2026-12-27T09:40:06.909Z"
+      }
+    ],
+    "events": [
+      {
+        "seq": 1,
+        "item": 1,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:04.908Z"
+      },
+      {
+        "seq": 2,
+        "item": 2,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:05.137Z"
+      },
+      {
+        "seq": 3,
+        "item": 3,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:05.359Z"
+      },
+      {
+        "seq": 4,
+        "item": 1,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 3 次，不改变原授权。",
+        "at": "2026-12-27T09:40:05.505Z"
+      },
+      {
+        "seq": 5,
+        "item": 2,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 1 次，不改变原授权。",
+        "at": "2026-12-27T09:40:05.557Z"
+      },
+      {
+        "seq": 6,
+        "item": 3,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 1 次，不改变原授权。",
+        "at": "2026-12-27T09:40:05.618Z"
+      },
+      {
+        "seq": 7,
+        "item": 1,
+        "attempt": 1,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:05.702Z"
+      },
+      {
+        "seq": 8,
+        "item": 1,
+        "attempt": 1,
+        "label": "模拟已启动",
+        "detail": "Codex · 小林",
+        "at": "2026-12-27T09:40:05.709Z"
+      },
+      {
+        "seq": 9,
+        "item": 4,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "普通问题，不创建任务",
+        "at": "2026-12-27T09:40:05.759Z"
+      },
+      {
+        "seq": 10,
+        "item": 5,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:06.118Z"
+      },
+      {
+        "seq": 11,
+        "item": 5,
+        "attempt": null,
+        "label": "已撤回",
+        "detail": "没有新增调用。",
+        "at": "2026-12-27T09:40:06.234Z"
+      },
+      {
+        "seq": 12,
+        "item": 1,
+        "attempt": 1,
+        "label": "已请求打断",
+        "detail": "已请求打断，收到明确结束回执前仍占用名额。",
+        "at": "2026-12-27T09:40:06.442Z"
+      },
+      {
+        "seq": 13,
+        "item": 1,
+        "attempt": 1,
+        "label": "已核实停止",
+        "detail": "已核实停止，原调用仍计入已用次数。",
+        "at": "2026-12-27T09:40:06.559Z"
+      },
+      {
+        "seq": 14,
+        "item": 2,
+        "attempt": 2,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:06.566Z"
+      },
+      {
+        "seq": 15,
+        "item": 2,
+        "attempt": 2,
+        "label": "模拟已启动",
+        "detail": "Codex · 小谭",
+        "at": "2026-12-27T09:40:06.573Z"
+      },
+      {
+        "seq": 16,
+        "item": 6,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "普通问题，不创建任务",
+        "at": "2026-12-27T09:40:06.629Z"
+      },
+      {
+        "seq": 17,
+        "item": 2,
+        "attempt": 2,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:06.758Z"
+      },
+      {
+        "seq": 18,
+        "item": 3,
+        "attempt": 3,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:06.767Z"
+      },
+      {
+        "seq": 19,
+        "item": 3,
+        "attempt": 3,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:06.772Z"
+      },
+      {
+        "seq": 20,
+        "item": 3,
+        "attempt": 3,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:06.813Z"
+      },
+      {
+        "seq": 21,
+        "item": 4,
+        "attempt": 4,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:06.821Z"
+      },
+      {
+        "seq": 22,
+        "item": 4,
+        "attempt": 4,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:06.828Z"
+      },
+      {
+        "seq": 23,
+        "item": 4,
+        "attempt": 4,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:06.863Z"
+      },
+      {
+        "seq": 24,
+        "item": 6,
+        "attempt": 5,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:06.872Z"
+      },
+      {
+        "seq": 25,
+        "item": 6,
+        "attempt": 5,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:06.878Z"
+      },
+      {
+        "seq": 26,
+        "item": 6,
+        "attempt": 5,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:06.909Z"
+      }
+    ],
+    "active": 0,
+    "external": 0,
+    "peak": 1,
+    "simulatedStarts": 5,
+    "clientUsage": "未知",
+    "cost": "未知"
+  },
+  {
+    "width": 1440,
+    "capacity": 2,
+    "submitted": [
+      {
+        "scope": "A 商城",
+        "owner": "小林",
+        "title": "A 商城新增登录",
+        "acceptance": "登录页可提交虚构用户名",
+        "submitClickedAt": "2026-12-27T09:40:08.548Z",
+        "draftObservedAt": "2026-12-27T09:40:08.597Z",
+        "marker": "ab79c1ba",
+        "confirmClickedAt": "2026-12-27T09:40:08.875Z",
+        "cardObservedAt": "2026-12-27T09:40:08.922Z"
+      },
+      {
+        "scope": "B 订单",
+        "owner": "小谭",
+        "title": "B 订单修复分页",
+        "acceptance": "翻到第二页时保留筛选条件",
+        "submitClickedAt": "2026-12-27T09:40:08.969Z",
+        "draftObservedAt": "2026-12-27T09:40:09.014Z",
+        "marker": "f5cd5c4c",
+        "confirmClickedAt": "2026-12-27T09:40:09.109Z",
+        "cardObservedAt": "2026-12-27T09:40:09.157Z"
+      },
+      {
+        "scope": "个人空间",
+        "owner": "AI 总管",
+        "title": "个人空间列清单",
+        "acceptance": "列出三件个人待办",
+        "submitClickedAt": "2026-12-27T09:40:09.196Z",
+        "draftObservedAt": "2026-12-27T09:40:09.235Z",
+        "marker": "d03915d2",
+        "confirmClickedAt": "2026-12-27T09:40:09.329Z",
+        "cardObservedAt": "2026-12-27T09:40:09.377Z"
+      }
+    ],
+    "stages": [
+      {
+        "label": "两项并行",
+        "at": "2026-12-27T09:40:09.954Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "普通问题独立排队",
+        "at": "2026-12-27T09:40:10.062Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "等待同会话前序",
+        "at": "2026-12-27T09:40:10.216Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "打断影响",
+        "at": "2026-12-27T09:40:10.314Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "待核实保留名额",
+        "at": "2026-12-27T09:40:10.482Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "待核实",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "结果未知，保留原占用，请核实。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已暂停",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "前序已暂停或中断，请核实后恢复。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "仅停止目标",
+        "at": "2026-12-27T09:40:10.721Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已停止",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "已核实停止，原调用仍计入已用次数。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已暂停",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "前序已暂停或中断，请核实后恢复。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "重试核对",
+        "at": "2026-12-27T09:40:10.811Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已停止",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "已核实停止，原调用仍计入已用次数。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已暂停",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "前序已暂停或中断，请核实后恢复。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "恢复核对",
+        "at": "2026-12-27T09:40:11.066Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已完成",
+            "attempt": "小林 · Codex · 尝试 2 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已暂停",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "前序已暂停或中断，请核实后恢复。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "已完成",
+            "attempt": "小谭 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "恢复后执行",
+        "at": "2026-12-27T09:40:11.235Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已完成",
+            "attempt": "小林 · Codex · 尝试 2 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "已完成",
+            "attempt": "小谭 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "结束占用归零",
+        "at": "2026-12-27T09:40:11.449Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已完成",
+            "attempt": "小林 · Codex · 尝试 2 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已完成",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "已完成",
+            "attempt": "小谭 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          }
+        ]
+      }
+    ],
+    "tasks": [
+      {
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "version": 1,
+        "delivery": "小林",
+        "lead": "小林",
+        "receivedAt": "2026-12-27T09:40:08.559Z",
+        "confirmedAt": "2026-12-27T09:40:08.895Z",
+        "sources": 0
+      },
+      {
+        "scope": "B 订单",
+        "title": "B 订单修复分页",
+        "version": 1,
+        "delivery": "小谭",
+        "lead": "小谭",
+        "receivedAt": "2026-12-27T09:40:08.979Z",
+        "confirmedAt": "2026-12-27T09:40:09.121Z",
+        "sources": 0
+      },
+      {
+        "scope": "个人空间",
+        "title": "个人空间列清单",
+        "version": 1,
+        "delivery": "AI 总管",
+        "lead": null,
+        "receivedAt": "2026-12-27T09:40:09.208Z",
+        "confirmedAt": "2026-12-27T09:40:09.343Z",
+        "sources": 0
+      }
+    ],
+    "items": [
+      {
+        "n": 1,
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "executor": "小林",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 2,
+        "scope": "B 订单",
+        "title": "B 订单修复分页",
+        "executor": "小谭",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 3,
+        "scope": "个人空间",
+        "title": "个人空间列清单",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 4,
+        "scope": "个人空间",
+        "title": "普通问答",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": null,
+        "question": 1
+      },
+      {
+        "n": 5,
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "executor": "小林",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 6,
+        "scope": "个人空间",
+        "title": "普通问答",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": null,
+        "question": 1
+      }
+    ],
+    "attempts": [
+      {
+        "n": 1,
+        "item": 1,
+        "state": "stopped",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:09.788Z",
+        "startedAt": "2026-12-27T09:40:09.795Z",
+        "endedAt": "2026-12-27T09:40:10.670Z"
+      },
+      {
+        "n": 2,
+        "item": 2,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:09.803Z",
+        "startedAt": "2026-12-27T09:40:09.810Z",
+        "endedAt": "2026-12-27T09:40:10.942Z"
+      },
+      {
+        "n": 3,
+        "item": 3,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:10.679Z",
+        "startedAt": "2026-12-27T09:40:10.686Z",
+        "endedAt": "2026-12-27T09:40:11.189Z"
+      },
+      {
+        "n": 4,
+        "item": 1,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:10.951Z",
+        "startedAt": "2026-12-27T09:40:10.953Z",
+        "endedAt": "2026-12-27T09:40:10.996Z"
+      },
+      {
+        "n": 5,
+        "item": 4,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:11.005Z",
+        "startedAt": "2026-12-27T09:40:11.012Z",
+        "endedAt": "2026-12-27T09:40:11.358Z"
+      },
+      {
+        "n": 6,
+        "item": 5,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:11.197Z",
+        "startedAt": "2026-12-27T09:40:11.205Z",
+        "endedAt": "2026-12-27T09:40:11.336Z"
+      },
+      {
+        "n": 7,
+        "item": 6,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:11.370Z",
+        "startedAt": "2026-12-27T09:40:11.377Z",
+        "endedAt": "2026-12-27T09:40:11.410Z"
+      }
+    ],
+    "events": [
+      {
+        "seq": 1,
+        "item": 1,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:08.896Z"
+      },
+      {
+        "seq": 2,
+        "item": 2,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:09.121Z"
+      },
+      {
+        "seq": 3,
+        "item": 3,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:09.344Z"
+      },
+      {
+        "seq": 4,
+        "item": 1,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 3 次，不改变原授权。",
+        "at": "2026-12-27T09:40:09.606Z"
+      },
+      {
+        "seq": 5,
+        "item": 2,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 1 次，不改变原授权。",
+        "at": "2026-12-27T09:40:09.665Z"
+      },
+      {
+        "seq": 6,
+        "item": 3,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 1 次，不改变原授权。",
+        "at": "2026-12-27T09:40:09.714Z"
+      },
+      {
+        "seq": 7,
+        "item": 1,
+        "attempt": 1,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:09.788Z"
+      },
+      {
+        "seq": 8,
+        "item": 1,
+        "attempt": 1,
+        "label": "模拟已启动",
+        "detail": "Codex · 小林",
+        "at": "2026-12-27T09:40:09.796Z"
+      },
+      {
+        "seq": 9,
+        "item": 2,
+        "attempt": 2,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:09.803Z"
+      },
+      {
+        "seq": 10,
+        "item": 2,
+        "attempt": 2,
+        "label": "模拟已启动",
+        "detail": "Codex · 小谭",
+        "at": "2026-12-27T09:40:09.810Z"
+      },
+      {
+        "seq": 11,
+        "item": 4,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "普通问题，不创建任务",
+        "at": "2026-12-27T09:40:09.909Z"
+      },
+      {
+        "seq": 12,
+        "item": 5,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:10.176Z"
+      },
+      {
+        "seq": 13,
+        "item": 1,
+        "attempt": 1,
+        "label": "已请求打断",
+        "detail": "已请求打断，收到明确结束回执前仍占用名额。",
+        "at": "2026-12-27T09:40:10.388Z"
+      },
+      {
+        "seq": 14,
+        "item": 5,
+        "attempt": null,
+        "label": "已暂停",
+        "detail": "前序已暂停或中断，请核实后恢复。",
+        "at": "2026-12-27T09:40:10.389Z"
+      },
+      {
+        "seq": 15,
+        "item": 1,
+        "attempt": 1,
+        "label": "结果待核实",
+        "detail": "结果未知，保留原占用，请核实。",
+        "at": "2026-12-27T09:40:10.433Z"
+      },
+      {
+        "seq": 16,
+        "item": 6,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "普通问题，不创建任务",
+        "at": "2026-12-27T09:40:10.624Z"
+      },
+      {
+        "seq": 17,
+        "item": 1,
+        "attempt": 1,
+        "label": "已核实停止",
+        "detail": "已核实停止，原调用仍计入已用次数。",
+        "at": "2026-12-27T09:40:10.670Z"
+      },
+      {
+        "seq": 18,
+        "item": 3,
+        "attempt": 3,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:10.679Z"
+      },
+      {
+        "seq": 19,
+        "item": 3,
+        "attempt": 3,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:10.687Z"
+      },
+      {
+        "seq": 20,
+        "item": 1,
+        "attempt": 1,
+        "label": "用户确认重试",
+        "detail": "",
+        "at": "2026-12-27T09:40:10.884Z"
+      },
+      {
+        "seq": 21,
+        "item": 2,
+        "attempt": 2,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:10.942Z"
+      },
+      {
+        "seq": 22,
+        "item": 1,
+        "attempt": 4,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:10.952Z"
+      },
+      {
+        "seq": 23,
+        "item": 1,
+        "attempt": 4,
+        "label": "模拟已启动",
+        "detail": "Codex · 小林",
+        "at": "2026-12-27T09:40:10.953Z"
+      },
+      {
+        "seq": 24,
+        "item": 1,
+        "attempt": 4,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:10.996Z"
+      },
+      {
+        "seq": 25,
+        "item": 4,
+        "attempt": 5,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:11.005Z"
+      },
+      {
+        "seq": 26,
+        "item": 4,
+        "attempt": 5,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:11.012Z"
+      },
+      {
+        "seq": 27,
+        "item": 5,
+        "attempt": null,
+        "label": "用户确认恢复",
+        "detail": "",
+        "at": "2026-12-27T09:40:11.142Z"
+      },
+      {
+        "seq": 28,
+        "item": 3,
+        "attempt": 3,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:11.189Z"
+      },
+      {
+        "seq": 29,
+        "item": 5,
+        "attempt": 6,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:11.198Z"
+      },
+      {
+        "seq": 30,
+        "item": 5,
+        "attempt": 6,
+        "label": "模拟已启动",
+        "detail": "Codex · 小林",
+        "at": "2026-12-27T09:40:11.205Z"
+      },
+      {
+        "seq": 31,
+        "item": 5,
+        "attempt": 6,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:11.336Z"
+      },
+      {
+        "seq": 32,
+        "item": 4,
+        "attempt": 5,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:11.358Z"
+      },
+      {
+        "seq": 33,
+        "item": 6,
+        "attempt": 7,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:11.370Z"
+      },
+      {
+        "seq": 34,
+        "item": 6,
+        "attempt": 7,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:11.378Z"
+      },
+      {
+        "seq": 35,
+        "item": 6,
+        "attempt": 7,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:11.410Z"
+      }
+    ],
+    "active": 0,
+    "external": 0,
+    "peak": 2,
+    "simulatedStarts": 7,
+    "clientUsage": "未知",
+    "cost": "未知"
+  },
+  {
+    "width": 1280,
+    "capacity": 1,
+    "submitted": [
+      {
+        "scope": "A 商城",
+        "owner": "小林",
+        "title": "A 商城新增登录",
+        "acceptance": "登录页可提交虚构用户名",
+        "submitClickedAt": "2026-12-27T09:40:16.268Z",
+        "draftObservedAt": "2026-12-27T09:40:16.311Z",
+        "marker": "21a9710d",
+        "confirmClickedAt": "2026-12-27T09:40:16.422Z",
+        "cardObservedAt": "2026-12-27T09:40:16.467Z"
+      },
+      {
+        "scope": "B 订单",
+        "owner": "小谭",
+        "title": "B 订单修复分页",
+        "acceptance": "翻到第二页时保留筛选条件",
+        "submitClickedAt": "2026-12-27T09:40:16.505Z",
+        "draftObservedAt": "2026-12-27T09:40:16.543Z",
+        "marker": "e023bca5",
+        "confirmClickedAt": "2026-12-27T09:40:16.637Z",
+        "cardObservedAt": "2026-12-27T09:40:16.683Z"
+      },
+      {
+        "scope": "个人空间",
+        "owner": "AI 总管",
+        "title": "个人空间列清单",
+        "acceptance": "列出三件个人待办",
+        "submitClickedAt": "2026-12-27T09:40:16.730Z",
+        "draftObservedAt": "2026-12-27T09:40:16.774Z",
+        "marker": "ab82a350",
+        "confirmClickedAt": "2026-12-27T09:40:16.869Z",
+        "cardObservedAt": "2026-12-27T09:40:16.915Z"
+      }
+    ],
+    "stages": [
+      {
+        "label": "单项执行",
+        "at": "2026-12-27T09:40:17.344Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "等待名额",
+            "attempt": "小谭 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "普通问题独立排队",
+        "at": "2026-12-27T09:40:17.521Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "等待名额",
+            "attempt": "小谭 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "请求暂停仍占用",
+        "at": "2026-12-27T09:40:18.009Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "停止中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "已请求打断，收到明确结束回执前仍占用名额。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已撤回",
+            "attempt": "小林 · Codex · 尝试 0 次",
+            "reason": "用户已撤回，未启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "等待名额",
+            "attempt": "小谭 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "暂停后另一项开始",
+        "at": "2026-12-27T09:40:18.185Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已停止",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "已核实停止，原调用仍计入已用次数。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已撤回",
+            "attempt": "小林 · Codex · 尝试 0 次",
+            "reason": "用户已撤回，未启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "结束占用归零",
+        "at": "2026-12-27T09:40:18.466Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已停止",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "已核实停止，原调用仍计入已用次数。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已撤回",
+            "attempt": "小林 · Codex · 尝试 0 次",
+            "reason": "用户已撤回，未启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "已完成",
+            "attempt": "小谭 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          }
+        ]
+      }
+    ],
+    "tasks": [
+      {
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "version": 1,
+        "delivery": "小林",
+        "lead": "小林",
+        "receivedAt": "2026-12-27T09:40:16.281Z",
+        "confirmedAt": "2026-12-27T09:40:16.439Z",
+        "sources": 0
+      },
+      {
+        "scope": "B 订单",
+        "title": "B 订单修复分页",
+        "version": 1,
+        "delivery": "小谭",
+        "lead": "小谭",
+        "receivedAt": "2026-12-27T09:40:16.517Z",
+        "confirmedAt": "2026-12-27T09:40:16.652Z",
+        "sources": 0
+      },
+      {
+        "scope": "个人空间",
+        "title": "个人空间列清单",
+        "version": 1,
+        "delivery": "AI 总管",
+        "lead": null,
+        "receivedAt": "2026-12-27T09:40:16.742Z",
+        "confirmedAt": "2026-12-27T09:40:16.883Z",
+        "sources": 0
+      }
+    ],
+    "items": [
+      {
+        "n": 1,
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "executor": "小林",
+        "engine": "Codex",
+        "state": "stopped",
+        "stepState": "paused",
+        "question": 0
+      },
+      {
+        "n": 2,
+        "scope": "B 订单",
+        "title": "B 订单修复分页",
+        "executor": "小谭",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 3,
+        "scope": "个人空间",
+        "title": "个人空间列清单",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 4,
+        "scope": "个人空间",
+        "title": "普通问答",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": null,
+        "question": 1
+      },
+      {
+        "n": 5,
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "executor": "小林",
+        "engine": "Codex",
+        "state": "withdrawn",
+        "stepState": "paused",
+        "question": 0
+      },
+      {
+        "n": 6,
+        "scope": "个人空间",
+        "title": "普通问答",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": null,
+        "question": 1
+      }
+    ],
+    "attempts": [
+      {
+        "n": 1,
+        "item": 1,
+        "state": "stopped",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:17.237Z",
+        "startedAt": "2026-12-27T09:40:17.245Z",
+        "endedAt": "2026-12-27T09:40:18.080Z"
+      },
+      {
+        "n": 2,
+        "item": 2,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:18.088Z",
+        "startedAt": "2026-12-27T09:40:18.096Z",
+        "endedAt": "2026-12-27T09:40:18.258Z"
+      },
+      {
+        "n": 3,
+        "item": 3,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:18.267Z",
+        "startedAt": "2026-12-27T09:40:18.273Z",
+        "endedAt": "2026-12-27T09:40:18.308Z"
+      },
+      {
+        "n": 4,
+        "item": 4,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:18.317Z",
+        "startedAt": "2026-12-27T09:40:18.324Z",
+        "endedAt": "2026-12-27T09:40:18.363Z"
+      },
+      {
+        "n": 5,
+        "item": 6,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:18.370Z",
+        "startedAt": "2026-12-27T09:40:18.376Z",
+        "endedAt": "2026-12-27T09:40:18.416Z"
+      }
+    ],
+    "events": [
+      {
+        "seq": 1,
+        "item": 1,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:16.440Z"
+      },
+      {
+        "seq": 2,
+        "item": 2,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:16.652Z"
+      },
+      {
+        "seq": 3,
+        "item": 3,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:16.884Z"
+      },
+      {
+        "seq": 4,
+        "item": 1,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 3 次，不改变原授权。",
+        "at": "2026-12-27T09:40:17.031Z"
+      },
+      {
+        "seq": 5,
+        "item": 2,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 1 次，不改变原授权。",
+        "at": "2026-12-27T09:40:17.090Z"
+      },
+      {
+        "seq": 6,
+        "item": 3,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 1 次，不改变原授权。",
+        "at": "2026-12-27T09:40:17.154Z"
+      },
+      {
+        "seq": 7,
+        "item": 1,
+        "attempt": 1,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:17.239Z"
+      },
+      {
+        "seq": 8,
+        "item": 1,
+        "attempt": 1,
+        "label": "模拟已启动",
+        "detail": "Codex · 小林",
+        "at": "2026-12-27T09:40:17.246Z"
+      },
+      {
+        "seq": 9,
+        "item": 4,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "普通问题，不创建任务",
+        "at": "2026-12-27T09:40:17.299Z"
+      },
+      {
+        "seq": 10,
+        "item": 5,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:17.650Z"
+      },
+      {
+        "seq": 11,
+        "item": 5,
+        "attempt": null,
+        "label": "已撤回",
+        "detail": "没有新增调用。",
+        "at": "2026-12-27T09:40:17.759Z"
+      },
+      {
+        "seq": 12,
+        "item": 1,
+        "attempt": 1,
+        "label": "已请求打断",
+        "detail": "已请求打断，收到明确结束回执前仍占用名额。",
+        "at": "2026-12-27T09:40:17.966Z"
+      },
+      {
+        "seq": 13,
+        "item": 1,
+        "attempt": 1,
+        "label": "已核实停止",
+        "detail": "已核实停止，原调用仍计入已用次数。",
+        "at": "2026-12-27T09:40:18.080Z"
+      },
+      {
+        "seq": 14,
+        "item": 2,
+        "attempt": 2,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:18.089Z"
+      },
+      {
+        "seq": 15,
+        "item": 2,
+        "attempt": 2,
+        "label": "模拟已启动",
+        "detail": "Codex · 小谭",
+        "at": "2026-12-27T09:40:18.096Z"
+      },
+      {
+        "seq": 16,
+        "item": 6,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "普通问题，不创建任务",
+        "at": "2026-12-27T09:40:18.141Z"
+      },
+      {
+        "seq": 17,
+        "item": 2,
+        "attempt": 2,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:18.259Z"
+      },
+      {
+        "seq": 18,
+        "item": 3,
+        "attempt": 3,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:18.268Z"
+      },
+      {
+        "seq": 19,
+        "item": 3,
+        "attempt": 3,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:18.273Z"
+      },
+      {
+        "seq": 20,
+        "item": 3,
+        "attempt": 3,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:18.308Z"
+      },
+      {
+        "seq": 21,
+        "item": 4,
+        "attempt": 4,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:18.318Z"
+      },
+      {
+        "seq": 22,
+        "item": 4,
+        "attempt": 4,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:18.324Z"
+      },
+      {
+        "seq": 23,
+        "item": 4,
+        "attempt": 4,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:18.363Z"
+      },
+      {
+        "seq": 24,
+        "item": 6,
+        "attempt": 5,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:18.371Z"
+      },
+      {
+        "seq": 25,
+        "item": 6,
+        "attempt": 5,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:18.376Z"
+      },
+      {
+        "seq": 26,
+        "item": 6,
+        "attempt": 5,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:18.417Z"
+      }
+    ],
+    "active": 0,
+    "external": 0,
+    "peak": 1,
+    "simulatedStarts": 5,
+    "clientUsage": "未知",
+    "cost": "未知"
+  },
+  {
+    "width": 1280,
+    "capacity": 2,
+    "submitted": [
+      {
+        "scope": "A 商城",
+        "owner": "小林",
+        "title": "A 商城新增登录",
+        "acceptance": "登录页可提交虚构用户名",
+        "submitClickedAt": "2026-12-27T09:40:20.005Z",
+        "draftObservedAt": "2026-12-27T09:40:20.044Z",
+        "marker": "cbbafc86",
+        "confirmClickedAt": "2026-12-27T09:40:20.297Z",
+        "cardObservedAt": "2026-12-27T09:40:20.341Z"
+      },
+      {
+        "scope": "B 订单",
+        "owner": "小谭",
+        "title": "B 订单修复分页",
+        "acceptance": "翻到第二页时保留筛选条件",
+        "submitClickedAt": "2026-12-27T09:40:20.388Z",
+        "draftObservedAt": "2026-12-27T09:40:20.426Z",
+        "marker": "88b4fee5",
+        "confirmClickedAt": "2026-12-27T09:40:20.527Z",
+        "cardObservedAt": "2026-12-27T09:40:20.575Z"
+      },
+      {
+        "scope": "个人空间",
+        "owner": "AI 总管",
+        "title": "个人空间列清单",
+        "acceptance": "列出三件个人待办",
+        "submitClickedAt": "2026-12-27T09:40:20.630Z",
+        "draftObservedAt": "2026-12-27T09:40:20.668Z",
+        "marker": "029f9d83",
+        "confirmClickedAt": "2026-12-27T09:40:20.747Z",
+        "cardObservedAt": "2026-12-27T09:40:20.795Z"
+      }
+    ],
+    "stages": [
+      {
+        "label": "两项并行",
+        "at": "2026-12-27T09:40:21.331Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "普通问题独立排队",
+        "at": "2026-12-27T09:40:21.405Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "等待同会话前序",
+        "at": "2026-12-27T09:40:21.546Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "打断影响",
+        "at": "2026-12-27T09:40:21.626Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "待核实保留名额",
+        "at": "2026-12-27T09:40:21.778Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "待核实",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "结果未知，保留原占用，请核实。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已暂停",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "前序已暂停或中断，请核实后恢复。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "仅停止目标",
+        "at": "2026-12-27T09:40:22.030Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已停止",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "已核实停止，原调用仍计入已用次数。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已暂停",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "前序已暂停或中断，请核实后恢复。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "重试核对",
+        "at": "2026-12-27T09:40:22.117Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已停止",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "已核实停止，原调用仍计入已用次数。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已暂停",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "前序已暂停或中断，请核实后恢复。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "恢复核对",
+        "at": "2026-12-27T09:40:22.386Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已完成",
+            "attempt": "小林 · Codex · 尝试 2 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已暂停",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "前序已暂停或中断，请核实后恢复。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "已完成",
+            "attempt": "小谭 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "恢复后执行",
+        "at": "2026-12-27T09:40:22.548Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已完成",
+            "attempt": "小林 · Codex · 尝试 2 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "已完成",
+            "attempt": "小谭 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "结束占用归零",
+        "at": "2026-12-27T09:40:22.780Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已完成",
+            "attempt": "小林 · Codex · 尝试 2 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已完成",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "已完成",
+            "attempt": "小谭 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          }
+        ]
+      }
+    ],
+    "tasks": [
+      {
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "version": 1,
+        "delivery": "小林",
+        "lead": "小林",
+        "receivedAt": "2026-12-27T09:40:20.017Z",
+        "confirmedAt": "2026-12-27T09:40:20.313Z",
+        "sources": 0
+      },
+      {
+        "scope": "B 订单",
+        "title": "B 订单修复分页",
+        "version": 1,
+        "delivery": "小谭",
+        "lead": "小谭",
+        "receivedAt": "2026-12-27T09:40:20.399Z",
+        "confirmedAt": "2026-12-27T09:40:20.537Z",
+        "sources": 0
+      },
+      {
+        "scope": "个人空间",
+        "title": "个人空间列清单",
+        "version": 1,
+        "delivery": "AI 总管",
+        "lead": null,
+        "receivedAt": "2026-12-27T09:40:20.641Z",
+        "confirmedAt": "2026-12-27T09:40:20.758Z",
+        "sources": 0
+      }
+    ],
+    "items": [
+      {
+        "n": 1,
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "executor": "小林",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 2,
+        "scope": "B 订单",
+        "title": "B 订单修复分页",
+        "executor": "小谭",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 3,
+        "scope": "个人空间",
+        "title": "个人空间列清单",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 4,
+        "scope": "个人空间",
+        "title": "普通问答",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": null,
+        "question": 1
+      },
+      {
+        "n": 5,
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "executor": "小林",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 6,
+        "scope": "个人空间",
+        "title": "普通问答",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": null,
+        "question": 1
+      }
+    ],
+    "attempts": [
+      {
+        "n": 1,
+        "item": 1,
+        "state": "stopped",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:21.169Z",
+        "startedAt": "2026-12-27T09:40:21.177Z",
+        "endedAt": "2026-12-27T09:40:21.976Z"
+      },
+      {
+        "n": 2,
+        "item": 2,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:21.185Z",
+        "startedAt": "2026-12-27T09:40:21.192Z",
+        "endedAt": "2026-12-27T09:40:22.262Z"
+      },
+      {
+        "n": 3,
+        "item": 3,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:21.983Z",
+        "startedAt": "2026-12-27T09:40:21.990Z",
+        "endedAt": "2026-12-27T09:40:22.503Z"
+      },
+      {
+        "n": 4,
+        "item": 1,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:22.270Z",
+        "startedAt": "2026-12-27T09:40:22.278Z",
+        "endedAt": "2026-12-27T09:40:22.314Z"
+      },
+      {
+        "n": 5,
+        "item": 4,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:22.323Z",
+        "startedAt": "2026-12-27T09:40:22.329Z",
+        "endedAt": "2026-12-27T09:40:22.675Z"
+      },
+      {
+        "n": 6,
+        "item": 5,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:22.513Z",
+        "startedAt": "2026-12-27T09:40:22.519Z",
+        "endedAt": "2026-12-27T09:40:22.642Z"
+      },
+      {
+        "n": 7,
+        "item": 6,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:22.684Z",
+        "startedAt": "2026-12-27T09:40:22.691Z",
+        "endedAt": "2026-12-27T09:40:22.724Z"
+      }
+    ],
+    "events": [
+      {
+        "seq": 1,
+        "item": 1,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:20.314Z"
+      },
+      {
+        "seq": 2,
+        "item": 2,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:20.538Z"
+      },
+      {
+        "seq": 3,
+        "item": 3,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:20.758Z"
+      },
+      {
+        "seq": 4,
+        "item": 1,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 3 次，不改变原授权。",
+        "at": "2026-12-27T09:40:21.001Z"
+      },
+      {
+        "seq": 5,
+        "item": 2,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 1 次，不改变原授权。",
+        "at": "2026-12-27T09:40:21.047Z"
+      },
+      {
+        "seq": 6,
+        "item": 3,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 1 次，不改变原授权。",
+        "at": "2026-12-27T09:40:21.111Z"
+      },
+      {
+        "seq": 7,
+        "item": 1,
+        "attempt": 1,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:21.170Z"
+      },
+      {
+        "seq": 8,
+        "item": 1,
+        "attempt": 1,
+        "label": "模拟已启动",
+        "detail": "Codex · 小林",
+        "at": "2026-12-27T09:40:21.177Z"
+      },
+      {
+        "seq": 9,
+        "item": 2,
+        "attempt": 2,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:21.186Z"
+      },
+      {
+        "seq": 10,
+        "item": 2,
+        "attempt": 2,
+        "label": "模拟已启动",
+        "detail": "Codex · 小谭",
+        "at": "2026-12-27T09:40:21.193Z"
+      },
+      {
+        "seq": 11,
+        "item": 4,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "普通问题，不创建任务",
+        "at": "2026-12-27T09:40:21.279Z"
+      },
+      {
+        "seq": 12,
+        "item": 5,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:21.501Z"
+      },
+      {
+        "seq": 13,
+        "item": 1,
+        "attempt": 1,
+        "label": "已请求打断",
+        "detail": "已请求打断，收到明确结束回执前仍占用名额。",
+        "at": "2026-12-27T09:40:21.696Z"
+      },
+      {
+        "seq": 14,
+        "item": 5,
+        "attempt": null,
+        "label": "已暂停",
+        "detail": "前序已暂停或中断，请核实后恢复。",
+        "at": "2026-12-27T09:40:21.696Z"
+      },
+      {
+        "seq": 15,
+        "item": 1,
+        "attempt": 1,
+        "label": "结果待核实",
+        "detail": "结果未知，保留原占用，请核实。",
+        "at": "2026-12-27T09:40:21.742Z"
+      },
+      {
+        "seq": 16,
+        "item": 6,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "普通问题，不创建任务",
+        "at": "2026-12-27T09:40:21.920Z"
+      },
+      {
+        "seq": 17,
+        "item": 1,
+        "attempt": 1,
+        "label": "已核实停止",
+        "detail": "已核实停止，原调用仍计入已用次数。",
+        "at": "2026-12-27T09:40:21.976Z"
+      },
+      {
+        "seq": 18,
+        "item": 3,
+        "attempt": 3,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:21.984Z"
+      },
+      {
+        "seq": 19,
+        "item": 3,
+        "attempt": 3,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:21.991Z"
+      },
+      {
+        "seq": 20,
+        "item": 1,
+        "attempt": 1,
+        "label": "用户确认重试",
+        "detail": "",
+        "at": "2026-12-27T09:40:22.216Z"
+      },
+      {
+        "seq": 21,
+        "item": 2,
+        "attempt": 2,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:22.262Z"
+      },
+      {
+        "seq": 22,
+        "item": 1,
+        "attempt": 4,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:22.271Z"
+      },
+      {
+        "seq": 23,
+        "item": 1,
+        "attempt": 4,
+        "label": "模拟已启动",
+        "detail": "Codex · 小林",
+        "at": "2026-12-27T09:40:22.278Z"
+      },
+      {
+        "seq": 24,
+        "item": 1,
+        "attempt": 4,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:22.314Z"
+      },
+      {
+        "seq": 25,
+        "item": 4,
+        "attempt": 5,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:22.323Z"
+      },
+      {
+        "seq": 26,
+        "item": 4,
+        "attempt": 5,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:22.329Z"
+      },
+      {
+        "seq": 27,
+        "item": 5,
+        "attempt": null,
+        "label": "用户确认恢复",
+        "detail": "",
+        "at": "2026-12-27T09:40:22.459Z"
+      },
+      {
+        "seq": 28,
+        "item": 3,
+        "attempt": 3,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:22.503Z"
+      },
+      {
+        "seq": 29,
+        "item": 5,
+        "attempt": 6,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:22.514Z"
+      },
+      {
+        "seq": 30,
+        "item": 5,
+        "attempt": 6,
+        "label": "模拟已启动",
+        "detail": "Codex · 小林",
+        "at": "2026-12-27T09:40:22.519Z"
+      },
+      {
+        "seq": 31,
+        "item": 5,
+        "attempt": 6,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:22.642Z"
+      },
+      {
+        "seq": 32,
+        "item": 4,
+        "attempt": 5,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:22.675Z"
+      },
+      {
+        "seq": 33,
+        "item": 6,
+        "attempt": 7,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:22.685Z"
+      },
+      {
+        "seq": 34,
+        "item": 6,
+        "attempt": 7,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:22.691Z"
+      },
+      {
+        "seq": 35,
+        "item": 6,
+        "attempt": 7,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:22.725Z"
+      }
+    ],
+    "active": 0,
+    "external": 0,
+    "peak": 2,
+    "simulatedStarts": 7,
+    "clientUsage": "未知",
+    "cost": "未知"
+  },
+  {
+    "width": 1024,
+    "capacity": 1,
+    "submitted": [
+      {
+        "scope": "A 商城",
+        "owner": "小林",
+        "title": "A 商城新增登录",
+        "acceptance": "登录页可提交虚构用户名",
+        "submitClickedAt": "2026-12-27T09:40:27.370Z",
+        "draftObservedAt": "2026-12-27T09:40:27.415Z",
+        "marker": "b298d7d5",
+        "confirmClickedAt": "2026-12-27T09:40:27.527Z",
+        "cardObservedAt": "2026-12-27T09:40:27.572Z"
+      },
+      {
+        "scope": "B 订单",
+        "owner": "小谭",
+        "title": "B 订单修复分页",
+        "acceptance": "翻到第二页时保留筛选条件",
+        "submitClickedAt": "2026-12-27T09:40:27.634Z",
+        "draftObservedAt": "2026-12-27T09:40:27.681Z",
+        "marker": "9941275d",
+        "confirmClickedAt": "2026-12-27T09:40:27.774Z",
+        "cardObservedAt": "2026-12-27T09:40:27.822Z"
+      },
+      {
+        "scope": "个人空间",
+        "owner": "AI 总管",
+        "title": "个人空间列清单",
+        "acceptance": "列出三件个人待办",
+        "submitClickedAt": "2026-12-27T09:40:27.861Z",
+        "draftObservedAt": "2026-12-27T09:40:27.897Z",
+        "marker": "9b88a7d8",
+        "confirmClickedAt": "2026-12-27T09:40:27.992Z",
+        "cardObservedAt": "2026-12-27T09:40:28.038Z"
+      }
+    ],
+    "stages": [
+      {
+        "label": "单项执行",
+        "at": "2026-12-27T09:40:28.444Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "等待名额",
+            "attempt": "小谭 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "普通问题独立排队",
+        "at": "2026-12-27T09:40:28.585Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "等待名额",
+            "attempt": "小谭 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "请求暂停仍占用",
+        "at": "2026-12-27T09:40:29.039Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "停止中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "已请求打断，收到明确结束回执前仍占用名额。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已撤回",
+            "attempt": "小林 · Codex · 尝试 0 次",
+            "reason": "用户已撤回，未启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "等待名额",
+            "attempt": "小谭 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "暂停后另一项开始",
+        "at": "2026-12-27T09:40:29.212Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已停止",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "已核实停止，原调用仍计入已用次数。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已撤回",
+            "attempt": "小林 · Codex · 尝试 0 次",
+            "reason": "用户已撤回，未启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "结束占用归零",
+        "at": "2026-12-27T09:40:29.472Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已停止",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "已核实停止，原调用仍计入已用次数。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已撤回",
+            "attempt": "小林 · Codex · 尝试 0 次",
+            "reason": "用户已撤回，未启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "已完成",
+            "attempt": "小谭 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          }
+        ]
+      }
+    ],
+    "tasks": [
+      {
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "version": 1,
+        "delivery": "小林",
+        "lead": "小林",
+        "receivedAt": "2026-12-27T09:40:27.384Z",
+        "confirmedAt": "2026-12-27T09:40:27.542Z",
+        "sources": 0
+      },
+      {
+        "scope": "B 订单",
+        "title": "B 订单修复分页",
+        "version": 1,
+        "delivery": "小谭",
+        "lead": "小谭",
+        "receivedAt": "2026-12-27T09:40:27.644Z",
+        "confirmedAt": "2026-12-27T09:40:27.789Z",
+        "sources": 0
+      },
+      {
+        "scope": "个人空间",
+        "title": "个人空间列清单",
+        "version": 1,
+        "delivery": "AI 总管",
+        "lead": null,
+        "receivedAt": "2026-12-27T09:40:27.874Z",
+        "confirmedAt": "2026-12-27T09:40:28.004Z",
+        "sources": 0
+      }
+    ],
+    "items": [
+      {
+        "n": 1,
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "executor": "小林",
+        "engine": "Codex",
+        "state": "stopped",
+        "stepState": "paused",
+        "question": 0
+      },
+      {
+        "n": 2,
+        "scope": "B 订单",
+        "title": "B 订单修复分页",
+        "executor": "小谭",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 3,
+        "scope": "个人空间",
+        "title": "个人空间列清单",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 4,
+        "scope": "个人空间",
+        "title": "普通问答",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": null,
+        "question": 1
+      },
+      {
+        "n": 5,
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "executor": "小林",
+        "engine": "Codex",
+        "state": "withdrawn",
+        "stepState": "paused",
+        "question": 0
+      },
+      {
+        "n": 6,
+        "scope": "个人空间",
+        "title": "普通问答",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": null,
+        "question": 1
+      }
+    ],
+    "attempts": [
+      {
+        "n": 1,
+        "item": 1,
+        "state": "stopped",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:28.344Z",
+        "startedAt": "2026-12-27T09:40:28.351Z",
+        "endedAt": "2026-12-27T09:40:29.104Z"
+      },
+      {
+        "n": 2,
+        "item": 2,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:29.111Z",
+        "startedAt": "2026-12-27T09:40:29.119Z",
+        "endedAt": "2026-12-27T09:40:29.279Z"
+      },
+      {
+        "n": 3,
+        "item": 3,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:29.288Z",
+        "startedAt": "2026-12-27T09:40:29.296Z",
+        "endedAt": "2026-12-27T09:40:29.332Z"
+      },
+      {
+        "n": 4,
+        "item": 4,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:29.340Z",
+        "startedAt": "2026-12-27T09:40:29.347Z",
+        "endedAt": "2026-12-27T09:40:29.387Z"
+      },
+      {
+        "n": 5,
+        "item": 6,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:29.395Z",
+        "startedAt": "2026-12-27T09:40:29.400Z",
+        "endedAt": "2026-12-27T09:40:29.433Z"
+      }
+    ],
+    "events": [
+      {
+        "seq": 1,
+        "item": 1,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:27.543Z"
+      },
+      {
+        "seq": 2,
+        "item": 2,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:27.790Z"
+      },
+      {
+        "seq": 3,
+        "item": 3,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:28.005Z"
+      },
+      {
+        "seq": 4,
+        "item": 1,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 3 次，不改变原授权。",
+        "at": "2026-12-27T09:40:28.152Z"
+      },
+      {
+        "seq": 5,
+        "item": 2,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 1 次，不改变原授权。",
+        "at": "2026-12-27T09:40:28.201Z"
+      },
+      {
+        "seq": 6,
+        "item": 3,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 1 次，不改变原授权。",
+        "at": "2026-12-27T09:40:28.264Z"
+      },
+      {
+        "seq": 7,
+        "item": 1,
+        "attempt": 1,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:28.345Z"
+      },
+      {
+        "seq": 8,
+        "item": 1,
+        "attempt": 1,
+        "label": "模拟已启动",
+        "detail": "Codex · 小林",
+        "at": "2026-12-27T09:40:28.352Z"
+      },
+      {
+        "seq": 9,
+        "item": 4,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "普通问题，不创建任务",
+        "at": "2026-12-27T09:40:28.401Z"
+      },
+      {
+        "seq": 10,
+        "item": 5,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:28.702Z"
+      },
+      {
+        "seq": 11,
+        "item": 5,
+        "attempt": null,
+        "label": "已撤回",
+        "detail": "没有新增调用。",
+        "at": "2026-12-27T09:40:28.800Z"
+      },
+      {
+        "seq": 12,
+        "item": 1,
+        "attempt": 1,
+        "label": "已请求打断",
+        "detail": "已请求打断，收到明确结束回执前仍占用名额。",
+        "at": "2026-12-27T09:40:28.996Z"
+      },
+      {
+        "seq": 13,
+        "item": 1,
+        "attempt": 1,
+        "label": "已核实停止",
+        "detail": "已核实停止，原调用仍计入已用次数。",
+        "at": "2026-12-27T09:40:29.104Z"
+      },
+      {
+        "seq": 14,
+        "item": 2,
+        "attempt": 2,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:29.112Z"
+      },
+      {
+        "seq": 15,
+        "item": 2,
+        "attempt": 2,
+        "label": "模拟已启动",
+        "detail": "Codex · 小谭",
+        "at": "2026-12-27T09:40:29.119Z"
+      },
+      {
+        "seq": 16,
+        "item": 6,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "普通问题，不创建任务",
+        "at": "2026-12-27T09:40:29.169Z"
+      },
+      {
+        "seq": 17,
+        "item": 2,
+        "attempt": 2,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:29.279Z"
+      },
+      {
+        "seq": 18,
+        "item": 3,
+        "attempt": 3,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:29.289Z"
+      },
+      {
+        "seq": 19,
+        "item": 3,
+        "attempt": 3,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:29.296Z"
+      },
+      {
+        "seq": 20,
+        "item": 3,
+        "attempt": 3,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:29.333Z"
+      },
+      {
+        "seq": 21,
+        "item": 4,
+        "attempt": 4,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:29.341Z"
+      },
+      {
+        "seq": 22,
+        "item": 4,
+        "attempt": 4,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:29.347Z"
+      },
+      {
+        "seq": 23,
+        "item": 4,
+        "attempt": 4,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:29.387Z"
+      },
+      {
+        "seq": 24,
+        "item": 6,
+        "attempt": 5,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:29.395Z"
+      },
+      {
+        "seq": 25,
+        "item": 6,
+        "attempt": 5,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:29.400Z"
+      },
+      {
+        "seq": 26,
+        "item": 6,
+        "attempt": 5,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:29.434Z"
+      }
+    ],
+    "active": 0,
+    "external": 0,
+    "peak": 1,
+    "simulatedStarts": 5,
+    "clientUsage": "未知",
+    "cost": "未知"
+  },
+  {
+    "width": 1024,
+    "capacity": 2,
+    "submitted": [
+      {
+        "scope": "A 商城",
+        "owner": "小林",
+        "title": "A 商城新增登录",
+        "acceptance": "登录页可提交虚构用户名",
+        "submitClickedAt": "2026-12-27T09:40:30.985Z",
+        "draftObservedAt": "2026-12-27T09:40:31.033Z",
+        "marker": "93fa8d2e",
+        "confirmClickedAt": "2026-12-27T09:40:31.311Z",
+        "cardObservedAt": "2026-12-27T09:40:31.358Z"
+      },
+      {
+        "scope": "B 订单",
+        "owner": "小谭",
+        "title": "B 订单修复分页",
+        "acceptance": "翻到第二页时保留筛选条件",
+        "submitClickedAt": "2026-12-27T09:40:31.408Z",
+        "draftObservedAt": "2026-12-27T09:40:31.451Z",
+        "marker": "24efc020",
+        "confirmClickedAt": "2026-12-27T09:40:31.564Z",
+        "cardObservedAt": "2026-12-27T09:40:31.610Z"
+      },
+      {
+        "scope": "个人空间",
+        "owner": "AI 总管",
+        "title": "个人空间列清单",
+        "acceptance": "列出三件个人待办",
+        "submitClickedAt": "2026-12-27T09:40:31.657Z",
+        "draftObservedAt": "2026-12-27T09:40:31.703Z",
+        "marker": "8bd0f6f5",
+        "confirmClickedAt": "2026-12-27T09:40:31.798Z",
+        "cardObservedAt": "2026-12-27T09:40:31.846Z"
+      }
+    ],
+    "stages": [
+      {
+        "label": "两项并行",
+        "at": "2026-12-27T09:40:32.423Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "普通问题独立排队",
+        "at": "2026-12-27T09:40:32.504Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "等待同会话前序",
+        "at": "2026-12-27T09:40:32.665Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "打断影响",
+        "at": "2026-12-27T09:40:32.745Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "待核实保留名额",
+        "at": "2026-12-27T09:40:32.910Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "待核实",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "结果未知，保留原占用，请核实。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已暂停",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "前序已暂停或中断，请核实后恢复。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          }
+        ]
+      },
+      {
+        "label": "仅停止目标",
+        "at": "2026-12-27T09:40:33.141Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已停止",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "已核实停止，原调用仍计入已用次数。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已暂停",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "前序已暂停或中断，请核实后恢复。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "重试核对",
+        "at": "2026-12-27T09:40:33.220Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已停止",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "已核实停止，原调用仍计入已用次数。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已暂停",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "前序已暂停或中断，请核实后恢复。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "执行中",
+            "attempt": "小谭 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答",
+            "status": "等待名额",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "并发名额未设置或已占满。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "恢复核对",
+        "at": "2026-12-27T09:40:33.469Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已完成",
+            "attempt": "小林 · Codex · 尝试 2 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已暂停",
+            "attempt": "小林 · Codex · 尝试 0 次同会话第 1 位",
+            "reason": "前序已暂停或中断，请核实后恢复。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "已完成",
+            "attempt": "小谭 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "恢复后执行",
+        "at": "2026-12-27T09:40:33.632Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已完成",
+            "attempt": "小林 · Codex · 尝试 2 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "执行中",
+            "attempt": "小林 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "已完成",
+            "attempt": "小谭 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答",
+            "status": "执行中",
+            "attempt": "AI 总管 · Codex · 尝试 1 次同会话第 1 位",
+            "reason": "隔离模拟端已启动。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "等待前序",
+            "attempt": "AI 总管 · Codex · 尝试 0 次同会话第 2 位",
+            "reason": "同一会话按顺序执行。"
+          }
+        ]
+      },
+      {
+        "label": "结束占用归零",
+        "at": "2026-12-27T09:40:33.832Z",
+        "entries": [
+          {
+            "title": "A 商城新增登录",
+            "status": "已完成",
+            "attempt": "小林 · Codex · 尝试 2 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "A 商城新增登录 · 第 2 条",
+            "status": "已完成",
+            "attempt": "小林 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "B 订单修复分页",
+            "status": "已完成",
+            "attempt": "小谭 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "个人空间列清单",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          },
+          {
+            "title": "普通问答 · 第 2 条",
+            "status": "已完成",
+            "attempt": "AI 总管 · Codex · 尝试 1 次",
+            "reason": "模拟执行已完成，尚未验收成果。"
+          }
+        ]
+      }
+    ],
+    "tasks": [
+      {
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "version": 1,
+        "delivery": "小林",
+        "lead": "小林",
+        "receivedAt": "2026-12-27T09:40:30.997Z",
+        "confirmedAt": "2026-12-27T09:40:31.327Z",
+        "sources": 0
+      },
+      {
+        "scope": "B 订单",
+        "title": "B 订单修复分页",
+        "version": 1,
+        "delivery": "小谭",
+        "lead": "小谭",
+        "receivedAt": "2026-12-27T09:40:31.422Z",
+        "confirmedAt": "2026-12-27T09:40:31.576Z",
+        "sources": 0
+      },
+      {
+        "scope": "个人空间",
+        "title": "个人空间列清单",
+        "version": 1,
+        "delivery": "AI 总管",
+        "lead": null,
+        "receivedAt": "2026-12-27T09:40:31.670Z",
+        "confirmedAt": "2026-12-27T09:40:31.808Z",
+        "sources": 0
+      }
+    ],
+    "items": [
+      {
+        "n": 1,
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "executor": "小林",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 2,
+        "scope": "B 订单",
+        "title": "B 订单修复分页",
+        "executor": "小谭",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 3,
+        "scope": "个人空间",
+        "title": "个人空间列清单",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 4,
+        "scope": "个人空间",
+        "title": "普通问答",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": null,
+        "question": 1
+      },
+      {
+        "n": 5,
+        "scope": "A 商城",
+        "title": "A 商城新增登录",
+        "executor": "小林",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": "done",
+        "question": 0
+      },
+      {
+        "n": 6,
+        "scope": "个人空间",
+        "title": "普通问答",
+        "executor": "AI 总管",
+        "engine": "Codex",
+        "state": "done",
+        "stepState": null,
+        "question": 1
+      }
+    ],
+    "attempts": [
+      {
+        "n": 1,
+        "item": 1,
+        "state": "stopped",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:32.250Z",
+        "startedAt": "2026-12-27T09:40:32.259Z",
+        "endedAt": "2026-12-27T09:40:33.086Z"
+      },
+      {
+        "n": 2,
+        "item": 2,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:32.267Z",
+        "startedAt": "2026-12-27T09:40:32.274Z",
+        "endedAt": "2026-12-27T09:40:33.355Z"
+      },
+      {
+        "n": 3,
+        "item": 3,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:33.095Z",
+        "startedAt": "2026-12-27T09:40:33.102Z",
+        "endedAt": "2026-12-27T09:40:33.583Z"
+      },
+      {
+        "n": 4,
+        "item": 1,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:33.364Z",
+        "startedAt": "2026-12-27T09:40:33.370Z",
+        "endedAt": "2026-12-27T09:40:33.408Z"
+      },
+      {
+        "n": 5,
+        "item": 4,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:33.417Z",
+        "startedAt": "2026-12-27T09:40:33.424Z",
+        "endedAt": "2026-12-27T09:40:33.746Z"
+      },
+      {
+        "n": 6,
+        "item": 5,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:33.591Z",
+        "startedAt": "2026-12-27T09:40:33.600Z",
+        "endedAt": "2026-12-27T09:40:33.718Z"
+      },
+      {
+        "n": 7,
+        "item": 6,
+        "state": "done",
+        "charge": "ended",
+        "reservedAt": "2026-12-27T09:40:33.755Z",
+        "startedAt": "2026-12-27T09:40:33.763Z",
+        "endedAt": "2026-12-27T09:40:33.793Z"
+      }
+    ],
+    "events": [
+      {
+        "seq": 1,
+        "item": 1,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:31.328Z"
+      },
+      {
+        "seq": 2,
+        "item": 2,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:31.577Z"
+      },
+      {
+        "seq": 3,
+        "item": 3,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:31.809Z"
+      },
+      {
+        "seq": 4,
+        "item": 1,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 3 次，不改变原授权。",
+        "at": "2026-12-27T09:40:32.072Z"
+      },
+      {
+        "seq": 5,
+        "item": 2,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 1 次，不改变原授权。",
+        "at": "2026-12-27T09:40:32.122Z"
+      },
+      {
+        "seq": 6,
+        "item": 3,
+        "attempt": null,
+        "label": "用户追加额度",
+        "detail": "增加 1 次，不改变原授权。",
+        "at": "2026-12-27T09:40:32.186Z"
+      },
+      {
+        "seq": 7,
+        "item": 1,
+        "attempt": 1,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:32.251Z"
+      },
+      {
+        "seq": 8,
+        "item": 1,
+        "attempt": 1,
+        "label": "模拟已启动",
+        "detail": "Codex · 小林",
+        "at": "2026-12-27T09:40:32.259Z"
+      },
+      {
+        "seq": 9,
+        "item": 2,
+        "attempt": 2,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:32.268Z"
+      },
+      {
+        "seq": 10,
+        "item": 2,
+        "attempt": 2,
+        "label": "模拟已启动",
+        "detail": "Codex · 小谭",
+        "at": "2026-12-27T09:40:32.275Z"
+      },
+      {
+        "seq": 11,
+        "item": 4,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "普通问题，不创建任务",
+        "at": "2026-12-27T09:40:32.380Z"
+      },
+      {
+        "seq": 12,
+        "item": 5,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "等待本步骤的执行条件",
+        "at": "2026-12-27T09:40:32.619Z"
+      },
+      {
+        "seq": 13,
+        "item": 1,
+        "attempt": 1,
+        "label": "已请求打断",
+        "detail": "已请求打断，收到明确结束回执前仍占用名额。",
+        "at": "2026-12-27T09:40:32.808Z"
+      },
+      {
+        "seq": 14,
+        "item": 5,
+        "attempt": null,
+        "label": "已暂停",
+        "detail": "前序已暂停或中断，请核实后恢复。",
+        "at": "2026-12-27T09:40:32.809Z"
+      },
+      {
+        "seq": 15,
+        "item": 1,
+        "attempt": 1,
+        "label": "结果待核实",
+        "detail": "结果未知，保留原占用，请核实。",
+        "at": "2026-12-27T09:40:32.863Z"
+      },
+      {
+        "seq": 16,
+        "item": 6,
+        "attempt": null,
+        "label": "已排队",
+        "detail": "普通问题，不创建任务",
+        "at": "2026-12-27T09:40:33.041Z"
+      },
+      {
+        "seq": 17,
+        "item": 1,
+        "attempt": 1,
+        "label": "已核实停止",
+        "detail": "已核实停止，原调用仍计入已用次数。",
+        "at": "2026-12-27T09:40:33.087Z"
+      },
+      {
+        "seq": 18,
+        "item": 3,
+        "attempt": 3,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:33.095Z"
+      },
+      {
+        "seq": 19,
+        "item": 3,
+        "attempt": 3,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:33.102Z"
+      },
+      {
+        "seq": 20,
+        "item": 1,
+        "attempt": 1,
+        "label": "用户确认重试",
+        "detail": "",
+        "at": "2026-12-27T09:40:33.301Z"
+      },
+      {
+        "seq": 21,
+        "item": 2,
+        "attempt": 2,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:33.356Z"
+      },
+      {
+        "seq": 22,
+        "item": 1,
+        "attempt": 4,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:33.365Z"
+      },
+      {
+        "seq": 23,
+        "item": 1,
+        "attempt": 4,
+        "label": "模拟已启动",
+        "detail": "Codex · 小林",
+        "at": "2026-12-27T09:40:33.370Z"
+      },
+      {
+        "seq": 24,
+        "item": 1,
+        "attempt": 4,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:33.408Z"
+      },
+      {
+        "seq": 25,
+        "item": 4,
+        "attempt": 5,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:33.418Z"
+      },
+      {
+        "seq": 26,
+        "item": 4,
+        "attempt": 5,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:33.424Z"
+      },
+      {
+        "seq": 27,
+        "item": 5,
+        "attempt": null,
+        "label": "用户确认恢复",
+        "detail": "",
+        "at": "2026-12-27T09:40:33.538Z"
+      },
+      {
+        "seq": 28,
+        "item": 3,
+        "attempt": 3,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:33.583Z"
+      },
+      {
+        "seq": 29,
+        "item": 5,
+        "attempt": 6,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:33.593Z"
+      },
+      {
+        "seq": 30,
+        "item": 5,
+        "attempt": 6,
+        "label": "模拟已启动",
+        "detail": "Codex · 小林",
+        "at": "2026-12-27T09:40:33.600Z"
+      },
+      {
+        "seq": 31,
+        "item": 5,
+        "attempt": 6,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:33.718Z"
+      },
+      {
+        "seq": 32,
+        "item": 4,
+        "attempt": 5,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:33.747Z"
+      },
+      {
+        "seq": 33,
+        "item": 6,
+        "attempt": 7,
+        "label": "已预留",
+        "detail": "已锁定本次调用与会话，尚未证明已启动。",
+        "at": "2026-12-27T09:40:33.756Z"
+      },
+      {
+        "seq": 34,
+        "item": 6,
+        "attempt": 7,
+        "label": "模拟已启动",
+        "detail": "Codex · AI 总管",
+        "at": "2026-12-27T09:40:33.763Z"
+      },
+      {
+        "seq": 35,
+        "item": 6,
+        "attempt": 7,
+        "label": "模拟完成",
+        "detail": "模拟执行已完成，尚未验收成果。",
+        "at": "2026-12-27T09:40:33.794Z"
+      }
+    ],
+    "active": 0,
+    "external": 0,
+    "peak": 2,
+    "simulatedStarts": 7,
+    "clientUsage": "未知",
+    "cost": "未知"
+  }
+]

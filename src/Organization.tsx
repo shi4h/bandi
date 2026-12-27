@@ -1,0 +1,830 @@
+import {useEffect,useRef,useState,type MutableRefObject} from 'react'
+import {FolderPlus,MessageSquare,PanelRight,Plus,RefreshCw,ShieldCheck,Users,UserRound,X} from 'lucide-react'
+import type {InboxLocation} from '../shared/inbox'
+import {ScopeLinks,type RenderNav} from './WorkspaceNav'
+import type {OrgAction,OrgAnswer,OrgInput,OrgView,Post,Resource,Folder as Directory} from '../shared/org'
+import {skills} from '../shared/orgSkills'
+import type {WorkView} from '../shared/orgWork'
+import type {LeadTerm,LeadReview} from '../shared/lead'
+import type {TaskCard,TaskDraft,TaskTarget} from '../shared/leadTasks'
+import {LeadTasks} from './LeadTasks'
+import {PlanSpace,PlanTools,MessagePlan,type Destination} from './PlanSpace'
+import {DecisionPanel} from './DecisionPanel'
+import avatar from './bot.svg'
+import './organization.css'
+
+type Intent<T=Exclude<OrgAction,{op:'hub'|'plan'|'queue'|'work'|'scopes'|'inbox'}>>=T extends OrgAction?Omit<T,'requestId'|'scopeId'|'revision'>:never
+type Target=Extract<Intent,{op:'impact'}>['target']
+type Panel={kind:'project'|'team'|'public'|'appoint'|'bind'}|{kind:'configure',post:Post}
+  |{kind:'remove',target:Target,name:string,reviewId:string,work:WorkView[]}
+  |{kind:'withdraw',work:WorkView}
+  |{kind:'lead',candidate?:string}|{kind:'history'}
+type Entry={card:Pick<TaskCard,'scopeId'|'taskId'>,target?:TaskTarget}
+type Jump=Extract<InboxLocation,{state:'live'}>
+type ContactKey={postId:string,termId?:string}
+type Comparison={postId:string,name:string,revision:number}
+type Desk={view:OrgView,busy:boolean,request:(intent:Intent)=>Promise<OrgAnswer|undefined>}
+type Form=Desk&{close:()=>void,error:string,edits:LocalEdits,stale:boolean}
+type Config=Pick<Post,'engine'|'skills'>
+type Picks={id:string,alias:string}[]
+type Edit={body:string,override:Post['override'],rule:string,base:string,sourceEngine:Post['override']}
+type LocalEdits=MutableRefObject<Map<string,Edit>>
+
+const errors:Record<string,string>={
+  SCOPE_DENIED:'任职或访问权已变化，请重新选择范围。',
+  REVISION_CONFLICT:'范围已更新或目录重复，请刷新后重新核对。',
+  SOURCE_LIMIT:'目录或档案超出限制。请缩小范围，每个项目最多关联 24 个目录。',
+  INVALID_REQUEST:'请核对名称、能力和勾选内容。',
+  SOURCE_CHANGED:'目录或来源已有变化，请重新选择并预览。',
+  REQUEST_CONFLICT:'请求与原意图不一致，请先核对记录。'
+}
+
+/** 项目名只找当前有效任期。没有现任时保留项目概况，不能自动联系普通成员。 */
+function defaultContact(view:OrgView):ContactKey|undefined{
+  const {scope,terms}=view
+  if(scope.kind!=='project'||!scope.leadId) return
+  const term=terms[0]
+  if(term?.postId===scope.leadId&&term.readable&&term.leadRevision===scope.leadRevision&&!term.endedAt)
+    return {postId:scope.leadId,termId:term.termId}
+}
+
+/** 项目名、任务和待办保留各自语义。切换时隐藏原范围，迟到或无对应请求号的回执不能绑定新界面。 */
+function useOrganization(entry?:Entry,initialScope?:string,jump?:Jump){
+  const [view,setView]=useState<OrgView>()
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [panel,setPanel]=useState<Panel>()
+  const [contact,setContact]=useState<ContactKey>()
+  const [comparison,compare]=useState<Comparison>()
+  const [stale,markStale]=useState(false)
+  const [task,setTask]=useState(entry)
+  const [destination,setDestination]=useState<Destination>()
+  const active=useRef('')
+  // 他窗换任不改投未完成的消息，立即撤下旧详情。换任确认保留候选供用户复核。
+  useEffect(()=>window.onOrgChange?.(scopeId=>{
+    if(scopeId!==view?.scope.id) return
+    markStale(true)
+    setPanel(previous=>previous?.kind==='lead'?previous:undefined)
+  }),[view?.scope.id])
+
+  // 其他窗口推进队列不代表换任。只替换工作卡，保留当前范围、联系人、焦点与尚未保存的输入。
+  useEffect(()=>{
+    if (!view||stale) return
+    const {id:scopeId,revision}=view.scope
+    let latest=''
+    const release=window.onQueueChange?.(()=>{
+      const requestId=crypto.randomUUID()
+      latest=requestId
+      void window.organization!({op:'work',scopeId,revision,requestId}).then(reply=>{
+        if (latest!==requestId) return
+        if (reply.requestId!==requestId||!reply.work||!reply.cards) {markStale(true);return}
+        // 拉取期间可能已切换项目。旧窗口的队列更新不得挤进新的视图。
+        setView(current=>current?.scope.id===scopeId&&current.scope.revision===revision?
+          {...current,work:reply.work!,cards:reply.cards!}:current)
+      }).catch(()=>{if (latest===requestId) markStale(true)})
+    })
+    return ()=>{latest='';release?.()}
+  },[view?.scope.id,view?.scope.revision,stale])
+
+  /** 仅使用经服务确认的目标重新定位。直接进入任务和成员优先于默认负责人入口。 */
+  function receive(next:OrgView,intent:Intent,overview:boolean){
+    const switching=intent.op==='select'||next.scope.id!==view?.scope.id||intent.op==='leadChange'
+    setView(next)
+    setPanel(undefined)
+    compare(undefined)
+    // 普通设置不能将成员对话变为负责人对话。重新点项目或确认新任后才解析默认收件人。
+    if(switching){
+      markStale(false)
+      if(intent.op!=='open'&&!(intent.op==='visit'&&intent.origin)) setTask(undefined)
+      // 离开通知目标后再点同一个项目属于正常进入，不能在新页面自动重开原待办。
+      if(intent.op!=='open'&&intent.op!=='visit') setDestination(undefined)
+      if(overview||intent.op==='open'&&intent.taskId||intent.op==='visit'&&jump) setContact(undefined)
+      else if(intent.op==='select'&&intent.postId) setContact({postId:intent.postId})
+      else setContact(defaultContact(next))
+    }else if(intent.op==='remove'&&'postId' in intent.target&&intent.target.postId===contact?.postId) setContact(undefined)
+  }
+
+  /** 只有服务器返回同一项目最新快照时才允许比较。旧核对号永不传给新预览。 */
+  function reject(result:OrgAnswer,intent:Intent){
+    if(intent.op==='visit'&&intent.origin){
+      setError('原请求已变化或不再可见，请返回总览核对。')
+      setView(undefined)
+      return
+    }
+    setError(errors[result.error!]??'操作未完成，请重新核对选择和本地状态。')
+    if(result.error!=='SCOPE_DENIED'&&result.error!=='REVISION_CONFLICT') return
+    setPanel(undefined)
+    setContact(undefined)
+    // 已在其他窗口换任时，保留原选择和版本，撤下旧草稿及任务详情，不替用户再次提交。
+    if((intent.op==='leadReview'||intent.op==='leadChange')&&view&&result.view?.scope.id===view.scope.id){
+      const name=view.posts.find(row=>row.id===intent.postId)?.name??'原候选'
+      compare({postId:intent.postId,name,revision:intent.leadRevision})
+      setView(result.view)
+      markStale(false)
+      setError('')
+      return
+    }
+    // 项目内旧入口失效时留在原项目提示刷新。无范围可证时回到个人空间重选。
+    if(view?.scope.kind==='project'&&intent.op!=='open'){
+      setView(view)
+      markStale(true)
+    }else setView(undefined)
+  }
+  /** 按渲染时核对的范围和版本提交。overview 只刷新概况，供已失效的明确入口安全返回。 */
+  async function request(intent:Intent,overview=false){
+    if(active.current||(!view&&intent.op!=='open'&&intent.op!=='visit')) return
+    const requestId=crypto.randomUUID()
+    const scope=view?.scope
+    const action:OrgAction=intent.op==='open'||intent.op==='visit'?{...intent,requestId}:
+      {...intent,requestId,scopeId:scope!.id,revision:scope!.revision}
+    // 同步占用至响应，避免 React 更新按钮状态前双击重复受理。
+    active.current=requestId
+    setBusy(true)
+    setError('')
+    if(intent.op==='select') setView(undefined)
+    try{
+      const result=await window.organization!(action)
+      if(active.current!==requestId) return
+      // 只有权限可证的响应能继续展示详情。权限错误时旧弹窗及所有原范围内容一并撤下。
+      if(result.requestId!==requestId) throw Error('OUTCOME_UNKNOWN')
+      if(result.error){reject(result,intent);return}
+      // 页面与原决定必须来自同一份服务应答，不能在界面稍后挂载时按原编号另取一次可能已经变更的内容。
+      if(intent.op==='visit'&&intent.origin&&jump)
+        setDestination({target:jump.target,plan:result.plan?.model,queue:result.queue?.view})
+      if(result.view) receive(result.view,intent,overview)
+      return result
+    }catch{
+      // 失联时回执未知，不能让用户在旧详情上继续决定或重复触发同一操作。
+      setError('无法核实本地回执，请重新连接后核对记录。')
+      setPanel(undefined)
+      setView(undefined)
+    }finally{
+      if(active.current===requestId){active.current='';setBusy(false)}
+    }
+  }
+  // 主会话直达指定任务时同时核对范围和任务，不能因目标失效改投当前负责人。
+  useEffect(()=>{
+    if (jump) {
+      const {key,stamp,scopeId}=jump.item
+      void request({op:'visit',targetId:scopeId,origin:{key,stamp}})
+    } else if (entry) void request({op:'open',targetId:entry.card.scopeId,taskId:entry.card.taskId})
+    else void request(initialScope?{op:'visit',targetId:initialScope}:{op:'open'})
+    return ()=>{active.current=''}
+  },[])
+  /** 仅对当前快照发起影响核对，确认时必须连同服务签发的核对号一起提交。 */
+  async function check(target:Target,name:string){
+    const result=await request({op:'impact',target})
+    if(result?.impact&&result.reviewId) setPanel({kind:'remove',target,name,reviewId:result.reviewId,work:result.impact})
+  }
+  /** 成员、任务入口失效后刷新只恢复概况，不能把明确目标重新解释成点击项目名。 */
+  function refresh(){
+    if(view) void request({op:'select',targetId:view.scope.id},!contact?.termId)
+  }
+  /** 取消创建、关联或移出时同步作废服务内的候选与核对号，避免关闭后旧选择仍然有效。 */
+  function close(){
+    if(panel&&['project','bind','remove','lead'].includes(panel.kind)) void request({op:'cancel'})
+    setPanel(undefined)
+    setError('')
+  }
+  return {view,error,busy,panel,setPanel,contact,setContact,request,check,close,comparison,stale,task,refresh,destination}
+}
+
+/** 仅显式副窗使用受限导航，不把个人会话或跨项目总览交给第二个窗口。 */
+function CompanionNav({view,busy,request,back}:{back:()=>void}&Desk){
+  const personal=view.scopes.find(row=>row.kind==='personal')
+  return <nav className="side col">
+    <div className="scope row"><span className="scopeicon center"><Users/></span><b>AI 组织</b></div>
+    <button className="nav" onClick={back} disabled={busy}><MessageSquare/>关闭组织窗口</button>
+    {personal&&<button className={'nav'+(view.scope.id===personal.id?' active':'')} disabled={busy}
+      onClick={()=>request({op:'select',targetId:personal.id})}><UserRound/>{personal.name}</button>}
+    <ScopeLinks scopes={view.scopes} active={view.scope.id} busy={busy} select={targetId=>void request({op:'select',targetId})}/>
+  </nav>
+}
+
+/** 沿用工作空间的 Bot 图形，用评审稿中的头像配色区分总管、资料 Bot 和项目成员。 */
+function Face({post,lead}:{post:Post,lead:boolean}){
+  return <span className={'avatar '+(post.name==='资料 Bot'?'':lead?'director':'specialist')}><img src={avatar} alt=""/></span>
+}
+
+/** 身份和团队归属不能扩大资料权限，仅显示当前任职可用的目录及其真实位置。 */
+function Profile({view,post,task,close}:{view:OrgView,post?:Post,task?:TaskCard,close?:()=>void}){
+  // 从主会话直达具体任务时，详情始终对应该任务的当前署名，避免把现任的个人资料误作交付依据。
+  if(task) return <><div className="tabs spread"><b className="on">任务详情</b>
+    {close&&<button aria-label="关闭详情" onClick={close}><X/></button>}</div>
+    <div className="details"><h3>{task.title}</h3>
+      <p className="small">{task.scopeName} · {task.taskId} · 已确认分工 v{task.version}</p>
+      <div className="line"/><div className="pair"><span className="field">原提议人</span>{task.proposer}</div>
+      {!!task.leadRevision&&<div className="pair"><span className="field">项目负责人</span>{task.lead?.name??'待指定'}</div>}
+      <div className="pair"><span className="field">交付人</span>{task.delivery.name}{!task.delivery.active&&' · 已撤任'}</div>
+      <div className="line"/><h3>步骤与申请</h3>
+      {task.steps.map(step=><div className="reference" key={step.id}><b>{step.title}</b> · {step.status}
+        <p className="small">执行者　{step.executor}</p>
+        {step.applicant&&<p className="warm">申请人　{step.applicant} · {step.approval}</p>}</div>)}
+      <div className="scopeNote"><ShieldCheck/>仅供核对。联系成员不会批准操作、改变交付人或恢复任务。</div>
+    </div></>
+  const lead=view.posts.find(member=>member.id===view.scope.leadId)
+  const current=post??lead
+  const folders=current?view.resources.filter(item=>current.resources.includes(item.id)&&item.available):[]
+  return <><div className="tabs spread"><b className="on">任职范围</b>
+    {close&&<button aria-label="关闭详情" onClick={close}><X/></button>}</div>
+    <div className="details">
+      <h3>{view.scope.name}</h3>
+      {view.scope.kind!=='team'&&<div className="pair"><span className="field">{view.scope.kind==='project'?'项目负责人':'默认总管'}</span>{lead?.name??'待指定'}</div>}
+      <div className="pair"><span className="field">当前任职</span>{view.posts.length} 名 Bot</div>
+      <div className="pair"><span className="field">相关工作</span>{view.work.length} 项</div>
+      {current&&<><div className="line"/><div className="row"><Face post={current} lead={current===lead}/>
+        <div><b>{current.name}</b><div className="small">{current.exclusive?'项目专属':'公共 Bot'} · 任职 v{current.permission}</div></div></div>
+        <p className="explain">{current.skills.join('、')}</p>
+        <div className="pair"><span className="field">默认引擎</span>{current.engine}</div>
+        <div className="pair"><span className="field">本地记忆</span>{current.memories.length} 条</div>
+        <div className="line"/><h3>已授权目录</h3>
+        {folders.length?folders.map(folder=><div className="reference" key={folder.id}>
+          <b>{folder.name}</b><div className="small">{folder.path}</div></div>):<p className="mute">暂无可用目录</p>}</>}
+      <div className="scopeNote"><ShieldCheck/>仅本地预览。原生跨会话记忆关闭，不启动引擎或执行命令。</div>
+    </div></>
+}
+
+/** 旧编辑存于组织组件，切回主会话就会被卸载。改用窗口自己的草稿容器，仍按任期、任务和权限区分。 */
+export function useOrganizationEdits(){
+  const taskEdits=useRef(new Map<string,TaskDraft>())
+  const edits=useRef(new Map<string,Edit>())
+  useEffect(()=>{
+    /** 退出窗口前保护所有未提交的输入，隐藏范围的草稿也不能静默丢失。 */
+    function guard(event:BeforeUnloadEvent){
+      if(!edits.current.size&&!taskEdits.current.size) return
+      event.preventDefault()
+      event.returnValue=true
+    }
+    window.addEventListener('beforeunload',guard)
+    return ()=>window.removeEventListener('beforeunload',guard)
+  },[taskEdits])
+  return {edits,taskEdits}
+}
+
+/** 任期对话单独核验项目负责人版本；成员直达只绑定普通任职，不复用履职草稿。 */
+function address(post:Post,term?:LeadTerm){
+  return term?{postId:post.id,termId:term.termId,leadRevision:term.leadRevision}:{postId:post.id}
+}
+
+/** 按当前任职重新核对已保存的本地输入。未保存的编辑和新修订均不能复用上次清单。 */
+function InputCheck({post,desk,term}:{post:Post,desk:Desk,term?:LeadTerm}){
+  const [input,setInput]=useState<OrgInput>()
+  const {scope}=desk.view
+  /** 本机核对不会触发模型，不能拿项目全部档案冒充该任职可以使用的来源。 */
+  async function check(){
+    const result=await desk.request({op:'input',...address(post,term)})
+    const next=result?.input
+    if(next?.scopeId===scope.id&&next.postId===post.id&&next.revision===scope.revision) setInput(next)
+  }
+  return <><button className="link" disabled={desk.busy} onClick={check}>核对本地输入</button>
+    {input&&<DecisionPanel title="本地输入核对" busy={false} close={()=>setInput(undefined)}>
+      <div className="choices">
+        <b>{scope.name} · {post.name} · {input.engine}</b>
+        <p className="explain">{input.skills.join('、')} · 任职 v{input.permission} · 仅本地预览，不发送</p>
+        <p className="msg">{input.draft||'暂无草稿'}</p>
+        <div className="line"/><h3>已确认的任职规则 · {input.memories.length}</h3>
+        {input.memories.map(rule=><p key={rule.id}>{rule.body}</p>)}
+        <div className="line"/><h3>已授权的目录索引 · {input.sources.length}</h3>
+        {input.sources.map(item=><div className="source" key={item.id}><b>{item.name}</b>
+          <div className="small">{desk.view.resources.find(row=>row.id===item.id)?.path}</div>
+          {item.modules.map(module=><p key={module.path}>{module.sources.join('、')} · {module.version.slice(0,10)}</p>)}
+        </div>)}
+      </div>
+    </DecisionPanel>}
+  </>
+}
+
+/** 成员草稿仅保存在选中任职或任期上。引擎覆盖跟随这份草稿，记忆按用户逐条确认。 */
+function Contact({member,desk,leave,edits,term}:{member:Post,desk:Desk,leave:()=>void,edits:LocalEdits,term?:LeadTerm}){
+  const {busy,request,view}=desk
+  // 同一 Bot 再次上任也应从空白开始。任期缺少草稿时禁止取成员私聊作为默认值。
+  const post=term?{...member,draft:term.draft??'',override:term.override??''}:member
+  const key=term?.termId??post.id
+  const initial={body:post.draft,override:post.override,base:post.draft,sourceEngine:post.override,rule:''}
+  const [draft,update]=useState<Edit>(()=>edits.current.get(key)??initial)
+  const [forget,setForget]=useState('')
+  const {body,override,rule}=draft
+  const dirty=body!==post.draft||override!==post.override
+  const conflict=dirty&&(draft.base!==post.draft||draft.sourceEngine!==post.override)
+  // 换范围会卸载输入框。按原对话缓存未提交的编辑，服务已有相同内容时释放。
+  useEffect(()=>{
+    if(dirty||rule) edits.current.set(key,draft)
+    else edits.current.delete(key)
+  },[edits,key,draft,dirty,rule])
+  /** 仅在保存成功后更新比较依据，其他窗口的新值必须经用户核对后再覆盖。 */
+  async function save(){
+    if((await request({op:'draft',body,override,...address(post,term)}))?.view)
+      update({...draft,base:body,sourceEngine:override})
+  }
+  /** 用户按下确认才提交最终文本，失败时保留编辑内容供核对。 */
+  async function remember(){
+    if((await request({op:'remember',postId:post.id,body:rule}))?.view) update({...draft,rule:''})
+  }
+  const folders=view.resources.filter(resource=>resource.available&&post.resources.includes(resource.id))
+  return <section className="reviewBox" aria-label={term?'项目负责人对话':'成员对话'}>
+    <div className="spread"><h3>{post.name} · {view.scope.name}</h3>
+      <button className="link" disabled={busy} onClick={leave}>返回成员</button></div>
+    {view.scope.kind==='project'&&<div className="small">
+      {term?'项目负责人对话 · 任期 v'+term.leadRevision:'成员对话'} · 可见资料 {folders.length} 份目录索引
+      {term&&!body&&<div className="orgChoices row">
+        <button className="btn" disabled={busy} onClick={()=>update({...draft,body:'看看进展，目前还有哪些问题？'})}>看看进展</button>
+        <button className="btn" disabled={busy} onClick={()=>update({...draft,body:'讨论新需求，先明确目标和范围。'})}>讨论新需求</button>
+        仅填写草稿
+      </div>}
+    </div>}
+    {conflict&&<div className="warning">其他窗口已保存另一份草稿，请核对后决定。
+      <p>{post.draft} · {post.override||post.engine}</p>
+      <div className="row"><button className="btn" onClick={()=>update({...initial,rule})}>采用已保存稿</button>
+        <button className="btn" onClick={()=>update({...initial,body,override,rule})}>保留我的编辑</button></div>
+    </div>}
+    <div className="compose">
+      <textarea aria-label="消息草稿" disabled={busy} maxLength={8000} value={body}
+        placeholder="在这个范围内写下消息，仅保存到本机…" onChange={event=>update({...draft,body:event.target.value})}/>
+      <div className="spread">
+        <select aria-label="本次引擎" value={override} disabled={busy} onChange={event=>update({...draft,override:event.target.value as Post['override']})}>
+          <option value="">默认 · {post.engine}</option><option>Codex</option><option>Antigravity</option></select>
+        <div className="row"><small>{dirty?'尚未保存':'已同步'}</small>
+          {!dirty&&<InputCheck key={view.scope.revision} post={post} desk={desk} term={term}/>}
+          <button className="btn primary" disabled={busy||!dirty||conflict} onClick={save}>保存草稿</button></div>
+      </div>
+    </div>
+    {body.trim()&&!conflict&&<MessagePlan postId={post.id} leadRevision={term?.leadRevision} body={body}/>}
+    <div className="line"/><b>任职规则与记忆</b><p className="explain">由你填写，仅对{view.scope.name}的{post.name}生效。不会交给模型。</p>
+    {post.memories.map(item=><div className="orgStep spread" key={item.id}><span className="flex">{item.body}</span>
+      {item.id===forget?<><button className="link" onClick={()=>setForget('')}>保留</button>
+        <button className="btn" disabled={busy} onClick={()=>request({op:'forget',postId:post.id,memoryId:item.id})}>确认撤销记忆</button></>:
+        <button className="link" onClick={()=>setForget(item.id)}>撤销记忆</button>}
+    </div>)}
+    <div className="row"><input type="text" aria-label="规则内容" value={rule} maxLength={500} disabled={busy}
+      placeholder="希望在本次任职保留的规则" onChange={event=>update({...draft,rule:event.target.value})}/>
+      <button className="btn" disabled={busy||!rule.trim()} onClick={remember}>确认记忆</button></div>
+  </section>
+}
+
+/** 返回可追溯的模块档案。只按本项来源定位，未知栈、未知仓库及失效状态不补猜。 */
+function IndexSummary({resource}:{resource:Resource}){
+  if(!resource.available) return <p className="warm">目录已变化或不可访问。请核对原位置，重新选择目录。</p>
+  return <>
+    {resource.modules.map(module=><div className="reference" key={module.path}>
+      <b>{module.name}</b> · {module.stack.join('、')} · {module.repository==='未知'?'仓库未知':module.repository}
+      <div className="small">来源　{module.sources.join('、')||module.path} · {new Date(module.updatedAt).toLocaleString()} · {module.version.slice(0,10)}</div>
+    </div>)}
+    <div className="small">已跳过密钥、依赖、构建产物与链接。{resource.excluded.join('、')}</div>
+  </>
+}
+
+/** 候选来自原生选择器。勾选变化立即作废上次预览，提交只带已核对的目录编号与显示名。 */
+function DirectoryPicker({desk,selection,change}:{desk:Desk,selection:Picks,change:(list:Picks,ready:boolean)=>void}){
+  const [list,setList]=useState<Directory[]>()
+  const [ids,setIds]=useState<string[]>([])
+  const [preview,setPreview]=useState<Resource[]>([])
+  /** 重新选父目录或取消都会使原编号失效。先移除旧预览，避免重新选择失败后仍可提交。 */
+  async function pick(){
+    toggle([])
+    setList(undefined)
+    const reply=await desk.request({op:'pick'})
+    if(!reply?.candidates) return
+    setList(reply.candidates)
+  }
+  /** 只将已复核的来源交给创建页，零勾选仍可创建无目录项目。 */
+  function toggle(next:string[]){
+    setIds(next)
+    setPreview([])
+    change([],!next.length)
+  }
+  /** 使用服务确认的目录身份与索引，部分不可用时要求先取消勾选再核对。 */
+  async function inspect(){
+    // 重新预览失败时不得沿用旧索引，先使提交条件失效。
+    toggle(ids)
+    const items=(await desk.request({op:'preview',ids}))?.preview
+    if(!items) return
+    setPreview(items)
+    change(items.map(item=>({id:item.id,alias:item.name})),items.length===ids.length&&items.every(item=>item.available))
+  }
+  return <div className="orgFolders">
+    <div className="spread"><button className="btn" onClick={pick}><FolderPlus/>选择父目录</button>
+      {list&&<button className="btn" disabled={!ids.length} onClick={inspect}>预览目录</button>}</div>
+    <p className="explain">只关联勾选的目录，不移动文件。Bot 的访问权限需另行配置。</p>
+    {list&&!list.length&&<p className="warm">没有可选的子目录，请重新选择。</p>}
+    {list?.map(item=><label className="orgPick row" key={item.id}>
+      <input type="checkbox" checked={ids.includes(item.id)} aria-label={item.name} disabled={ids.length>=24&&!ids.includes(item.id)}
+        onChange={e=>toggle(e.target.checked?[...ids,item.id]:ids.filter(id=>id!==item.id))}/>
+      <span><b>{item.name}</b>{item.overlap&&<span className="warm">　目录重叠，请核对</span>}
+        <span className="small">{item.path}</span></span>
+    </label>)}
+    {!!ids.length&&!preview.length&&<p className="warm">请预览选中的 {ids.length} 个目录后再确认。</p>}
+    {preview.map(item=><div className="source" key={item.id}>
+      <label className="row">目录别名<input type="text" className="flex" maxLength={60} value={selection.find(row=>row.id===item.id)?.alias??''}
+        onChange={e=>change(selection.map(row=>row.id===item.id?{id:item.id,alias:e.target.value}:row),preview.every(row=>row.available))}/></label>
+      <small>{item.path}</small>
+      {item.overlap&&<p className="warm">与已知路径重叠，请核对实际检出位置。</p>}
+      <IndexSummary resource={item}/>
+    </div>)}
+  </div>
+}
+
+/** 统一展示任职的默认配置。增减专业能力仅影响本次任职，不为单次任务指定引擎。 */
+function Defaults({value,update}:{value:Config,update:(next:Config)=>void}){
+  return <div className="source">
+    <b>专业能力</b>
+    <div className="row orgChoices">{skills.map(skill=><label key={skill}>
+      <input type="checkbox" checked={value.skills.includes(skill)}
+        onChange={e=>update({...value,skills:e.target.checked?[...value.skills,skill]:value.skills.filter(entry=>entry!==skill)})}/>{skill}
+    </label>)}</div>
+    <label>默认引擎<select value={value.engine} aria-label="默认引擎"
+      onChange={e=>update({...value,engine:e.target.value as Config['engine']})}>
+      <option>Codex</option><option>Antigravity</option>
+    </select></label>
+  </div>
+}
+
+/** 名称和配置未确认前全部留在页面。取消创建不登记项目、任职、目录或专属身份。 */
+function NewEntry({kind,form}:{kind:'project'|'team'|'public'|'appoint'|'bind',form:Form}){
+  const {view,busy,request}=form
+  const create=kind==='project'
+  const member=create||kind==='appoint'
+  const exclusive=create||view.scope.kind==='project'
+  const candidates=view.bots.filter(bot=>create||!view.posts.some(post=>post.botId===bot.id))
+  const [name,setName]=useState('')
+  const [botName,setBotName]=useState('')
+  const [botId,setBotId]=useState(candidates[0]?.id??'')
+  const [local,setLocal]=useState(create||(!candidates.length&&exclusive))
+  const [config,setConfig]=useState<Config>({engine:'Codex',skills:[create?'项目跟进':'资料整理']})
+  const [selection,setSelection]=useState<Picks>([])
+  const [ready,setReady]=useState(true)
+  // 每类操作只提交对应字段，防止从公共身份切回专属身份时误带另一 Bot 的编号。
+  const title={team:'新建团队',public:'新建公共 Bot',project:'新建项目',appoint:'添加任职',bind:'关联目录'}[kind]
+  const confirm={team:'确认创建团队',public:'确认创建公共 Bot',project:'创建并进入',appoint:'确认任职',bind:'确认关联'}[kind]
+  const field={project:'项目名称',public:'公共 Bot 名称',team:'团队名称',appoint:'',bind:''}[kind]
+  // 创建预览跟随最后一次选择；改用公共 Bot 时，专属名称只留在表单里，不创建第二个身份。
+  const leadName=local?botName.trim():candidates.find(item=>item.id===botId)?.name
+  const invalid=!!field&&!name.trim()||member&&(!config.skills.length||!(local?botName.trim():botId))
+    ||!ready||selection.some(item=>!item.alias.trim())||kind==='bind'&&!selection.length
+  /** 项目在个人空间一次创建，任职与范围同时确认。补选目录不默认勾给所有成员。 */
+  function submit(){
+    if(kind==='public'||kind==='team') return request({op:kind,name})
+    if(kind==='bind') return request({op:kind,selection})
+    const identity=local?{botName}:{botId}
+    return request(create?{op:'project',name,selection,...identity,...config}:{op:'appoint',...identity,...config})
+  }
+  return <DecisionPanel title={title} busy={busy} close={form.close} error={form.error}>
+    <div className="choices">
+      <b>{create?'这个项目先找谁？':view.scope.name}</b>
+      {create&&<p className="explain">首位 Bot 兼任项目负责人，之后可以再添加成员。</p>}
+      {kind==='public'&&<p className="explain">公共身份可以复用。加入团队或项目时需分别确认任职。</p>}
+      <fieldset disabled={busy}>
+        {field&&<label className="orgField">{field}<input type="text" maxLength={60} value={name} aria-label={field} onChange={e=>setName(e.target.value)}/></label>}
+        {member&&<>
+          {exclusive&&<div className="row orgChoices">
+            <label><input type="radio" name="identity" checked={local} onChange={()=>setLocal(true)}/>创建专属 Bot</label>
+            <label><input type="radio" name="identity" checked={!local} disabled={!candidates.length} onChange={()=>setLocal(false)}/>选用公共 Bot</label>
+          </div>}
+          {local?<label className="orgField">专属 Bot 名称<input type="text" aria-label="专属 Bot 名称" maxLength={60} value={botName} onChange={e=>setBotName(e.target.value)}/></label>:
+            candidates.length?<label>公共 Bot<select aria-label="公共 Bot" value={botId} onChange={e=>setBotId(e.target.value)}>
+              {candidates.map(bot=><option key={bot.id} value={bot.id}>{bot.name}</option>)}</select></label>:
+            <p className="warm">没有可添加的公共 Bot，请先在个人空间创建。</p>}
+          <Defaults value={config} update={setConfig}/>
+          <p className="explain">{local?'新增一名本项目专属 Bot。':'保留公共身份。'}新增一条任职，不带入其他范围的资料、记忆或权限。</p>
+        </>}
+        {(create||kind==='bind')&&<DirectoryPicker desk={form} selection={selection} change={(next,valid)=>{setSelection(next);setReady(valid)}}/>}
+      </fieldset>
+    </div>
+    <div className="footer row">
+      <div className="flex orgCreateSummary">
+        {create&&<><b>首任负责人 · {leadName||'待填写'}</b>
+          <div className="small">{local?'新建专属身份':'复用公共身份'} · 新增项目任职 · {config.engine}</div></>}
+        <small>{create||kind==='bind'?'已预览 '+selection.length+' 个目录':'仅在本机保存'}</small>
+      </div>
+      <button className="btn" disabled={busy} onClick={form.close}>取消</button>
+      <button className="btn primary" disabled={busy||invalid} onClick={submit}>{confirm}</button>
+    </div>
+  </DecisionPanel>
+}
+
+/** 每项资源独立勾选，使用不可变编号提交。权限收紧可能暂停工作，界面提示用户另行核对。 */
+function Configure({post,form}:{post:Post,form:Form}){
+  const [config,setConfig]=useState<Config>({engine:post.engine,skills:post.skills})
+  const [resources,setResources]=useState(post.resources)
+  const reduced=post.resources.some(id=>!resources.includes(id))
+  return <DecisionPanel title="配置任职" busy={form.busy} close={form.close} error={form.error}>
+    <div className="choices"><b>{form.view.scope.name} · {post.name}</b>
+      <fieldset disabled={form.busy}>
+        <Defaults value={config} update={setConfig}/>
+        {!!form.view.resources.length&&<div className="source"><b>授权目录</b>
+          {form.view.resources.map(item=><label key={item.id} className="orgPick row">
+            <input type="checkbox" aria-label={item.path} checked={resources.includes(item.id)}
+              disabled={!item.available&&!resources.includes(item.id)}
+              onChange={e=>setResources(e.target.checked?[...resources,item.id]:resources.filter(id=>id!==item.id))}/>
+            <span>{item.name}{!item.available&&' · 不可用'}<span className="small">{item.path}</span></span>
+          </label>)}
+        </div>}
+      </fieldset>
+      <p className="explain">默认值仅在本范围生效，不修改已派发工作的实际配置。</p>
+      {reduced&&<p className="warm">减少访问权限可能暂停依赖该目录的工作。请核对相关步骤，再决定是否保存。</p>}
+    </div>
+    <div className="footer row"><span className="flex"/><button className="btn" disabled={form.busy} onClick={form.close}>取消</button>
+      <button className="btn primary" disabled={form.busy||!config.skills.length}
+        onClick={()=>form.request({op:'configure',postId:post.id,...config,resources})}>确认保存</button></div>
+  </DecisionPanel>
+}
+
+/** 工作状态和原因来自同一份服务回执。预览时不显示撤回入口，防止将拟变更误当成当前状态。 */
+function WorkList({rows,withdraw}:{rows:WorkView[],withdraw?:(work:WorkView)=>void}){
+  if(!rows.length) return <p className="explain">暂无相关步骤</p>
+  return <>{rows.map(row=><div key={row.id} data-work-id={row.id} className="orgStep spread">
+    <div className="flex"><b>{row.title}</b>
+      {row.reason&&<p className="small">{row.reason}</p>}
+      {row.approvalExpired&&<p className="warm">原操作许可失效</p>}</div>
+    <span className={'pill'+(row.status==='已暂停'||row.status==='待核实'?' a':'')}>{row.status}</span>
+    {withdraw&&row.canWithdraw&&<button className="btn" onClick={()=>withdraw(row)}>撤回</button>}
+  </div>)}</>
+}
+
+/** 撤任、解绑和撤回都需单独确认。保留原工作归属，已启动步骤不提供自动重试。 */
+function Confirmation({panel,form}:{panel:Extract<Panel,{kind:'remove'|'withdraw'}>,form:Form}){
+  const removing=panel.kind==='remove'
+  const post=removing&&'postId' in panel.target?panel.target.postId:undefined
+  const title=!removing?'撤回等待步骤':post?'撤销任职':'解除关联'
+  const confirm=!removing?'确认撤回':post?'确认撤销':'确认解绑'
+  const scope=form.view.scope
+  const identity=form.view.posts.find(row=>row.id===post)
+  return <DecisionPanel title={title} busy={form.busy} close={form.close} error={form.error}>
+    <div className="choices">
+      <b>{scope.name} · {removing?panel.name:panel.work.title}</b>
+      {removing?<><p className="explain">{post?
+        (identity?.exclusive?'专属身份仍归本项目。':'保留公共身份。')+'原草稿和历史留在原范围。该任职失去后续权限，私聊和记忆不会转交。':
+        '只解除项目关联并撤销相关权限，保留磁盘文件和外部记录。'}</p>
+        {post===scope.leadId&&<p className="warm">项目负责人将变为待指定，原任务不会自动改派。</p>}
+        <h3>确认后受影响的步骤 · {panel.work.length}</h3><WorkList rows={panel.work}/>
+        <p className="scopeNote">无关工作继续。未启动的步骤可以撤回，改派需另行确认。已启动的操作请先核实结果。</p>
+      </>:<p className="explain">仅撤回这个未启动的步骤，依赖它的后续工作将暂停，相关许可失效。</p>}
+    </div>
+    <div className="footer row"><span className="flex"/><button className="btn" disabled={form.busy} onClick={form.close}>取消</button>
+      <button className="btn primary" disabled={form.busy} onClick={()=>form.request(removing?
+        {op:'remove',target:panel.target,reviewId:panel.reviewId}:{op:'withdraw',workId:panel.work.id})}>{confirm}</button></div>
+  </DecisionPanel>
+}
+
+type Preview={lead:LeadReview,reviewId:string,cards:TaskCard[]}
+
+/** 复核默认联系人变化，任务交付、操作申请和执行状态均取原卡，不从职位推断。 */
+function LeadPreview({preview,scope}:{preview:Preview,scope:string}){
+  const {lead,cards}=preview
+  return <div className="reviewBox">
+    <h3>改由{lead.candidate}跟进{scope}</h3>
+    <p>{lead.previous??'待指定'} → {lead.candidate} · 任职 v{lead.permission}</p>
+    <p className="explain">原任务的交付人保持不变。{lead.previous&&'原负责人保留普通任职。'}不转交原私聊、草稿、记忆或操作许可。</p>
+    <h3>已有任务 · {cards.length}</h3>
+    {cards.map(card=><div key={card.taskId} className="source">
+      <b>{card.title}</b><p>交付人 · {card.delivery.name}</p>
+      {card.steps.filter(step=>step.applicant).map(step=><p className="small" key={step.id}>{step.title} · 申请者 {step.applicant}</p>)}
+    </div>)}
+  </div>
+}
+
+/** 只从本项目的有效普通任职选人。候选或视图版本变化后，不能拿旧核对号直接更换负责人。 */
+function LeadEditor({form,candidate}:{form:Form,candidate?:string}){
+  const {view,busy,stale,request}=form
+  const {scope}=view
+  const options=view.posts.filter(post=>post.id!==scope.leadId)
+  const [postId,choose]=useState(options.find(post=>post.id===candidate)?.id??'')
+  const [preview,setPreview]=useState<Preview>()
+  const selected=options.find(post=>post.id===postId)
+  const title=scope.leadId?'更换负责人':'补任负责人'
+  /** 复核时绑定同一项目、候选和版本。签发的核对号只供本次预览使用。 */
+  async function review(){
+    const {id,leadRevision}=scope
+    const result=await request({op:'leadReview',postId,leadRevision})
+    if(!result?.lead||!result.reviewId||result.lead.scopeId!==id) return
+    if(result.lead.postId===postId&&result.lead.leadRevision===leadRevision)
+      setPreview({lead:result.lead,reviewId:result.reviewId,cards:result.cards??[]})
+  }
+  /** 他窗已改变任职时仍只提交原版本，服务将返回冲突和最新状态，不重发。 */
+  function apply(){
+    if(!preview||preview.lead.postId!==postId) return
+    return request({op:'leadChange',postId,leadRevision:preview.lead.leadRevision,reviewId:preview.reviewId})
+  }
+  return <DecisionPanel title={title} busy={busy} close={form.close} error={form.error}>
+    <div className="choices">
+      <b>{scope.name} · 任期 v{scope.leadRevision}</b>
+      {stale?<p className="warning">任职已变化。原选择为{selected?.name??'未选择'}，需重新核对本项目。</p>:<>
+        <p className="explain">现任 · {view.terms[0]?.name??'待指定'}</p>
+        {candidate&&!options.some(post=>post.id===candidate)&&<p className="warm">
+          {candidate===scope.leadId?'原选择已是现任，无需重复确认。':'原候选任职已失效，请重新选择。'}</p>}
+        {options.length?<label>候选负责人<select aria-label="候选负责人" disabled={busy} value={postId}
+          onChange={event=>{choose(event.target.value);setPreview(undefined)}}>
+          <option value="">请选择本项目成员</option>
+          {options.map(post=><option key={post.id} value={post.id}>
+            {post.name}{options.some(other=>other.id!==post.id&&other.name===post.name)?' · '+post.id.slice(-6):''}
+          </option>)}</select></label>:<p className="warm">没有其他在任成员，请先在本项目添加任职。</p>}
+        {selected&&<p className="explain">{selected.skills.join('、')} · {selected.engine} · 仅本地预览</p>}
+        {preview&&<LeadPreview preview={preview} scope={scope.name}/>}
+      </>}
+    </div>
+    <div className="footer row"><span className="flex"/><button className="btn" disabled={busy} onClick={form.close}>取消</button>
+      {preview?<button className="btn primary" disabled={busy} onClick={apply}>{scope.leadId?'确认换任':'确认补任'}</button>:
+        <button className="btn primary" disabled={busy||!selected} onClick={review}>预览换任</button>}
+    </div>
+  </DecisionPanel>
+}
+
+/** 历史只有原署名与任期。重新取得只读权限后，才一并展示原稿和本窗口尚未提交的编辑。 */
+function History({form}:{form:Form}){
+  const [selected,select]=useState<LeadTerm>()
+  const local=selected&&form.edits.current.get(selected.termId)
+  /** 按原任期精确核权，不能根据姓名、同一 Bot 的新任期或本地缓存恢复旧内容。 */
+  async function inspect(termId:string){
+    select(undefined)
+    const item=(await form.request({op:'term',termId}))?.term
+    if(item?.readable&&item.scopeId===form.view.scope.id&&item.termId===termId) select(item)
+  }
+  return <DecisionPanel title="任期历史" busy={form.busy} close={form.close} error={form.error}>
+    <div className="choices"><b>{form.view.scope.name}</b>
+      <p className="explain">按时间倒序展示。原任职失效后仅保留署名。</p>
+      {form.view.terms.map(term=><div key={term.termId} className="source">
+        <div className="spread"><div className="flex"><b>{term.name} · v{term.leadRevision}</b>
+          <div className="small">{new Date(term.startedAt).toLocaleString()} 至 {term.endedAt?new Date(term.endedAt).toLocaleString():'今'}</div></div>
+          {term.postId&&<button className="btn" disabled={form.busy||!term.readable}
+            aria-label={'查看第'+term.leadRevision+'次任职'} onClick={()=>inspect(term.termId)}>{term.readable?'查看原稿':'任职已失效'}</button>}
+        </div>
+        {selected?.termId===term.termId&&<div className="orgHistory">
+          <b>已保存草稿 · 只读</b><p>{selected.draft||'暂无草稿'}</p>
+          {local&&<><b>本窗口未保存的编辑</b><p>{local.body}</p></>}
+        </div>}
+      </div>)}
+    </div>
+  </DecisionPanel>
+}
+
+/** 组织页的每项决定只有一个模态入口，取消或 Esc 都只关闭当前选择。 */
+function Editor({panel,form}:{panel:Panel,form:Form}){
+  switch(panel.kind){
+    case 'lead':return <LeadEditor form={form} candidate={panel.candidate}/>
+    case 'history':return <History form={form}/>
+    case 'configure':return <Configure post={panel.post} form={form}/>
+    case 'remove':
+    case 'withdraw':return <Confirmation panel={panel} form={form}/>
+    default:return <NewEntry kind={panel.kind} form={form}/>
+  }
+}
+
+type Actions={desk:Desk,show:(panel:Panel)=>void,check:(target:Target,name:string)=>void}
+
+/** 项目按真实目录展示，用户改过的别名不作为检索或解绑依据。 */
+function Resources({desk,show,check}:Actions){
+  const {view,busy,request}=desk
+  return <section className="reviewBox">
+    <div className="spread"><h3>项目目录 · {view.resources.length}</h3><div className="row">
+      {!!view.resources.length&&<button className="link row" disabled={busy} onClick={()=>request({op:'refresh'})}><RefreshCw/>刷新索引</button>}
+      <button className="btn" disabled={busy} onClick={()=>show({kind:'bind'})}><FolderPlus/>关联目录</button>
+    </div></div>
+    {!view.resources.length&&<p className="explain">暂无关联目录，仍可管理成员和草稿。</p>}
+    {view.resources.map(item=><div className="source" key={item.id}>
+      <div className="spread"><b className="flex">{item.name}</b>
+        <button className="link" aria-label={'解绑'+item.name} disabled={busy} onClick={()=>check({resourceId:item.id},item.path)}>解除关联</button></div>
+      <small>{item.path}</small><IndexSummary resource={item}/>
+    </div>)}
+  </section>
+}
+
+/** 从当前范围挑选任职。查看工作只筛选原列表，联系成员时另向服务重新确认该入口。 */
+function Members({desk,show,check,contact,filter}:Actions&{contact:(post:Post)=>void,filter:(post:Post)=>void}){
+  const {view,busy}=desk
+  const personal=view.scope.kind==='personal'
+  return <section className="reviewBox">
+    <div className="spread"><h3>当前成员 · {view.posts.length}</h3>
+      {!personal&&<button className="btn primary" disabled={busy} onClick={()=>show({kind:'appoint'})}><Plus/>添加任职</button>}</div>
+    {!view.posts.length&&<p className="explain">暂无成员，请先添加任职。</p>}
+    {view.posts.map(post=>{
+      const lead=post.id===view.scope.leadId
+      const role=lead?(personal?'默认总管':'项目负责人'):(post.exclusive?'项目专属':'公共 Bot')
+      return <div className="orgStep row" key={post.id}>
+        <Face post={post} lead={lead}/><div className="flex"><b>{post.name}</b> · {role}
+          <p className="small">{post.skills.join('、')} · {post.engine}{lead&&post.exclusive&&' · 项目专属'}</p></div>
+        <button className="btn" disabled={busy} aria-label={'联系'+post.name} onClick={()=>contact(post)}>联系</button>
+        <button className="btn" disabled={busy} aria-label={'查看'+post.name+'的相关工作'} onClick={()=>filter(post)}>查看工作</button>
+        <button className="btn" disabled={busy} aria-label={'配置'+post.name} onClick={()=>show({kind:'configure',post})}>配置</button>
+        {!personal&&<button className="link" disabled={busy} aria-label={'撤销'+post.name+'的任职'}
+          onClick={()=>check({postId:post.id},post.name)}>撤销任职</button>}
+      </div>
+    })}
+  </section>
+}
+
+/** 个人空间中的公共名单只是身份列表。创建后仍须在目标范围逐个授予任职。 */
+function Personal({desk,show}:Pick<Actions,'desk'|'show'>){
+  return <><div className="row">
+    <button className="btn primary" disabled={desk.busy} onClick={()=>show({kind:'project'})}><FolderPlus/>新建项目</button>
+    <button className="btn" disabled={desk.busy} onClick={()=>show({kind:'team'})}><Plus/>新建团队</button>
+    <button className="btn" disabled={desk.busy} onClick={()=>show({kind:'public'})}><Plus/>新建公共 Bot</button></div>
+    <div className="reviewBox"><h3>公共 Bot</h3>
+      <div className="row orgChoices">{desk.view.bots.map(bot=><span className="pill" key={bot.id}>{bot.name}</span>)}</div>
+      <small>公共身份可在项目和团队分别任职。资料 Bot 的个人对话请从个人聊天进入。</small></div>
+  </>
+}
+
+/** 现任变动只更新项目入口。过期候选必须重新预览，不让旧决定直接切换任职。 */
+function LeadBar({desk,show,comparison}:Pick<Actions,'desk'|'show'>&{comparison?:Comparison}){
+  const {scope,terms}=desk.view
+  const lead=terms[0]
+  return <>
+    {comparison&&<div role="alert" className="warning spread orgCompare">
+      <div className="flex">任职已变化，未提交原决定。<div>原选择 · {comparison.name}（v{comparison.revision}）</div>
+        现任 · {lead.name}（v{scope.leadRevision}）</div>
+      <button className="btn" disabled={desk.busy} onClick={()=>show({kind:'lead',candidate:comparison.postId})}>重新核对</button>
+    </div>}
+    <div className="orgLead spread"><div className="flex">
+      {scope.leadId?<button className="link" disabled={desk.busy} aria-label="进入负责人对话"
+        onClick={()=>desk.request({op:'select',targetId:scope.id})}>项目负责人 · {lead.name} · v{scope.leadRevision}</button>:
+        <p className="warm">项目负责人待指定，其他成员仍可独立工作。</p>}
+    </div>
+      <button className="btn" disabled={desk.busy} onClick={()=>show({kind:'history'})}>任期历史</button>
+      <button className={'btn'+(scope.leadId?'':' primary')} disabled={desk.busy} onClick={()=>show({kind:'lead'})}>
+        {scope.leadId?'更换负责人':'补任负责人'}</button>
+    </div>
+  </>
+}
+
+type OrgPage={
+  back:()=>void,entry?:Entry,initialScope?:string,nav?:RenderNav,jump?:Jump,
+  drafts:ReturnType<typeof useOrganizationEdits>,onScope?:(scope:string)=>void
+}
+
+/** 仅在用户明确要求新窗口时构建独立的组织视图。未发输入随该窗口保留，不与主窗共享。 */
+export function Companion({back}:{back:()=>void}){
+  const drafts=useOrganizationEdits()
+  return <Organization back={back} drafts={drafts}/>
+}
+
+/** 主窗口在统一侧栏内切换，直达具体请求时保留原任务目标。窄屏继续沿用原生详情抽屉。 */
+export function Organization({back,entry,initialScope,nav,jump,drafts,onScope}:OrgPage){
+  const state=useOrganization(entry,initialScope,jump)
+  const {taskEdits,edits}=drafts
+  const {view,busy,request,error,check,panel,setPanel:show,stale}=state
+  // 统一标题由已经核准的范围决定。创建项目和换任也在原窗口内更新，不借旧名称推断新归属。
+  useEffect(()=>{if (view) onScope?.(view.scope.kind==='personal'?'AI 组织':view.scope.name)},[view?.scope.id,onScope])
+  const [collapsed,setCollapsed]=useState(false)
+  // 切换后筛选只保留编号，不能在旧筛选对象中保留其他任职的草稿与规则。
+  const [filter,setFilter]=useState<string>()
+  const drawer=useRef<HTMLDialogElement>(null)
+  const work=useRef<HTMLElement>(null)
+  // 与个人聊天使用相同的断点。恢复宽屏必须释放模态焦点。
+  useEffect(()=>{
+    const media=matchMedia('(max-width:1120px)')
+    /** 窗口跨越三栏断点时恢复默认详情位置，防止不可见抽屉拦截键盘。 */
+    function resize(){drawer.current?.close();setCollapsed(false)}
+    media.addEventListener('change',resize)
+    return ()=>media.removeEventListener('change',resize)
+  },[])
+  if(!view) return <div className="frame organization">{nav?.()}<main className="center col flex">
+    {error?<><p role="alert">{error}</p>
+      <button className="btn" disabled={busy} onClick={()=>request({op:'open'})}>重新选择范围</button>
+      <button className="link" onClick={back}>返回个人聊天</button></>:<p role="status">正在核对任职…</p>}
+  </main></div>
+  // 成员失去任职后不显示旧详情。筛选和草稿均以精确的任职编号定位。
+  const desk={view,busy,request}
+  const {scope}=view
+  const current=view.posts.find(post=>post.id===state.contact?.postId)
+  const term=state.contact?.termId&&view.terms[0]?.termId===state.contact.termId?view.terms[0]:undefined
+  const selected=view.posts.find(post=>post.id===filter)
+  const task=state.task?.card.scopeId===scope.id?state.task:undefined
+  const focused=task&&view.cards.find(item=>item.taskId===task.card.taskId)
+  const title={personal:'AI 组织',project:'项目团队',team:'团队成员'}[scope.kind]
+  const rows=selected?view.work.filter(item=>item.postId===selected.id):view.work
+  return <div className={'frame organization'+(collapsed?' collapsed':'')}>
+    {nav?nav({view,busy,select:targetId=>void request({op:'select',targetId})}):<CompanionNav {...desk} back={back}/>}
+    <main className="chat col">
+      <div className="top spread"><div className="row flex"><h2>{title}</h2><span className="tag">{scope.name}</span></div>
+        <button className="row" disabled={stale} aria-label="切换详情" onClick={()=>matchMedia('(max-width:1120px)').matches?
+          drawer.current?.showModal():setCollapsed(!collapsed)}><PanelRight/>详情</button></div>
+      {(error&&!panel||stale)&&<div className="warning spread" role="alert">{stale?'任职已变化，请刷新后重新选择联系人。旧草稿不会转交。':error}
+        <button className="link" disabled={busy} onClick={state.refresh}>刷新</button></div>}
+      <PlanSpace key={scope.id} entry={focused?'detail':'project'} scopeId={scope.id} jump={state.destination}
+        disabled={busy||stale} changed={()=>void request({op:'sync'})}>
+      {!stale&&<section className="feed" key={scope.id}><div className="review">
+        {scope.kind==='personal'&&<Personal desk={desk} show={show}/>}
+        {scope.kind==='project'&&<LeadBar desk={desk} show={show} comparison={state.comparison}/>}
+        {current&&(!state.contact?.termId||term)&&<Contact key={term?.termId??current.id} member={current} term={term}
+          desk={desk} edits={edits} leave={()=>state.setContact(undefined)}/>}
+        {scope.kind!=='team'&&<PlanTools/>}
+        <Members desk={desk} show={show} check={check}
+          filter={post=>{setFilter(post.id);work.current?.scrollIntoView({block:'start'})}}
+          contact={post=>request({op:'select',targetId:scope.id,postId:post.id})}/>
+        {scope.kind!=='team'&&<LeadTasks cards={view.cards} request={request} busy={busy} edits={taskEdits}
+          focusId={task?.card.taskId} initialTarget={task?.target}
+          initialStepId={state.destination?.target.page==='work'?state.destination.target.stepId:undefined}/>}
+        {scope.kind==='project'&&<Resources desk={desk} show={show} check={check}/>}
+        <section ref={work} className="reviewBox"><div className="spread">
+          <h3>{selected&&selected.name+' · '}相关工作 · {rows.length}</h3>
+          {selected&&<button className="link" onClick={()=>setFilter(undefined)}>查看全部</button>}</div>
+          <WorkList rows={rows} withdraw={row=>show({kind:'withdraw',work:row})}/>
+        </section>
+      </div></section>}
+      </PlanSpace>
+    </main>
+    {!stale&&<><aside className="right"><Profile view={view} post={current} task={focused}/></aside>
+      <dialog ref={drawer} aria-label={focused?'任务详情':'任职详情'}>
+        <Profile view={view} post={current} task={focused} close={()=>drawer.current?.close()}/></dialog></>}
+    {panel&&<Editor panel={panel} form={{...desk,close:state.close,error,edits,stale}}/>}
+  </div>
+}

@@ -1,0 +1,196 @@
+import {randomUUID} from 'node:crypto'
+import type {DatabaseSync} from 'node:sqlite'
+import type {QueueAnswer,QueueCommand} from '../shared/queue'
+import {checkDestination} from './planDesk'
+import {scopeOf} from './orgRecords'
+import {addBudget,setCapacity} from './queueMeter'
+import {atomic,enqueue,fingerprint,itemOf,items,logEvent,move,type Item} from './queueRecords'
+import {checkSource,questionSource} from './queueSource'
+import {arm,frozen,pauseLater,pauseOne,syncStep} from './queueState'
+import {checkedRow,queueView,taskGroup} from './queueView'
+import {checkReceivers,interrupt,sample} from './queueFacts'
+import {schedule} from './queueSchedule'
+
+type Request={requestId:string,command:QueueCommand}
+type Write=Exclude<QueueCommand,{kind:'list'}>
+type ItemCommand=Extract<Write,{itemId:string}>
+type Result={notice:string,restored?:string|null,drive?:boolean,scope?:string}
+
+/** 仅在当前选定的执行目标内继续对话。正文显式指向其他项目时留在草稿，不能越过分工入口。 */
+function destination(db:DatabaseSync,scope:string,body:string) {
+  try {checkDestination(db,scope,body)}
+  catch {throw Error('SCOPE_DENIED')}
+}
+
+/** 恢复、重试和追发都需重新核对实际输入。原件检查在事务外进行，取得写权后单独核对数据库。 */
+function preflight(db:DatabaseSync,c:Write,files:boolean) {
+  if (c.kind==='sample'&&c.signal==='received') return checkReceivers(db,itemOf(db,c.itemId,c.scopeId),files)
+  const follow=c.kind==='follow'
+  if (!follow&&!(c.kind==='act'&&(c.action==='retry'||c.action==='resume'))) return
+  const item=itemOf(db,c.itemId,c.scopeId)
+  // 只有追发带入新文字。重试与恢复仍用原输入，三者均不得沿用已失效的来源。
+  if (follow) destination(db,item.scope,c.body)
+  checkSource(db,item.source,files)
+}
+
+/** 任务预算只追加次数。暂停针对当前版本可暂停项逐个生效，仍须等待各自的打断结果。 */
+function changeTask(db:DatabaseSync,c:Extract<Write,{kind:'taskPause'|'budget'}>):Result {
+  const {group,list}=taskGroup(db,c.scopeId,c.taskId,c.version)
+  const scope=group.scopeId
+  if (c.kind==='budget') {
+    // 额度修订独立于步骤修订，同一批次的两个窗口不能重复增加相同的可调用次数。
+    addBudget(db,scope,c.taskId,c.amount,c.revision)
+    logEvent(db,list[0],'用户追加额度','增加 '+c.amount+' 次，不改变原授权。')
+    return {scope,notice:'已追加任务调用次数，未启动或批准任何操作。'}
+  }
+  if (group.token!==c.token||!group.canPause) throw Error('REVISION_CONFLICT')
+  // 打断一个回合可能已经暂停排在它后面的项。逐次重取，不能将已暂停项当作旧排队项重复写入。
+  for (const entry of list) {
+    const item=itemOf(db,entry.id)
+    if (frozen(item)||item.workState==='withdrawn') continue
+    if (item.state==='running') interrupt(db,item)
+    if (item.state==='queued') pauseOne(db,item,'用户暂停了本任务，继续前须分别核对。')
+  }
+  return {scope,notice:'已暂停本任务的等待项。仍在运行的回合须核实停止结果。'}
+}
+
+/** 撤回和领取使用同一条目修订。只回传原未发正文，已有草稿的去留由原入口用户决定。 */
+function control(db:DatabaseSync,item:Item,action:Extract<Write,{kind:'act'}>['action']):Result {
+  const scope=item.scope
+  if (action==='stop') {
+    interrupt(db,item)
+    return {scope,notice:'已请求打断，原名额仍在占用。'}
+  }
+  // 暂停未启动项没有占用需要回收，但其后序仍依赖这一条，须同步暂停。
+  if (action==='pause') {
+    pauseOne(db,item,'用户已暂停，继续前重新核对。')
+    pauseLater(db,item)
+    return {scope,notice:'已暂停本条和受影响的后续工作。'}
+  }
+  // 只有确认尚未启动的项可撤回。正文由回执读取时按最新权限决定能否交还。
+  if (action==='withdraw') {
+    const next=move(db,item,'withdrawn','用户已撤回，未启动。')
+    logEvent(db,next,'已撤回','没有新增调用。')
+    syncStep(db,next)
+    // 同步工作卡之后才知道整步是否撤回。若只撤回运行中的下一条，不暂停依赖原步骤的其他工作。
+    if (!item.taskId||itemOf(db,next.id).workState==='withdrawn') pauseLater(db,next)
+    return {scope,notice:'已撤回，未发起本次调用。',restored:item.id}
+  }
+  // 历史尝试不删除。用户主动重试才进入下一轮，旧回执无法覆盖新尝试，已消耗额度不退还。
+  const ready=move(db,item,'queued','')
+  arm(db,ready)
+  logEvent(db,ready,action==='retry'?'用户确认重试':'用户确认恢复')
+  syncStep(db,ready)
+  return {scope,drive:true,notice:'已按原配置重新排队，启动前仍要核对名额。'}
+}
+
+/** 所有动作绑定本窗口刚看过的条目。审批、任职和顺序变化后不能凭旧按钮作出另一项决定。 */
+function changeItem(db:DatabaseSync,c:ItemCommand):Result {
+  const item=itemOf(db,c.itemId,c.scopeId)
+  const row=checkedRow(db,item,c.token)
+  if (c.kind==='act') {
+    if (!row.actions.includes(c.action)) throw Error('REVISION_CONFLICT')
+    return control(db,item,c.action)
+  }
+  // 只有释放名额的明确回执能触发下一次调度。失联或补充签收都不能借机重发。
+  if (c.kind==='sample') {
+    if (!row.signals.includes(c.signal)) throw Error('REVISION_CONFLICT')
+    return {scope:item.scope,notice:sample(db,item,c.signal),drive:['stopped','done','failed','notStarted'].includes(c.signal)}
+  }
+  // 下一条只沿用本步骤，不能靠聊天追加参与者或改变分工。运行中的回合仍占第一位。
+  if (!row.canFollow) throw Error('REVISION_CONFLICT')
+  const next=enqueue(db,item.source,c.body,item.lane)
+  arm(db,next)
+  return {scope:item.scope,notice:'已加入同一会话，等待前序。'}
+}
+
+/** 分别保存名额、用户调度与普通提问。一次调度只启用当前已确认的项，不改变其他任务额度。 */
+function apply(db:DatabaseSync,c:Write):Result {
+  switch (c.kind) {
+    case 'capacity':
+      setCapacity(db,c.capacity,c.expected)
+      return {notice:'已设置隔离演练的并发名额。现有占用保留到核实结束。'}
+    case 'budget':case 'taskPause': return changeTask(db,c)
+    case 'dispatch':
+      // 用户只授权本次可见且未冻结的排队项。后来才加入的任务仍需独立确认。
+      for (const item of items(db,c.scopeId)) {
+        if (item.state==='queued'&&!frozen(item)&&item.workState!=='withdrawn') arm(db,item)
+      }
+      return {notice:'已核对就绪项，可在队列中查看实际启动结果。',drive:true,scope:c.scopeId}
+    case 'question': return question(db,c.body)
+    default: return changeItem(db,c)
+  }
+}
+
+/** 普通问题取个人总管当前配置和独立会话，不产生任务、任务额度或项目目录引用。 */
+function question(db:DatabaseSync,body:string):Result {
+  const scope=String(db.prepare("SELECT id FROM org_scopes WHERE kind='personal'").get()?.id)
+  destination(db,scope,body)
+  const source=questionSource(db,scope,body)
+  // 任职和权限修订必须同时一致，仅凭总管同名不能续接原提问。
+  const prior=db.prepare(`SELECT lane FROM queue_items WHERE scope=? AND taskId IS NULL
+    AND json_extract(source,'$.permission')=? AND json_extract(source,'$.postId')=? ORDER BY ordinal DESC LIMIT 1`)
+    .get(scope,source.permission,source.postId)
+  // 同一配置的个人问答遵循原队列。新配置不接管旧问答的线程或输入。
+  const item=enqueue(db,source,body,prior?String(prior.lane):randomUUID())
+  arm(db,item)
+  return {scope,notice:'普通问题已单独受理，没有创建任务。',drive:true}
+}
+
+/** 回执只记录决定和定位，不缓存旧范围的视图或正文。同号重查不再驱动模拟端。 */
+function replay(db:DatabaseSync,a:Request):Result|undefined {
+  const receipt=db.prepare('SELECT * FROM queue_receipts WHERE requestId=?').get(a.requestId)
+  if (!receipt) return
+  if (receipt.digest!==fingerprint(a.command)) throw Error('REQUEST_CONFLICT')
+  return {notice:String(receipt.notice),restored:receipt.restored as string|null}
+}
+
+/** 所有写入先落本地意图，运行时只消费本次新指令。重启后必须核实占用，不从待执行列表自动重送。 */
+function accept(db:DatabaseSync,requestId:string,c:Write) {
+  const prior=replay(db,{requestId,command:c})
+  if (prior) return prior
+  preflight(db,c,true)
+  return atomic(db,()=>{
+    // 核实文件期间另一连接可能已经受理此请求。先回查再复核，避免重复扣减或撤回。
+    const duplicate=replay(db,{requestId,command:c})
+    if (duplicate) return duplicate
+    preflight(db,c,false)
+    const result=apply(db,c)
+    db.prepare('INSERT INTO queue_receipts VALUES(?,?,?,?)')
+      .run(requestId,fingerprint(c),result.notice,result.restored??null)
+    return result
+  })
+}
+
+/** 按原入口和撤回项定位草稿。首次响应和同号重查都先核权，换步或撤权后不返回原文。 */
+function restored(db:DatabaseSync,scope:string|undefined,id?:string|null) {
+  if (!id) return
+  try {
+    const item=itemOf(db,id,scope)
+    checkSource(db,item.source,false)
+    return {lane:item.lane,body:item.body,question:!item.taskId}
+  } catch {return}
+}
+
+export class QueueService {
+  /** 只由独立演练服务构造。副窗口保留项目核对能力，没有主会话与全局名额设置权。 */
+  constructor(private db:DatabaseSync,private secondary=false) {}
+
+  /** 核对窗口范围后再处理请求。只读列表、重开窗口或重复请求不推进队列。 */
+  handle(a:Request,current:string):QueueAnswer {
+    const {db}=this,c=a.command
+    const scope='scopeId' in c?c.scopeId:undefined
+    if (scope?(scope!==current||scopeOf(db,scope).kind==='team'):this.secondary) throw Error('SCOPE_DENIED')
+    if (c.kind==='list') return {view:queueView(db,scope)}
+    const result=accept(db,a.requestId,c)
+    // 回执释放的是全局名额，其他已准入的等待项可继续。手动调度只能推进所选范围。
+    const changed=result.drive?schedule(db,c.kind==='sample'?undefined:scope):new Set<string>()
+    if (result.scope) changed.add(result.scope)
+    // 旧回执重查时若原任职已经失效，告知撤回已落实，避免客户端把禁止回显误当成尚未撤回并反复请求。
+    const draft=restored(db,scope,result.restored),restoreBlocked=!!result.restored&&!draft
+    const notice=restoreBlocked?'已撤回，原权限或分工已变，不再回显旧输入。':result.notice
+    // 单项目释放名额时可能推进其他范围，原窗口只需获知本范围变化，不能通过回执枚举其他项目。
+    const visible=scope?[...changed].filter(id=>id===scope):[...changed]
+    return {view:queueView(db,scope),notice,changed:visible,restored:draft,restoreBlocked}
+  }
+}

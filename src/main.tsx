@@ -6,6 +6,12 @@ import {ReviewPanel} from './ReviewPanel'
 import {MemoryList} from './MemoryPanel'
 import {History} from './History'
 import {Materials} from './Materials'
+import {Companion,Organization} from './Organization'
+import {useWorkbench} from './useWorkbench'
+import {InboxPage} from './InboxPage'
+import {LeadTasks} from './LeadTasks'
+import {PlanSpace,PlanTools} from './PlanSpace'
+import type {TaskCard} from '../shared/leadTasks'
 import logo from './logo.svg'
 import avatar from './bot.svg'
 import './theme.css'
@@ -21,7 +27,7 @@ function Avatar({size=36}:{size?:number}) {
 /** 标题栏标明当前范围，窗口按钮只能控制本窗口。 */
 function Bar({scope}:{scope:string}) {
   return <header className="bar"><div className="row brand"><img src={logo} alt=""/>Bandi</div>
-    <span className="vline"/><div className="row trail flex">工作空间 <ChevronRight/>{scope}</div>
+    <span className="vline"/><div className="row trail flex">工作空间 <ChevronRight/><span>{scope}</span></div>
     <button aria-label="最小化" onClick={()=>window.bandi.control('min')}><Minus/></button>
     <button aria-label="切换最大化" onClick={()=>window.bandi.control('max')}><Square/></button>
     <button aria-label="退出" onClick={()=>window.bandi.control('quit')}><X/></button></header>
@@ -55,13 +61,45 @@ function Details({workspace:w,close}:{workspace:Workspace;close?:()=>void}) {
     </div></>
 }
 
-/** 个人主会话和直接联系始终有独立入口，无项目和引擎时允许本地编辑。 */
+/** 只在个人主会话显示本机任务摘要。窗口切出、任务版号或他窗任职变化后重查，不进入模型输入。 */
+function useTaskCards(visible:boolean,epoch:number) {
+  const [cards,setCards]=useState<TaskCard[]>([])
+  useEffect(()=>{
+    const query=window.organization
+    setCards([])
+    if (!visible||!query) return
+    let active=''
+    /** 用请求号区分失效通知前后的结果，失败时保留个人聊天，不显示过时的联系人。 */
+    function load(background=false){
+      const requestId=crypto.randomUUID()
+      active=requestId
+      // 普通排队更新不卸载用户正在查看的卡。只有权限变化或无法复查才撤下旧详情。
+      if (!background) setCards([])
+      void query!({op:'hub',requestId}).then(reply=>{
+        if (active===requestId) setCards(reply.requestId===requestId&&!reply.error?reply.cards??[]:[])
+      }).catch(()=>{if (active===requestId) setCards([])})
+    }
+    const release=window.onOrgChange?.(()=>load())
+    const releaseQueue=window.onQueueChange?.(()=>load(true))
+    load()
+    return ()=>{active='';release?.();releaseQueue?.()}
+  },[visible,epoch])
+  return visible?cards:[]
+}
+
+/** 个人主会话和直接联系始终有独立入口，点任务时只转交原卡和明确选择的目标。 */
 function App() {
   const w=useWorkspace(), d=w.data
 
   const dialog=useRef<HTMLDialogElement>(null)
   const [collapsed,setCollapsed]=useState(false)
+  const shell=useWorkbench(w)
+  const {org,overview,nav,overlay}=shell
   const disabled=!!w.error||w.busy
+  // 分工只在隔离入口开放，个人问题仍走原聊天。新方案落库后才刷新任务卡。
+  const [epoch,advance]=useState(0)
+  const hub=!!window.organization&&!org&&!overview&&!w.error&&!w.review&&d?.title==='主会话'
+  const cards=useTaskCards(hub,epoch)
   // 本地待办数含运行中的回答。失联后无法继续确认进度，才把这些尝试一并提示为待核实。
   const unknown=(d?.pending??0)-(w.running&&!w.error?1:0)
   // 视口回到三栏时关闭模态层，避免隐藏抽屉继续截获键盘。
@@ -77,8 +115,14 @@ function App() {
     <main className="center col flex"><h2 role="alert">{w.error}</h2>
       <button className="btn" onClick={()=>window.bandi.control('quit')}>关闭窗口</button>
     </main></div>
+  // 切换时移除原范围的全部详情，保留个人聊天的保存状态，避免跨范围复用草稿或附件。
+  if (org&&window.organization) return <div className="page"><Bar scope={shell.orgTitle}/>
+    <Organization key={shell.visit} entry={org.entry} initialScope={org.scopeId}
+      jump={org.jump} drafts={shell.drafts} nav={nav} back={shell.back} onScope={shell.setOrgTitle}/>{overlay}</div>
+  if (overview&&window.onInboxChange) return <div className="page"><Bar scope="工作总览"/>
+    <InboxPage nav={nav()} desk={shell.desk}/>{overlay}</div>
   return <div className={'page'+(collapsed?' collapsed':'')}><Bar scope={scope}/>
-    <div className="frame"><nav className="side col">
+    <div className="frame">{window.organization?nav():<nav className="side col">
       <div className="scope row"><span className="scopeicon center"><UserRound/></span><b>{scope}</b></div>
       {d?.chats.map((chat,index)=><div key={chat.chatId}>
         {index===1&&<div className="sub">常用 Bot</div>}
@@ -86,7 +130,7 @@ function App() {
           onClick={()=>w.open(d,chat.chatId)}>{index?<Avatar size={24}/>:<MessageSquare/>}{chat.title}</button>
       </div>)}
       <div className="sub">项目</div><div className="nav mute"><Folder/>暂无项目</div>
-    </nav>
+    </nav>}
     <main className="chat col"><div className="top spread"><div className="row">
       {d?.title===d?.bot&&d&&<Avatar/>}<h2>{d?.title??'主会话'}</h2><span className="tag">{scope}</span></div>
       <div className="row headActions">{d&&<MemoryList key={d.chatId} workspace={w}/>}
@@ -94,9 +138,15 @@ function App() {
         dialog.current?.showModal():setCollapsed(!collapsed)}><PanelRight/>详情</button></div></div>
       {w.error&&<div className="warning spread" role="alert">{w.error}<button className="link" disabled={w.busy} onClick={()=>w.open(d)}>重新连接</button></div>}
       {unknown>0&&<div className="warning">有 {unknown} 项尝试待核实，未重新执行。</div>}
-      <section className="feed col">{w.review&&d?<ReviewPanel data={d} review={w.review} close={w.closeReview}
+      <section className="feed col">
+        {hub&&<PlanSpace entry="hub" changed={()=>advance(n=>n+1)} disabled={disabled}>
+          <PlanTools body={w.draft?.body}/>
+          {!!cards.length&&<LeadTasks cards={cards} busy={disabled||w.dirty}
+            enter={shell.openTask}/>}
+        </PlanSpace>}
+        {w.review&&d?<ReviewPanel data={d} review={w.review} close={w.closeReview}
         delivery={w.delivery} disabled={disabled} send={w.send}/>:
-        d&&w.history.items.length?<History key={d.chatId} workspace={w} avatar={<Avatar/>}/>:<div className="welcome col">
+        d&&w.history.items.length?<History key={d.chatId} workspace={w} avatar={<Avatar/>}/>:cards.length?null:<div className="welcome col">
         <Avatar size={64}/><h1>{d?.title===d?.bot&&d?'想整理哪些资料？':'今天想推进什么？'}</h1>
         <p className="mute">在个人空间整理资料，无需创建项目。</p>
         <button className="btn primary" disabled={disabled} onClick={()=>document.querySelector<HTMLButtonElement>('[aria-label="选择资料"]')?.click()}><Files/>整理资料</button>
@@ -110,7 +160,7 @@ function App() {
     </main>
     <aside className="right"><Details workspace={w}/></aside>
     <dialog ref={dialog} aria-label="对话详情"><Details workspace={w} close={()=>dialog.current?.close()}/></dialog>
-    </div></div>
+    </div>{overlay}</div>
 }
 /** 输入区只允许保存和核对。仅主栏的独立确认按钮发送，输入法、回车和工具恢复均不能发送。 */
 function Composer({workspace:w}:{workspace:Workspace}) {
@@ -144,4 +194,6 @@ function Composer({workspace:w}:{workspace:Workspace}) {
   </>
 }
 
-createRoot(document.getElementById('root')!).render(<App/>)
+// 副窗没有个人聊天订阅或跨窗草稿，退出只关闭自身，主会话仍在原处。
+createRoot(document.getElementById('root')!).render(window.orgSecondary?
+  <div className="page"><Bar scope="AI 组织"/><Companion back={()=>window.bandi.control('quit')}/></div>:<App/>)

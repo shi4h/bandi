@@ -1,0 +1,28 @@
+/* 总览沿用工作空间的栏宽、标签与核对卡，收起只影响当前页，不改个人对话的面板偏好。 */
+.inboxPage[data-folded=true]{--right:0px}
+.inboxPage[data-folded=true]>.right{display:none}
+.inboxPage .btn.primary:disabled{background:#ded9f8;border-color:#ded9f8;color:#514587}
+.inboxPage .warning,.inboxNotice{overflow-wrap:anywhere}
+.inboxNotice{padding:9px 23px;background:var(--pale);color:var(--purple);font-size:13px}
+
+/* 固定筛选与滚动列表共享居中基线。长范围名只占本控件的宽度，展开时仍能选到完整候选。 */
+.inboxControls{padding-inline:clamp(22px,3vw,60px);flex:none}
+.inboxControls>*{max-width:810px;margin:auto}
+.inboxControls .tabs{height:54px;padding:0}
+.inboxControls .tabs span{font-size:12px;margin-left:7px}
+.inboxControls fieldset{border:0;min-width:0;padding:16px 0 2px;flex-wrap:wrap}
+.inboxControls select{max-width:25%;height:32px}
+.inboxControls small{margin-left:auto}
+
+.inboxResults{overflow-wrap:anywhere}
+.inboxResults .welcome{padding-top:clamp(36px,12vh,120px)}
+.inboxResults .welcome svg{color:var(--purple);width:32px;height:32px}
+.inboxResults .inboxItem{margin:14px 0}
+.inboxItem>.spread+.spread{margin:8px 0 4px}
+.inboxItem>.spread .small{min-width:0}
+.inboxItem>.spread small,.inboxItem .link{flex:none}
+.inboxItem .link{gap:4px}
+.inboxItem p{color:var(--dim);font-size:13px}
+.inboxItem p.small{margin-top:3px;font-size:12px}
+.inboxPage .details .small{margin-bottom:10px}
+.inboxPage dialog{overflow-wrap:anywhere}

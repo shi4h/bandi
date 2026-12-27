@@ -1,0 +1,281 @@
+[
+  {
+    "width": 1440,
+    "capacity": 2,
+    "marker": "1a0857d9",
+    "stages": [
+      {
+        "name": "等待依赖",
+        "at": "2026-12-27T09:40:13.939Z",
+        "steps": [
+          {
+            "title": "开发登录",
+            "status": "执行中",
+            "attempts": "小林 · Codex · 尝试 1 次同会话第 1 位"
+          },
+          {
+            "title": "独立复核",
+            "status": "等待依赖",
+            "attempts": "小禾 · Antigravity · 尝试 0 次同会话第 1 位"
+          },
+          {
+            "title": "整理说明",
+            "status": "执行中",
+            "attempts": "小林 · Codex · 尝试 1 次同会话第 1 位"
+          }
+        ]
+      },
+      {
+        "name": "失败只停下游",
+        "at": "2026-12-27T09:40:14.167Z",
+        "steps": [
+          {
+            "title": "开发登录",
+            "status": "失败",
+            "attempts": "小林 · Codex · 尝试 1 次"
+          },
+          {
+            "title": "独立复核",
+            "status": "已暂停",
+            "attempts": "小禾 · Antigravity · 尝试 0 次同会话第 1 位"
+          },
+          {
+            "title": "整理说明",
+            "status": "执行中",
+            "attempts": "小林 · Codex · 尝试 1 次同会话第 1 位"
+          }
+        ]
+      },
+      {
+        "name": "成员共享额度",
+        "at": "2026-12-27T09:40:14.516Z",
+        "steps": [
+          {
+            "title": "开发登录",
+            "status": "已完成",
+            "attempts": "小林 · Codex · 尝试 2 次"
+          },
+          {
+            "title": "独立复核",
+            "status": "等待额度",
+            "attempts": "小禾 · Antigravity · 尝试 0 次同会话第 1 位"
+          },
+          {
+            "title": "整理说明",
+            "status": "已完成",
+            "attempts": "小林 · Codex · 尝试 1 次"
+          }
+        ]
+      },
+      {
+        "name": "明确恢复复核",
+        "at": "2026-12-27T09:40:14.689Z",
+        "steps": [
+          {
+            "title": "开发登录",
+            "status": "已完成",
+            "attempts": "小林 · Codex · 尝试 2 次"
+          },
+          {
+            "title": "独立复核",
+            "status": "执行中",
+            "attempts": "小禾 · Antigravity · 尝试 1 次同会话第 1 位"
+          },
+          {
+            "title": "整理说明",
+            "status": "已完成",
+            "attempts": "小林 · Codex · 尝试 1 次"
+          }
+        ]
+      }
+    ],
+    "used": 4,
+    "client": "隔离模拟，未执行真实开发和复核"
+  },
+  {
+    "width": 1280,
+    "capacity": 2,
+    "marker": "08ca1e5e",
+    "stages": [
+      {
+        "name": "等待依赖",
+        "at": "2026-12-27T09:40:25.084Z",
+        "steps": [
+          {
+            "title": "开发登录",
+            "status": "执行中",
+            "attempts": "小林 · Codex · 尝试 1 次同会话第 1 位"
+          },
+          {
+            "title": "独立复核",
+            "status": "等待依赖",
+            "attempts": "小禾 · Antigravity · 尝试 0 次同会话第 1 位"
+          },
+          {
+            "title": "整理说明",
+            "status": "执行中",
+            "attempts": "小林 · Codex · 尝试 1 次同会话第 1 位"
+          }
+        ]
+      },
+      {
+        "name": "失败只停下游",
+        "at": "2026-12-27T09:40:25.278Z",
+        "steps": [
+          {
+            "title": "开发登录",
+            "status": "失败",
+            "attempts": "小林 · Codex · 尝试 1 次"
+          },
+          {
+            "title": "独立复核",
+            "status": "已暂停",
+            "attempts": "小禾 · Antigravity · 尝试 0 次同会话第 1 位"
+          },
+          {
+            "title": "整理说明",
+            "status": "执行中",
+            "attempts": "小林 · Codex · 尝试 1 次同会话第 1 位"
+          }
+        ]
+      },
+      {
+        "name": "成员共享额度",
+        "at": "2026-12-27T09:40:25.581Z",
+        "steps": [
+          {
+            "title": "开发登录",
+            "status": "已完成",
+            "attempts": "小林 · Codex · 尝试 2 次"
+          },
+          {
+            "title": "独立复核",
+            "status": "等待额度",
+            "attempts": "小禾 · Antigravity · 尝试 0 次同会话第 1 位"
+          },
+          {
+            "title": "整理说明",
+            "status": "已完成",
+            "attempts": "小林 · Codex · 尝试 1 次"
+          }
+        ]
+      },
+      {
+        "name": "明确恢复复核",
+        "at": "2026-12-27T09:40:25.756Z",
+        "steps": [
+          {
+            "title": "开发登录",
+            "status": "已完成",
+            "attempts": "小林 · Codex · 尝试 2 次"
+          },
+          {
+            "title": "独立复核",
+            "status": "执行中",
+            "attempts": "小禾 · Antigravity · 尝试 1 次同会话第 1 位"
+          },
+          {
+            "title": "整理说明",
+            "status": "已完成",
+            "attempts": "小林 · Codex · 尝试 1 次"
+          }
+        ]
+      }
+    ],
+    "used": 4,
+    "client": "隔离模拟，未执行真实开发和复核"
+  },
+  {
+    "width": 1024,
+    "capacity": 2,
+    "marker": "71b397fc",
+    "stages": [
+      {
+        "name": "等待依赖",
+        "at": "2026-12-27T09:40:36.187Z",
+        "steps": [
+          {
+            "title": "开发登录",
+            "status": "执行中",
+            "attempts": "小林 · Codex · 尝试 1 次同会话第 1 位"
+          },
+          {
+            "title": "独立复核",
+            "status": "等待依赖",
+            "attempts": "小禾 · Antigravity · 尝试 0 次同会话第 1 位"
+          },
+          {
+            "title": "整理说明",
+            "status": "执行中",
+            "attempts": "小林 · Codex · 尝试 1 次同会话第 1 位"
+          }
+        ]
+      },
+      {
+        "name": "失败只停下游",
+        "at": "2026-12-27T09:40:36.384Z",
+        "steps": [
+          {
+            "title": "开发登录",
+            "status": "失败",
+            "attempts": "小林 · Codex · 尝试 1 次"
+          },
+          {
+            "title": "独立复核",
+            "status": "已暂停",
+            "attempts": "小禾 · Antigravity · 尝试 0 次同会话第 1 位"
+          },
+          {
+            "title": "整理说明",
+            "status": "执行中",
+            "attempts": "小林 · Codex · 尝试 1 次同会话第 1 位"
+          }
+        ]
+      },
+      {
+        "name": "成员共享额度",
+        "at": "2026-12-27T09:40:36.681Z",
+        "steps": [
+          {
+            "title": "开发登录",
+            "status": "已完成",
+            "attempts": "小林 · Codex · 尝试 2 次"
+          },
+          {
+            "title": "独立复核",
+            "status": "等待额度",
+            "attempts": "小禾 · Antigravity · 尝试 0 次同会话第 1 位"
+          },
+          {
+            "title": "整理说明",
+            "status": "已完成",
+            "attempts": "小林 · Codex · 尝试 1 次"
+          }
+        ]
+      },
+      {
+        "name": "明确恢复复核",
+        "at": "2026-12-27T09:40:36.844Z",
+        "steps": [
+          {
+            "title": "开发登录",
+            "status": "已完成",
+            "attempts": "小林 · Codex · 尝试 2 次"
+          },
+          {
+            "title": "独立复核",
+            "status": "执行中",
+            "attempts": "小禾 · Antigravity · 尝试 1 次同会话第 1 位"
+          },
+          {
+            "title": "整理说明",
+            "status": "已完成",
+            "attempts": "小林 · Codex · 尝试 1 次"
+          }
+        ]
+      }
+    ],
+    "used": 4,
+    "client": "隔离模拟，未执行真实开发和复核"
+  }
+]

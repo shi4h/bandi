@@ -1,0 +1,21 @@
+/* 三类页面沿用相同侧栏和断点。长项目名自然换行，窗口选项与项目切换分开。 */
+.workspaceNav>*{flex:none}
+.workspaceNav .nav{text-align:left;overflow-wrap:anywhere}
+.workspaceNav .avatar,.organization .workspaceNav .avatar{width:24px;height:24px}
+.workspaceNav .navEmpty{padding:5px 11px}
+.workspaceNav .navInbox{gap:4px}
+.workspaceNav .navInbox .pill{font-size:12px;padding:0 7px;margin-left:auto;color:var(--purple);background:var(--pale)}
+.workspaceNav .navBell{width:32px;height:32px;position:relative;color:var(--dim);border-radius:8px}
+.workspaceNav .navBell:hover{background:var(--pale)}
+.workspaceNav .navBell[data-unread=true]::after{content:"";position:absolute;top:5px;right:5px;background:var(--purple);width:6px;height:6px;border-radius:50%}
+.workspaceNav .navNext{padding:3px 11px 4px 40px}
+.windowOptions{margin-top:auto;padding:14px 0 10px}
+.windowOptions .nav{color:var(--dim);font-size:13px}
+.windowOptions .windowExtra{color:var(--purple)}
+.page .bar .trail{min-width:0;white-space:nowrap;overflow:hidden}
+.page .bar .trail span{overflow:hidden;text-overflow:ellipsis}
+.inboxRecords .inboxRecord{padding:9px 0;gap:12px}
+.inboxRecords .inboxRecord .flex{min-width:0;overflow-wrap:anywhere}
+.inboxRecords .recordBody{white-space:pre-wrap;overflow-wrap:anywhere}
+.inboxRecords h3,.inboxRecords p{overflow-wrap:anywhere}
+.taskSteps [data-work-id]:focus,.queueItem[data-queue-item]:focus{outline:2px solid var(--purple);outline-offset:1px;background:var(--pale)}
