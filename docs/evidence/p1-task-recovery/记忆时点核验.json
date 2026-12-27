@@ -1,0 +1,85 @@
+{
+  "ok": true,
+  "externalRequests": 0,
+  "cases": {
+    "cancel": {
+      "memoryCount": 0,
+      "selected": 0,
+      "toolsDropped": 5,
+      "cacheKeyObserved": true,
+      "presetExcluded": true,
+      "threadChecked": true,
+      "nativeMemoryRows": [
+        0,
+        0,
+        1
+      ],
+      "localRequests": 1,
+      "scopeId": "A"
+    },
+    "confirm": {
+      "memoryCount": 1,
+      "selected": 0,
+      "toolsDropped": 5,
+      "cacheKeyObserved": true,
+      "presetExcluded": true,
+      "threadChecked": true,
+      "nativeMemoryRows": [
+        0,
+        0,
+        1
+      ],
+      "localRequests": 1,
+      "scopeId": "A"
+    },
+    "other": {
+      "memoryCount": 0,
+      "selected": 0,
+      "toolsDropped": 5,
+      "cacheKeyObserved": true,
+      "presetExcluded": true,
+      "threadChecked": true,
+      "nativeMemoryRows": [
+        0,
+        0,
+        1
+      ],
+      "localRequests": 1,
+      "scopeId": "B"
+    },
+    "revoke": {
+      "memoryCount": 0,
+      "selected": 0,
+      "toolsDropped": 5,
+      "cacheKeyObserved": true,
+      "presetExcluded": true,
+      "threadChecked": true,
+      "nativeMemoryRows": [
+        0,
+        0,
+        1
+      ],
+      "localRequests": 1,
+      "scopeId": "A"
+    }
+  },
+  "agentId": "Codex",
+  "clientVersion": "0.180.0",
+  "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+  "nativeMemory": false,
+  "profileRef": "CDX-memory-loopback-01",
+  "policyRevision": "P1-CDX-MEM-LOCAL-01",
+  "distinctRoots": true,
+  "distinctCacheKeys": true,
+  "distinctThreads": true,
+  "distinctTurns": true,
+  "memoryCounts": [
+    0,
+    1,
+    0,
+    0
+  ],
+  "sequential": true,
+  "deliveries": 4,
+  "staleBlocked": true
+}

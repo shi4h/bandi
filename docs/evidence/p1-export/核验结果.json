@@ -1,0 +1,763 @@
+{
+  "mode": "隔离模拟",
+  "results": [
+    {
+      "width": 1440,
+      "route": "quick",
+      "acceptedVersion": 3,
+      "taskCount": 1,
+      "attempts": 2,
+      "versions": 3,
+      "acceptedCount": 1,
+      "pickerCancelled": true,
+      "restored": true,
+      "historyReadOnly": true,
+      "markdownMatched": true,
+      "protectedTargets": {
+        "cancelNew": {
+          "atDecision": {
+            "exists": false
+          },
+          "after": {
+            "exists": false
+          }
+        },
+        "cancelOverwrite": {
+          "atDecision": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          },
+          "after": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          }
+        },
+        "changed": {
+          "preview": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          },
+          "atDecision": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          },
+          "after": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          }
+        },
+        "failed": {
+          "atDecision": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          },
+          "after": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          }
+        }
+      },
+      "rows": [
+        {
+          "action": "task.exportCancel",
+          "state": "cancelled",
+          "beforeDigest": null,
+          "beforeSize": 0,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportCancel",
+          "state": "cancelled",
+          "beforeDigest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87",
+          "beforeSize": 18,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "changed",
+          "beforeDigest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87",
+          "beforeSize": 18,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "failed",
+          "beforeDigest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe",
+          "beforeSize": 27,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "succeeded",
+          "beforeDigest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe",
+          "beforeSize": 27,
+          "afterDigest": "34e3100ed3e6b8eb09e52af0d6eba67084f66e57e0267c1dc15a3e9c4804b7c1",
+          "afterSize": 313
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "succeeded",
+          "beforeDigest": null,
+          "beforeSize": 0,
+          "afterDigest": "34e3100ed3e6b8eb09e52af0d6eba67084f66e57e0267c1dc15a3e9c4804b7c1",
+          "afterSize": 313
+        }
+      ],
+      "memory": {
+        "available": [
+          0,
+          1,
+          0
+        ],
+        "reloaded": true,
+        "exportPreserved": true,
+        "extraCalls": 0
+      }
+    },
+    {
+      "width": 1280,
+      "route": "quick",
+      "acceptedVersion": 3,
+      "taskCount": 1,
+      "attempts": 2,
+      "versions": 3,
+      "acceptedCount": 1,
+      "pickerCancelled": true,
+      "restored": true,
+      "historyReadOnly": true,
+      "markdownMatched": true,
+      "protectedTargets": {
+        "cancelNew": {
+          "atDecision": {
+            "exists": false
+          },
+          "after": {
+            "exists": false
+          }
+        },
+        "cancelOverwrite": {
+          "atDecision": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          },
+          "after": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          }
+        },
+        "changed": {
+          "preview": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          },
+          "atDecision": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          },
+          "after": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          }
+        },
+        "failed": {
+          "atDecision": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          },
+          "after": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          }
+        }
+      },
+      "rows": [
+        {
+          "action": "task.exportCancel",
+          "state": "cancelled",
+          "beforeDigest": null,
+          "beforeSize": 0,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportCancel",
+          "state": "cancelled",
+          "beforeDigest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87",
+          "beforeSize": 18,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "changed",
+          "beforeDigest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87",
+          "beforeSize": 18,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "failed",
+          "beforeDigest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe",
+          "beforeSize": 27,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "succeeded",
+          "beforeDigest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe",
+          "beforeSize": 27,
+          "afterDigest": "34e3100ed3e6b8eb09e52af0d6eba67084f66e57e0267c1dc15a3e9c4804b7c1",
+          "afterSize": 313
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "succeeded",
+          "beforeDigest": null,
+          "beforeSize": 0,
+          "afterDigest": "34e3100ed3e6b8eb09e52af0d6eba67084f66e57e0267c1dc15a3e9c4804b7c1",
+          "afterSize": 313
+        }
+      ],
+      "memory": {
+        "available": [
+          0,
+          1,
+          0
+        ],
+        "reloaded": true,
+        "exportPreserved": true,
+        "extraCalls": 0
+      }
+    },
+    {
+      "width": 1024,
+      "route": "quick",
+      "acceptedVersion": 3,
+      "taskCount": 1,
+      "attempts": 2,
+      "versions": 3,
+      "acceptedCount": 1,
+      "pickerCancelled": true,
+      "restored": true,
+      "historyReadOnly": true,
+      "markdownMatched": true,
+      "protectedTargets": {
+        "cancelNew": {
+          "atDecision": {
+            "exists": false
+          },
+          "after": {
+            "exists": false
+          }
+        },
+        "cancelOverwrite": {
+          "atDecision": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          },
+          "after": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          }
+        },
+        "changed": {
+          "preview": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          },
+          "atDecision": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          },
+          "after": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          }
+        },
+        "failed": {
+          "atDecision": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          },
+          "after": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          }
+        }
+      },
+      "rows": [
+        {
+          "action": "task.exportCancel",
+          "state": "cancelled",
+          "beforeDigest": null,
+          "beforeSize": 0,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportCancel",
+          "state": "cancelled",
+          "beforeDigest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87",
+          "beforeSize": 18,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "changed",
+          "beforeDigest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87",
+          "beforeSize": 18,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "failed",
+          "beforeDigest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe",
+          "beforeSize": 27,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "succeeded",
+          "beforeDigest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe",
+          "beforeSize": 27,
+          "afterDigest": "34e3100ed3e6b8eb09e52af0d6eba67084f66e57e0267c1dc15a3e9c4804b7c1",
+          "afterSize": 313
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "succeeded",
+          "beforeDigest": null,
+          "beforeSize": 0,
+          "afterDigest": "34e3100ed3e6b8eb09e52af0d6eba67084f66e57e0267c1dc15a3e9c4804b7c1",
+          "afterSize": 313
+        }
+      ],
+      "memory": {
+        "available": [
+          0,
+          1,
+          0
+        ],
+        "reloaded": true,
+        "exportPreserved": true,
+        "extraCalls": 0
+      }
+    },
+    {
+      "width": 1440,
+      "route": "full",
+      "acceptedVersion": 3,
+      "taskCount": 1,
+      "attempts": 2,
+      "versions": 3,
+      "acceptedCount": 1,
+      "pickerCancelled": true,
+      "restored": true,
+      "historyReadOnly": true,
+      "markdownMatched": true,
+      "protectedTargets": {
+        "cancelNew": {
+          "atDecision": {
+            "exists": false
+          },
+          "after": {
+            "exists": false
+          }
+        },
+        "cancelOverwrite": {
+          "atDecision": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          },
+          "after": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          }
+        },
+        "changed": {
+          "preview": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          },
+          "atDecision": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          },
+          "after": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          }
+        },
+        "failed": {
+          "atDecision": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          },
+          "after": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          }
+        }
+      },
+      "rows": [
+        {
+          "action": "task.exportCancel",
+          "state": "cancelled",
+          "beforeDigest": null,
+          "beforeSize": 0,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportCancel",
+          "state": "cancelled",
+          "beforeDigest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87",
+          "beforeSize": 18,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "changed",
+          "beforeDigest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87",
+          "beforeSize": 18,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "failed",
+          "beforeDigest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe",
+          "beforeSize": 27,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "succeeded",
+          "beforeDigest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe",
+          "beforeSize": 27,
+          "afterDigest": "34e3100ed3e6b8eb09e52af0d6eba67084f66e57e0267c1dc15a3e9c4804b7c1",
+          "afterSize": 313
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "succeeded",
+          "beforeDigest": null,
+          "beforeSize": 0,
+          "afterDigest": "34e3100ed3e6b8eb09e52af0d6eba67084f66e57e0267c1dc15a3e9c4804b7c1",
+          "afterSize": 313
+        }
+      ],
+      "memory": {
+        "available": [
+          0,
+          1,
+          0
+        ],
+        "reloaded": true,
+        "exportPreserved": true,
+        "extraCalls": 0
+      }
+    },
+    {
+      "width": 1280,
+      "route": "full",
+      "acceptedVersion": 3,
+      "taskCount": 1,
+      "attempts": 2,
+      "versions": 3,
+      "acceptedCount": 1,
+      "pickerCancelled": true,
+      "restored": true,
+      "historyReadOnly": true,
+      "markdownMatched": true,
+      "protectedTargets": {
+        "cancelNew": {
+          "atDecision": {
+            "exists": false
+          },
+          "after": {
+            "exists": false
+          }
+        },
+        "cancelOverwrite": {
+          "atDecision": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          },
+          "after": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          }
+        },
+        "changed": {
+          "preview": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          },
+          "atDecision": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          },
+          "after": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          }
+        },
+        "failed": {
+          "atDecision": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          },
+          "after": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          }
+        }
+      },
+      "rows": [
+        {
+          "action": "task.exportCancel",
+          "state": "cancelled",
+          "beforeDigest": null,
+          "beforeSize": 0,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportCancel",
+          "state": "cancelled",
+          "beforeDigest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87",
+          "beforeSize": 18,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "changed",
+          "beforeDigest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87",
+          "beforeSize": 18,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "failed",
+          "beforeDigest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe",
+          "beforeSize": 27,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "succeeded",
+          "beforeDigest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe",
+          "beforeSize": 27,
+          "afterDigest": "34e3100ed3e6b8eb09e52af0d6eba67084f66e57e0267c1dc15a3e9c4804b7c1",
+          "afterSize": 313
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "succeeded",
+          "beforeDigest": null,
+          "beforeSize": 0,
+          "afterDigest": "34e3100ed3e6b8eb09e52af0d6eba67084f66e57e0267c1dc15a3e9c4804b7c1",
+          "afterSize": 313
+        }
+      ],
+      "memory": {
+        "available": [
+          0,
+          1,
+          0
+        ],
+        "reloaded": true,
+        "exportPreserved": true,
+        "extraCalls": 0
+      }
+    },
+    {
+      "width": 1024,
+      "route": "full",
+      "acceptedVersion": 3,
+      "taskCount": 1,
+      "attempts": 2,
+      "versions": 3,
+      "acceptedCount": 1,
+      "pickerCancelled": true,
+      "restored": true,
+      "historyReadOnly": true,
+      "markdownMatched": true,
+      "protectedTargets": {
+        "cancelNew": {
+          "atDecision": {
+            "exists": false
+          },
+          "after": {
+            "exists": false
+          }
+        },
+        "cancelOverwrite": {
+          "atDecision": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          },
+          "after": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          }
+        },
+        "changed": {
+          "preview": {
+            "exists": true,
+            "size": 18,
+            "digest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87"
+          },
+          "atDecision": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          },
+          "after": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          }
+        },
+        "failed": {
+          "atDecision": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          },
+          "after": {
+            "exists": true,
+            "size": 27,
+            "digest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe"
+          }
+        }
+      },
+      "rows": [
+        {
+          "action": "task.exportCancel",
+          "state": "cancelled",
+          "beforeDigest": null,
+          "beforeSize": 0,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportCancel",
+          "state": "cancelled",
+          "beforeDigest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87",
+          "beforeSize": 18,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "changed",
+          "beforeDigest": "40703224076597455c10ae2c16446d1aeebbc556d19eb99f2c07165032d16c87",
+          "beforeSize": 18,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "failed",
+          "beforeDigest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe",
+          "beforeSize": 27,
+          "afterDigest": null,
+          "afterSize": null
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "succeeded",
+          "beforeDigest": "5fdb9c2483929b7614b4475f253a9a26ac0e541b1de3f40c3b5f2b45309c85fe",
+          "beforeSize": 27,
+          "afterDigest": "34e3100ed3e6b8eb09e52af0d6eba67084f66e57e0267c1dc15a3e9c4804b7c1",
+          "afterSize": 313
+        },
+        {
+          "action": "task.exportConfirm",
+          "state": "succeeded",
+          "beforeDigest": null,
+          "beforeSize": 0,
+          "afterDigest": "34e3100ed3e6b8eb09e52af0d6eba67084f66e57e0267c1dc15a3e9c4804b7c1",
+          "afterSize": 313
+        }
+      ],
+      "memory": {
+        "available": [
+          0,
+          1,
+          0
+        ],
+        "reloaded": true,
+        "exportPreserved": true,
+        "extraCalls": 0
+      }
+    }
+  ],
+  "recovery": {
+    "acceptedVersion": 1,
+    "taskCount": 1,
+    "attempts": 1,
+    "versions": 1,
+    "acceptedCount": 1,
+    "memoryCount": 0,
+    "markdownMatched": true,
+    "state": "unknown",
+    "receiptCount": 1,
+    "reopened": true,
+    "reloaded": true,
+    "rewriteBlocked": true
+  }
+}

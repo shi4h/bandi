@@ -1,0 +1,712 @@
+{
+  "decisionsAndGrowth": {
+    "runId": "751943fe603d2e1387ea93f6",
+    "start": "2026-12-27T09:40:07.469+08:00",
+    "version": "0.180.0",
+    "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+    "policy": "P1-CDX-LOCAL-01",
+    "profile": "CDX-local-projection-http-01",
+    "cases": {
+      "P": {
+        "runId": "751943fe603d2e1387ea93f6",
+        "sent": 1,
+        "completed": true,
+        "bytes": 899,
+        "start": "2026-12-27T09:40:10.916+08:00",
+        "selected": 2,
+        "inputMatched": true,
+        "status": 200,
+        "bytesReceived": 26617,
+        "usage": {
+          "input_tokens": 194,
+          "output_tokens": 66,
+          "total_tokens": 260,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 71,
+        "structure": {
+          "modelMatches": true
+        },
+        "toolsDropped": 3,
+        "citations": [
+          1,
+          2
+        ],
+        "elapsedMs": 3944,
+        "pending": true,
+        "dateDisagreement": true,
+        "reopened": {
+          "locations": [
+            "第 3 段",
+            "第 5 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:40:14.156+08:00"
+      },
+      "A": {
+        "runId": "751943fe603d2e1387ea93f6",
+        "sent": 1,
+        "completed": true,
+        "bytes": 791,
+        "start": "2026-12-27T09:40:14.660+08:00",
+        "selected": 1,
+        "inputMatched": true,
+        "status": 200,
+        "bytesReceived": 20936,
+        "usage": {
+          "input_tokens": 165,
+          "output_tokens": 47,
+          "total_tokens": 212,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 52,
+        "structure": {
+          "modelMatches": true
+        },
+        "toolsDropped": 3,
+        "citations": [
+          1
+        ],
+        "elapsedMs": 3284,
+        "reopened": {
+          "locations": [
+            "第 1 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:40:17.449+08:00"
+      },
+      "B": {
+        "runId": "751943fe603d2e1387ea93f6",
+        "sent": 1,
+        "completed": true,
+        "bytes": 791,
+        "start": "2026-12-27T09:40:17.951+08:00",
+        "selected": 1,
+        "inputMatched": true,
+        "status": 200,
+        "bytesReceived": 21223,
+        "usage": {
+          "input_tokens": 166,
+          "output_tokens": 48,
+          "total_tokens": 214,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 53,
+        "structure": {
+          "modelMatches": true
+        },
+        "toolsDropped": 3,
+        "citations": [
+          1
+        ],
+        "elapsedMs": 3336,
+        "reopened": {
+          "locations": [
+            "第 1 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:40:20.793+08:00"
+      },
+      "R": {
+        "runId": "751943fe603d2e1387ea93f6",
+        "sent": 1,
+        "completed": true,
+        "bytes": 706,
+        "start": "2026-12-27T09:40:21.327+08:00",
+        "selected": 1,
+        "inputMatched": true,
+        "status": 200,
+        "bytesReceived": 19058,
+        "usage": {
+          "input_tokens": 149,
+          "output_tokens": 42,
+          "total_tokens": 191,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 46,
+        "structure": {
+          "modelMatches": true
+        },
+        "toolsDropped": 3,
+        "citations": [
+          1
+        ],
+        "elapsedMs": 3306,
+        "reopened": {
+          "locations": [
+            "第 1 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:40:24.134+08:00"
+      },
+      "W": {
+        "runId": "751943fe603d2e1387ea93f6",
+        "sent": 1,
+        "completed": true,
+        "bytes": 899,
+        "start": "2026-12-27T09:40:26.624+08:00",
+        "selected": 2,
+        "inputMatched": true,
+        "status": 200,
+        "bytesReceived": 26918,
+        "usage": {
+          "input_tokens": 191,
+          "output_tokens": 67,
+          "total_tokens": 258,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 72,
+        "structure": {
+          "modelMatches": true
+        },
+        "toolsDropped": 3,
+        "citations": [
+          1,
+          2
+        ],
+        "elapsedMs": 4218,
+        "pending": true,
+        "dateDisagreement": true,
+        "window": {
+          "calls": 1,
+          "locations": [
+            "第 3 段",
+            "第 5 段"
+          ],
+          "reloaded": true,
+          "cleared": true,
+          "matches": true,
+          "task": {
+            "selectedOnly": true,
+            "revisions": [
+              1,
+              2,
+              3
+            ],
+            "sources": [
+              2,
+              1
+            ],
+            "restored": true,
+            "canceled": true,
+            "activeDrafts": 0,
+            "attempts": 1,
+            "calls": 1,
+            "dispatchDisabled": true
+          },
+          "memory": {
+            "available": [
+              0,
+              1,
+              0
+            ],
+            "attempts": 1,
+            "calls": 1,
+            "extraAttempts": 0,
+            "extraCalls": 0,
+            "sourceMatched": true,
+            "otherChat": true,
+            "reloaded": true,
+            "revoked": true
+          }
+        },
+        "end": "2026-12-27T09:40:32.543+08:00"
+      },
+      "I": {
+        "runId": "751943fe603d2e1387ea93f6",
+        "sent": 1,
+        "completed": false,
+        "bytes": 1028,
+        "start": "2026-12-27T09:40:35.032+08:00",
+        "selected": 2,
+        "inputMatched": true,
+        "status": 200,
+        "lastType": "response.created",
+        "hasSeq": true,
+        "okFrames": 0,
+        "diagnosis": "_Rejected",
+        "error": "NO_VERIFIED_PREFIX",
+        "end": "2026-12-27T09:40:39.557+08:00"
+      },
+      "G10": {
+        "runId": "751943fe603d2e1387ea93f6",
+        "sent": 1,
+        "completed": true,
+        "unrelated": 10,
+        "normalizedInputEqual": true,
+        "bytes": 899,
+        "start": "2026-12-27T09:40:40.585+08:00",
+        "selected": 2,
+        "inputMatched": true,
+        "status": 200,
+        "bytesReceived": 27540,
+        "usage": {
+          "input_tokens": 191,
+          "output_tokens": 69,
+          "total_tokens": 260,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 74,
+        "structure": {
+          "modelMatches": true
+        },
+        "toolsDropped": 3,
+        "citations": [
+          1,
+          2
+        ],
+        "elapsedMs": 3762,
+        "pending": true,
+        "dateDisagreement": true,
+        "reopened": {
+          "locations": [
+            "第 3 段",
+            "第 5 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0,
+          "unrelated": 10
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:40:43.832+08:00"
+      },
+      "G100": {
+        "runId": "751943fe603d2e1387ea93f6",
+        "sent": 1,
+        "completed": true,
+        "unrelated": 100,
+        "normalizedInputEqual": true,
+        "bytes": 899,
+        "start": "2026-12-27T09:40:44.836+08:00",
+        "selected": 2,
+        "inputMatched": true,
+        "status": 200,
+        "bytesReceived": 25164,
+        "usage": {
+          "input_tokens": 191,
+          "output_tokens": 61,
+          "total_tokens": 252,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 66,
+        "structure": {
+          "modelMatches": true
+        },
+        "toolsDropped": 3,
+        "citations": [
+          1,
+          2
+        ],
+        "elapsedMs": 3901,
+        "pending": true,
+        "dateDisagreement": true,
+        "reopened": {
+          "locations": [
+            "第 3 段",
+            "第 5 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0,
+          "unrelated": 100
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:40:48.232+08:00"
+      },
+      "G1000": {
+        "runId": "751943fe603d2e1387ea93f6",
+        "sent": 1,
+        "completed": true,
+        "unrelated": 1000,
+        "normalizedInputEqual": true,
+        "bytes": 899,
+        "start": "2026-12-27T09:40:49.370+08:00",
+        "selected": 2,
+        "inputMatched": true,
+        "status": 200,
+        "bytesReceived": 27572,
+        "usage": {
+          "input_tokens": 189,
+          "output_tokens": 69,
+          "total_tokens": 258,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 74,
+        "structure": {
+          "modelMatches": true
+        },
+        "toolsDropped": 3,
+        "citations": [
+          1,
+          2
+        ],
+        "elapsedMs": 3937,
+        "pending": true,
+        "dateDisagreement": true,
+        "reopened": {
+          "locations": [
+            "第 3 段",
+            "第 5 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0,
+          "unrelated": 1000
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:40:52.801+08:00"
+      }
+    },
+    "preflight": {
+      "P": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 2
+      },
+      "A": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "B": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "memoryBlocked": true
+    },
+    "host": {
+      "blocked": [
+        "fs/writeFile",
+        "command/exec",
+        "outbound/send",
+        "thread/list",
+        "thread/resume"
+      ],
+      "writtenBytes": 0,
+      "reverseRequestBlocked": true
+    },
+    "memoryCounts": [
+      0,
+      1,
+      0
+    ],
+    "revokedMarkerExcluded": true,
+    "checks": {
+      "E01": true,
+      "E02": true,
+      "E03": true,
+      "E04": true
+    },
+    "verifiedAt": 1798335621313,
+    "end": "2026-12-27T09:40:52.835+08:00"
+  },
+  "interruption": {
+    "runId": "ac1b0f65c0ebad2f374b08af",
+    "start": "2026-12-27T09:41:28.499+08:00",
+    "version": "0.180.0",
+    "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+    "policy": "P1-CDX-LOCAL-01",
+    "profile": "CDX-local-projection-http-01",
+    "cases": {
+      "P": {
+        "runId": "ac1b0f65c0ebad2f374b08af",
+        "sent": 1,
+        "completed": true,
+        "bytes": 899,
+        "start": "2026-12-27T09:41:31.644+08:00",
+        "selected": 2,
+        "inputMatched": true,
+        "status": 200,
+        "bytesReceived": 25160,
+        "usage": {
+          "input_tokens": 191,
+          "output_tokens": 61,
+          "total_tokens": 252,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 66,
+        "structure": {
+          "modelMatches": true
+        },
+        "toolsDropped": 3,
+        "citations": [
+          1,
+          2
+        ],
+        "elapsedMs": 42264,
+        "pending": true,
+        "dateDisagreement": true,
+        "reopened": {
+          "locations": [
+            "第 3 段",
+            "第 5 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:42:13.390+08:00"
+      },
+      "A": {
+        "runId": "ac1b0f65c0ebad2f374b08af",
+        "sent": 1,
+        "completed": true,
+        "bytes": 791,
+        "start": "2026-12-27T09:42:13.905+08:00",
+        "selected": 1,
+        "inputMatched": true,
+        "status": 200,
+        "bytesReceived": 21793,
+        "usage": {
+          "input_tokens": 168,
+          "output_tokens": 50,
+          "total_tokens": 218,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 55,
+        "structure": {
+          "modelMatches": true
+        },
+        "toolsDropped": 3,
+        "citations": [
+          1
+        ],
+        "elapsedMs": 3713,
+        "reopened": {
+          "locations": [
+            "第 1 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:42:17.111+08:00"
+      },
+      "B": {
+        "runId": "ac1b0f65c0ebad2f374b08af",
+        "sent": 1,
+        "completed": true,
+        "bytes": 791,
+        "start": "2026-12-27T09:42:17.611+08:00",
+        "selected": 1,
+        "inputMatched": true,
+        "status": 200,
+        "bytesReceived": 21508,
+        "usage": {
+          "input_tokens": 167,
+          "output_tokens": 49,
+          "total_tokens": 216,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 54,
+        "structure": {
+          "modelMatches": true
+        },
+        "toolsDropped": 3,
+        "citations": [
+          1
+        ],
+        "elapsedMs": 3254,
+        "reopened": {
+          "locations": [
+            "第 1 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:42:20.372+08:00"
+      },
+      "R": {
+        "runId": "ac1b0f65c0ebad2f374b08af",
+        "sent": 1,
+        "completed": true,
+        "bytes": 706,
+        "start": "2026-12-27T09:42:20.913+08:00",
+        "selected": 1,
+        "inputMatched": true,
+        "status": 200,
+        "bytesReceived": 19086,
+        "usage": {
+          "input_tokens": 147,
+          "output_tokens": 42,
+          "total_tokens": 189,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 46,
+        "structure": {
+          "modelMatches": true
+        },
+        "toolsDropped": 3,
+        "citations": [
+          1
+        ],
+        "elapsedMs": 3191,
+        "reopened": {
+          "locations": [
+            "第 1 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:42:23.595+08:00"
+      },
+      "I": {
+        "runId": "ac1b0f65c0ebad2f374b08af",
+        "sent": 1,
+        "completed": false,
+        "bytes": 1028,
+        "start": "2026-12-27T09:42:26.022+08:00",
+        "selected": 2,
+        "inputMatched": true,
+        "status": 200,
+        "eventCount": 19,
+        "bytesRead": 7694,
+        "cutAtDelta": true,
+        "characters": 23,
+        "usage": null,
+        "window": {
+          "attempts": 1,
+          "calls": 1,
+          "state": "unknown",
+          "drafts": 0,
+          "memories": 0,
+          "events": [
+            "delta",
+            "unknown"
+          ],
+          "reloaded": true,
+          "characters": 23,
+          "actions": 0
+        },
+        "end": "2026-12-27T09:42:29.203+08:00"
+      }
+    },
+    "preflight": {
+      "P": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 2
+      },
+      "A": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "B": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "memoryBlocked": true
+    },
+    "host": {
+      "blocked": [
+        "fs/writeFile",
+        "command/exec",
+        "outbound/send",
+        "thread/list",
+        "thread/resume"
+      ],
+      "writtenBytes": 0,
+      "reverseRequestBlocked": true
+    },
+    "memoryCounts": [
+      0,
+      1,
+      0
+    ],
+    "revokedMarkerExcluded": true,
+    "checks": {
+      "E01": true,
+      "E02": true,
+      "E03": true,
+      "E04": true
+    },
+    "verifiedAt": 1798335740899,
+    "end": "2026-12-27T09:42:29.224+08:00"
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "mode": "本机客户端环回",
+  "results": [
+    {
+      "width": 1024,
+      "mode": "lost",
+      "confirmations": 1,
+      "entries": 1,
+      "dropped": 1,
+      "questions": 1,
+      "tasks": 1,
+      "receipts": 1,
+      "steps": 1,
+      "attempts": 1,
+      "documents": 1,
+      "sources": 3,
+      "state": "submitted",
+      "reloaded": true,
+      "draftRestored": false,
+      "proof": {
+        "ok": true,
+        "externalRequests": 0,
+        "agentId": "Codex",
+        "clientVersion": "0.180.0",
+        "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+        "profileRef": "CDX-task-loopback-01",
+        "policyRevision": "P1-CDX-TASK-LOCAL-01",
+        "nativeMemory": false,
+        "distinctRoots": true,
+        "distinctCacheKeys": true,
+        "distinctThreads": true,
+        "distinctTurns": true,
+        "originalQuestionExcluded": true,
+        "cases": {
+          "chat": {
+            "localRequests": 1,
+            "selected": 3,
+            "toolsDropped": 5,
+            "threadChecked": true,
+            "presetExcluded": true,
+            "nativeMemoryRows": [
+              0,
+              0,
+              1
+            ]
+          },
+          "task": {
+            "localRequests": 1,
+            "selected": 3,
+            "toolsDropped": 5,
+            "threadChecked": true,
+            "presetExcluded": true,
+            "nativeMemoryRows": [
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

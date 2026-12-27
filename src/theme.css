@@ -1,0 +1,60 @@
+*{box-sizing:border-box}
+body{--ink:#20222c;--dim:#707582;--line:#e8e9ee;--purple:#6551d9;--pale:#f1eeff;--green:#178063;--amber:#a75c0d;margin:0;color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;background:#fff}
+h1,h2,h3,h4,p{margin:0}
+h1{font-size:22px;letter-spacing:-.4px}
+h2{font-size:17px}
+h3{font-size:15px}
+h4{font-size:14px}b,strong,h1,h2,h3,h4{font-weight:600}
+a{color:inherit;text-decoration:none}
+a:focus-visible{outline:2px solid var(--purple);outline-offset:2px}
+a:hover{color:var(--purple)}
+small,.small{font-size:12px;color:var(--dim)}
+.row,.bar,.nav,.btn,.pill,.pair,.spread,.center{display:flex;align-items:center}
+.row{gap:10px}
+.spread{justify-content:space-between;gap:8px}
+.center{justify-content:center;gap:6px}
+.col{display:flex;flex-direction:column}
+.flex{flex:1;min-width:0}
+.mute{color:var(--dim)}
+.warm{color:var(--amber)}
+.line{height:1px;background:var(--line);margin:20px 0;flex:none}
+.page{height:100dvh;display:flex;flex-direction:column;overflow:hidden;--left:260px;--right:332px}
+.bar{height:48px;flex:none;border-bottom:1px solid var(--line);font-size:13px;background:#fcfcfe;gap:16px;padding:0 19px}
+.brand{font:700 20px "Segoe UI",sans-serif;letter-spacing:-.9px;gap:8px}
+.vline{height:16px;width:1px;background:#e0e1e7}
+.bar .trail{gap:11px}
+.frame{display:grid;min-height:0;flex:1;grid-template-columns:var(--left) minmax(0,1fr) var(--right)}
+.side{background:#f7f8fb;border-right:1px solid var(--line);min-height:0;padding:14px 12px 0;overflow:auto}
+.side .scope{padding:5px 9px 15px;font-size:15px}
+.scopeicon{width:32px;height:32px;background:#e9e6fb;color:var(--purple);border-radius:10px}
+.nav{color:#4b4e5d;font-size:14px;min-height:37px;padding:5px 11px;gap:11px;border-radius:8px;margin:1px 0}
+.nav.active{background:#ebe8fe;color:#5b47cd;font-weight:600}
+.nav:hover{background:#eeeef6}
+.sub{padding:16px 10px 6px;color:#818593;font-size:12px;font-weight:500}
+.avatar{position:relative;border-radius:29%;display:grid;place-items:center;flex:none}
+.avatar:after{content:"";position:absolute;inset:0;border:1px solid #25205909;border-radius:inherit}
+.top{flex:none;height:64px;padding:0 23px;border-bottom:1px solid var(--line)}
+.top .tag{font-size:11px;color:var(--purple);background:var(--pale);border-radius:5px;font-weight:500;padding:1px 6px}
+.chat{min-height:0;min-width:0}
+.feed{overflow:auto;min-height:0;flex:1;padding:0 clamp(22px,3vw,60px) 15px;scrollbar-width:thin}
+.feed>*,.compose{width:100%;max-width:810px;margin:auto}
+.pill.a{color:var(--amber);background:#fff2da}
+.btn.primary:hover{background:#5038c2}
+.send{width:31px;height:31px;border-radius:10px;background:#ded9f8;color:white;display:grid;place-items:center}
+.compose .row{gap:15px;color:#717482}
+.compose .row.small{gap:6px}
+.right{border-left:1px solid var(--line);min-height:0;overflow:auto;scrollbar-width:thin}
+.tabs{height:64px;gap:24px;border-bottom:1px solid var(--line);padding:0 21px;font-size:14px;color:var(--dim)}
+.tabs>*{height:100%;display:flex;align-items:center}
+.tabs .on{color:var(--purple);font-weight:600;box-shadow:inset 0 -2px var(--purple)}
+.details{padding:21px 22px 15px}
+.pair{gap:8px;min-height:34px;font-size:13px}
+.pair>.field{width:72px;color:var(--dim);flex:none}
+.details h3{margin-bottom:11px;font-size:14px}
+.pill{font-size:12px;background:#f2f3f7;color:#696e7b;border-radius:6px;width:fit-content;padding:3px 8px;gap:5px;white-space:nowrap}
+.btn{border-radius:8px;background:white;color:#424452;border:1px solid #dfe0e7;padding:7px 13px;justify-content:center;gap:6px;font-weight:500;font-size:13px;line-height:19px;white-space:nowrap;box-shadow:0 1px 2px #15104006}
+.btn.primary{color:white;background:var(--purple);border-color:#5c47cb;font-weight:600}
+.link{font-size:13px;color:var(--purple);gap:5px}
+.bottom{padding:9px clamp(22px,3vw,60px) 17px;flex:none}
+.compose{border:1px solid #d9dae3;border-radius:16px;padding:13px 14px 11px;box-shadow:0 2px 8px #26244607}
+.scopeNote{font-size:12px;line-height:1.7;border-radius:10px;color:#656778;background:#f6f6fa;padding:13px;margin-top:20px;display:flex;align-items:flex-start;gap:9px}

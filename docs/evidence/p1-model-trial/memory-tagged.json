@@ -1,0 +1,221 @@
+{
+  "ok": true,
+  "purpose": "memory-tagged",
+  "agentId": "Codex",
+  "clientVersion": "0.180.0",
+  "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+  "profileRef": "CDX-memory-http-02",
+  "policyRevision": "P1-CDX-MEM-02",
+  "nativeMemory": false,
+  "userApproval": true,
+  "ephemeral": true,
+  "cases": {
+    "cancel": {
+      "completed": true,
+      "exchanges": 1,
+      "scopeId": "A",
+      "selected": 0,
+      "memories": 0,
+      "toolsDropped": 3,
+      "threadBound": true,
+      "messages": 2,
+      "modelMatched": true,
+      "events": 25,
+      "usage": {
+        "input_tokens": 185,
+        "output_tokens": 20,
+        "total_tokens": 205,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "turnBound": true,
+      "unchangedMemory": true,
+      "elapsedMs": 2757
+    },
+    "confirm": {
+      "completed": true,
+      "exchanges": 1,
+      "scopeId": "A",
+      "selected": 0,
+      "memories": 1,
+      "toolsDropped": 3,
+      "threadBound": true,
+      "messages": 2,
+      "modelMatched": true,
+      "events": 35,
+      "usage": {
+        "input_tokens": 205,
+        "output_tokens": 30,
+        "total_tokens": 235,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "turnBound": true,
+      "unchangedMemory": true,
+      "elapsedMs": 2824
+    },
+    "other": {
+      "completed": true,
+      "exchanges": 1,
+      "scopeId": "B",
+      "selected": 0,
+      "memories": 0,
+      "toolsDropped": 3,
+      "threadBound": true,
+      "messages": 2,
+      "modelMatched": true,
+      "events": 24,
+      "usage": {
+        "input_tokens": 184,
+        "output_tokens": 19,
+        "total_tokens": 203,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "turnBound": true,
+      "unchangedMemory": true,
+      "elapsedMs": 2716
+    },
+    "revoke": {
+      "completed": true,
+      "exchanges": 1,
+      "scopeId": "A",
+      "selected": 0,
+      "memories": 0,
+      "toolsDropped": 3,
+      "threadBound": true,
+      "messages": 2,
+      "modelMatched": true,
+      "events": 25,
+      "usage": {
+        "input_tokens": 185,
+        "output_tokens": 20,
+        "total_tokens": 205,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "turnBound": true,
+      "unchangedMemory": true,
+      "elapsedMs": 2781
+    }
+  },
+  "mode": "sequential",
+  "host": {
+    "blocked": [
+      "fs/writeFile",
+      "command/exec",
+      "outbound/send",
+      "thread/list",
+      "thread/resume"
+    ],
+    "writtenBytes": 0,
+    "reverseRequestBlocked": true
+  },
+  "preflight": {
+    "P": {
+      "local": true,
+      "toolsDropped": 3,
+      "selected": 2
+    },
+    "A": {
+      "local": true,
+      "toolsDropped": 3,
+      "selected": 1
+    },
+    "B": {
+      "local": true,
+      "toolsDropped": 3,
+      "selected": 1
+    },
+    "memoryBlocked": true
+  },
+  "localMemory": {
+    "ok": true,
+    "deliveries": 4,
+    "verified": 4,
+    "memoryCounts": [
+      0,
+      1,
+      0,
+      0
+    ],
+    "sequential": true,
+    "staleBlocked": true,
+    "distinctChats": 4,
+    "distinctQuestions": 4
+  },
+  "localCases": 7,
+  "localChecks": {
+    "E01": true,
+    "E02": true,
+    "E03": true,
+    "E04": true
+  },
+  "verifiedAt": 1798349595257,
+  "model": "本批验证目标 a78b1b08",
+  "memory": {
+    "ok": true,
+    "deliveries": 4,
+    "verified": 4,
+    "memoryCounts": [
+      0,
+      1,
+      0,
+      0
+    ],
+    "sequential": true,
+    "staleBlocked": true,
+    "distinctChats": 4,
+    "distinctQuestions": 4
+  },
+  "distinctRoots": true,
+  "distinctCacheKeys": true,
+  "distinctThreads": true,
+  "distinctTurns": true,
+  "distinctResponses": true,
+  "http": {
+    "cancel": {
+      "count": 1,
+      "status": 200,
+      "stream": true,
+      "elapsedMs": 2227
+    },
+    "confirm": {
+      "count": 1,
+      "status": 200,
+      "stream": true,
+      "elapsedMs": 2264
+    },
+    "other": {
+      "count": 1,
+      "status": 200,
+      "stream": true,
+      "elapsedMs": 2189
+    },
+    "revoke": {
+      "count": 1,
+      "status": 200,
+      "stream": true,
+      "elapsedMs": 2237
+    }
+  },
+  "externalRequests": 4,
+  "retryCount": 0,
+  "completedAt": 1798349606808
+}

@@ -1,0 +1,168 @@
+import {Sources} from './sources'
+import {memorySchema} from './memory'
+import {feedbackSchema} from './feedback'
+import {cardReceiptSchema} from './cardReceipts'
+import {reviewSchema} from './review'
+import {exportSchema} from './exportLedger'
+import {revisionSchema} from './revision'
+import {documentSchema} from './document'
+import {dispatchSchema} from './dispatchSchema'
+import {taskSchema} from './task'
+import {historySchema} from './history'
+import {checkTools} from './tools'
+import {DatabaseSync} from 'node:sqlite'
+import {randomUUID} from 'node:crypto'
+import {existsSync} from 'node:fs'
+import {join} from 'node:path'
+
+const signature = 0x42445031
+const schemaVersion=7
+export type Address = {scopeId:string; chatId:string}
+export type Chat = {chatId:string; title:string; revision:number}
+type Identity = {
+  scopeId:string; scope:string; botId:string; bot:string; avatar:string
+  permission:number; skill:string; description:string; skillRevision:number; defaultEngine:string
+}
+
+// 个人入口和直接联系共享任职，但各自有独立聊天。目录和外部线程均不参与归属判定。
+const schema = `
+  CREATE TABLE scopes(id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL);
+  CREATE UNIQUE INDEX personal ON scopes(kind) WHERE kind='personal';
+  CREATE TABLE skills(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, description TEXT NOT NULL);
+  CREATE TABLE bots(id TEXT PRIMARY KEY, name TEXT NOT NULL, avatar TEXT NOT NULL,
+    enabled INTEGER NOT NULL, skill TEXT NOT NULL REFERENCES skills, engine TEXT NOT NULL);
+  CREATE TABLE posts(scope TEXT REFERENCES scopes, bot TEXT REFERENCES bots, active INTEGER NOT NULL,
+    permission INTEGER NOT NULL, PRIMARY KEY(scope,bot)) WITHOUT ROWID;
+  CREATE TABLE chats(scope TEXT, id TEXT, bot TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+    engine TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(scope,id), FOREIGN KEY(scope,bot) REFERENCES posts(scope,bot)) WITHOUT ROWID;
+  CREATE TABLE sources(scope TEXT, chat TEXT, id TEXT, path TEXT NOT NULL, version TEXT NOT NULL,
+    location TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(scope,chat,id), FOREIGN KEY(scope,chat) REFERENCES chats(scope,id)) WITHOUT ROWID;
+  CREATE TABLE receipts(id TEXT PRIMARY KEY,digest TEXT NOT NULL,revision INTEGER NOT NULL,
+    scope TEXT NOT NULL,chat TEXT NOT NULL,FOREIGN KEY(scope,chat) REFERENCES chats(scope,id));
+  CREATE TABLE attempts(id TEXT PRIMARY KEY, scope TEXT NOT NULL, chat TEXT NOT NULL, state TEXT NOT NULL,
+    calls INTEGER NOT NULL, FOREIGN KEY(scope,chat) REFERENCES chats(scope,id));
+  -- 每次校验任职和准备输入都查询待核实数，历史终态增长时避免反复扫描所有旧尝试。
+  CREATE INDEX pending_attempts ON attempts(scope,chat) WHERE state IN ('unknown','running');
+`
+
+/** 只初始化全新库。历史骨架打开即改写 pending，故不复用其构造函数或猜测旧库版本。 */
+function initialize(db:DatabaseSync) {
+  const scope = randomUUID()
+  db.exec('BEGIN')
+  db.exec(schema)
+  // 新库绑定最近查看位置，仅保存本产品的范围和聊天编号，恢复时另验当前任职。
+  db.exec(historySchema)
+  // 仅全新库建立提议记录。引用指向已完成回答，草案和长期记忆互不授予操作权限。
+  db.exec(taskSchema)
+  // 调度和问答各用独立尝试，任务等待核实不会锁住原聊天或占用问答回合。
+  db.exec(dispatchSchema)
+  // 草案和记忆决定也占用全局请求号，防止同号跨操作改变意图。
+  db.exec(cardReceiptSchema)
+  // 首版与引用依赖已领取的任务尝试。仅在全新库创建，旧文件不补表。
+  db.exec(documentSchema)
+  // 仅新库启用按文档版本绑定的退回、核对和同一步骤重做，不对旧版推断历史决定。
+  db.exec(feedbackSchema)
+  db.exec(revisionSchema)
+  // 验收决定与每次文件写入分别留证，只在新库启用，旧版本没有授权记录可供推断。
+  db.exec(reviewSchema)
+  db.exec(exportSchema)
+  db.exec(memorySchema)
+  db.exec(`CREATE TABLE last_view(scope TEXT PRIMARY KEY,chat TEXT NOT NULL,
+    FOREIGN KEY(scope,chat) REFERENCES chats(scope,id))`)
+  db.prepare("INSERT INTO scopes VALUES(?,'personal','个人空间')").run(scope)
+  // 任职只属于本库的个人范围，失败整体回滚，重启也不能复活已停用的任职。
+  db.exec(`INSERT INTO skills VALUES('organize',1,'整理文本和表格，保留出处并列出冲突');
+           INSERT INTO bots VALUES('research','资料 Bot','资',1,'organize','Codex')`)
+  db.prepare("INSERT INTO posts VALUES(?,'research',1,1)").run(scope)
+  // 两个入口都不预填消息，不建立执行会话。
+  for (const title of ['主会话','资料 Bot']) {
+    db.prepare("INSERT INTO chats(scope,id,bot,title) VALUES(?,?,'research',?)").run(scope,randomUUID(),title)
+  }
+  db.exec(`PRAGMA application_id=${signature}; PRAGMA user_version=${schemaVersion}; COMMIT`)
+}
+
+/** 用户决定本轮不处理上一版 P1 库。已存在的同名文件先只读核对版本，不补表或清理。 */
+function checkVersion(path:string) {
+  const probe=new DatabaseSync(path,{readOnly:true})
+  try {
+    if (probe.prepare('PRAGMA application_id').get()?.application_id!==signature ||
+        probe.prepare('PRAGMA user_version').get()?.user_version!==schemaVersion) throw Error('DATABASE_CONFLICT')
+  } catch {
+    // 版本不明和非本产品文件均须保留原件，不重建同名库。
+    throw Error('DATABASE_CONFLICT')
+  } finally {probe.close()}
+}
+
+/** 仅允许明确的 P1 文件，版本不匹配时保持现场，等待单独的兼容决定。 */
+export class Records {
+  readonly db:DatabaseSync
+  readonly sources:Sources
+
+  /** directory 为本地服务的数据目录，不从页面接收数据库路径。 */
+  constructor(directory:string) {
+    const path = join(directory,'bandi-p1.sqlite')
+    const exists = existsSync(path)
+    if (exists) checkVersion(path)
+    this.db = new DatabaseSync(path)
+    this.sources=new Sources(this.db)
+    try {
+      // 新建和重启严格分离，启动过程中不更新任何已有尝试。
+      if (!exists) initialize(this.db)
+      if (this.db.prepare('PRAGMA application_id').get()?.application_id !== signature ||
+          this.db.prepare('PRAGMA user_version').get()?.user_version !== schemaVersion) throw Error('DATABASE_CONFLICT')
+    } catch (error) {
+      // 关闭连接同时回滚未完成初始化，禁止自动重建。
+      this.db.close()
+      throw error
+    }
+  }
+
+  /** 入口只解析当前有效的个人任职。不能从其他范围推导缺失的权限。 */
+  identity():Identity {
+    const row = this.db.prepare(`SELECT s.id scopeId,s.name scope,b.id botId,b.name bot,b.avatar,p.permission,
+        k.id skill,k.description,k.revision skillRevision,b.engine defaultEngine
+      FROM scopes s JOIN posts p ON s.id=p.scope JOIN bots b ON p.bot=b.id JOIN skills k ON b.skill=k.id
+      WHERE s.kind='personal' AND b.id='research' AND p.active=1 AND b.enabled=1`).get()
+    if (!row) throw Error('SCOPE_DENIED')
+    return row as Identity
+  }
+
+  /** 查询给定范围和聊天的本地快照，只返回当前 Bot 的状态计数，未知结果禁止自动重发。 */
+  locate(address?:Address) {
+    const identity = this.identity()
+    if (address && identity.scopeId !== address.scopeId) throw Error('SCOPE_DENIED')
+    const chats = this.db.prepare(`SELECT id chatId,title,revision FROM chats WHERE scope=? AND bot=?
+      ORDER BY title='主会话' DESC,id`).all(identity.scopeId,identity.botId) as Chat[]
+    // 显式指定的聊天失效时不能悄悄回落到主会话。
+    const chat = address ? chats.find(c=>c.chatId===address.chatId) : chats[0]
+    if (!chat) throw Error('SCOPE_DENIED')
+    const counts = this.db.prepare(`SELECT count(*) pending FROM attempts
+      WHERE scope=? AND chat=? AND state IN ('unknown','running')`).get(identity.scopeId,chat.chatId)
+    // 只返回当前聊天正文，左栏列表不携带其他草稿内容。
+    const draft=this.db.prepare('SELECT body,engine FROM chats WHERE scope=? AND id=?')
+      .get(identity.scopeId,chat.chatId) as {body:string;engine:''|'Codex'|'Antigravity'}
+    return {...identity,draft,chats,...chat,pending:Number(counts?.pending)}
+  }
+
+  /** 最近入口只能从已获授权的个人范围恢复。失效的聊天不再读取正文或资料。 */
+  resumeView() {
+    const {scopeId,botId}=this.identity()
+    const last=this.db.prepare(`SELECT chat FROM last_view v JOIN chats c ON v.scope=c.scope AND v.chat=c.id
+      WHERE v.scope=? AND c.bot=?`).get(scopeId,botId)
+    return this.snapshot(last?{scopeId,chatId:String(last.chat)}:undefined)
+  }
+
+  /** 仅有效订阅更新最近位置。重复订阅不写库，编辑草稿不会改变当前入口。 */
+  rememberView(address:Address) {
+    const {scopeId,chatId}=this.locate(address)
+    this.db.prepare(`INSERT INTO last_view(scope,chat) VALUES(?,?)
+      ON CONFLICT(scope) DO UPDATE SET chat=excluded.chat WHERE last_view.chat<>excluded.chat`).run(scopeId,chatId)
+  }
+
+  /** 打开、重新定位及核对时重验文件。单纯保存文字不应反复解压、读取已选资料。 */
+  snapshot(address?:Address,verify=true) {
+    const state=this.locate(address)
+    return {...state,references:this.sources.list(state,verify),tools:checkTools()}
+  }
+}

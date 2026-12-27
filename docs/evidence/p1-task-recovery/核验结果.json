@@ -1,0 +1,39 @@
+{
+  "mode": "隔离模拟",
+  "results": [
+    {
+      "width": 1024,
+      "mode": "lost",
+      "confirmations": 1,
+      "entries": 1,
+      "dropped": 1,
+      "questions": 1,
+      "tasks": 1,
+      "receipts": 1,
+      "steps": 1,
+      "attempts": 1,
+      "documents": 1,
+      "sources": 3,
+      "state": "submitted",
+      "reloaded": true,
+      "draftRestored": false
+    },
+    {
+      "width": 1024,
+      "mode": "failed",
+      "confirmations": 1,
+      "entries": 1,
+      "dropped": 0,
+      "questions": 1,
+      "tasks": 1,
+      "receipts": 1,
+      "steps": 1,
+      "attempts": 1,
+      "documents": 0,
+      "sources": 0,
+      "state": "failed",
+      "reloaded": true,
+      "draftRestored": true
+    }
+  ]
+}

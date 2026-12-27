@@ -1,0 +1,129 @@
+import {createHash,randomUUID} from 'node:crypto'
+import {closeSync,fstatSync,lstatSync,openSync,readSync,realpathSync} from 'node:fs'
+import {basename,extname,resolve} from 'node:path'
+import {workbook,type Part} from './xlsx'
+import type {Address} from './records'
+import type {DatabaseSync} from 'node:sqlite'
+
+export type Preview={id:string;name:string;version:string;parts:Part[];error?:string}
+type Resource={id:string;path:string;version:string;location:string}
+export type Reference=Omit<Resource,'path'>&{name:string;error?:string}
+const limit=1024*1024
+
+/** 仅读取选择器返回的本地常规文件，拒绝符号链接、重定向、设备及无限增长的输入。 */
+function readFile(path:string) {
+  if (!/^[a-z]:[\\/][^:]+$/i.test(path) || lstatSync(path).isSymbolicLink() ||
+      realpathSync.native(path).toLowerCase()!==resolve(path).toLowerCase()) throw Error()
+  const fd=openSync(path,'r')
+  try {
+    const info=fstatSync(fd,{bigint:true})
+    if (!info.isFile() || info.size>limit) throw Error()
+    const bytes=Buffer.alloc(Number(info.size))
+    // 读取前后核对句柄状态，替换为同内容新文件也视作需要重选。
+    if (readSync(fd,bytes)!==bytes.length || fstatSync(fd,{bigint:true}).mtimeNs!==info.mtimeNs) throw Error()
+    const version=createHash('sha256').update([info.dev,info.ino,info.birthtimeNs,info.mtimeNs].join('/')).update(bytes).digest('hex')
+    return {bytes,version}
+  } finally {closeSync(fd)}
+}
+
+/** 重新打开已授权的准确版本；失败只给出文件名，不泄露绝对路径或替换后的正文。 */
+export function preview(path:string,id:string=randomUUID(),expected=''):Preview {
+  const base={id,name:basename(path),version:expected,parts:[]}
+  try {
+    const format=extname(path).toLowerCase()
+    if (!['.md','.txt','.xlsx'].includes(format)) return {...base,error:'不支持此格式'}
+    const {bytes,version}=readFile(path)
+    if (expected && expected!==version) return {...base,error:'资料已变化，请重新选择'}
+    // UTF-8 文本以空行分段。拒绝无法解码的资料，不静默截断。
+    const parts:Part[]=format==='.xlsx'?workbook(bytes):paragraphs(bytes)
+    if (!parts.length || parts.length>1000) return {...base,error:'内容为空或超过 1000 段或行'}
+    return {...base,version,parts}
+  } catch {
+    return {...base,error:'不可读，请核对位置、大小、编码或表格格式'}
+  }
+}
+
+/** 空行分隔原始段落，保留段内换行和 Markdown 标记，禁止自动解析远程内容。 */
+function paragraphs(bytes:Buffer) {
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+  if (text.includes('\0') || text.length>120000) throw Error()
+  return text.split(/\r?\n(?:[ \t]*\r?\n)+/).filter(s=>s.trim())
+    .map((text,i)=>({location:'第 '+(i+1)+' 段',text}))
+}
+
+/** 选材与问答共用同一定位规则，禁止用新版本、同名资源或整份文件代替失效片段。 */
+export function resolveSelection({path,id,version,location}:Resource) {
+  // 预览允许首次读取不带版本，已选引用不得借此绕过真实文件的版本比对。
+  if (!version) throw Error('SOURCE_CHANGED')
+  const item=preview(path,id,version)
+  if (item.error || item.version!==version) throw Error('SOURCE_CHANGED')
+  const parts=location==='整个文件'?item.parts:item.parts.filter(p=>p.location===location)
+  // 即使明确选了整份，遇到公式或不确定值也不能静默略过、转交缓存或推断其含义。
+  if (!parts.length || parts.some(p=>p.uncertain)) throw Error('SOURCE_CHANGED')
+  return {id,name:item.name,version,location,parts:parts.map(p=>({location:p.location,text:p.text}))}
+}
+
+/** 限定范围和聊天。只有明确引用的资源写入本地记录，未确认预览仅在当前视图有效。 */
+export class Sources {
+  private candidates=new Map<string,Resource>()
+  /** 数据库用于核对引用归属，绝对路径始终留在本地服务。 */
+  constructor(private db:DatabaseSync) {}
+
+  /** 视图变化后丢弃待选清单，禁止旧视图继续提交。 */
+  clear() {this.candidates.clear()}
+
+  /** 原生选择器有且仅有本次明确的文件，逐项返回读取结果。 */
+  pick(paths:string[]) {
+    this.clear()
+    if (paths.length>8) throw Error('SOURCE_LIMIT')
+    return paths.map(path=>{
+      const item=preview(path)
+      if (!item.error) this.candidates.set(item.id,{path,id:item.id,version:item.version,location:''})
+      return item
+    })
+  }
+
+  /** 只取当前聊天的引用，不按名称合并不同来源。 */
+  saved(a:Address) {
+    return this.db.prepare('SELECT id,path,version,location FROM sources WHERE scope=? AND chat=? ORDER BY position')
+      .all(a.scopeId,a.chatId) as Resource[]
+  }
+
+  /** 重开和预览时校验真实内容，不允许新文件冒用旧位置。 */
+  list(a:Address,verify:boolean):Reference[] {
+    return this.saved(a).map(({path,id,version,location})=>{
+      if (!verify) return {id,name:basename(path),version,location}
+      const {name,error}=preview(path,id,version)
+      return {id,name,version,location,error}
+    })
+  }
+
+  /** 回查仅允许已选或当前视图选择器授予的资源。 */
+  lookup(a:Address,id:string) {
+    const resource=this.candidates.get(id)??this.saved(a).find(row=>row.id===id)
+    if (!resource) throw Error('SCOPE_DENIED')
+    return resource
+  }
+
+  /** 保存前复验位置，不接受渲染层传来的正文；移除失效引用不需要重新获得文件权限。 */
+  prepare(a:Address,items:{id:string;location:string}[]) {
+    const rows=items.map(({id,location})=>{
+      const row=this.lookup(a,id)
+      // 原引用可以显式保留失效状态，新增或改位置必须通过当前版本校验。
+      if (row.location===location && location) return row
+      resolveSelection({...row,location})
+      return {...row,location}
+    })
+    if (new Set(rows.map(row=>row.id)).size!==rows.length) throw Error('REQUEST_CONFLICT')
+    return rows
+  }
+
+  /** 在提交修订的短事务内同步整份清单，草案与聊天共用同一事实来源。 */
+  replace(a:Address,rows:Resource[]) {
+    this.db.prepare('DELETE FROM sources WHERE scope=? AND chat=?').run(a.scopeId,a.chatId)
+    // UUID 主键扫描顺序随机，恢复后会错置首个出处。显式保存用户选取顺序，移除后连续重排。
+    const insert=this.db.prepare('INSERT INTO sources VALUES(?,?,?,?,?,?,?)')
+    rows.forEach((row,index)=>insert.run(a.scopeId,a.chatId,row.id,row.path,row.version,row.location,index))
+    this.clear()
+  }
+}

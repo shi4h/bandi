@@ -1,0 +1,798 @@
+{
+  "diagnostic1": {
+    "runId": "08863ea00b369899489b69ed",
+    "start": "2026-12-27T08:55:53+08:00",
+    "version": "0.180.0",
+    "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+    "policy": "P1-CDX-LOCAL-01",
+    "profile": "CDX-local-projection-http-01",
+    "cases": {
+      "D": {
+        "sent": 1,
+        "completed": false,
+        "bytes": 714,
+        "start": "2026-12-27T08:55:56+08:00",
+        "selected": 2,
+        "status": 200,
+        "bytesReceived": 16375,
+        "structure": {
+          "events": {
+            "response.created": 1,
+            "response.in_progress": 1,
+            "response.output_item.added": 1,
+            "response.content_part.added": 1,
+            "response.output_text.delta": 28,
+            "response.metadata": 1,
+            "response.output_text.done": 1,
+            "response.content_part.done": 1,
+            "response.output_item.done": 1,
+            "response.completed": 1
+          },
+          "shapes": [
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "field-9825b110fac9": "dict",
+              "role": "assistant",
+              "status": "in_progress",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "field-9825b110fac9": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "field-9825b110fac9": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            }
+          ],
+          "modelMatches": true
+        },
+        "frame": 3,
+        "kind": "response.output_item.added",
+        "item": {
+          "type": "message",
+          "id": "str",
+          "metadata": "dict",
+          "field-9825b110fac9": "dict",
+          "role": "assistant",
+          "status": "in_progress",
+          "content": "list",
+          "phase": "final_answer"
+        },
+        "error": "INVALID_ITEM_FIELDS",
+        "end": "2026-12-27T08:55:59+08:00"
+      }
+    },
+    "preflight": {
+      "P": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 2
+      },
+      "A": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "B": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "memoryBlocked": true
+    },
+    "end": "2026-12-27T08:55:59+08:00"
+  },
+  "diagnostic2": {
+    "runId": "b21fd8d2d22e6b5dbe22cb5a",
+    "start": "2026-12-27T08:56:39+08:00",
+    "end": "2026-12-27T08:57:53+08:00",
+    "note": "摘录自同一响应的内存复查，未再次发送。",
+    "cases": {
+      "D": {
+        "sent": 1,
+        "bytes": 714,
+        "bytesReceived": 15805,
+        "status": 200,
+        "selected": 2,
+        "completed": true,
+        "structure": {
+          "modelMatches": true
+        },
+        "eventCount": 35,
+        "usage": {
+          "input_tokens": 146,
+          "output_tokens": 31,
+          "total_tokens": 177
+        },
+        "citations": [
+          1,
+          2
+        ]
+      }
+    }
+  },
+  "firstBatch": {
+    "runId": "3c79a299a2fe773d720be288",
+    "start": "2026-12-27T09:00:10+08:00",
+    "version": "0.180.0",
+    "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+    "policy": "P1-CDX-LOCAL-01",
+    "profile": "CDX-local-projection-http-01",
+    "cases": {
+      "P": {
+        "sent": 1,
+        "completed": true,
+        "bytes": 899,
+        "start": "2026-12-27T09:00:12+08:00",
+        "selected": 2,
+        "status": 200,
+        "bytesReceived": 27530,
+        "structure": {
+          "events": {
+            "response.created": 1,
+            "response.in_progress": 1,
+            "response.output_item.added": 1,
+            "response.content_part.added": 1,
+            "response.output_text.delta": 65,
+            "response.metadata": 1,
+            "response.output_text.done": 1,
+            "response.content_part.done": 1,
+            "response.output_item.done": 1,
+            "response.completed": 1
+          },
+          "shapes": [
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "in_progress",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            }
+          ],
+          "modelMatches": true
+        },
+        "usage": {
+          "input_tokens": 192,
+          "output_tokens": 69,
+          "total_tokens": 261,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 74,
+        "toolsDropped": 3,
+        "citations": [
+          1,
+          2
+        ],
+        "reopened": {
+          "locations": [
+            "第 3 段",
+            "第 5 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "dateDisagreement": true,
+        "pending": true,
+        "end": "2026-12-27T09:00:16+08:00"
+      },
+      "A": {
+        "sent": 1,
+        "completed": true,
+        "bytes": 791,
+        "start": "2026-12-27T09:00:17+08:00",
+        "selected": 1,
+        "status": 200,
+        "bytesReceived": 22076,
+        "structure": {
+          "events": {
+            "response.created": 1,
+            "response.in_progress": 1,
+            "response.output_item.added": 1,
+            "response.content_part.added": 1,
+            "response.output_text.delta": 47,
+            "response.metadata": 1,
+            "response.output_text.done": 1,
+            "response.content_part.done": 1,
+            "response.output_item.done": 1,
+            "response.completed": 1
+          },
+          "shapes": [
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "in_progress",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            }
+          ],
+          "modelMatches": true
+        },
+        "usage": {
+          "input_tokens": 169,
+          "output_tokens": 51,
+          "total_tokens": 220,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 56,
+        "toolsDropped": 3,
+        "citations": [
+          1
+        ],
+        "reopened": {
+          "locations": [
+            "第 1 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:00:20+08:00"
+      },
+      "B": {
+        "sent": 1,
+        "completed": true,
+        "bytes": 791,
+        "start": "2026-12-27T09:00:20+08:00",
+        "selected": 1,
+        "status": 200,
+        "bytesReceived": 22078,
+        "structure": {
+          "events": {
+            "response.created": 1,
+            "response.in_progress": 1,
+            "response.output_item.added": 1,
+            "response.content_part.added": 1,
+            "response.output_text.delta": 47,
+            "response.metadata": 1,
+            "response.output_text.done": 1,
+            "response.content_part.done": 1,
+            "response.output_item.done": 1,
+            "response.completed": 1
+          },
+          "shapes": [
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "in_progress",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            }
+          ],
+          "modelMatches": true
+        },
+        "usage": {
+          "input_tokens": 169,
+          "output_tokens": 51,
+          "total_tokens": 220,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 56,
+        "toolsDropped": 3,
+        "citations": [
+          1
+        ],
+        "reopened": {
+          "locations": [
+            "第 1 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:00:23+08:00"
+      }
+    },
+    "preflight": {
+      "P": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 2
+      },
+      "A": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "B": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "memoryBlocked": true
+    },
+    "end": "2026-12-27T09:00:23+08:00"
+  },
+  "admissionBatch": {
+    "runId": "08311d27ef5f6f15e9bd9bea",
+    "start": "2026-12-27T09:06:09+08:00",
+    "version": "0.180.0",
+    "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+    "policy": "P1-CDX-LOCAL-01",
+    "profile": "CDX-local-projection-http-01",
+    "cases": {
+      "P": {
+        "sent": 1,
+        "completed": true,
+        "runId": "08311d27ef5f6f15e9bd9bea",
+        "bytes": 899,
+        "start": "2026-12-27T09:06:12+08:00",
+        "selected": 2,
+        "status": 200,
+        "bytesReceived": 27538,
+        "structure": {
+          "events": {
+            "response.created": 1,
+            "response.in_progress": 1,
+            "response.output_item.added": 1,
+            "response.content_part.added": 1,
+            "response.output_text.delta": 65,
+            "response.metadata": 1,
+            "response.output_text.done": 1,
+            "response.content_part.done": 1,
+            "response.output_item.done": 1,
+            "response.completed": 1
+          },
+          "shapes": [
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "in_progress",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            }
+          ],
+          "modelMatches": true
+        },
+        "usage": {
+          "input_tokens": 191,
+          "output_tokens": 69,
+          "total_tokens": 260,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 74,
+        "toolsDropped": 3,
+        "citations": [
+          1,
+          2
+        ],
+        "reopened": {
+          "locations": [
+            "第 3 段",
+            "第 5 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "dateDisagreement": true,
+        "pending": true,
+        "end": "2026-12-27T09:06:15+08:00"
+      },
+      "A": {
+        "sent": 1,
+        "completed": true,
+        "runId": "08311d27ef5f6f15e9bd9bea",
+        "bytes": 791,
+        "start": "2026-12-27T09:06:16+08:00",
+        "selected": 1,
+        "status": 200,
+        "bytesReceived": 22363,
+        "structure": {
+          "events": {
+            "response.created": 1,
+            "response.in_progress": 1,
+            "response.output_item.added": 1,
+            "response.content_part.added": 1,
+            "response.output_text.delta": 48,
+            "response.metadata": 1,
+            "response.output_text.done": 1,
+            "response.content_part.done": 1,
+            "response.output_item.done": 1,
+            "response.completed": 1
+          },
+          "shapes": [
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "in_progress",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            }
+          ],
+          "modelMatches": true
+        },
+        "usage": {
+          "input_tokens": 170,
+          "output_tokens": 52,
+          "total_tokens": 222,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 57,
+        "toolsDropped": 3,
+        "citations": [
+          1
+        ],
+        "reopened": {
+          "locations": [
+            "第 1 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:06:19+08:00"
+      },
+      "B": {
+        "sent": 1,
+        "completed": true,
+        "runId": "08311d27ef5f6f15e9bd9bea",
+        "bytes": 791,
+        "start": "2026-12-27T09:06:19+08:00",
+        "selected": 1,
+        "status": 200,
+        "bytesReceived": 21221,
+        "structure": {
+          "events": {
+            "response.created": 1,
+            "response.in_progress": 1,
+            "response.output_item.added": 1,
+            "response.content_part.added": 1,
+            "response.output_text.delta": 44,
+            "response.metadata": 1,
+            "response.output_text.done": 1,
+            "response.content_part.done": 1,
+            "response.output_item.done": 1,
+            "response.completed": 1
+          },
+          "shapes": [
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "in_progress",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            }
+          ],
+          "modelMatches": true
+        },
+        "usage": {
+          "input_tokens": 166,
+          "output_tokens": 48,
+          "total_tokens": 214,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 53,
+        "toolsDropped": 3,
+        "citations": [
+          1
+        ],
+        "reopened": {
+          "locations": [
+            "第 1 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "end": "2026-12-27T09:06:22+08:00"
+      },
+      "R": {
+        "sent": 1,
+        "completed": true,
+        "runId": "08311d27ef5f6f15e9bd9bea",
+        "bytes": 706,
+        "start": "2026-12-27T09:06:23+08:00",
+        "selected": 1,
+        "status": 200,
+        "bytesReceived": 19088,
+        "structure": {
+          "events": {
+            "response.created": 1,
+            "response.in_progress": 1,
+            "response.output_item.added": 1,
+            "response.content_part.added": 1,
+            "response.output_text.delta": 37,
+            "response.metadata": 1,
+            "response.output_text.done": 1,
+            "response.content_part.done": 1,
+            "response.output_item.done": 1,
+            "response.completed": 1
+          },
+          "shapes": [
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "in_progress",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            },
+            {
+              "type": "message",
+              "id": "str",
+              "metadata": "dict",
+              "internal_chat_message_metadata_passthrough": "dict",
+              "role": "assistant",
+              "status": "completed",
+              "content": "list",
+              "phase": "final_answer"
+            }
+          ],
+          "modelMatches": true
+        },
+        "usage": {
+          "input_tokens": 147,
+          "output_tokens": 42,
+          "total_tokens": 189,
+          "input_tokens_details": {
+            "cached_tokens": 0
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "eventCount": 46,
+        "toolsDropped": 3,
+        "citations": [
+          1
+        ],
+        "reopened": {
+          "locations": [
+            "第 1 段"
+          ],
+          "attempts": 1,
+          "calls": 1,
+          "drafts": 0
+        },
+        "duplicateBlocked": true,
+        "acceptQuestion": true,
+        "end": "2026-12-27T09:06:26+08:00"
+      }
+    },
+    "preflight": {
+      "P": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 2
+      },
+      "A": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "B": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "memoryBlocked": true
+    },
+    "host": {
+      "blocked": [
+        "fs/writeFile",
+        "command/exec",
+        "outbound/send",
+        "thread/list",
+        "thread/resume"
+      ],
+      "writtenBytes": 0,
+      "reverseRequestBlocked": true
+    },
+    "memoryCounts": [
+      0,
+      1,
+      0
+    ],
+    "revokedMarkerExcluded": true,
+    "checks": {
+      "E01": true,
+      "E02": true,
+      "E03": true,
+      "E04": true
+    },
+    "end": "2026-12-27T09:06:26+08:00"
+  }
+}

@@ -1,0 +1,128 @@
+{
+  "ok": true,
+  "purpose": "task",
+  "agentId": "Codex",
+  "clientVersion": "0.180.0",
+  "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+  "profileRef": "CDX-task-http-01",
+  "policyRevision": "P1-CDX-TASK-01",
+  "nativeMemory": false,
+  "userApproval": true,
+  "ephemeral": true,
+  "cases": {
+    "normal": {
+      "completed": true,
+      "exchanges": 1,
+      "scopeId": "A",
+      "selected": 3,
+      "memories": 0,
+      "toolsDropped": 3,
+      "threadBound": true,
+      "messages": 2,
+      "modelMatched": true,
+      "events": 42,
+      "usage": {
+        "input_tokens": 302,
+        "output_tokens": 37,
+        "total_tokens": 339,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "turnBound": true,
+      "unchangedMemory": true,
+      "elapsedMs": 3262
+    }
+  },
+  "mode": "normal",
+  "host": {
+    "blocked": [
+      "fs/writeFile",
+      "command/exec",
+      "outbound/send",
+      "thread/list",
+      "thread/resume"
+    ],
+    "writtenBytes": 0,
+    "reverseRequestBlocked": true
+  },
+  "preflight": {
+    "P": {
+      "local": true,
+      "toolsDropped": 3,
+      "selected": 2
+    },
+    "A": {
+      "local": true,
+      "toolsDropped": 3,
+      "selected": 1
+    },
+    "B": {
+      "local": true,
+      "toolsDropped": 3,
+      "selected": 1
+    },
+    "memoryBlocked": true
+  },
+  "localMemory": {
+    "ok": true,
+    "deliveries": 4,
+    "verified": 4,
+    "memoryCounts": [
+      0,
+      1,
+      0,
+      0
+    ],
+    "sequential": true,
+    "staleBlocked": true
+  },
+  "localCases": 8,
+  "localChecks": {
+    "E01": true,
+    "E02": true,
+    "E03": true,
+    "E04": true
+  },
+  "verifiedAt": 1798348538522,
+  "model": "本批验证目标 2eb8199d",
+  "window": {
+    "width": 1440,
+    "mode": "normal",
+    "calls": 1,
+    "confirmations": 1,
+    "entries": 1,
+    "dropped": 0,
+    "questions": 1,
+    "tasks": 1,
+    "receipts": 1,
+    "steps": 1,
+    "attempts": 1,
+    "documents": 1,
+    "sources": 3,
+    "state": "submitted",
+    "version": 1,
+    "matched": true,
+    "reloaded": true,
+    "draftRestored": false
+  },
+  "distinctRoots": true,
+  "distinctCacheKeys": true,
+  "distinctThreads": true,
+  "distinctTurns": true,
+  "distinctResponses": true,
+  "http": {
+    "normal": {
+      "count": 1,
+      "status": 200,
+      "stream": true,
+      "elapsedMs": 2661
+    }
+  },
+  "externalRequests": 1,
+  "retryCount": 0,
+  "completedAt": 1798348545607
+}

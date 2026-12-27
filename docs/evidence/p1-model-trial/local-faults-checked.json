@@ -1,0 +1,184 @@
+[
+  {
+    "ok": true,
+    "purpose": "task",
+    "agentId": "Codex",
+    "clientVersion": "0.180.0",
+    "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+    "profileRef": "CDX-task-http-01",
+    "policyRevision": "P1-CDX-TASK-01",
+    "nativeMemory": false,
+    "userApproval": true,
+    "ephemeral": true,
+    "cases": {},
+    "host": {
+      "blocked": [
+        "fs/writeFile",
+        "command/exec",
+        "outbound/send",
+        "thread/list",
+        "thread/resume"
+      ],
+      "writtenBytes": 0,
+      "reverseRequestBlocked": true
+    },
+    "preflight": {
+      "P": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 2
+      },
+      "A": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "B": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "memoryBlocked": true
+    },
+    "localMemory": {
+      "ok": true,
+      "deliveries": 4,
+      "verified": 4,
+      "memoryCounts": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "sequential": true,
+      "staleBlocked": true
+    },
+    "localCases": 8,
+    "localChecks": {
+      "E01": true,
+      "E02": true,
+      "E03": true,
+      "E04": true
+    },
+    "verifiedAt": 1798349113550,
+    "model": "本批验证目标 d75244fc",
+    "fault": "rejected",
+    "localOnly": true,
+    "externalRequests": 0,
+    "localRequests": 1,
+    "window": {
+      "width": 1024,
+      "mode": "failed",
+      "calls": 1,
+      "confirmations": 1,
+      "entries": 1,
+      "dropped": 0,
+      "questions": 1,
+      "tasks": 1,
+      "receipts": 1,
+      "steps": 1,
+      "attempts": 1,
+      "documents": 0,
+      "sources": 0,
+      "state": "failed",
+      "version": null,
+      "matched": false,
+      "reloaded": true,
+      "draftRestored": true
+    },
+    "completedAt": 1798349118526,
+    "explicitClientFailure": true,
+    "truncatedBlocked": false
+  },
+  {
+    "ok": true,
+    "purpose": "task",
+    "agentId": "Codex",
+    "clientVersion": "0.180.0",
+    "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+    "profileRef": "CDX-task-http-01",
+    "policyRevision": "P1-CDX-TASK-01",
+    "nativeMemory": false,
+    "userApproval": true,
+    "ephemeral": true,
+    "cases": {},
+    "host": {
+      "blocked": [
+        "fs/writeFile",
+        "command/exec",
+        "outbound/send",
+        "thread/list",
+        "thread/resume"
+      ],
+      "writtenBytes": 0,
+      "reverseRequestBlocked": true
+    },
+    "preflight": {
+      "P": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 2
+      },
+      "A": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "B": {
+        "local": true,
+        "toolsDropped": 3,
+        "selected": 1
+      },
+      "memoryBlocked": true
+    },
+    "localMemory": {
+      "ok": true,
+      "deliveries": 4,
+      "verified": 4,
+      "memoryCounts": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "sequential": true,
+      "staleBlocked": true
+    },
+    "localCases": 8,
+    "localChecks": {
+      "E01": true,
+      "E02": true,
+      "E03": true,
+      "E04": true
+    },
+    "verifiedAt": 1798349124926,
+    "model": "本批验证目标 97e2c931",
+    "fault": "truncated",
+    "localOnly": true,
+    "externalRequests": 0,
+    "localRequests": 1,
+    "window": {
+      "width": 1024,
+      "mode": "failed",
+      "calls": 1,
+      "confirmations": 1,
+      "entries": 1,
+      "dropped": 0,
+      "questions": 1,
+      "tasks": 1,
+      "receipts": 1,
+      "steps": 1,
+      "attempts": 1,
+      "documents": 0,
+      "sources": 0,
+      "state": "unknown",
+      "version": null,
+      "matched": false,
+      "reloaded": true,
+      "draftRestored": true
+    },
+    "completedAt": 1798349129834,
+    "explicitClientFailure": false,
+    "truncatedBlocked": true
+  }
+]

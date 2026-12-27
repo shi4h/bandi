@@ -1,0 +1,77 @@
+[
+  {
+    "local": true,
+    "externalRequests": 0,
+    "executorEntries": 0,
+    "window": {
+      "width": 1440,
+      "mode": "normal",
+      "calls": 1,
+      "confirmations": 1,
+      "entries": 1,
+      "dropped": 0,
+      "questions": 1,
+      "tasks": 1,
+      "receipts": 1,
+      "steps": 1,
+      "attempts": 1,
+      "documents": 0,
+      "sources": 0,
+      "state": "not_started",
+      "version": null,
+      "matched": false,
+      "reloaded": true,
+      "draftRestored": true
+    }
+  },
+  {
+    "local": true,
+    "externalRequests": 0,
+    "executorEntries": 0,
+    "window": {
+      "width": 1280,
+      "mode": "lost",
+      "calls": 1,
+      "confirmations": 1,
+      "entries": 1,
+      "dropped": 0,
+      "questions": 1,
+      "tasks": 1,
+      "receipts": 1,
+      "steps": 1,
+      "attempts": 1,
+      "documents": 0,
+      "sources": 0,
+      "state": "not_started",
+      "version": null,
+      "matched": false,
+      "reloaded": true,
+      "draftRestored": true
+    }
+  },
+  {
+    "local": true,
+    "externalRequests": 0,
+    "executorEntries": 0,
+    "window": {
+      "width": 1024,
+      "mode": "failed",
+      "calls": 1,
+      "confirmations": 1,
+      "entries": 1,
+      "dropped": 0,
+      "questions": 1,
+      "tasks": 1,
+      "receipts": 1,
+      "steps": 1,
+      "attempts": 1,
+      "documents": 0,
+      "sources": 0,
+      "state": "not_started",
+      "version": null,
+      "matched": false,
+      "reloaded": true,
+      "draftRestored": true
+    }
+  }
+]

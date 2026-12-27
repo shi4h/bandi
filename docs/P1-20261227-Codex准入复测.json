@@ -1,0 +1,71 @@
+{
+  "runId": "6e21a4403c217393f5bd3ae7",
+  "start": "2026-12-27T02:53:38+08:00",
+  "version": "0.180.0",
+  "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+  "policy": "P1-CDX-LOCAL-01",
+  "profile": "CDX-local-projection-http-01",
+  "cases": {
+    "P": {
+      "sent": 1,
+      "completed": false,
+      "bytes": 899,
+      "start": "2026-12-27T02:53:41+08:00",
+      "selected": 2,
+      "status": 200,
+      "bytesReceived": 25090,
+      "frame": 3,
+      "kind": "response.output_item.added",
+      "error": "INVALID_ITEM",
+      "end": "2026-12-27T02:53:44+08:00"
+    },
+    "A": {
+      "sent": 1,
+      "completed": false,
+      "bytes": 791,
+      "start": "2026-12-27T02:53:45+08:00",
+      "selected": 1,
+      "status": 200,
+      "bytesReceived": 22078,
+      "frame": 3,
+      "kind": "response.output_item.added",
+      "error": "INVALID_ITEM",
+      "end": "2026-12-27T02:53:47+08:00"
+    },
+    "B": {
+      "sent": 1,
+      "completed": false,
+      "bytes": 791,
+      "start": "2026-12-27T02:53:48+08:00",
+      "selected": 1,
+      "status": 200,
+      "bytesReceived": 22648,
+      "frame": 3,
+      "kind": "response.output_item.added",
+      "error": "INVALID_ITEM",
+      "end": "2026-12-27T02:53:51+08:00"
+    }
+  },
+  "preflight": {
+    "P": {
+      "local": true,
+      "toolsDropped": 3,
+      "selected": 2
+    },
+    "A": {
+      "local": true,
+      "toolsDropped": 3,
+      "selected": 1
+    },
+    "B": {
+      "local": true,
+      "toolsDropped": 3,
+      "selected": 1
+    },
+    "memoryBlocked": true
+  },
+  "end": "2026-12-27T02:53:51+08:00",
+  "admitted": false,
+  "usage": null,
+  "reason": "三组均在第 3 帧输出项校验失败，未向客户端交付答复。"
+}

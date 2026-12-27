@@ -1,0 +1,109 @@
+import {useLayoutEffect,useRef,useState,type ReactNode} from 'react'
+import type {HistoryItem} from '../desktop/history'
+import type {TaskStatus} from '../shared/local'
+import {TaskPanel} from './TaskPanel'
+import {MemoryPanel} from './MemoryPanel'
+import {FileText,X} from 'lucide-react'
+import type {Preview} from '../desktop/sources'
+import type {useWorkspace} from './useWorkspace'
+
+type Workspace=ReturnType<typeof useWorkspace>
+const states={running:'回答中',unknown:'待核实',completed:'已完成',failed:'失败',stopped:'已停止'}
+
+/** 用原聊天的问答和出处展示已核实事实。失联和未知结果均不创建新尝试。 */
+export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNode}) {
+  const {items,before}=w.history
+  const last=items.at(-1)
+  const region=useRef<HTMLElement>(null)
+  const follow=useRef(true)
+  const anchor=useRef<{node:Element;top:number}|undefined>(undefined)
+  const modal=useRef<HTMLDialogElement>(null)
+  const [file,setFile]=useState<Preview>()
+  const [task,setTask]=useState<{item:HistoryItem;initial:TaskStatus}>()
+  const [memory,setMemory]=useState<HistoryItem>()
+  const disabled=w.busy||!!w.error
+  // 初次打开定位最新回答，向前翻页时用原首条定位，避免跳回末尾。
+  useLayoutEffect(()=>{
+    const feed=region.current?.parentElement
+    if (!feed) return
+    follow.current=true
+    feed.scrollTop=feed.scrollHeight
+    anchor.current=undefined
+    // 读者上翻后不再抢回滚动位置，回到末尾才跟随新的回答片段。
+    const track=()=>{follow.current=feed.scrollHeight-feed.scrollTop-feed.clientHeight<36}
+    feed.addEventListener('scroll',track)
+    return ()=>feed.removeEventListener('scroll',track)
+  },[last?.attemptId])
+  useLayoutEffect(()=>{
+    const feed=region.current?.parentElement
+    if (feed && follow.current) feed.scrollTop=feed.scrollHeight
+  },[last?.seq,last?.state])
+  useLayoutEffect(()=>{
+    const previous=anchor.current,feed=region.current?.parentElement
+    if (previous&&feed&&previous.node.isConnected)
+      feed.scrollTop+=previous.node.getBoundingClientRect().top-previous.top
+    anchor.current=undefined
+  },[items[0]?.attemptId])
+
+  /** 翻页前记录原首条的实际位置，上一页长短不一时仍保留阅读位置。 */
+  function earlier() {
+    const first=region.current?.querySelector('article')
+    if (!before||!first) return
+    anchor.current={node:first,top:first.getBoundingClientRect().top}
+    void w.readHistory({op:'chat.history',before})
+  }
+  useLayoutEffect(()=>{
+    if (file&&!w.error) modal.current?.showModal()
+    else modal.current?.close()
+  },[file,w.error])
+
+  // 断线时撤下旧版本的决定，用户重连后需主动打开。
+  useLayoutEffect(()=>{
+    if (w.error) {setTask(undefined);setMemory(undefined)}
+  },[w.error])
+
+  /** 只查看本条定稿所对应的草案或已受理任务。重开只查询状态，不能重新确认或启动。 */
+  async function openTask(item:HistoryItem) {
+    try {
+      const result=await w.card({op:'task.status',attemptId:item.attemptId})
+      if (result.status) setTask({item,initial:result.status})
+    } catch (cause) {w.setReason(cause instanceof Error?cause.message:'无法查看草案')}
+  }
+
+  /** 每次回查都要重新选原件，取消、失联或换聊天时不保留上次片段。 */
+  async function inspect(attemptId:string,index:number) {
+    setFile(await w.readHistory({op:'chat.source',attemptId,index}))
+  }
+  return <section ref={region} aria-label="对话记录" className="history">
+    {before&&<div className="center"><button className="link" disabled={disabled}
+      onClick={earlier}>加载更早记录</button></div>}
+    {items.map(item=><article key={item.attemptId}>
+      <div className="user">{item.question}</div>
+      <div className="row agent">{avatar}<div className="flex">
+        <div className="row"><b>{w.data?.bot}</b><span className="small">{item.engine}</span>
+          <span className={'pill'+(item.state==='completed'?'':' a')}>
+            {states[item.state==='running'&&w.error?'unknown':item.state]}</span></div>
+        {item.text&&<p className="msg">{item.text}</p>}
+        {item.reason&&<p className="warm">{item.reason}</p>}
+        {!item.reason&&(item.state==='unknown'||(item.state==='running'&&w.error))&&
+          <p className="warm">结果待核实，未重新执行。</p>}
+        {item.sources.map((source,index)=><button className="citation link row" key={index}
+          title={'选择原件核对出处 · '+source.version.slice(0,10)} disabled={disabled}
+          onClick={()=>inspect(item.attemptId,index)}><FileText/>{source.name} · {source.location}</button>)}
+        {item.state==='completed'&&<div className="row decisions">
+          <button className="btn" disabled={disabled} onClick={()=>openTask(item)}>转为任务</button>
+          <button className="link" disabled={disabled} onClick={()=>setMemory(item)}>提议记忆</button>
+        </div>}
+      </div></div>
+    </article>)}
+    {task&&!w.error&&<TaskPanel workspace={w} {...task} close={()=>setTask(undefined)}/>}
+    {memory&&!w.error&&<MemoryPanel workspace={w} item={memory} close={()=>setMemory(undefined)}/>}
+    <dialog className="picker" aria-label="历史出处" ref={modal} onClose={()=>setFile(undefined)}>
+      <div className="spread"><h2>历史出处</h2><button aria-label="关闭出处" onClick={()=>modal.current?.close()}><X/></button></div>
+      {file&&!w.error&&<div className="source"><b>{file.name}</b>
+        {file.error?<p className="warm">{file.error}</p>:file.parts.map(part=><div key={part.location}>
+          <span className="small">{part.location} · {file.version.slice(0,10)}</span><p className="msg">{part.text}</p>
+        </div>)}</div>}
+    </dialog>
+  </section>
+}

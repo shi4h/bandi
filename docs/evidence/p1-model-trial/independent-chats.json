@@ -1,0 +1,39 @@
+{
+  "ok": true,
+  "agentId": "Codex",
+  "clientVersion": "0.180.0",
+  "binary": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2",
+  "profiles": "seven-local",
+  "nativeMemory": false,
+  "scopeIds": [
+    "A",
+    "A",
+    "B",
+    "A"
+  ],
+  "stages": [
+    "cancel",
+    "confirm",
+    "other",
+    "revoke"
+  ],
+  "memory": {
+    "ok": true,
+    "deliveries": 4,
+    "verified": 4,
+    "memoryCounts": [
+      0,
+      1,
+      0,
+      0
+    ],
+    "sequential": true,
+    "staleBlocked": true
+  },
+  "externalRequests": 0,
+  "targetChats": 4,
+  "uniqueThreads": 4,
+  "localOnly": true,
+  "revokedPresetExcluded": true,
+  "verifiedAt": 1798349360061
+}
