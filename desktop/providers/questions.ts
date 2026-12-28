@@ -46,11 +46,14 @@ export function questionProvider(instances:ProviderInstances,records:Records):Pr
     }
     let used=false
     return {current,evidence,recipient,notice,generation,
-      /** 同一受理最多投递一次。移除实例后阻止旧回调写入正文，失联仍由原历史服务记录。 */
-      async transport(packet,emit) {
+      /** 同一受理最多投递一次。按次停止与整实例撤销都必须在最终外发及收件时生效。 */
+      async transport(packet,emit,stop) {
         if (used||!canSend()||!isDeepStrictEqual(packet,expected)) throw Error('OUTCOME_UNKNOWN')
         used=true
-        return binding.run(signal=>transport(packet,text=>{if (!signal.aborted) emit(text)},signal,canSend))
+        return binding.run(revoked=>{
+          const signal=stop?AbortSignal.any([revoked,stop]):revoked
+          return transport(packet,text=>{if (!signal.aborted) emit(text)},signal,()=>!signal.aborted&&canSend())
+        })
       }}
   }
 }

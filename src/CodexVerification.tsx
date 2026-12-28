@@ -1,0 +1,74 @@
+import {useEffect,useRef,useState} from 'react'
+import {CheckCircle2,ShieldCheck} from 'lucide-react'
+import type {CodexStatus,LocalBridge} from '../shared/local'
+
+type Request=NonNullable<LocalBridge['codex']>
+type Props={request:Request;disabled:boolean;reviewExpiry?:number;closeReview:()=>void}
+
+/** 只接受宿主确认的有效期限。无时间或已过期时不展示可用状态，用户可以主动再验。 */
+function current(result:CodexStatus):CodexStatus {
+  if(result.state!=='ready')return result
+  if(!result.expiresAt||!Number.isSafeInteger(result.expiresAt))return {state:'blocked'}
+  return result.expiresAt>Date.now()?result:{state:'idle'}
+}
+
+/** 每次只读取一次宿主状态。点击才调用验证，等待期间关掉重复入口，重载及定时刷新只查状态。 */
+function useVerification(request:Request) {
+  const [status,show]=useState<CodexStatus>()
+  const start=useRef<(()=>void)|undefined>(undefined)
+  useEffect(()=>{
+    let active=true,timer:number|undefined
+    /** 请求失败一律撤下可用状态，不回显后台异常原文，也不自动重试付费验证。 */
+    async function read(op:'status'|'verify') {
+      start.current=undefined
+      if(op==='verify')show({state:'checking'})
+      let next:CodexStatus
+      try {next=current(await request(op))}
+      catch {next={state:'blocked'}}
+      // 切换引擎或离开工作空间后，不接受前一视图的回执，也不保留定时器。
+      if(!active)return
+      show(next)
+      if(next.state==='idle'||next.state==='blocked') {
+        start.current=()=>void read('verify')
+        return
+      }
+      // 状态轮询串行执行。到期只重新取状态，资料问答仍由独立的发送前核对决定。
+      const delay=next.expiresAt?Math.min(1000,Math.max(0,next.expiresAt-Date.now())):1000
+      timer=window.setTimeout(()=>void read('status'),delay)
+    }
+    void read('status')
+    return ()=>{active=false;start.current=undefined;window.clearTimeout(timer)}
+  },[request])
+  return {status,start}
+}
+
+/** 在输入框旁说明验证范围、代价与状态。权限丢失或批次改变时撤下旧核对，保留原文供重新检查。 */
+export function CodexVerification({request,disabled,reviewExpiry,closeReview}:Props) {
+  const {status,start}=useVerification(request)
+  const state=status?.state,expiresAt=status?.expiresAt
+  const available=state==='ready'&&expiresAt!==undefined
+  const canVerify=state==='idle'||state==='blocked'
+  useEffect(()=>{
+    // 仅核对已有批次。新题受理后转为忙碌，不能抹去该次本地受理反馈。
+    if(reviewExpiry&&(canVerify||available&&reviewExpiry!==expiresAt))closeReview()
+  },[reviewExpiry,canVerify,available,expiresAt,closeReview])
+  return <section className="codexVerification spread" aria-label="第三方 Codex 验证">
+    <div className="flex" aria-live="polite">
+      {available&&<div className="row verified"><CheckCircle2/><b>第三方 Codex 已验证</b>
+        <small>有效至 {new Date(expiresAt).toLocaleTimeString()}，不自动续期。仅限虚构问题和虚构资料。</small></div>}
+      {state==='checking'&&<p>正在验证第三方 Codex，可继续编辑虚构问题。验证不会发送草稿。</p>}
+      {state==='busy'&&<p>第三方 Codex 正在回答。请等待本次回执。</p>}
+      {!state&&<p>正在读取第三方 Codex 验证状态…</p>}
+      {state==='blocked'&&<p className="warm">第三方 Codex 验证不可用，请核对本机配置。</p>}
+      {canVerify&&<p id="codex-risk" className="small">验证会向本机已选第三方中转发送 4 道虚构题，可能计费，不自动续期。
+        <span className="warm">HTTP 明文可能泄露密钥和内容。</span>仅限虚构问题和虚构资料。</p>}
+    </div>
+    {canVerify&&<button type="button" className="btn" disabled={disabled} aria-describedby="codex-risk"
+      onClick={()=>{
+        // 从缺证预览直接验证时，旧面板仍会写着“仅可本地预览”。撤掉旧快照，保稿并要求本人重新核对。
+        if(!start.current)return
+        closeReview()
+        start.current()
+      }}><ShieldCheck/>验证第三方 Codex</button>}
+  </section>
+}

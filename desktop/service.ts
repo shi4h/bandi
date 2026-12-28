@@ -1,4 +1,5 @@
 import {ProviderInstances} from './providers/registry'
+import type {LiveCodex} from './providers/liveCodex'
 import {questionProvider} from './providers/questions'
 import {Channel} from './channel'
 import {Records} from './records'
@@ -39,6 +40,11 @@ if (trial && process.argv[2]!==__ORG_PROFILE__) throw Error('测试目录不匹�
 // 问答专用包与项目演练包互斥。编译时指定本次临时目录，运行时不查找或装载第三方脚本。
 const personal=typeof __QUESTION_PROFILE__==='string'
 if (personal&&(trial||process.argv[2]!==__QUESTION_PROFILE__)) throw Error('问答试验目录不匹配')
+// 真实个人问答与合成演练、项目控制器互斥，不能借另一构建的数据或环境开通。
+declare const __LIVE_PROFILE__:string
+declare const __LIVE_SETUP__:typeof LiveCodex
+const live=typeof __LIVE_PROFILE__==='string'
+if (live&&(trial||personal||process.argv[2]!==__LIVE_PROFILE__)) throw Error('问答目录不匹配')
 
 // 独立服务只接收父进程传入的数据目录，不读取其他客户端的历史。
 /** 只把可解释的数据库版本冲突传给窗口，不暴露路径或误触发无限重连。 */
@@ -91,8 +97,9 @@ function start() {
     } else auth?.changed('')
     // 仅宿主可登记该范围的问答实例。选中它不授予任务执行器或任何项目端口。
     const harness=personal?__QUESTION_SETUP__(providers,records.identity().scopeId):undefined
+    const codex=live?new __LIVE_SETUP__(records,providers):undefined
     const channel=new Channel(records,questionProvider(providers,records),harness)
-    return {records,providers,channel,organization,checkout,auth,reviews,handoff}
+    return {records,providers,channel,organization,checkout,auth,reviews,handoff,codex}
   } catch (error) {
     if (error instanceof Error && error.message==='DATABASE_CONFLICT') return
     throw error
@@ -100,6 +107,12 @@ function start() {
 }
 const service=start()
 process.parentPort.on('message',async({data:{seq,cmd}})=>{
+  // 指定宿主只接收主进程的动作枚举。长耗时验证留在后台，状态回查绝不外发。
+  if (service?.codex&&(cmd.op==='codex.status'||cmd.op==='codex.verify')) {
+    const codex=service.codex.status(cmd.op==='codex.verify')
+    process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,codex}})
+    return
+  }
   // 只有主进程能发起退出核对。使用当前服务的连接只读汇总，查询失败与清单为空不能混为一谈。
   if (cmd.op==='exit.impact') {
     const {requestId}=cmd

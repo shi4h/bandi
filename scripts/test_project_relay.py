@@ -272,6 +272,56 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(gateway.report["completed"], 1)
         self.assertIsNone(gateway.report["http"][-1]["status"])
 
+    def test_private_observer(self):
+        """仅在 HTTP 头通过时交付本次流字节。观察到的块不能代替完整 SSE 校验或改变单次限额。"""
+        raw = wire(response("虚构回答"))
+        for status in (200, 307):
+            self.inbox.append(reply(raw, status))
+            chunks = []
+            watch = relay.Watch(lambda: False, chunks.append)
+            gateway = relay.Relay(CONFIG, {"a": packet()}, enabled=True)
+            if status == 200:
+                self.assertEqual(gateway.send("a", packet(), watch=watch), raw)
+                self.assertEqual(b"".join(chunks), raw)
+            else:
+                with self.assertRaises(ValueError):
+                    gateway.send("a", packet(), watch=watch)
+                self.assertEqual(chunks, [])
+            self.assertEqual(gateway.report["attempts"], 1)
+
+    def test_disconnect_after_connect(self):
+        """建连时原守卫的管道已关闭，不能写出正文或授权头，也不能重开第二次连接。"""
+        self.inbox.append(reply(wire(response("虚构回答"))))
+        gateway = relay.Relay(CONFIG, {"a": packet()}, enabled=True)
+        with self.assertRaises(ValueError):
+            gateway.send("a", packet(), watch=relay.Watch(lambda: True))
+        self.assertEqual(self.outbox[0].getvalue(), b"")
+        self.assertEqual(self.open.call_count, 1)
+        self.assertEqual(gateway.report["completed"], 0)
+
+    def test_silent_peer_interrupted(self):
+        """对端始终不答复时由桌面断管触发本地 shutdown。没有远端终态，不登记成功或重试。"""
+        closed, interrupted = threading.Event(), threading.Event()
+        client = Mock()
+        client.sock.shutdown.side_effect = lambda _how: interrupted.set()
+
+        def wait():
+            """模拟 POST 写完但迟迟没有后续响应字节，等待监视器关闭当前连接。"""
+            closed.set()
+            interrupted.wait(2)
+            raise OSError()
+
+        client.getresponse.side_effect = wait
+        self.open.side_effect = None
+        self.open.return_value = client
+        gateway = relay.Relay(CONFIG, {"a": packet()}, enabled=True)
+        with self.assertRaises(ValueError):
+            gateway.send("a", packet(), watch=relay.Watch(closed.is_set))
+        self.assertTrue(interrupted.is_set())
+        client.request.assert_called_once()
+        client.close.assert_called_once()
+        self.assertEqual(gateway.report["completed"], 0)
+
     def test_concurrent_replay(self):
         """让首次调用停在连接前，同时重放相同题号，确认发送资格已消费且网络等待没有占据批次锁。"""
         gateway = relay.Relay(CONFIG, {"a": packet()}, enabled=True)

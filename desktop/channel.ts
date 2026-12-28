@@ -182,6 +182,11 @@ export class Channel {
     // 查询进行中的历史只刷新当前聊天，不因轮询重新解析选区文件。
     if (action.op==='chat.history') return {requestId,viewId,history:this.delivery.page(action,action.before),
       snapshot:this.records.snapshot(action,false)}
+    // 停止只操作当前视图拥有的尝试，返回原历史。已完成或重复停止不会改写终态。
+    if (action.op==='chat.stopTracking') {
+      this.delivery.stop(action,action.attemptId)
+      return {requestId,viewId,history:this.delivery.page(action),snapshot:this.records.snapshot(action,false)}
+    }
     if (action.op==='chat.source') return this.citation(action,paths)
     // 发送核对只解析一次选区，避免先生成文件快照、再用另一版正文计算输入。
     if (action.op==='chat.check') return this.questions.review(action)

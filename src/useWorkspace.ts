@@ -273,8 +273,8 @@ export function useWorkspace() {
     } finally {if (active.current===view) setBusy(false)}
   }
 
-  /** 只回查当前订阅。历史翻页和出处不产生修订，不能覆盖操作期间新输入的草稿。 */
-  async function readHistory(operation:Payload<Extract<Action,{op:'chat.history'|'chat.source'}>>) {
+  /** 只处理当前订阅下的原尝试。翻页、出处和停止跟踪都不能覆盖操作期间新输入的草稿。 */
+  async function readHistory(operation:Payload<Extract<Action,{op:'chat.history'|'chat.source'|'chat.stopTracking'}>>) {
     const view=active.current
     if (!view || busy || error) return
     const requestId=crypto.randomUUID()
@@ -289,6 +289,11 @@ export function useWorkspace() {
       // 只接入与已显示首条连续的上一页，防止双击重复插入。
       const page=result.history
       if (!page) return failure()
+      // 停止确认与完成可能交错，沿用服务最后一次核实的历史，不能从按钮点击推导远端已停止。
+      if (operation.op==='chat.stopTracking') {
+        setHistory(current=>latestPage(current,page))
+        return
+      }
       setHistory(current=>current.before===operation.before && operation.before?
         {...page,items:[...page.items,...current.items]}:current)
     } catch {
@@ -348,7 +353,9 @@ export function useWorkspace() {
     // 只跟踪服务明确标为运行中的本地尝试。失联、未知、切换与终态均停止，不借刷新触发写入。
     if (!running || error || switching) return
     let stopped=false
-    let timer=setTimeout(refresh,800)
+    // 短回答常在首轮 800 毫秒轮询前完成。仅在专用问答有在途消息时加快读取原快照。
+    const interval=window.bandi.codex?220:800
+    let timer=setTimeout(refresh,interval)
     /** 一次仅查询一页，等待回包后再计时。编辑产生新修订时丢弃旧页，下次用最新订阅补齐。 */
     async function refresh() {
       const view=active.current
@@ -369,7 +376,7 @@ export function useWorkspace() {
       } catch {
         if (!stopped && active.current===view) setError(previous=>previous||offline)
       } finally {
-        if (!stopped) timer=setTimeout(refresh,800)
+        if (!stopped) timer=setTimeout(refresh,interval)
       }
     }
     return ()=>{stopped=true;clearTimeout(timer)}

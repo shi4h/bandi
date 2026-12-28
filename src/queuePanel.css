@@ -1,29 +1,39 @@
-/* 复用分工决定卡的宽度与两栏滚动方式。长任务列表不会把名额和确认动作推到窗口之外。 */
-.picker.decision:has(.queueBoard){width:min(928px,calc(100vw - 64px));max-width:calc(100vw - 64px)}
+/* 执行队列与并发名额面板：沿用水晶玻璃双栏弹窗与 Apple 冰蓝状态标识 */
+.picker.decision:has(.queueBoard){width:min(928px,calc(100vw - 56px));max-width:calc(100vw - 56px)}
 .queueHeader .explain{margin:0}
 .queueHeader .link{flex:none}
 .queueToolbar{padding-block:12px;border-block:1px solid var(--line)}
 .queueToolbar,.queueToolbar .row,.queueAllowance,.queueButtons,.queueSignals{flex-wrap:wrap}
-.queueQuantity input{width:74px;height:31px;border:1px solid #d9dae3;border-radius:7px;padding:4px 7px;font:inherit;color:inherit}
+.queueQuantity input{
+  width:74px;
+  height:31px;
+  border:1px solid var(--line-strong);
+  border-radius:8px;
+  padding:4px 8px;
+  font:inherit;
+  color:var(--ink);
+  background:var(--bg-input);
+}
+.queueQuantity input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--pale)}
 .queueToolbar .queueQuantity,.queueAllowance .queueQuantity{gap:6px}
 .queueQuantity .btn{padding:5px 10px}
 .queueBoard{min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 302px;grid-template-rows:minmax(0,1fr);gap:16px}
 .queueBoard>.choices{font-size:13px;min-width:0;padding:3px 10px 3px 3px}
 .queueBoard>.queueDetails{border-left:1px solid var(--line);padding-left:18px}
-.queueList .queueCard{margin:0 0 14px;padding:13px 16px}
+.queueList .queueCard{margin:0 0 12px;padding:13px 16px}
 .queueList .queueCard:last-child{margin-bottom:0}
 .queueCard>.spread+.spread{margin:4px 0}
 .queueCard .spread>h3,.queueDetails .spread>h3{margin:0}
 .queueAllowance{margin-block:8px 4px}
 .queueOwner{color:var(--dim)}
 .queueItem{border-top:1px solid var(--line);padding-block:10px 3px;margin-top:9px}
-.queueItem[data-selected=true]>.spread>b,.queuePlace,.queueFooter p{color:var(--purple)}
+.queueItem[data-selected=true]>.spread>b,.queuePlace,.queueFooter p{color:var(--accent-text)}
 .queuePlace{margin-left:12px}
 .queueReason{color:var(--amber)}
 .queueItem:is([data-state="执行中"],[data-state="已完成"],[data-state="已撤回"],[data-state="等待调度"]) .queueReason{color:var(--dim)}
 .queueItem .queueExcerpt{max-height:5em;overflow:auto;scrollbar-width:thin}
 .queueDetails details{margin:10px 0}
-.queueDetails summary{cursor:pointer;color:var(--purple)}
+.queueDetails summary{cursor:pointer;color:var(--accent-text)}
 .queueItem p{margin-block:4px}
 .queueItem .queueButtons{justify-content:flex-end}
 .queueSignals{margin-top:6px}
@@ -35,8 +45,8 @@
 .queueDetails .queueCompose:first-child{padding-top:0}
 .queueDetails .queueCompose h3{margin-bottom:3px}
 .queueFooter p{margin-top:3px;font-size:13px}
-.queueCard .btn:disabled,.queueToolbar .btn:not(.primary):disabled{background:#f7f8fb;color:var(--dim)}
+.queueCard .btn:disabled,.queueToolbar .btn:not(.primary):disabled{background:var(--bg-input-soft);color:var(--dim);box-shadow:none}
 @media(max-width:900px){
-  .queueBoard{grid-template-columns:minmax(0,1fr) 272px;gap:10px}
+  .queueBoard{grid-template-columns:minmax(0,1fr) 268px;gap:10px}
   .queueBoard>.queueDetails{padding-left:12px}
 }

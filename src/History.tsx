@@ -10,7 +10,7 @@ import type {useWorkspace} from './useWorkspace'
 type Workspace=ReturnType<typeof useWorkspace>
 const states={running:'回答中',unknown:'待核实',completed:'已完成',failed:'失败',stopped:'已停止'}
 
-/** 用原聊天的问答和出处展示已核实事实。失联和未知结果均不创建新尝试。 */
+/** 原聊天只显示已核实内容，采用 Mira 统一左对齐协作流布局。停止跟踪只处理该条在途消息。 */
 export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNode}) {
   const {items,before}=w.history
   const last=items.at(-1)
@@ -78,18 +78,29 @@ export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNo
     {before&&<div className="center"><button className="link" disabled={disabled}
       onClick={earlier}>加载更早记录</button></div>}
     {items.map(item=><article key={item.attemptId}>
-      <div className="user">{item.question}</div>
+      <div className="row userRow">
+        <span className="userBadge" aria-hidden="true">我</span>
+        <div className="flex">
+          <div className="msgAuthor"><b>你</b></div>
+          <div className="user">{item.question}</div>
+        </div>
+      </div>
       <div className="row agent">{avatar}<div className="flex">
-        <div className="row"><b>{w.data?.bot}</b><span className="small">{item.engine}</span>
+        <div className="row agentMeta"><b>{w.data?.bot}</b><span className="small">{item.engine}</span>
           <span className={'pill'+(item.state==='completed'?'':' a')}>
             {states[item.state==='running'&&w.error?'unknown':item.state]}</span></div>
         {item.text&&<p className="msg">{item.text}</p>}
+        {window.bandi.codex&&item.state==='running'&&!w.error&&<div className="row decisions">
+          <button className="btn" disabled={disabled}
+            onClick={()=>void w.readHistory({op:'chat.stopTracking',attemptId:item.attemptId})}>停止跟踪</button>
+          <small>停止后结果待核实，第三方可能继续处理和计费。</small>
+        </div>}
         {item.reason&&<p className="warm">{item.reason}</p>}
         {!item.reason&&(item.state==='unknown'||(item.state==='running'&&w.error))&&
           <p className="warm">结果待核实，未重新执行。</p>}
-        {item.sources.map((source,index)=><button className="citation link row" key={index}
+        {!!item.sources.length&&<div className="citations">{item.sources.map((source,index)=><button className="citation link row" key={index}
           title={'选择原件核对出处 · '+source.version.slice(0,10)} disabled={disabled}
-          onClick={()=>inspect(item.attemptId,index)}><FileText/>{source.name} · {source.location}</button>)}
+          onClick={()=>inspect(item.attemptId,index)}><FileText/>{source.name} · {source.location}</button>)}</div>}
         {item.state==='completed'&&<div className="row decisions">
           <button className="btn" disabled={disabled} onClick={()=>openTask(item)}>转为任务</button>
           <button className="link" disabled={disabled} onClick={()=>setMemory(item)}>提议记忆</button>

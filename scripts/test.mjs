@@ -14,7 +14,7 @@ const checkout=['checkoutFiles','checkoutGit','manualTerminal','checkoutService'
 const approval=['authContext','authLocal','authService','authRecovery','authProjection','authQueue']
 const reviews=['reviewSnapshot','reviewChecks','reviewSession','reviewQueue','reviewInbox','reviewLogin','reviewExport','reviewDrift',
   'projectReview.test','projectDelivery.test','projectHandoff.test']
-const dual=['providerInstances','dualAdmission','dualProject','projectCodex','projectChange.test','projectSelection.test']
+const dual=['providerInstances','liveCodex','dualAdmission','dualProject','projectCodex','projectChange.test','projectSelection.test']
 const recovery=['recoveryImpact','recoveryQueue','recoveryExit','recoveryLocation']
 // 只有明确要求归档才收集脱敏场景，日常测试不改写记录。审批与只读文件演练分别统计实测项。
 const briefReport=process.argv.includes('--brief-report'),fileReport=process.argv.includes('--file-report')

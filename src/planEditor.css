@@ -1,5 +1,5 @@
-/* 沿用决定卡的宽度与页脚，长步骤和接手清单各自滚动，确认入口不随正文移出视口。 */
-.picker.decision:has(.planEditor){width:min(928px,calc(100vw - 64px))}
+/* 分工方案编辑器：水晶玻璃双栏弹窗与定制冰蓝选择框 */
+.picker.decision:has(.planEditor){width:min(928px,calc(100vw - 56px))}
 .planEditor{display:grid;grid-template-columns:minmax(0,1fr) 260px;grid-template-rows:minmax(0,1fr);gap:18px;min-height:0}
 .planEditor>.choices{min-width:0;padding:3px 10px 3px 3px}
 .planEditor>.planSummary{font-size:13px;border-left:1px solid var(--line);padding-left:18px}
@@ -13,12 +13,23 @@
 .planEditor .reviewBox .planGrid{margin:10px 0}
 .planGrid{grid-template-columns:repeat(3,minmax(0,1fr))}
 .planText{grid-template-columns:repeat(2,minmax(0,1fr))}
-.decision .planGrid select{display:block;margin:5px 0 0;width:100%;height:34px}
+.decision .planGrid select{display:inline-flex;margin:5px 0 0;width:100%;min-height:34px}
 .planEditor textarea,.planEditor input[type=text]{width:100%;resize:vertical}
-.planEditor input[type=text]{display:block;margin-top:5px;border:1px solid #d9dae3;border-radius:8px;padding:7px 12px;font:inherit;color:inherit}
+.planEditor input[type=text]{
+  display:block;
+  margin-top:5px;
+  border:1px solid var(--line-strong);
+  border-radius:9px;
+  padding:7px 12px;
+  font:inherit;
+  color:var(--ink);
+  background:var(--bg-input);
+  transition:border-color 150ms var(--ease),box-shadow 150ms var(--ease);
+}
+.planEditor input[type=text]:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--pale)}
 .planEditor .planOptions,.planOptions label,.planVersions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .planEditor .planOptions{font-size:13px;margin-block:9px;gap:8px 14px}
-.planOptions input{accent-color:var(--purple);margin:0}
+.planOptions input{accent-color:var(--accent);margin:0}
 .planOptions label,.planEditor label.planOptions{cursor:pointer}
 .planOptions span:first-child{color:var(--dim)}
 .planEditor .reviewBox .planOptions:last-child{margin-bottom:0}
@@ -26,7 +37,7 @@
 .planActions{justify-content:flex-end}
 .planActions>.link{margin-right:auto}
 .planActions>.small{min-width:0}
-.planActions .btn:not(.primary):disabled{color:var(--dim);background:#f7f8fb}
+.planActions .btn:not(.primary):disabled{color:var(--dim);background:var(--bg-input-soft);box-shadow:none}
 @media(max-width:880px){
   .planEditor{grid-template-columns:minmax(0,1fr) 215px;gap:10px}
   .planGrid,.planText{grid-template-columns:1fr}

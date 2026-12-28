@@ -1,15 +1,15 @@
-/* 沿用步骤行、资料核对弹窗和主题按钮。原步骤只留摘要，完整审批始终在同一窗口内展开。 */
+/* 受控写入与命令许可弹窗：高对比水晶玻璃浮层与清晰差异高亮 */
 .actionEntry{flex-wrap:wrap;gap:5px 12px;margin-top:6px}
 .actionEntry>.link svg,.actionPanel .link svg{width:15px;height:15px}
-.picker.decision:has(.actionPanel){width:min(724px,calc(100vw - 64px));max-height:90dvh}
-.actionPanel{min-height:0;gap:16px;font-size:14px;line-height:1.6}
+.picker.decision:has(.actionPanel){width:min(724px,calc(100vw - 56px));max-height:90dvh}
+.actionPanel{min-height:0;gap:14px;font-size:13.5px;line-height:1.6}
 .actionPanel .row,.actionHeader .spread{flex-wrap:wrap}
 .actionPanel .actionHeader h3{margin:3px 0}
-.actionHeader p,.actionPanel .actionTimes{color:var(--dim);font-size:13px}
+.actionHeader p,.actionPanel .actionTimes{color:var(--dim);font-size:12.5px}
 .actionHeader,.actionButtons{flex:none}
 .actionBody{padding-right:5px}
 .actionEvidence,.actionHistory{border-top:1px solid var(--line);padding-top:13px}
-.actionEvidence .actionDone{background:#edf9f4;color:var(--green)}
+.actionEvidence .actionDone{background:var(--green-bg);color:var(--green);border-color:var(--green-border)}
 .actionEvidence .actionTimes{gap:2px 16px;font-size:12px;margin:4px 0 10px}
 .actionField{display:grid;grid-template-columns:68px minmax(0,1fr);gap:8px;font-size:13px}
 .actionField>span,.actionLocation{color:var(--dim)}
@@ -20,22 +20,37 @@
 .actionPanel .actionPrior{margin:0 0 12px}
 .actionVersions dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:8px 0;font-size:12px}
 .actionVersions dt{color:var(--dim)}
-.actionVersions dd{margin:0;font-family:Consolas,monospace;overflow-wrap:anywhere}
-/* 完整文本与文件页使用相同的增删行颜色。长参数保留空白和字符顺序，窄窗内允许换行，不裁掉尾段。 */
-.actionPanel pre,.actionArgs ol{margin:7px 0;background:#f7f8fb;border-radius:9px;padding:10px 12px}
-.actionPanel pre,.actionPanel code{white-space:pre-wrap;font:13px/1.65 Consolas,"Microsoft YaHei UI",monospace;overflow-wrap:anywhere}
-.actionPanel pre .added{color:var(--green);background:#edf9f4}
-.actionPanel pre .removed{color:#a33542;background:#fff0f1}
+.actionVersions dd{margin:0;font-family:"SF Mono","JetBrains Mono",Consolas,monospace;overflow-wrap:anywhere}
+
+/* 完整命令与 Diff 块 */
+.actionPanel pre,.actionArgs ol{
+  margin:7px 0;
+  background:var(--bg-code);
+  border:1px solid var(--line);
+  border-radius:10px;
+  padding:10px 12px;
+}
+.actionPanel pre,.actionPanel code{white-space:pre-wrap;font:12.5px/1.65 "SF Mono","JetBrains Mono",Consolas,"Microsoft YaHei UI",monospace;overflow-wrap:anywhere}
+.actionPanel pre .added{color:var(--green);background:var(--green-bg)}
+.actionPanel pre .removed{color:var(--danger);background:var(--danger-bg)}
 .actionPatch,.actionReceipt{margin-top:12px}
-.actionArgs ol{padding-left:34px}
+.actionArgs ol{padding-left:32px}
 .actionArgs li::marker{color:var(--dim)}
 .actionPanel .actionImpact,.actionReceipt{font-size:13px}
 .actionReceipt .row{gap:2px 14px;margin-top:5px}
-.actionPanel .actionNotice{padding:10px 12px;margin-top:12px;font-size:13px;background:var(--pale);color:#514587;border-radius:9px}
+.actionPanel .actionNotice{
+  padding:10px 12px;
+  margin-top:12px;
+  font-size:13px;
+  background:var(--pale);
+  border:1px solid var(--accent-border);
+  color:var(--accent-text);
+  border-radius:10px;
+}
 .actionButtons{border-top:1px solid var(--line);padding-top:14px;justify-content:flex-end}
-.actionButtons .btn.actionDeny{color:#a33542;border-color:#efcfd5}
-.actionButtons .btn.actionDeny:hover{background:#fff0f1}
-.actionButtons .btn:disabled{color:var(--dim);border-color:var(--line);background:#f7f8fb}
+.actionButtons .btn.actionDeny{color:var(--danger);background:var(--danger-bg);border-color:var(--danger-border)}
+.actionButtons .btn.actionDeny:hover{filter:brightness(1.04)}
+.actionButtons .btn:disabled{color:var(--dim);border-color:var(--line);background:var(--bg-input-soft);box-shadow:none}
 .actionButtons .actionReason{flex:0 0 100%;order:-1;margin:0}
 .actionButtons .actionReason textarea{min-height:58px;max-height:12dvh}
 @media(max-height:720px){.actionPanel{gap:10px}.actionButtons{padding-top:9px}}

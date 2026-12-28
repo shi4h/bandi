@@ -7,6 +7,7 @@ import socket
 import ssl
 import threading
 import time
+from typing import Callable
 from urllib.parse import urlsplit
 
 from . import codex_probe as c
@@ -129,8 +130,37 @@ def _interrupt(stream):
         pass
 
 
-def _read(response, row):
-    """只读取无压缩的 200 事件流。限长同时检查声明和净字节，异常时也保留已读统计。"""
+@dataclass(frozen=True)
+class Watch:
+    """仅供同进程可信宿主观察一份受限事件流。原始字节不能直接作为页面回执。"""
+
+    cancelled: Callable[[], bool]
+    observe: Callable[[bytes], None] | None = None
+
+
+@dataclass(frozen=True)
+class _Transfer:
+    """一次登记只持有自己的时限和观察函数，不跨题共享停止状态或正文。"""
+
+    deadline: float
+    watch: Watch | None
+
+
+def _monitor(stream, done, watch):
+    """等待响应时即使没有新字节也要发现桌面断管。只中断本地连接，不能据此推断远端取消。"""
+    while not done.wait(0.1):
+        try:
+            if watch.cancelled() is False:
+                continue
+        except Exception:
+            # 无法核实原管道时也应立即结束观察，不把异常原文送去日志。
+            pass
+        _interrupt(stream)
+        return
+
+
+def _read(response, row, watch=None):
+    """只在核实 200 事件流及净字节限额后给宿主观察。最终完整性仍由原完整流校验器判定。"""
     row["status"] = response.status if 100 <= response.status <= 599 else None
     c.require(row["status"] == 200, "RELAY_STATUS")
     headers = response.headers
@@ -152,15 +182,20 @@ def _read(response, row):
         body.extend(chunk)
         row["responseBytes"] = len(body)
         c.require(len(body) <= trial.MAX_STREAM, "RELAY_SIZE")
+        # 只观察本次原始分块，截断和超限不能通过观察回调伪造完整回执。
+        if watch and watch.observe:
+            watch.observe(chunk)
     # 明确长度时必须收足，不能凭一条恰好完整的终态帧掩盖异常断线。
     c.require(length is None or len(body) == int(length), "RELAY_TRUNCATED")
     return bytes(body)
 
 
-def _exchange(target, token, body, row, deadline):
-    """为一份已登记的字节快照创建单连接 POST，只向指定路径传递认证并返回限长事件流。"""
+def _exchange(target, token, body, row, transfer):
+    """为已登记字节创建单次 POST。可选观察器仅在本连接内生效，原项目通道不增加观察线程。"""
+    deadline, watch = transfer.deadline, transfer.watch
     client = _connection(target)
     timer = None
+    done = None
     try:
         # 在接入后关闭标准库的自动建连，计时器断开时不能悄悄重复提交。
         client.set_debuglevel(0)
@@ -173,19 +208,29 @@ def _exchange(target, token, body, row, deadline):
         # 除连接自身的套接字超时，再限制请求与完整响应的总用时。
         timer = threading.Timer(remaining, _interrupt, args=(client.sock,))
         timer.start()
+        # 原生握手后可能在建连期间丢失桌面。首字节发出前再检查，之后断管只停止跟踪。
+        if watch:
+            c.require(watch.cancelled() is False, "RELAY_STOPPED")
+            done = threading.Event()
+            threading.Thread(target=_monitor, args=(client.sock, done, watch), daemon=True).start()
         headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json",
                    "Accept": "text/event-stream", "Connection": "close"}
         client.request("POST", target.path, body=body, headers=headers)
         # 请求成功写完才计正文长度，响应头、认证和原始回包均不写入统计。
         row["requestBytes"] = len(body)
         with client.getresponse() as response:
-            result = _read(response, row)
+            result = _read(response, row, watch)
+        # 断管也可能留下恰好可解析的终帧，不再将它作为当前桌面的完成依据。
+        if watch:
+            c.require(watch.cancelled() is False, "RELAY_STOPPED")
         # 读到完整回包也须复核总用时，防止计时器调度较迟时接纳过期结果。
         if time.monotonic() >= deadline:
             raise TimeoutError
         return result
     finally:
         # 无论对端断开、重定向或报错都关闭本题连接，不留共享连接池供后题复用。
+        if done is not None:
+            done.set()
         if timer is not None:
             timer.cancel()
         client.close()
@@ -235,13 +280,14 @@ class Relay:
             self._rows[index] = row.copy()
         return body, row
 
-    def send(self, name, packet):
-        """仅向宿主返回通过 P1 生命周期、动作、模型与跨题身份校验的流；底层错误仅暴露固定码。"""
+    def send(self, name, packet, *, watch=None):
+        """按题号一次性领取；watch 只能观察当前流，最终返回仍需通过完整生命周期、模型和身份校验。"""
         body, row = self._reserve(name, packet)
         started = time.monotonic()
         error = "RELAY_TRANSPORT"
         try:
-            raw = _exchange(self._target, self._config.token, body, row, started + _SECONDS)
+            transfer = _Transfer(started + _SECONDS, watch)
+            raw = _exchange(self._target, self._config.token, body, row, transfer)
             # 解析使用私有身份集合；仅当整个流有效后，在锁内检查该响应是否已被另一题消费。
             error = "RELAY_RESPONSE"
             identities = set()

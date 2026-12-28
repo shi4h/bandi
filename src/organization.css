@@ -1,37 +1,59 @@
-/* 三栏、抽屉、操作卡和按钮复用工作空间主题。任职行和勾选区沿用评审稿的项目团队与创建页。 */
+/* AI 组织、项目与团队页：沿用 Mira 冷灰水晶卡与 Apple 冰蓝操作体系 */
 .organization .side .nav{text-align:left;overflow-wrap:anywhere}
-.organization .side p{padding:5px 11px}
+.organization .side p{padding:5px 10px}
 .organization .top h2{white-space:nowrap}
 .organization .top .tag{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.organization .avatar{width:35px;height:35px}
-.organization .director{background:#e9e5ff}
-.organization .director img{filter:hue-rotate(-85deg)}
-.organization .specialist{background:#dfeeff}
-.organization .specialist img{filter:hue-rotate(-127deg)}
+.organization .avatar{width:34px;height:34px}
+.organization .director{background:var(--pale);border-color:var(--accent-border)}
+.organization .director img{filter:hue-rotate(-135deg) saturate(.95)}
+.organization .specialist{background:var(--green-bg);border-color:var(--green-border)}
+.organization .specialist img{filter:hue-rotate(-185deg) saturate(.9)}
 .organization .reviewBox>.spread:first-child{margin-bottom:10px}
 .organization .reviewBox>.spread h3{margin-bottom:0}
-.organization .review h3{font-size:15px}
+.organization .review h3{font-size:14.5px}
 .organization .compose{margin-top:14px}
-.organization .line{margin-block:16px}
+.organization .line{margin-block:14px}
 .organization .source{padding-bottom:4px}
 .organization .source>.spread{position:static}
-.organization .btn:disabled{color:var(--dim);background:#f7f8fb;border-color:var(--line)}
-.organization .reviewBox .btn{padding:5px 10px}
+.organization .btn:disabled{color:var(--dim);background:var(--bg-input-soft);border-color:var(--line);box-shadow:none}
+.organization .reviewBox .btn{padding:5px 10px;font-size:12.5px}
 .organization .reviewBox>.source{margin-top:10px}
-.organization .orgStep{min-height:63px;padding:10px 0;border-top:1px solid var(--line);gap:12px}
+.organization .orgStep{min-height:60px;padding:10px 0;border-top:1px solid var(--line);gap:10px}
 .organization .orgStep p{margin-top:2px}
 .organization .orgStep .link{white-space:nowrap}
 .organization .orgStep .flex{overflow-wrap:anywhere}
 .organization .orgChoices{flex-wrap:wrap;gap:8px 14px;margin:8px 0 14px}
 .organization .orgChoices label,.organization .orgPick{cursor:pointer}
-.organization input{accent-color:var(--purple);vertical-align:middle}
-.organization input[type=text]{width:100%;padding:9px 12px;border:1px solid #d9dbe6;border-radius:8px;background:white;min-width:0;font:inherit;color:inherit}
+.organization input{accent-color:var(--accent);vertical-align:middle}
+.organization input[type=text]{
+  width:100%;
+  padding:8px 12px;
+  border:1px solid var(--line-strong);
+  border-radius:9px;
+  background:var(--bg-input);
+  min-width:0;
+  font:inherit;
+  color:var(--ink);
+  transition:border-color 150ms var(--ease),box-shadow 150ms var(--ease);
+}
+.organization input[type=text]:focus{
+  outline:none;
+  border-color:var(--accent);
+  box-shadow:0 0 0 3px var(--pale);
+}
 .organization .orgField{font-size:13px}
-.organization .orgField input{display:block;margin-top:6px;font-size:14px}
-.organization .orgFolders{margin-top:16px;padding:12px 15px;background:#f6f7fb;border-radius:9px;font-size:13px}
+.organization .orgField input{display:block;margin-top:6px;font-size:13.5px}
+.organization .orgFolders{
+  margin-top:14px;
+  padding:12px 14px;
+  background:var(--bg-card-subtle);
+  border:1px solid var(--line);
+  border-radius:11px;
+  font-size:13px;
+}
 .organization .orgPick{padding:7px 0;line-height:1.5}
 .organization .orgPick .small{display:block;overflow-wrap:anywhere}
-.organization .orgPick:has(:checked){color:var(--purple)}
+.organization .orgPick:has(:checked){color:var(--accent-text)}
 .organization .orgPick+.source{margin-top:7px}
 .organization .decision .source{margin-top:10px}
 .organization .decision select{max-width:78%}
@@ -39,15 +61,21 @@
 .organization .decision .choices{overflow-wrap:anywhere}
 .organization .decision .orgStep{font-size:13px}
 @media(max-height:820px){
-  .organization .orgStep{min-height:51px;padding-block:8px}
+  .organization .orgStep{min-height:50px;padding-block:8px}
   .organization .orgStep p{margin-top:1px}
 }
-/* 换任复核、历史与原成员名单使用同一组信息层级。允许重名候选和长草稿在三栏内换行。 */
-.organization .orgLead{gap:12px}
+.organization .orgLead{gap:10px;margin-bottom:8px}
 .organization .orgLead .link{text-align:left;overflow-wrap:anywhere}
 .organization .orgCreateSummary{overflow-wrap:anywhere;font-size:13px}
-.organization .orgHistory{font-size:13px;padding:12px 15px;background:#f6f7fb;border-radius:9px;margin-top:12px}
+.organization .orgHistory{
+  font-size:13px;
+  padding:12px 14px;
+  background:var(--bg-card-subtle);
+  border:1px solid var(--line);
+  border-radius:11px;
+  margin-top:12px;
+}
 .organization .orgHistory p{white-space:pre-wrap;margin-block:6px}
-.organization .orgCompare{margin-bottom:16px}
+.organization .orgCompare{margin-bottom:14px;border-radius:11px;border:1px solid var(--amber-border)}
 .organization .compose .decision{color:var(--ink)}
-.organization .orgChoices .btn{font-size:13px}
+.organization .orgChoices .btn{font-size:12.5px}

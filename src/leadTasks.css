@@ -1,22 +1,31 @@
-/* 沿用工作空间的核对卡、字段和紫色按钮。角色名允许换行，收件人入口在窄屏保持完整。 */
+/* 任务工作卡：清晰角色条、步骤区块与高对比期限控件 */
 .feed>.leadTasks{margin:0 auto;flex:none}
 .leadTask{overflow-wrap:anywhere}
 .leadTask h3{margin:3px 0 0}
-.leadTask .taskRoles{margin:12px 0}
-.leadTask .taskRoles>.spread{min-height:39px;font-size:13px}
-.leadTask .taskRoles .btn{padding:5px 10px}
+.leadTask .taskRoles{margin:10px 0}
+.leadTask .taskRoles>.spread{min-height:36px;font-size:13px}
+.leadTask .taskRoles .btn{padding:4px 10px;font-size:12.5px}
 .leadTask .taskSteps .source{margin-top:10px;padding-block:10px 0;font-size:13px}
 .leadTask .taskSteps p{margin-top:4px}
 .leadTask .taskPlanLinks,.decision .taskContactActions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .leadTask .taskPlanLinks{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
 .decision .taskContactActions{justify-content:flex-end}
-.decision .taskModes{flex-wrap:wrap;margin:16px 0 10px}
-.decision .taskModes .btn[aria-pressed=true]{color:var(--purple);background:var(--pale);border-color:var(--purple)}
-/* 项目内时间沿用任务卡的字段字号与链接入口。较长的时区信息可单独换行，不挤出确认按钮。 */
+.decision .taskModes{flex-wrap:wrap;margin:14px 0 10px}
+.decision .taskModes .btn[aria-pressed=true]{color:var(--accent-text);background:var(--pale);border-color:var(--accent-border)}
+
 .leadTask .taskDeadline{margin:10px 0;flex-wrap:wrap}
 .taskDeadline>span{font-size:13px;color:var(--dim)}
 .taskDeadline>.link{gap:5px}
 .taskDeadlineEdit h3{margin-top:4px}
-.taskDeadlineEdit label{display:block;margin:16px 0 6px}
-.taskDeadlineEdit input{font:inherit;color:inherit;margin-left:12px;border:1px solid #d9dae3;border-radius:8px;padding:6px 10px}
+.taskDeadlineEdit label{display:block;margin:14px 0 6px;font-size:13px}
+.taskDeadlineEdit input{
+  font:inherit;
+  color:var(--ink);
+  background:var(--bg-input);
+  margin-left:12px;
+  border:1px solid var(--line-strong);
+  border-radius:9px;
+  padding:6px 10px;
+}
+.taskDeadlineEdit input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--pale)}
 .taskDeadlineEdit p:not(.small,.scopeNote){margin-top:12px}

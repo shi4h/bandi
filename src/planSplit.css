@@ -1,4 +1,4 @@
-/* 复用任务决定卡与资料选择行。消息和多行分句在正文区滚动，避免长消息挤出确认入口。 */
+/* 多目标拆单弹窗：清晰两栏对照与定制冰蓝选择框 */
 .planSplit{padding:3px 8px 3px 3px}
 .planSplit .splitHint{margin:10px 0 14px}
 .planSplit .splitRow{display:grid;grid-template-columns:minmax(0,1fr) 210px;gap:16px;padding-block:12px}

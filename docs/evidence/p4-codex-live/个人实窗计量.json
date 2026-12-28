@@ -1,0 +1,336 @@
+[
+  {
+    "批次": "首窗",
+    "回执": [
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 4422,
+        "requestBytes": 899,
+        "responseBytes": 27271,
+        "tokens": 260
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 2972,
+        "requestBytes": 791,
+        "responseBytes": 20938,
+        "tokens": 212
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 2951,
+        "requestBytes": 791,
+        "responseBytes": 22933,
+        "tokens": 226
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 3863,
+        "requestBytes": 706,
+        "responseBytes": 19413,
+        "tokens": 189
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 2791,
+        "requestBytes": 895,
+        "responseBytes": 19959,
+        "tokens": 233
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 3892,
+        "requestBytes": 782,
+        "responseBytes": 17603,
+        "tokens": 196
+      }
+    ]
+  },
+  {
+    "批次": "长答未核实",
+    "回执": [
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 3204,
+        "requestBytes": 899,
+        "responseBytes": 25108,
+        "tokens": 255
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 6309,
+        "requestBytes": 791,
+        "responseBytes": 21508,
+        "tokens": 216
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 3491,
+        "requestBytes": 791,
+        "responseBytes": 22648,
+        "tokens": 224
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 2891,
+        "requestBytes": 706,
+        "responseBytes": 19995,
+        "tokens": 192
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 4694,
+        "requestBytes": 895,
+        "responseBytes": 20565,
+        "tokens": 233
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 8882,
+        "requestBytes": 782,
+        "responseBytes": 15510,
+        "tokens": 190
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 21900,
+        "requestBytes": 851,
+        "responseBytes": 165184,
+        "tokens": null
+      }
+    ]
+  },
+  {
+    "批次": "停止初验",
+    "回执": [
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 2961,
+        "requestBytes": 899,
+        "responseBytes": 26984,
+        "tokens": 258
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 2941,
+        "requestBytes": 791,
+        "responseBytes": 22363,
+        "tokens": 222
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 4279,
+        "requestBytes": 791,
+        "responseBytes": 21223,
+        "tokens": 214
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 3042,
+        "requestBytes": 706,
+        "responseBytes": 21705,
+        "tokens": 204
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 3760,
+        "requestBytes": 895,
+        "responseBytes": 19110,
+        "tokens": 227
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 2879,
+        "requestBytes": 782,
+        "responseBytes": 16977,
+        "tokens": 194
+      }
+    ]
+  },
+  {
+    "批次": "长答复验",
+    "回执": [
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 4581,
+        "requestBytes": 899,
+        "responseBytes": 28427,
+        "tokens": 264
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 3875,
+        "requestBytes": 791,
+        "responseBytes": 20938,
+        "tokens": 212
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 3080,
+        "requestBytes": 791,
+        "responseBytes": 22078,
+        "tokens": 220
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 3241,
+        "requestBytes": 706,
+        "responseBytes": 19943,
+        "tokens": 195
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 5833,
+        "requestBytes": 895,
+        "responseBytes": 21131,
+        "tokens": 237
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 2664,
+        "requestBytes": 782,
+        "responseBytes": 14370,
+        "tokens": 182
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 21095,
+        "requestBytes": 801,
+        "responseBytes": 161493,
+        "tokens": 686
+      }
+    ]
+  },
+  {
+    "批次": "停止复验",
+    "回执": [
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 4683,
+        "requestBytes": 899,
+        "responseBytes": 26368,
+        "tokens": 257
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 2861,
+        "requestBytes": 791,
+        "responseBytes": 22363,
+        "tokens": 222
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 4056,
+        "requestBytes": 791,
+        "responseBytes": 20938,
+        "tokens": 212
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 3092,
+        "requestBytes": 706,
+        "responseBytes": 18769,
+        "tokens": 189
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 3008,
+        "requestBytes": 895,
+        "responseBytes": 20850,
+        "tokens": 236
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 2335,
+        "requestBytes": 782,
+        "responseBytes": 14085,
+        "tokens": 182
+      }
+    ]
+  },
+  {
+    "批次": "直接验证复验",
+    "回执": [
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 4663,
+        "requestBytes": 899,
+        "responseBytes": 26972,
+        "tokens": 259
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 5071,
+        "requestBytes": 791,
+        "responseBytes": 22078,
+        "tokens": 220
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 2572,
+        "requestBytes": 791,
+        "responseBytes": 21221,
+        "tokens": 214
+      },
+      {
+        "stage": "verify",
+        "status": 200,
+        "elapsedMs": 3077,
+        "requestBytes": 706,
+        "responseBytes": 18771,
+        "tokens": 189
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 2961,
+        "requestBytes": 895,
+        "responseBytes": 18815,
+        "tokens": 225
+      },
+      {
+        "stage": "ask",
+        "status": 200,
+        "elapsedMs": 3534,
+        "requestBytes": 782,
+        "responseBytes": 17035,
+        "tokens": 194
+      }
+    ]
+  }
+]

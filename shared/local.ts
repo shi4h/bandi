@@ -26,6 +26,7 @@ export const actions=z.discriminatedUnion('op',[
   z.strictObject({op:z.literal('workspace.open'),requestId}),
   z.strictObject({op:z.literal('view.subscribe'),...view,lookup:z.uuid().optional()}),
   z.strictObject({op:z.literal('chat.history'),...view,before:z.int().positive().optional()}),
+  z.strictObject({op:z.literal('chat.stopTracking'),...view,attemptId:z.uuid()}),
   z.strictObject({op:z.literal('chat.source'),...view,attemptId:z.uuid(),index:z.int().nonnegative()}),
   z.strictObject({op:z.literal('task.status'),...view,attemptId:z.uuid()}),
   z.strictObject({op:z.literal('task.prepare'),...view,input:z.strictObject({
@@ -91,7 +92,10 @@ export type Answer={
   accepted?:number;reason?:string;review?:Review;preview?:ExportPreview;error?:string
 }
 export type Notice={type:'offline'}
+// 仅独立个人入口报告验证进度。窗口不能提供凭据、实测记录、模型参数或实际命令。
+export type CodexStatus={state:'idle'|'checking'|'ready'|'blocked'|'busy';expiresAt?:number}
 export interface LocalBridge {
+  codex?:(op:'status'|'verify')=>Promise<CodexStatus>
   inspectDrafts:(read:()=>import('./exit').ExitDrafts)=>void
   request:(intent:Action)=>Promise<Answer>
   listen:(listener:(notice:Notice)=>void)=>()=>void

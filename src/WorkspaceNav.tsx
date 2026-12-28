@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
-import {Bell,ChevronRight,Folder,LayoutList,LogOut,MessageSquare,UserRound,Users} from 'lucide-react'
+import {Bell,ChevronRight,Folder,LayoutList,LogOut,MessageSquare,Search,UserRound,Users} from 'lucide-react'
 import type {OrgView} from '../shared/org'
 import type {InboxDesk} from './useInbox'
 import avatar from './bot.svg'
@@ -9,13 +9,14 @@ type Scopes=OrgView['scopes']
 type Binding={view:OrgView,busy:boolean,select:(id:string)=>void}
 export type RenderNav=(binding?:Binding)=>ReactNode
 type Props={
-  scopes:Scopes,active?:string,busy:boolean,select:(id:string)=>void
+  scopes:Scopes,active?:string,busy:boolean,select:(id:string)=>void,query:string
 }
-type Menu=Props&{
+type Menu=Omit<Props,'query'>&{
   chats:{chatId:string,title:string}[],chatId?:string,lockedChat?:string,openChat:(id:string)=>void,home?:InboxDesk,
   showHome:()=>void,overview:boolean,unread:number,reminders:()=>void,returning:boolean
   briefing:boolean,returnBrief?:()=>void
 }
+type NavFilter='all'|'chat'|'project'
 
 /** 仅读取侧栏名称和稳定编号。组织页已有当前清单，返回个人页时重读，绝不通过打开所有项目来填导航。 */
 export function useScopes(enabled:boolean,inside:boolean) {
@@ -39,15 +40,17 @@ export function useScopes(enabled:boolean,inside:boolean) {
 }
 
 /** 组织管理和同窗切换使用相同范围。显示重名时补稳定编号，点击只传该行的编号，不能改投同名负责人。 */
-function ScopeLinks({scopes,select,busy,active}:Props) {
+function ScopeLinks({scopes,select,busy,active,query}:Props) {
+  const keyword=query.trim().toLowerCase()
   return <>{(['project','team'] as const).map(kind=>{
-    const list=scopes.filter(row=>row.kind===kind)
-    if (!list.length&&kind==='team') return null
+    const all=scopes.filter(row=>row.kind===kind)
+    const list=keyword?all.filter(row=>row.name.toLowerCase().includes(keyword)):all
+    if (!list.length&&(kind==='team'||keyword)) return null
     return <div key={kind}><div className="sub">{kind==='project'?'项目':'团队'}</div>
       {list.map(item=><button className={'nav'+(active===item.id?' active':'')} key={item.id} disabled={busy}
         data-scope-id={item.id} onClick={()=>select(item.id)}>
         {kind==='project'?<Folder/>:<Users/>}
-        <span>{item.name}{list.some(other=>other.name===item.name&&other.id!==item.id)&&' · '+item.id.slice(-6)}</span>
+        <span>{item.name}{all.some(other=>other.name===item.name&&other.id!==item.id)&&' · '+item.id.slice(-6)}</span>
       </button>)}
       {!list.length&&<p className="navEmpty mute">暂无项目</p>}
     </div>
@@ -57,12 +60,24 @@ function ScopeLinks({scopes,select,busy,active}:Props) {
 // 位置只属于当前窗口的导航。切换中栏时保留左侧滚动位置，不将其他项目的表单或输入留在页面上。
 let lastTop=0
 
-/** 主窗始终保留相同的个人聊天、总览和项目入口。只改变当前选中项，侧栏不打开聊天之外的业务决定。 */
+/** 主窗始终保留相同的个人聊天、总览和项目入口，采用 Mira 极窄图标轨 + 搜索筛选列表双栏结构。 */
 export function WorkspaceNav(props:Menu) {
   const {busy,chats,chatId,openChat,scopes,active,select,home,showHome,overview,returning}=props
   const root=useRef<HTMLElement>(null)
+  const [query,setQuery]=useState('')
+  const [filter,setFilter]=useState<NavFilter>('all')
   const personal=scopes.find(scope=>scope.kind==='personal')
   const pending=props.briefing?undefined:home?.view?.pending
+  const keyword=query.trim().toLowerCase()
+  const primaryChat=chats[0]
+  const inChat=!overview&&!active
+  const inOrg=!!active
+  const showChats=filter==='all'||filter==='chat'
+  const showProjects=filter==='all'||filter==='project'
+  const visibleChats=keyword?chats.filter(c=>c.title.toLowerCase().includes(keyword)):chats
+  const hasVisibleProjects=scopes.some(s=>(s.kind==='project'||s.kind==='team')&&(!keyword||s.name.toLowerCase().includes(keyword)))
+  const showOrgBtn=!keyword||'ai 组织'.includes(keyword)
+
   useLayoutEffect(()=>{
     const nav=root.current!
     nav.scrollTop=lastTop
@@ -72,34 +87,91 @@ export function WorkspaceNav(props:Menu) {
   useLayoutEffect(()=>{
     root.current?.querySelector('.nav.active')?.scrollIntoView({block:'nearest'})
   },[active,chatId,overview,scopes.length])
-  return <nav className="side col workspaceNav" ref={root} aria-label="工作空间">
-    <div className="scope row"><span className="scopeicon center"><UserRound/></span><b>个人空间</b></div>
-    {chats.map((chat,index)=><div key={chat.chatId}>
-      <button className={'nav'+(chat.chatId===chatId?' active':'')}
-        disabled={busy||!!props.lockedChat&&props.lockedChat!==chat.chatId} onClick={()=>openChat(chat.chatId)}>
-        {index?<span className="avatar"><img src={avatar} alt=""/></span>:<MessageSquare/>}{chat.title}</button>
-      {!index&&home&&<>
-        <div className="navInbox row">
-          <button aria-label="工作总览" className={'nav flex'+(overview?' active':'')} disabled={busy}
-            onClick={showHome}><LayoutList/>工作总览
-            {pending!==undefined&&pending>0&&<span className="pill">{pending}</span>}</button>
-          {!props.briefing&&<button className="navBell center" title="通知记录" aria-label="通知记录" disabled={busy}
-            data-unread={props.unread>0} onClick={props.reminders}><Bell/></button>}
+
+  return <>
+    {/* 左侧极窄快捷图标轨：与 nav.side 内精确命名按钮解耦，提供 Mira 风格高频直达 */}
+    <aside className="iconRail" aria-label="快捷导轨">
+      <button className={'railBtn'+(inChat?' active':'')} title="主会话与对话" aria-label="快捷进入对话"
+        disabled={busy||!primaryChat||(!!props.lockedChat&&props.lockedChat!==primaryChat.chatId)}
+        onClick={()=>primaryChat&&openChat(primaryChat.chatId)}>
+        <MessageSquare/>
+      </button>
+      {home&&<button className={'railBtn'+(overview?' active':'')} title="工作总览" aria-label="快捷进入总览"
+        disabled={busy} onClick={showHome}>
+        <LayoutList/>
+        {pending!==undefined&&pending>0&&<span className="railBadge">{pending>99?'99':pending}</span>}
+      </button>}
+      <button className={'railBtn'+(inOrg?' active':'')} title="AI 组织与项目" aria-label="快捷进入组织"
+        disabled={busy||!personal} onClick={()=>personal&&select(personal.id)}>
+        <Users/>
+      </button>
+      <div className="railBottom">
+        {home&&!props.briefing&&<button className="railBtn" title="通知记录" aria-label="快捷查看通知"
+          disabled={busy} onClick={props.reminders}>
+          <Bell/>
+          {props.unread>0&&<span className="railBadge">{props.unread>99?'99':props.unread}</span>}
+        </button>}
+      </div>
+    </aside>
+
+    <nav className="side col workspaceNav" ref={root} aria-label="工作空间">
+      <div className="scope row">
+        <span className="scopeicon center"><UserRound/></span>
+        <div className="flex">
+          <b>个人空间</b>
+          <div className="scopeMeta"><span className="scopeDot"/>本机工作台</div>
         </div>
-        {props.returnBrief&&<button className="link row navNext" disabled={busy} onClick={props.returnBrief}>返回简报<ChevronRight/></button>}
-        {returning?<button disabled={busy} className="link row navNext" onClick={showHome}>返回总览<ChevronRight/></button>:
-          !overview&&!!pending&&<button className="link row navNext" disabled={busy||home.busy}
-            onClick={home.next}>查看下一项<ChevronRight/></button>}
+      </div>
+
+      {/* Mira 风格紧凑搜索框 + 胶囊筛选（默认「全部」，不隐藏任何默认入口） */}
+      <div className="navSearchWrap">
+        <Search className="navSearchIcon" aria-hidden="true"/>
+        <input type="search" className="navSearch" aria-label="筛选会话或项目" placeholder="搜索会话或项目…"
+          value={query} onChange={e=>setQuery(e.target.value)}/>
+      </div>
+      <div className="navFilterTabs row" role="group" aria-label="侧栏视图筛选">
+        <button className={'navFilterTab'+(filter==='all'?' active':'')} onClick={()=>setFilter('all')}>全部</button>
+        <button className={'navFilterTab'+(filter==='chat'?' active':'')} onClick={()=>setFilter('chat')}>会话</button>
+        <button className={'navFilterTab'+(filter==='project'?' active':'')} onClick={()=>setFilter('project')}>项目</button>
+      </div>
+
+      {showChats&&visibleChats.map((chat,index)=>{
+        const isFirst=!keyword&&index===0||primaryChat?.chatId===chat.chatId
+        return <div key={chat.chatId}>
+          <button className={'nav'+(chat.chatId===chatId?' active':'')}
+            disabled={busy||!!props.lockedChat&&props.lockedChat!==chat.chatId} onClick={()=>openChat(chat.chatId)}>
+            {!isFirst?<span className="avatar"><img src={avatar} alt=""/></span>:<MessageSquare/>}{chat.title}</button>
+          {isFirst&&home&&!keyword&&<>
+            <div className="navInbox row">
+              <button aria-label="工作总览" className={'nav flex'+(overview?' active':'')} disabled={busy}
+                onClick={showHome}><LayoutList/>工作总览
+                {pending!==undefined&&pending>0&&<span className="pill">{pending}</span>}</button>
+              {!props.briefing&&<button className="navBell center" title="通知记录" aria-label="通知记录" disabled={busy}
+                data-unread={props.unread>0} onClick={props.reminders}><Bell/></button>}
+            </div>
+            {props.returnBrief&&<button className="link row navNext" disabled={busy} onClick={props.returnBrief}>返回简报<ChevronRight/></button>}
+            {returning?<button disabled={busy} className="link row navNext" onClick={showHome}>返回总览<ChevronRight/></button>:
+              !overview&&!!pending&&<button className="link row navNext" disabled={busy||home.busy}
+                onClick={home.next}>查看下一项<ChevronRight/></button>}
+          </>}
+          {isFirst&&!keyword&&visibleChats.length>1&&<div className="sub">常用 Bot</div>}
+        </div>
+      })}
+
+      {showProjects&&<>
+        {(showOrgBtn||hasVisibleProjects||!keyword)&&<div className="sub">组织与项目</div>}
+        {showOrgBtn&&<button className={'nav'+(personal&&active===personal.id?' active':'')} disabled={busy||!personal}
+          onClick={()=>personal&&select(personal.id)}><Users/>AI 组织</button>}
+        <ScopeLinks scopes={scopes} select={select} busy={busy} active={active} query={query}/>
       </>}
-      {!index&&<div className="sub">常用 Bot</div>}
-    </div>)}
-    <div className="sub">组织与项目</div>
-    <button className={'nav'+(personal&&active===personal.id?' active':'')} disabled={busy||!personal}
-      onClick={()=>personal&&select(personal.id)}><Users/>AI 组织</button>
-    <ScopeLinks scopes={scopes} select={select} busy={busy} active={active}/>
-    {/* 单窗退出沿用标题栏的未保存检查，避免只剩一项的菜单遮住操作。 */}
-    <div className="workspaceExit">
-      <button className="nav" disabled={busy} onClick={()=>void window.bandi.control('quit')}><LogOut/>退出应用</button>
-    </div>
-  </nav>
+
+      {keyword&&!visibleChats.length&&!showOrgBtn&&!hasVisibleProjects&&
+        <p className="navEmpty mute">没有匹配“{query}”的条目</p>}
+
+      {/* 单窗退出沿用标题栏的未保存检查，底部紧凑隔离卡片 */}
+      <div className="workspaceExit">
+        <button className="nav" disabled={busy} onClick={()=>void window.bandi.control('quit')}><LogOut/>退出应用</button>
+      </div>
+    </nav>
+  </>
 }

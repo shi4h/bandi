@@ -26,15 +26,22 @@ TITLES = {"deny-write": "拒绝写入", "deny-command": "拒绝命令", "allow-c
 class ApprovedRun:
     """只由当次外层控制器注入已冻结的传输实例，核实逐题 HTTP、模型终态与原生回执的关联。"""
 
-    def __init__(self, batch, relay):
-        """不接收配置或密钥。中转提前锁定同批白名单，命令行无构造本对象的入口。"""
+    def __init__(self, batch, relay, *, recheck=None):
+        """中转只持有本批白名单。可变配置由独立宿主在投递前重验，不把模型和认证交给窗口。"""
         c.require(type(batch) is project.Batch and type(relay) is Relay, "PROJECT_CHANNEL")
-        self.batch, self.relay = batch, relay
+        c.require(recheck is None or callable(recheck), "PROJECT_CHANNEL")
+        self.batch, self.relay, self.recheck = batch, relay, recheck
 
     def __call__(self, case, permit):
         """只接受本次对应题号恰好新增的一条已核实传输。未报告实际用量或不明终态不得标为真实提议。"""
+        def send(name, packet):
+            """原生核验和服务放行可能跨越配置切换。只有同一目标仍生效才消费原题，异常不换目标。"""
+            if self.recheck is not None:
+                c.require(self.recheck() is True, "PROJECT_REVOKED")
+            return self.relay.send(name, packet)
+
         before = self.relay.report["attempts"]
-        result = self.batch.propose(case, permit, self.relay.send)
+        result = self.batch.propose(case, permit, send)
         report = self.relay.report
         c.require(report["attempts"] == before + 1 and result["usage"], "TRANSPORT")
         # 按白名单中的原始序号绑定，不把其他题的成功计入当前操作。
@@ -73,8 +80,9 @@ def _environment(root):
 
 
 @contextmanager
-def _controller(root):
-    """在宿主新建的 root 隔离目录内启动一次窗口驱动，提供逐条交换入口。断管后只回收本次进程，不补发。"""
+def _controller(root, *, manual=False):
+    """在新建的 root 启动隔离驱动。手动模式由本人决定退出时点，断管仍只回收本次进程，不补发。"""
+    c.require(type(manual) is bool, "WINDOW_PLATFORM")
     executable = shutil.which("node.exe")
     c.require(executable and os.name == "nt", "WINDOW_PLATFORM")
     binary = Path(executable).resolve()
@@ -94,7 +102,8 @@ def _controller(root):
             process.stdin.flush()
         except OSError:
             raise ValueError("WINDOW_INPUT") from None
-        reply = incoming.get(timeout=65)
+        # 实窗手动等待时不能用演练超时代替本人退出。外发、原生启动和操作管道仍有各自独立时限。
+        reply = incoming.get(timeout=None if manual else 65)
         c.require(type(reply) is dict, "WINDOW_EOF")
         phase = reply.get("failed")
         if phase in ("prepare", "fixture", "reserve", "permit", "candidate", "decision", "settle",
@@ -108,7 +117,8 @@ def _controller(root):
     def reap():
         """只等本次驱动退出，超时则终止并再次确认退出。即使等候失败，也收回已启动的读取线程和输出端。"""
         try:
-            process.wait(timeout=12)
+            # 手动窗口有自己的退出核对，允许本人留在原任务检查结果或处理未保存草稿。
+            process.wait(timeout=None if manual else 12)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()

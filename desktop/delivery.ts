@@ -5,8 +5,8 @@ import {textInput} from './readonly'
 import type {Address,Records} from './records'
 
 export type Job={scopeId:string;chatId:string;attemptId:string;requestId:string}
-export type Transport=(packet:ReturnType<typeof textInput>,emit:(text:string)=>void)=>Promise<{text:string;citations:number[]}>
-type Flight={job:Job;seq:number}
+export type Transport=(packet:ReturnType<typeof textInput>,emit:(text:string)=>void,stop?:AbortSignal)=>Promise<{text:string;citations:number[]}>
+type Flight={job:Job;seq:number;stop:AbortController}
 
 // 适配器只能报告文本与引用。先拒绝额外动作，再交给历史模块按受理时的资料编号核对。
 const answer=z.strictObject({text:z.string(),citations:z.array(z.int().positive())})
@@ -19,7 +19,7 @@ export class Delivery {
   /** records 来自上层受理服务，投递结束和关闭均不接管其连接生命周期。 */
   constructor(private readonly records:Records) {}
 
-  /** 仅允许原输入和宿主注入的适配器。expiresAt 为受理时的验证截止毫秒，领取前复验，过期不投递。 */
+  /** 受理后复验 expiresAt 再领取，每个尝试独占一个本机停止信号，避免停止其他聊天。 */
   start(owner:Job,input:PreparedInput,transport:Transport,expiresAt?:number):void {
     if (this.closed) return
     const {scopeId,chatId,attemptId,requestId}=owner
@@ -27,7 +27,7 @@ export class Delivery {
     // 在同步边界投影，后续切换聊天或修改调用参数不能影响归属和发送内容。
     const packet=textInput(input)
     if (!claimHistory(this.records,job,input,expiresAt)) return
-    const flight={job,seq:0}
+    const flight={job,seq:0,stop:new AbortController()}
     this.active.set(attemptId,flight)
     void this.run(flight,packet,transport)
   }
@@ -36,6 +36,14 @@ export class Delivery {
   page(address:Address,before?:number) {
     this.records.locate(address)
     return historyPage(this.records.db,address,before,this.active)
+  }
+
+  /** 只有当前任职可见的原聊天才能停止跟踪。先结束本地收件再通知适配器，远端结果一律待核实。 */
+  stop(address:Address,attemptId:string) {
+    const flight=this.active.get(attemptId)
+    if (!flight||flight.job.scopeId!==address.scopeId||flight.job.chatId!==address.chatId) return
+    const visible=this.page(address).items.some(item=>item.attemptId===attemptId&&item.state==='running')
+    if (visible) this.end(flight,false)
   }
 
   /** 关闭即放弃跟踪，不能据此推断适配器已经停止。明确保留待核实并忽略后来的回包。 */
@@ -59,12 +67,12 @@ export class Delivery {
     this.end(flight,false)
   }
 
-  /** 仅适配器明确报告的失败可结束占用。连接异常和无法核实的最终答复均不得释放重发。 */
+  /** 本地停止信号仅撤销收件，适配器明确报告失败才结束占用。断管与错回执均不释放重发。 */
   private async run(flight:Flight,packet:ReturnType<typeof textInput>,transport:Transport) {
     const {job}=flight
     let raw:unknown
     try {
-      raw=await transport(packet,text=>this.append(flight,text))
+      raw=await transport(packet,text=>this.append(flight,text),flight.stop.signal)
     } catch (error) {
       // 仅识别约定错误，客户端异常原文不写入历史。
       this.end(flight,error instanceof Error && error.message==='MODEL_FAILED')
@@ -84,11 +92,12 @@ export class Delivery {
     this.end(flight,false)
   }
 
-  /** 主动撤销回调资格再记失败或失联。若已撤权，只允许收紧本次在途状态，不写入正文或原因。 */
+  /** 先撤销回调资格并通知原管道，再记失败或失联。撤权时只收紧在途状态，不写正文或原因。 */
   private end(flight:Flight,failed:boolean) {
     const {job,seq}=flight
     if (this.active.get(job.attemptId)!==flight) return
     this.active.delete(job.attemptId)
+    flight.stop.abort()
     try {
       // 归并器统一给出固定失败原因，未知状态沿用原尝试，均保留已接收的片段。
       const base={...job,seq:seq+1}

@@ -2,7 +2,7 @@ import {app,dialog,shell,BrowserWindow,ipcMain,utilityProcess,type IpcMainInvoke
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
-import {actions,type Action} from '../shared/local'
+import {actions,type Action,type CodexStatus} from '../shared/local'
 import {trusted,type HostAnswer} from './channel'
 import {orgActions,type OrgAction,type OrgAnswer} from '../shared/org'
 import {CheckoutHost,type CheckoutWire} from './checkoutHost'
@@ -22,13 +22,19 @@ const trial=typeof __ORG_PROFILE__==='string'
 const approval=trial&&typeof __AUTH_TRIAL__==='boolean'&&__AUTH_TRIAL__
 const delivery=approval&&typeof __DELIVERY_TRIAL__==='boolean'&&__DELIVERY_TRIAL__
 if (trial && app.getPath('userData')!==__ORG_PROFILE__) throw Error('测试目录不匹配')
+// 运行位置只随内部服务启动，创建渲染进程前移出环境。普通构建不识别问答启动参数。
+declare const __LIVE_PROFILE__:string
+const live=typeof __LIVE_PROFILE__==='string'
+if (live&&(trial||app.getPath('userData')!==__LIVE_PROFILE__)) throw Error('问答目录不匹配')
+const runtime=live?process.env.BANDI_CODEX_RUNTIME:undefined
+if (live) delete process.env.BANDI_CODEX_RUNTIME
 
 const entry=join(__dirname,'ui','index.html')
 let win:BrowserWindow
 let worker:Electron.UtilityProcess|undefined
 let files:CheckoutHost|undefined
 let next=0, exiting=false
-type Reply=HostAnswer&Partial<CheckoutResponse>&{organization?:OrgAnswer,action?:AuthAnswer,delivery?:ReviewAnswer,impact?:ExitImpact}
+type Reply=HostAnswer&Partial<CheckoutResponse>&{organization?:OrgAnswer,action?:AuthAnswer,delivery?:ReviewAnswer,impact?:ExitImpact,codex?:CodexStatus}
 const replies=new Map<number,(value:Reply)=>void>()
 
 /** 核对发件窗口、主框架和打包入口；失效框架不能重新获得权限。 */
@@ -56,7 +62,9 @@ function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organ
 /** 只在首次打开或明确重连时建立本地服务，独立于页面刷新与切换。 */
 function startService() {
   if (worker || exiting) return
-  worker=utilityProcess.fork(join(__dirname,'service.cjs'),[app.getPath('userData')],{serviceName:'班底本地服务'})
+  // 重连只恢复本机执行位置，失去原观察和管道后必须重新作出验证决定。
+  const env=runtime?{...process.env,BANDI_CODEX_RUNTIME:runtime}:process.env
+  worker=utilityProcess.fork(join(__dirname,'service.cjs'),[app.getPath('userData')],{serviceName:'班底本地服务',env})
   worker.on('message',msg=>{
     if (approval&&typeof msg.actionChanged==='string') {
       // 工作台只收范围和重读提示，执行回执仍须从原项目核权读取。
@@ -265,6 +273,13 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else app.whenReady().then(()=>{
   win=workspaceWindow()
   ipcMain.handle('intent',intent)
+  // 不允许通过状态查询触发验证或恢复失联服务。普通预览和项目窗口没有这个入口。
+  if (live) ipcMain.handle('codex-check',async(event,op)=>{
+    check(event)
+    if (op!=='verify'&&op!=='status') return {state:'blocked'}
+    const result=await ask({op:'codex.'+op,requestId:randomUUID()})
+    return result.codex??{state:'blocked'}
+  })
   // 请求号由宿主创建。只接受当前真实框架的本次计数，页面既不能主动请求退出清单或决定是否关闭。
   ipcMain.handle('exit-drafts',(event,id,counts)=>{
     check(event)

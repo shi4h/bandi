@@ -5,7 +5,7 @@ import type {Snapshot} from '../shared/local'
 
 type Props={review:Review;data:Snapshot;close:()=>void;delivery?:Review['delivery'];disabled:boolean;send:()=>void}
 
-/** 主栏展示本次预检的输入清单和阻塞项。窄屏也能核对，避免依赖右侧详情抽屉。 */
+/** 用同一修订的已保存正文、授权选区及服务检查构造核对页，避免编辑器新稿被误认成本次消息。 */
 export function ReviewPanel({review,data,close,delivery,disabled,send}:Props) {
   const region=useRef<HTMLElement>(null)
   // 从长历史切到核对时先展示开头的范围与接收方，不能把原滚动位置带到确认按钮。
@@ -30,6 +30,8 @@ export function ReviewPanel({review,data,close,delivery,disabled,send}:Props) {
         <div>模型 {delivery.model} · 客户端 {delivery.version}</div>
         <p className="warm">{delivery.notice}</p>
       </div>}
+      {/* 核对只读当前快照。长内容保留原换行和空格，不将正文夹带进确认请求。 */}
+      <div className="questionBody" role="group" aria-label="本次消息"><b>本次消息</b><p>{data.draft.body}</p></div>
       <p className="explain">问题 {review.questionSize} 字 · 资料 {chars} 字 · 不含历史消息和记忆</p>
       {review.materials.map(item=><div className="pair" key={item.id}>
         <FileText/><small>#{item.first}{item.last!==item.first?'–'+item.last:''}</small><span className="flex">{item.name} · {item.location}</span>

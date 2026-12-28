@@ -12,6 +12,7 @@ import {attach} from './auth-window.mjs'
 import {finishFiles} from './file-window.mjs'
 import {decideProject} from './project-window.mjs'
 import {prepareLoginChange,verifyLoginChange} from './project-login-window.mjs'
+import {confirmProposal,openProposal,waitForDecision,leaveProposal} from './project-manual.mjs'
 
 const widths={'deny-write':1024,'deny-command':1280,'allow-command':1440,'login-change':1280}
 const handoffs={'delivery-1024':1024,'delivery-1280':1280,'delivery-1440':1440,'drift-1440':1440}
@@ -149,29 +150,38 @@ async function selectMessage(control,host) {
   phase='reserve'
 }
 
-/** 只允许固定的虚构场景。本人核对由测试驱动点击，动作结果依靠既有探针和服务回执交叉证明。 */
+/** 只允许固定的虚构场景。手动试用只定位原步骤，其他场景由测试驱动点击并单独标记。 */
 async function trial(control) {
   const input=await control.read(),{scenario,case:caseId}=input
   const selected=Object.hasOwn(input,'question')
   assert.deepEqual(input,{scenario,case:caseId,...(selected?{question:input.question}:{})})
   const combined=typeof scenario==='string'&&Object.hasOwn(handoffs,scenario)
   if (selected) assert.ok(combined&&typeof input.question==='string'&&/^W17-Q-[a-f0-9]{16}$/.test(input.question))
-  assert.ok(combined||typeof scenario==='string'&&Object.hasOwn(widths,scenario))
+  // 本人操作必须独占原表头场景，不能带入选中问答、登录追加或二版交接。
+  const manual=scenario==='manual'
+  assert.ok(manual||combined||typeof scenario==='string'&&Object.hasOwn(widths,scenario))
   assert.ok(typeof caseId==='string'&&/^W17-[a-f0-9]{16}$/.test(caseId))
   // 取证根必须是本次全新临时位置。控制器只能选择场景，不能让本机程序接收任意路径。
   const output=join(tmpdir(),'evidence-'+caseId)
   assert.ok(!existsSync(output))
   mkdirSync(output)
   const pipe=await listen()
-  let data
+  let data,outcome
   try {
     phase='fixture'
-    data=await fixture({approval:true,delivery:combined,plugins:[witness()],project:pipe.project})
-    const ui=await attach(data,combined?handoffs[scenario]:widths[scenario])
+    data=await fixture({approval:true,delivery:combined,plugins:manual?[]:[witness()],project:pipe.project})
+    const ui=await attach(data,manual?1280:combined?handoffs[scenario]:widths[scenario])
+    // 控制器只认本次全新服务的随机握手，不允许既有窗口复用同一题。
     phase='reserve'
     const host=await pipe.connected
     const changing=scenario==='login-change'
     assert.deepEqual(await host.read(),{hello:pipe.nonce})
+    // 手动演练先核对单题接收方和范围，取消时连本地步骤也不预留，不能转入自动审批。
+    if (manual&&!await confirmProposal(ui)) {
+      outcome='canceled'
+      return {canceled:true}
+    }
+    // 许可先由工作台核实，提议回执只产生待核对操作，不代表本人已允许写入。
     host.write({case:caseId,login:changing,...(combined?{delivery:true}:{}),...(selected?{question:input.question}:{})})
     if (selected) await selectMessage(control,host)
     await relay(control,host,'offered')
@@ -179,15 +189,24 @@ async function trial(control) {
     if (changing) return await login(control,host,ui,output)
     // 操作核对内再次验证窗口、程序参数、目录及文件前后态。只在真实账本可核对后请求结算。
     phase='decision'
-    const evidence=await decideProject({ui,output,scenario})
+    const expires=performance.now()+100000
+    if (manual) await openProposal(ui)
+    const evidence=manual?undefined:await decideProject({ui,output,scenario})
+    // 演练和手动均读同一本次审批库。用户提前关窗或操作失联时，不发送核实成功或完成命令。
+    const expected=await waitForDecision(ui,expires)
+    if (!manual) assert.equal(expected,scenario==='allow-command'?'done':'stopped')
+    // 只提交核实请求。最终判定来自服务，不能随同请求指定结算结果。
     phase='settle'
     host.write({verify:true})
     const settled=await host.read()
-    assert.deepEqual(settled,{settled:scenario==='allow-command'?'done':'stopped'})
-    return {evidence,...settled}
+    assert.deepEqual(settled,{settled:expected})
+    outcome=expected
+    return manual?settled:{evidence,...settled}
   } finally {
     pipe.close()
-    if (data) await finishFiles(data)
+    // 手动试用保留原应用的退出核对，避免测试脚本代为确认并丢弃未保存的草稿。
+    if (data&&manual) await leaveProposal(data.app,outcome)
+    else if (data) await finishFiles(data)
   }
 }
 
@@ -196,7 +215,7 @@ try {
   control.write(await trial(control))
 } catch (error) {
   // 不能输出断言正文，尤其是命名管道、窗口路径或上级投递内容。
-  const line=Number(/project-(?:(?:login|delivery)-)?window(?:-trial)?\.mjs:(\d+)/.exec(error?.stack??'')?.[1]??0)
+  const line=Number(/project-(?:(?:(?:login|delivery)-)?window(?:-trial)?|manual)\.mjs:(\d+)/.exec(error?.stack??'')?.[1]??0)
   control.write({failed:phase,line})
   process.exitCode=1
 } finally {
