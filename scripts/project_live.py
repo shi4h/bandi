@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 from time import monotonic
 
 from . import codex_probe as c
@@ -11,8 +12,8 @@ from . import project_codex as project
 from . import project_delivery as delivery
 from . import project_trial as trial
 from .codex_selected import selected
-from .codex_trial import LIMIT, _strict
-from .project_relay import Relay
+from .codex_trial import LIMIT, MAX_STREAM, _strict
+from .project_relay import Relay, Watch
 
 
 def _prepare(initial=None):
@@ -38,6 +39,90 @@ def _prepare(initial=None):
                     and monotonic() < deadline)
 
     return trial.ApprovedRun(batch, relay, recheck=current)
+
+
+class _Tracking:
+    """单题在途观察只发送原预留的累计净字节。开始和结束不造进度，计数不代表已取得有效候选。"""
+
+    def __init__(self, case, attempt, exchange, cancelled):
+        """绑定本次题号、尝试与管道。cancelled 可被静默等待监视线程调用，只允许非阻塞检查。"""
+        self.case, self.attempt = case, attempt
+        self.exchange, self.cancelled = exchange, cancelled
+        self.ended = Event()
+        self.stopped = False
+        self.seq = self.size = self.next_time = 0
+
+    def disconnected(self):
+        """监视线程不读取决定。管道一旦失效就锁定停止状态，后续恢复也不能接收旧提议。"""
+        if not self.ended.is_set() and self.cancelled is not None:
+            try:
+                if self.cancelled() is not False:
+                    self.ended.set()
+            except Exception:
+                # 监听异常无法证明原接收方仍在线，按断管处理，不传播可能带路径的系统错误。
+                self.ended.set()
+        return self.ended.is_set()
+
+    def observe(self, chunk):
+        """仅在传输层确认 200 及事件流头后统计实收分块。首块立即报告，后续限频且最多 32 帧。"""
+        c.require(not self.disconnected(), "TRACKING_LOST")
+        c.require(type(chunk) is bytes and 0 < len(chunk) <= MAX_STREAM - self.size, "TRACKING_SIZE")
+        self.size += len(chunk)
+        now = monotonic()
+        # 进度不发送正文、摘要、模型标识、用量估计或请求头。限频期间仍完整统计原流用于终态核实。
+        if self.seq >= 32 or now < self.next_time:
+            return
+        self.seq += 1
+        progress = dict(seq=self.seq, bytes=self.size)
+        try:
+            reply = self.exchange(dict(case=self.case, attemptId=self.attempt, progress=progress))
+            # 只有本人明确停止才给上层专用码。错号、数字冒充布尔、额外字段和管道故障一律待核实。
+            self.stopped = _strict(reply, dict(seq=self.seq, tracking=False))
+            c.require(_strict(reply, dict(seq=self.seq, tracking=True)), "TRACKING_LOST")
+            self.next_time = monotonic() + 0.15
+        except Exception:
+            self.ended.set()
+            raise ValueError("TRACKING_LOST") from None
+
+    def propose(self, run, permit):
+        """所有回包只走原提议端一次。禁止把零分块、不同传输的字节或停跟踪后的迟到回执交给审批。"""
+        def current(links):
+            """由原批次先消费题号，再检查本次连接。领到预留后失联也不能重用旧题取得新的许可。"""
+            c.require(not self.disconnected(), "PROJECT_REVOKED")
+            return permit(links)
+
+        watch = Watch(self.disconnected, self.observe)
+        receipt = run(self.case, current, watch=watch)
+        c.require(not self.disconnected(), "TRACKING_LOST")
+        row, = run.relay.report["http"]
+        c.require(self.seq > 0 and self.size == row["responseBytes"], "TRACKING_SIZE")
+        return receipt
+
+
+def tracked_round(run, exchange, reservation, *, cancelled=None):
+    """仅供显式同窗模式在收到唯一预留后调用。返回原结算与用量，停止或断管须由原尝试记为待核实。"""
+    c.require(type(run) is trial.ApprovedRun and len(run.batch.cases) == 1, "PROJECT_CHANNEL")
+    c.require(callable(exchange) and (cancelled is None or callable(cancelled)), "PROJECT_CHANNEL")
+    c.require(type(reservation) is dict and "reserved" in reservation, "RESERVATION")
+    case, = run.batch.cases
+    tracking = _Tracking(case, reservation["reserved"], exchange, cancelled)
+
+    def propose(name, permit):
+        """仅绑定本次预留的题目，候选、原生关联和许可仍由原流程复验，观察器不能替换题号。"""
+        c.require(name == case, "PROJECT_REVOKED")
+        return tracking.propose(run, permit)
+
+    try:
+        return trial._round(case, propose, exchange, reservation)
+    except Exception as error:
+        # Relay 仅暴露固定传输错误。停止事实只来自本次序号匹配的本地决定，不能解释为远端已终止。
+        if tracking.stopped:
+            raise ValueError("TRACKING_STOPPED") from None
+        if type(error) is ValueError and str(error) == "TRACKING_STOPPED":
+            raise ValueError("TRACKING_LOST") from None
+        raise
+    finally:
+        tracking.ended.set()
 
 
 def _window(run, scenario):

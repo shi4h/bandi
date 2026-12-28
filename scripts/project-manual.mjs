@@ -33,7 +33,8 @@ export async function openProposal(ui) {
 /** 仅读取新库中实际决定和操作回执，等待拒绝或测试结果。是否结算由服务再验原尝试和原件。 */
 export async function waitForDecision(ui,expires) {
   while (!ui.page.isClosed()&&performance.now()<expires) {
-    const {动作:actions}=await facts(ui)
+    // 同窗候选使用双仓交付库，沿用单仓默认参数会在收到提议后误判断线。按本次夹具身份核验且不跨库回退。
+    const {动作:actions}=await facts(ui,ui.projectDelivery===true)
     const [write,command]=actions
     assert.ok(actions.length<=2&&write?.类型==='写入')
     // 仅允许一笔原写入和可选的一笔测试。未申请测试、运行中或结果未知均不能按成功处理。

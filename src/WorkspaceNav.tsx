@@ -4,6 +4,7 @@ import type {OrgView} from '../shared/org'
 import type {InboxDesk} from './useInbox'
 import avatar from './bot.svg'
 import './workspaceNav.css'
+import {ProjectRun} from './ProjectRun'
 
 type Scopes=OrgView['scopes']
 type Binding={view:OrgView,busy:boolean,select:(id:string)=>void}
@@ -158,8 +159,10 @@ export function WorkspaceNav(props:Menu) {
         </div>
       })}
 
+      {showProjects&&(showOrgBtn||hasVisibleProjects||!keyword)&&<div className="sub">组织与项目</div>}
+      {/* 提议由原服务持有，切换列表时保留在途停止入口，不改变既有会话及项目筛选。 */}
+      {window.bandi.projectRun&&<ProjectRun request={window.bandi.projectRun} visible={showProjects&&!keyword}/>}
       {showProjects&&<>
-        {(showOrgBtn||hasVisibleProjects||!keyword)&&<div className="sub">组织与项目</div>}
         {showOrgBtn&&<button className={'nav'+(personal&&active===personal.id?' active':'')} disabled={busy||!personal}
           onClick={()=>personal&&select(personal.id)}><Users/>AI 组织</button>}
         <ScopeLinks scopes={scopes} select={select} busy={busy} active={active} query={query}/>

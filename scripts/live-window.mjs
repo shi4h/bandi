@@ -38,47 +38,111 @@ function questions(root,long) {
   return items
 }
 
-/** 在首次加载后固定独立库的文件身份。停止后重开前再验一次，不能误用另一份同名库。 */
-function identity(profile) {
-  const file=join(profile,'bandi-p1.sqlite')
+const projectDb='bandi-p3-review.sqlite'
+
+/** 在首次加载后固定个人或双仓隔离库的文件身份。重开前再验一次，不能误用另一份同名库。 */
+function identity(profile,dbName='bandi-p1.sqlite') {
+  assert.ok([projectDb,'bandi-p1.sqlite'].includes(dbName))
+  const file=join(profile,dbName)
   const info=lstatSync(file,{bigint:true})
   assert.ok(info.isFile()&&info.nlink===1n&&!relative(file,realpathSync.native(file)))
   return {file,dev:info.dev,ino:info.ino,birth:info.birthtimeNs}
 }
 
-/** 在回合结束后通过独立连接核对实际尝试、调用和增量计数。正文只在本机比对，不进入报告。 */
-async function ledger({app,profile,dbId},answers) {
-  assert.deepEqual(identity(profile),dbId)
+/** 只读本次隔离库。未给游标时只记计数基线，给定后只查本次新增的虚构问答，避免读取其他题目。 */
+async function snapshot({app,profile,dbId,dbName},cursor) {
+  assert.deepEqual(identity(profile,dbName),dbId)
   const {file}=dbId
   // 用独立只读连接检查原尝试，防止只凭当前视图误判持久化成功或遗漏额外尝试。
-  const {rows,counts,deltas}=await app.evaluate(({app},{file,profile})=>{
+  return app.evaluate(({app},{file,profile,cursor,project})=>{
     if(app.getPath('userData')!==profile||process.getBuiltinModule('node:fs').lstatSync(file).nlink!==1)
       throw Error('不是当前独立测试库')
     const {DatabaseSync}=process.getBuiltinModule('node:sqlite')
     const db=new DatabaseSync(file,{readOnly:true})
     try {
-      // 只查本轮虚构问答与选区总数，不查询路径或原生配置。
-      const rows=db.prepare(`SELECT a.calls,a.state,h.engine,h.question,h.text,c.title
-        FROM attempts a LEFT JOIN chat_history h ON h.attemptId=a.id
-        LEFT JOIN chats c ON c.id=a.chat AND c.scope=a.scope ORDER BY h.cursor`).all()
+      // 同一读快照内核实应用号和版本。项目库已有开发与交付任务，须保持原数，不能套用空个人库的零值。
+      db.exec('BEGIN')
+      if(db.prepare('PRAGMA application_id').get().application_id!==(project?0x42445233:0x42445031)||
+        db.prepare('PRAGMA user_version').get().user_version!==(project?1:7))throw Error('验证库版本不符')
       const counts=db.prepare(`SELECT (SELECT count(*) FROM task_drafts) drafts,
         (SELECT count(*) FROM local_tasks) tasks,(SELECT count(*) FROM sources) refs`).get()
+      // 只比较分工、复核、队列的已有工作，不从项目载入对话、文件或交付正文。
+      if(project)Object.assign(counts,db.prepare(`SELECT (SELECT count(*) FROM lead_tasks) assigned,
+        (SELECT count(*) FROM review_tasks) reviews,(SELECT count(*) FROM queue_attempts) runs,
+        (SELECT count(*) FROM queue_calls) meters`).get())
+      const attempts=db.prepare('SELECT count(*) n,coalesce(sum(calls),0) calls FROM attempts').get()
+      const last=db.prepare('SELECT coalesce(max(cursor),0) n FROM chat_history').get().n
+      if(cursor===undefined)return {counts,attempts,last}
+      // 只查新写入的消息。原主会话以外的新增尝试也会被独立次数和归属断言发现。
+      const rows=db.prepare(`SELECT a.calls,a.state,h.engine,h.question,h.text,c.title
+        FROM attempts a JOIN chat_history h ON h.attemptId=a.id
+        JOIN chats c ON c.id=a.chat AND c.scope=a.scope WHERE h.cursor>? ORDER BY h.cursor`).all(cursor)
       // 完整快照与失联标记不能当成流式回报，逐条按原尝试号统计已落库的正文事件。
       const deltas=db.prepare(`SELECT (SELECT count(*) FROM chat_events e
-        WHERE e.attemptId=h.attemptId AND e.kind='delta') AS n FROM chat_history h ORDER BY h.cursor`).all()
-      return {rows,counts,deltas:deltas.map(row=>row.n)}
+        WHERE e.attemptId=h.attemptId AND e.kind='delta') AS n FROM chat_history h
+        WHERE h.cursor>? ORDER BY h.cursor`).all(cursor)
+      return {rows,counts,attempts,deltas:deltas.map(row=>row.n)}
     } finally {db.close()}
-  },{file,profile})
-  assert.deepEqual(counts,{drafts:0,tasks:0,refs:0})
+  },{file,profile,cursor,project:dbName===projectDb})
+}
+
+/** 独立窗口从空库核对，已完成项目的同窗问答则与进入主会话前的工作计数比较，不共享任务资格。 */
+async function ledger(ui,answers,prior) {
+  const {rows,counts,attempts,deltas}=await snapshot(ui,prior?.last??0)
+  assert.deepEqual(counts,prior?.counts??{drafts:0,tasks:0,refs:0})
+  assert.equal(attempts.n,(prior?.attempts.n??0)+answers.length)
+  assert.equal(attempts.calls,(prior?.attempts.calls??0)+answers.length)
+  // 不能只检查总数。每个回合都须恰好领取一次，状态及正文须同实窗对应。
   assert.deepEqual(rows,answers.map(({question,text,state='completed'})=>({calls:1,state,engine:'Codex',question,text,title:'主会话'})))
   assert.equal(deltas.length,answers.length)
   return deltas
+}
+
+/** 核实 Mira 主栏、组织图标轨与紧凑输入区。新版画布会隐藏横向滚动条，仍须检查真实内容宽度。 */
+async function layout(page) {
+  const main=page.locator('main.chat')
+  assert.ok(await main.isVisible())
+  assert.equal(await main.locator('.top h2').innerText(),'主会话')
+  assert.equal(await main.locator('.top .tag').innerText(),'个人空间')
+  // 项目筛选可能隐藏侧栏的主会话，组织入口改查始终可见的导轨与标题，不清空筛选。
+  const org=await page.evaluate(()=>typeof window.organization==='function')
+  const rail=page.locator('.frame > .iconRail')
+  assert.equal(await rail.isVisible(),org)
+  if(org)assert.ok(await button(rail,'快捷进入对话').isVisible())
+  else assert.ok(await button(page.locator('nav.side'),'主会话').isVisible())
+  // 防止只检查整页宽度而漏掉被栏内裁切的正文、资料和确认区。
+  assert.ok(await page.evaluate(()=>[...document.querySelectorAll(
+    '.frame,.chat,.top,.feed,.review,.questionBody p,.bottom,.compose,.codexVerification,.history article'
+  )].every(el=>el.clientWidth>0&&el.scrollWidth<=el.clientWidth+1)))
+}
+
+/** 在同一份尚未提交的核对内切换主题，核实当前表单及浏览器配色，结束时恢复原模式。 */
+async function themePreview(ui,review,item,width) {
+  const {page}=ui
+  const toggle=button(page,'切换浅色或深色主题')
+  const initial=await page.locator('html').getAttribute('data-theme')
+  assert.ok(['light','dark'].includes(initial))
+  const other=initial==='light'?'dark':'light'
+  // 主题切换只更新呈现，绝不能重新生成核对、自动确认或改变正文。
+  for(const mode of [other,initial]) {
+    await toggle.click()
+    await page.waitForFunction(mode=>document.documentElement.dataset.theme===mode&&
+      getComputedStyle(document.documentElement).colorScheme===mode,mode)
+    const name=mode==='light'?'浅色水晶':'深色冷灰'
+    // 外观变化后原核对仍可用，不能因切换主题丢弃本人的决定机会。
+    assert.equal(await toggle.innerText(),name)
+    assert.equal(await review.locator('.questionBody p').textContent(),item.question)
+    assert.ok(await button(review,'确认发送').isEnabled())
+    await layout(page)
+    if(mode===other)await recorder(page,width,ui.shots,item.name).shot(name)
+  }
 }
 
 /** 同一份核对在三栏和抽屉中必须指向同一收件方、权限与资料，且不可因切换宽度触发发送。 */
 async function checkPreview(ui,review,item,width) {
   const {page}=ui
   await resize(ui,width)
+  await layout(page)
   const labels=['个人空间 · 资料 Bot · Codex','未发送',recipient,'客户端 0.180.0','仅限虚构问题和虚构资料',
     '原生只读','不含历史消息和记忆','禁止写入和执行命令','未验证系统级目录与网络隔离',
     `问题 ${item.question.length} 字 · 资料 ${item.excerpt.length} 字`]
@@ -96,12 +160,19 @@ async function checkPreview(ui,review,item,width) {
   // 窄屏需要主动打开详情，确认不是将原右栏压出视口。
   assert.equal(await right.isVisible(),!narrow)
   if(narrow) await button(page,'切换详情').click()
-  const detail=await (narrow?drawer:right).innerText()
-  for(const label of [recipient,'本题只读问答','跨会话记忆关闭',item.excerpt?location:'尚未选择资料']) assert.ok(detail.includes(label))
+  const cards=(narrow?drawer:right).locator('.detailCard')
+  assert.deepEqual(await cards.locator('h3').allInnerTexts(),['接收方','引用资料','执行引擎'])
+  const [target,selection,engine]=await cards.allInnerTexts()
+  for(const label of ['资料 Bot','本题只读问答','跨会话记忆关闭'])assert.ok(target.includes(label))
+  // 详情分卡显示引用和本题目标。单独核对，不能让主栏已有的文字掩盖右栏失效。
+  assert.ok(selection.includes(item.excerpt?location:'尚未选择资料'))
+  if(item.excerpt)assert.ok(selection.includes(source))
+  assert.ok(engine.includes(recipient)&&engine.includes('本机已选第三方 Codex')&&!engine.includes('未检测到'))
   if(narrow) await button(drawer,'关闭详情').click()
   // 先验证能滚动到确认按钮再截图。实际点击每题只执行一次。
   await button(review,'确认发送').click({trial:true})
   await recorder(page,width,ui.shots,item.name).shot('核对')
+  if(item.name==='选区')await themePreview(ui,review,item,width)
 }
 
 /** 用本轮随机代号、计算结果和对应资料验证回答。返回首次所见原文，供回查时逐字比较。 */
@@ -109,7 +180,11 @@ async function answer(page,item,index) {
   const article=page.locator('.history article').nth(index)
   await article.locator('.pill').filter({hasText:/^(已完成|失败|待核实|已停止)$/}).waitFor({timeout:105000})
   assert.equal(await article.locator('.pill').innerText(),'已完成')
-  assert.equal(await article.locator('.user').textContent(),item.question)
+  // 同一张消息卡分别核实发言者和接收引擎，避免拿到其他 Bot 的回报。
+  assert.equal(await article.locator('.userRow .msgAuthor').innerText(),'你')
+  assert.equal(await article.locator('.userRow .user').textContent(),item.question)
+  assert.equal(await article.locator('.agentMeta b').innerText(),'资料 Bot')
+  assert.equal(await article.locator('.agentMeta .small').innerText(),'Codex')
   // 来源由应用反查编号，不能用正文提到文件名替代真正的出处按钮。
   const text=await article.locator('.msg').textContent()
   assert.ok(text.includes(item.code))
@@ -117,8 +192,24 @@ async function answer(page,item,index) {
   else assert.ok(new RegExp('(?:^|[^0-9])'+item.result+'(?:[^0-9]|$)').test(text.replaceAll(item.code,'')))
   for(const marker of item.excluded) assert.ok(!text.includes(marker))
   assert.deepEqual(await article.locator('.citation').allInnerTexts(),item.locations.map(loc=>source+' · '+loc))
+  assert.equal(await article.locator('.citations .citation').count(),item.locations.length)
+  // 新版用户和 Bot 的消息统一左对齐，头像列与两条正文起点不能错位或被侧栏挤出。
+  assert.ok(await article.evaluate(el=>{
+    const at=selector=>el.querySelector(selector).getBoundingClientRect()
+    return Math.abs(at('.user').left-at('.msg').left)<=1&&Math.abs(at('.userBadge').left-at('.agent .avatar').left)<=1
+  }))
   // 完成检查后显式保留原状态，避免整窗重开时将前两题的已完成回执与空字段相比较。
   return {question:item.question,text,state:'completed'}
+}
+
+/** 从原回答回查同一份新建原件，位置正确而内容变化也必须拒绝。 */
+async function checkSource(article,item) {
+  await article.locator('.citation').click()
+  const modal=article.page().getByRole('dialog',{name:'历史出处'})
+  assert.equal(await modal.locator('.source .msg').textContent(),item.excerpt)
+  assert.ok((await modal.locator('.source .small').innerText()).includes(location))
+  await button(modal,'关闭出处').click()
+  await modal.waitFor({state:'hidden'})
 }
 
 /** 重载后回查所有已完成回合和所选原件，确认没有串题、重新调用、额外任务或未清资料。 */
@@ -134,19 +225,17 @@ async function restore(ui,items,answers) {
   assert.equal(await page.locator('.chip').count(),0)
   for(const width of widths) {
     await resize(ui,width)
+    await layout(page)
     await recorder(page,width,ui.shots,item.name).shot('重载')
   }
   // 历史出处仍由原选框选择首次新建的文件，段落位置相同而内容不同也不能通过。
-  await page.locator('.history .citation').click()
-  const modal=page.getByRole('dialog',{name:'历史出处'})
-  assert.equal(await modal.locator('.source .msg').textContent(),items[0].excerpt)
-  await button(modal,'关闭出处').click()
+  await checkSource(page.locator('.history article').first(),items[0])
   assert.equal(await ui.count(),answers.length)
   return ledger(ui,answers)
 }
 
 /** 先在缺证状态验证长草稿不会被投递，再确认用户能看见费用和传输风险，整批只点一次验证。 */
-async function verify(ui) {
+async function verify(ui,sizes=widths) {
   const {page,draft,count,shots}=ui
   await draft.waitFor()
   await page.locator('.top').getByRole('heading',{name:'主会话',exact:true}).waitFor()
@@ -158,7 +247,7 @@ async function verify(ui) {
   const panel=page.getByRole('region',{name:'第三方 Codex 验证'})
   const start=button(panel,'验证第三方 Codex')
   await start.waitFor()
-  for(const width of widths) {
+  for(const width of sizes) {
     await resize(ui,width)
     assert.ok(await review.evaluate(el=>el.scrollWidth<=el.clientWidth))
     await start.click({trial:true})
@@ -247,11 +336,109 @@ async function stopQuestion(ui,run) {
   if(result.state==='待核实') {
     // 终态和全窗提示分次刷新，等到发送已暂停再留证，避免误把上一帧“正在回答”记为最终状态。
     await page.getByText(/本次对话有待核实的回答/).waitFor()
+    assert.equal(await button(page,'验证第三方 Codex').count(),0)
     assert.equal(await article.getByRole('button').count(),0)
   }
   if(result.state!=='回答中')run.deltas=await ledger(ui,run.answers)
   await recorder(page,1280,ui.shots,'停止').shot('观察')
   return result
+}
+
+/** 核对完成后只点击一次。先检查对应问题已受理并撤下原稿，再等待实际答复，超时不重试。 */
+async function confirmQuestion(ui,review,item,index,run) {
+  const {page,draft}=ui
+  run.stage=item.name+'受理'
+  await button(review,'确认发送').click()
+  await page.getByText('已受理，请在对话记录中查看结果',{exact:true}).waitFor()
+  assert.equal(await draft.inputValue(),'')
+  // 同窗可能已有历史，最后一项必须显示本轮问题，不能误读先前已完成的答复。
+  run.stage=item.name+'答复'
+  await page.locator('.history article').nth(index).locator('.user').filter({hasText:item.question}).waitFor()
+  return answer(page,item,index)
+}
+
+/** 在已附接的双仓试验包中核实隔离目录、库和个人入口，避免把项目窗口的草稿或授权交给个人问答。 */
+async function openPersonal(ui) {
+  const {app,page,root,profile,dbName,width}=ui
+  assert.ok(dbName===projectDb&&widths.includes(width)&&profile===join(root,'profile'))
+  const folder=join(root,'app')
+  for(const dir of [root,profile,folder])assert.ok(lstatSync(dir).isDirectory()&&!relative(dir,realpathSync.native(dir)))
+  // 先验明同一个新包及其独立配置，再读取库的身份与计数。不会打开默认工作空间或读取旧回答。
+  assert.ok(await app.evaluate(({app},{profile,folder})=>app.getPath('userData')===profile&&
+    app.getPath('sessionData')===profile&&app.getAppPath()===folder,{profile,folder}))
+  assert.ok(await page.evaluate(()=>[window.reviewDelivery,window.organization,window.bandi.codex].every(fn=>typeof fn==='function')))
+  ui.dbId=identity(profile,dbName)
+  const prior=await snapshot(ui)
+  // 使用不受项目列表筛选影响的快捷导轨。遇到非空输入或已选资料即止，不清理或替换之前的内容。
+  await button(page,'快捷进入对话').click()
+  await page.locator('main.chat .top').getByRole('heading',{name:'主会话',exact:true}).waitFor()
+  await ui.draft.waitFor()
+  assert.equal(await ui.draft.inputValue(),'')
+  assert.equal(await page.locator('.compose .chip').count(),0)
+  return prior
+}
+
+/** 仅为本次选区和出处临时替换系统选框，成功或失败均恢复宿主原有的取消行为，保存选框不动。 */
+async function personalReceipt(ui,run,item) {
+  const {app,page,width}=ui
+  const restore=await app.evaluateHandle(({dialog})=>{
+    const original=dialog.showOpenDialog
+    return ()=>{dialog.showOpenDialog=original}
+  })
+  try {
+    const review=await prepareQuestion({...ui,...item})
+    await checkPreview(ui,review,item,width)
+    assert.equal(await ui.count(),0)
+    const saved=await confirmQuestion(ui,review,item,-1,run)
+    // 只回查新答复的引用，不触碰项目其他原件。保留答复截图，后续由调用者继续使用同一窗口。
+    run.stage='选区出处'
+    const article=page.locator('.history article').last()
+    await checkSource(article,item)
+    assert.equal(await page.locator('.compose .chip').count(),0)
+    // 项目卡可能占据历史区上方，截图前定位本次回答本身。
+    await layout(page)
+    await article.locator('.msg').scrollIntoViewIfNeeded()
+    // 状态栏独立回查，截图时应已离开在途提示。若本批刚好过期，允许停在用户主动验证入口。
+    await page.getByText('第三方 Codex 已验证',{exact:true}).or(button(page,'验证第三方 Codex')).waitFor()
+    await recorder(page,width,ui.shots,item.name).shot('完成')
+    return saved
+  } finally {
+    try {await restore.evaluate(reset=>reset())} finally {await restore.dispose()}
+  }
+}
+
+/** 在已完成双仓工作的同窗同库主动验证四题，再发一题虚构选区。count 只计普通问答，返回本段增量，不重载或退出。 */
+export async function checkPersonalQuestion({app,page,root,profile,count,width=1280,dbName=projectDb}) {
+  const run={stage:'同窗隔离核对'}
+  let monitor
+  try {
+    monitor=watchMainWindow({app,page})
+    const draft=page.getByRole('textbox',{name:'草稿',exact:true})
+    const shots=join(root,'shots-personal'),sample=join(root,'personal-question')
+    const ui={app,page,root,profile,width,dbName,draft,shots}
+    const prior=await openPersonal(ui)
+    // 只允许在本批新建目录留证。计量与任务都看前后差值，不假设项目或先前的普通问答次数为零。
+    mkdirSync(shots)
+    mkdirSync(sample)
+    const base=await count()
+    assert.ok(Number.isSafeInteger(base)&&base>=0)
+    // 用户确认前普通题计量须保持原值，单看累计数无法区分之前的调用。
+    ui.count=async()=>await count()-base
+    run.stage='同窗准入'
+    await verify(ui,[width])
+    // 选区内容在主动验证结束后才生成，四题证据不得等同于用户本人确认这份资料。
+    run.stage='选区核对'
+    const [item]=questions(sample)
+    const saved=await personalReceipt(ui,run,item)
+    // 本地回执与宿主计量分别核实，不能只看到完成提示就通过。
+    run.stage='同库回执'
+    const deltas=await ledger(ui,[saved],prior)
+    assert.equal(await ui.count(),1)
+    return {width,extraWindows:monitor.check(),attempts:1,calls:1,deltas,unverifiedDraftKept:true,
+      sourceChecked:true,cleared:true,matches:true,tasksUnchanged:true,reloads:0}
+  } catch {
+    throw Error('实窗未通过（'+run.stage+'）')
+  } finally {monitor?.end()}
 }
 
 /** 首次启动逐题核对、确认及重载。前两题必须分别给出完整实答，第三题仅由显式停止模式增加。 */
@@ -265,13 +452,7 @@ async function exercise(ui,run) {
     const review=await prepareQuestion({app,page,...item})
     for(const width of widths)await checkPreview(ui,review,item,width)
     assert.equal(await count(),index)
-    // 受理先于完整回答。回执未按时抵达即结束本次观察，禁止再点一次。
-    run.stage=item.name+'受理'
-    await button(review,'确认发送').click()
-    await page.getByText('已受理，请在对话记录中查看结果',{exact:true}).waitFor()
-    assert.equal(await ui.draft.inputValue(),'')
-    run.stage=item.name+'答复'
-    run.answers.push(await answer(page,item,index))
+    run.answers.push(await confirmQuestion(ui,review,item,index,run))
     run.stage=item.name+'重载'
     run.deltas=await restore(ui,items,run.answers)
   }

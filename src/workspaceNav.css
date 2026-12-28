@@ -3,6 +3,11 @@
 .workspaceNav .nav{text-align:left;overflow-wrap:anywhere}
 .workspaceNav .avatar,.organization .workspaceNav .avatar{width:24px;height:24px;border-radius:7px}
 .workspaceNav .navEmpty{padding:6px 10px;font-size:12.5px}
+.workspaceNav .projectRun:not(:has(.nav)){display:grid;gap:4px;margin:4px 10px 8px}
+.projectRun .row{gap:7px}
+.projectRun .row svg{width:15px;height:15px}
+.projectRun small{line-height:1.5}
+.details .projectDecision{margin-top:16px}
 .workspaceNav .scopeMeta{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--green);margin-top:1px;font-weight:500}
 .workspaceNav .scopeDot{width:6px;height:6px;border-radius:50%;background:var(--green);flex:none}
 

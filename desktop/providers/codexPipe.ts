@@ -68,12 +68,14 @@ function stamp(path:string) {
 
 /** 只启动随启动器指定的本地宿主。桌面服务不读配置正文，问答通过此子进程私有管道传递。 */
 export function openPipe(disconnected:()=>void):Pipe {
-  const {python,home,node,cli,repo,binary}=JSON.parse(process.env.BANDI_CODEX_RUNTIME!)
+  const {python,home,node,cli,repo,binary,scratch}=JSON.parse(process.env.BANDI_CODEX_RUNTIME!)
   const config=join(home,'.codex','config.toml')
   const identity=()=>stamp(config)+'|'+stamp(binary)
   const initial=identity()
   // 不让客户端继承个人环境变量。Python 仅按绝对位置读取已选目标，原生子进程另建独立 HOME。
-  const {SystemRoot,WINDIR,TEMP,TMP}=process.env
+  const {SystemRoot,WINDIR}=process.env
+  // 同窗虚构仓库的祖先含 AGENTS.md，若在此启动个人线程会被指令检查拒绝。仅问答子进程改用独立空根。
+  const TEMP=scratch??process.env.TEMP,TMP=scratch??process.env.TMP
   const child=spawn(python,['-B','-X','utf8','-m','scripts.codex_host'],{cwd:repo,windowsHide:true,
     env:{SystemRoot,WINDIR,TEMP,TMP,USERPROFILE:home,PATH:[node,cli].join(';'),PYTHONNOUSERSITE:'1'},
     stdio:['pipe','pipe','ignore']})
@@ -104,7 +106,7 @@ export function openPipe(disconnected:()=>void):Pipe {
       // 完整流拒绝时 HTTP 仍可能是 200。验收只留受信拒绝码，不将原始异常或响应送进页面和文件。
       if (value?.op==='blocked'&&process.env.BANDI_CODEX_MEASURE==='1') {
         const codes=['INVALID_REASONING','RELAY_RESPONSE','RELAY_TIMEOUT','INVALID_STREAM','ANSWER_FORMAT',
-          'RELAY_TEXT','CITATIONS','CONFIG','EXPIRED','PROFILE','UNSELECTED','REVOKED','RELAY_TRANSPORT']
+          'RELAY_TEXT','CITATIONS','CONFIG','EXPIRED','PROFILE','UNSELECTED','REVOKED','RELAY_TRANSPORT','INSTRUCTIONS']
         const reason=codes.includes(value.reason)?value.reason:'UNVERIFIED'
         appendFileSync(join(process.argv[2],'blocked.log'),reason+'\n')
       }

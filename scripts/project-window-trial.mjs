@@ -23,10 +23,11 @@ function channel(input,output) {
   const lines=createInterface({input,crlfDelay:Infinity,terminal:false})
   const iterator=lines[Symbol.asyncIterator]()
   /** 每轮等待有独立上限。中转或界面失联时结束当前样本，不向服务发送第二次指令。 */
-  async function read(limit=2048) {
+  async function read(limit=2048,wait=105000) {
     let timer
     try {
-      const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('OUTCOME_UNKNOWN')),105000)})
+      // 仅手动入口等待首次点击允许无期限，关闭管道仍立即结束。投递后的阶段继续限时。
+      const timeout=new Promise((_,reject)=>{if(wait)timer=setTimeout(()=>reject(Error('OUTCOME_UNKNOWN')),wait)})
       const {done,value}=await Promise.race([iterator.next(),timeout])
       assert.ok(!done&&typeof value==='string'&&Buffer.byteLength(value)<=limit)
       const row=JSON.parse(value)
@@ -153,6 +154,13 @@ async function selectMessage(control,host) {
 /** 只允许固定的虚构场景。手动试用只定位原步骤，其他场景由测试驱动点击并单独标记。 */
 async function trial(control) {
   const input=await control.read(),{scenario,case:caseId}=input
+  if(scenario==='workbench'&&process.env.BANDI_CODEX_RUNTIME){
+    phase='workbench'
+    const {workbenchWindow}=await import('./workbench-window.mjs')
+    const pipe=await listen()
+    try{return await workbenchWindow({control,input,pipe,delivery})}
+    finally{pipe.close()}
+  }
   const selected=Object.hasOwn(input,'question')
   assert.deepEqual(input,{scenario,case:caseId,...(selected?{question:input.question}:{})})
   const combined=typeof scenario==='string'&&Object.hasOwn(handoffs,scenario)
@@ -216,7 +224,9 @@ try {
 } catch (error) {
   // 不能输出断言正文，尤其是命名管道、窗口路径或上级投递内容。
   const line=Number(/project-(?:(?:(?:login|delivery)-)?window(?:-trial)?|manual)\.mjs:(\d+)/.exec(error?.stack??'')?.[1]??0)
-  control.write({failed:phase,line})
+  // 同窗实测只输出本仓代码行号，避免把系统路径和页面正文加入联调日志。
+  const at=Number(/workbench-window\.mjs:(\d+)/.exec(error?.stack??'')?.[1]??0)
+  control.write({failed:phase,line:line||at})
   process.exitCode=1
 } finally {
   control.close()

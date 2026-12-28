@@ -25,7 +25,10 @@ const bridge:LocalBridge={
 }
 // 仅显式编译的个人问答窗口可以请求一批验证。核对和确认仍走原有受理通道。
 declare const __LIVE_PROFILE__:string
-if (typeof __LIVE_PROFILE__==='string') bridge.codex=op=>ipcRenderer.invoke('codex-check',op)
+declare const __WORKBENCH__:boolean
+const workbench=typeof __WORKBENCH__==='boolean'&&__WORKBENCH__
+if (typeof __LIVE_PROFILE__==='string'||workbench) bridge.codex=op=>ipcRenderer.invoke('codex-check',op)
+if(workbench)bridge.projectRun=op=>ipcRenderer.invoke('project-run',op)
 contextBridge.exposeInMainWorld('bandi',bridge)
 
 // 普通构建没有组织试验通道，页面无法指定测试目录或伪造原生选择结果。

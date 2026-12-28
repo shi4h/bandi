@@ -187,9 +187,11 @@ function App() {
         <small>UTF-8 Markdown、TXT 或静态 XLSX · 每份最多 1 MiB</small>
       </div>}</section>
       {d&&<div className="bottom">
-        {window.bandi.codex&&(w.draft?.engine||d.defaultEngine)==='Codex'&&
-          <CodexVerification request={window.bandi.codex} disabled={disabled||w.running}
-            reviewExpiry={w.delivery?.expiresAt} closeReview={w.closeReview}/>}
+        {/* 重开失联会话后旧验证入口可能再次计费。按当前聊天的未知占用暂停发送，保留原稿和其他会话。 */}
+        {window.bandi.codex&&(w.draft?.engine||d.defaultEngine)==='Codex'&&(unknown>0?
+          <p className="codexVerification warm">本次对话有待核实的回答，已暂停发送。可继续保存草稿。</p>:
+          <CodexVerification request={window.bandi.codex} running={w.running} disabled={disabled||w.running}
+            reviewExpiry={w.delivery?.expiresAt} closeReview={w.closeReview}/>)}
         <div className="compose">
         <Materials key={d.chatId} workspace={w}/>
         <Composer workspace={w}/>

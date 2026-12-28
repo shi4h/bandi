@@ -14,7 +14,7 @@ from uuid import UUID
 from . import codex_probe as c
 from . import project_codex as project
 from .codex_trial import _strict
-from .project_relay import Relay
+from .project_relay import Relay, Watch
 
 
 SCENARIOS = {"deny-write": (1024, 0, 0), "deny-command": (1280, 1, 0), "allow-command": (1440, 1, 1)}
@@ -32,12 +32,18 @@ class ApprovedRun:
         c.require(recheck is None or callable(recheck), "PROJECT_CHANNEL")
         self.batch, self.relay, self.recheck = batch, relay, recheck
 
-    def __call__(self, case, permit):
-        """只接受本次对应题号恰好新增的一条已核实传输。未报告实际用量或不明终态不得标为真实提议。"""
+    def __call__(self, case, permit, *, watch=None):
+        """仅同窗单题可绑定当次 watch。进度不能代替真实用量、原生成果和题号对应的唯一传输。"""
+        c.require(watch is None or (type(watch) is Watch and self.batch.cases == (case,)), "PROJECT_CHANNEL")
+
         def send(name, packet):
             """原生核验和服务放行可能跨越配置切换。只有同一目标仍生效才消费原题，异常不换目标。"""
             if self.recheck is not None:
                 c.require(self.recheck() is True, "PROJECT_REVOKED")
+            # 只向原生与桌面两侧都确认的单题附加观察。登录、双仓和原验收入口沿用原来的完整回执。
+            if watch is not None:
+                c.require(watch.cancelled() is False, "PROJECT_REVOKED")
+                return self.relay.send(name, packet, watch=watch)
             return self.relay.send(name, packet)
 
         before = self.relay.report["attempts"]
@@ -80,15 +86,21 @@ def _environment(root):
 
 
 @contextmanager
-def _controller(root, *, manual=False):
-    """在新建的 root 启动隔离驱动。手动模式由本人决定退出时点，断管仍只回收本次进程，不补发。"""
+def _controller(root, *, manual=False, workbench=None):
+    """仅同窗候选可指定本机定位信息。手动模式等待本人退出，其他驱动沿用原有限等待和隔离环境。"""
     c.require(type(manual) is bool, "WINDOW_PLATFORM")
     executable = shutil.which("node.exe")
     c.require(executable and os.name == "nt", "WINDOW_PLATFORM")
     binary = Path(executable).resolve()
     c.require(binary.name.lower() == "node.exe" and binary.is_file() and ROOT not in binary.parents, "WINDOW_NODE")
     # 只执行仓内固定驱动，标准错误不入报告，绝不向此进程传送模型、地址、认证或第三方回包。
-    process = subprocess.Popen([binary, DRIVER], env=_environment(root), cwd=ROOT, stdin=subprocess.PIPE,
+    env = _environment(root)
+    if workbench is not None:
+        c.require(set(workbench) == {"home", "python", "cli", "node", "repo", "binary", "scratch"}, "WINDOW_PLATFORM")
+        env["BANDI_CODEX_RUNTIME"] = c.encode(workbench).decode()
+        if not manual:
+            env["BANDI_CODEX_MEASURE"] = "1"
+    process = subprocess.Popen([binary, DRIVER], env=env, cwd=ROOT, stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     incoming = queue.Queue()
     reader = threading.Thread(target=c.listen, args=(process, incoming), daemon=True)
@@ -103,10 +115,12 @@ def _controller(root, *, manual=False):
         except OSError:
             raise ValueError("WINDOW_INPUT") from None
         # 实窗手动等待时不能用演练超时代替本人退出。外发、原生启动和操作管道仍有各自独立时限。
-        reply = incoming.get(timeout=None if manual else 65)
+        # 进度通道只等待一次本机确认，不能因手动入口放任中转线程无限占用。个人验证另含四道题的时间。
+        timeout = 12 if workbench and "progress" in request else None if manual else 260 if workbench else 65
+        reply = incoming.get(timeout=timeout)
         c.require(type(reply) is dict, "WINDOW_EOF")
         phase = reply.get("failed")
-        if phase in ("prepare", "fixture", "reserve", "permit", "candidate", "decision", "settle",
+        if phase in ("prepare", "fixture", "reserve", "permit", "candidate", "decision", "settle", "workbench",
                      "write", "pause", "confirm", "inspect", "edition", "handoff", "acceptance", "selection"):
             # 仅保留仓内测试脚本行号供定位，避免断言原文泄漏临时路径或动作身份。
             line = reply.get("line")

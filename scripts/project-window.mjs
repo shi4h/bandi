@@ -170,14 +170,26 @@ async function command(context,p,key) {
   return pending
 }
 
+/** 仅在自动验收的全新窗口设置侧栏筛选。宽窗保持默认，另两档复现待批到达时会话列表已不可见的情形。 */
+async function locateProposal(ui) {
+  const {page,width}=ui
+  // 本轮申请在窗口启动后送达，重载一次再走真实列表。手动试用不调用此函数，避免改变本人的筛选与草稿。
+  await page.reload()
+  if (width===1440) return locate(ui)
+  const nav=page.getByRole('navigation',{name:'工作空间',exact:true})
+  // 项目视图和关键词都能隐藏会话下的总览。断言旧入口已消失，避免误把默认视图当作筛选回归。
+  if (width===1024) await button(nav.getByRole('group',{name:'侧栏视图筛选'}),'项目').click()
+  else await nav.getByRole('searchbox',{name:'筛选会话或项目'}).fill('导出服务')
+  await button(nav,'工作总览').waitFor({state:'detached'})
+  return locate(ui)
+}
+
 /** 根据固定场景操作真实按钮。返回宿主可归档的脱敏统计，两次决定之间保留独立检查点。 */
 async function decide(context) {
   const {ui,scenario}=context
   const {app,page,width,files}=ui
   const first=files.length
-  // 本轮申请在窗口启动之后送达。重载一次，沿既有待办入口按原任务、分工和步骤定位。
-  await page.reload()
-  const {key,ref}=await locate(ui)
+  const {key,ref}=await locateProposal(ui)
   // 后续交付需复用这一份经过总览定位的原任务，不许按同名项目或第一张卡重新猜测。
   if (context.delivery) context.target=key
   // 窗口初次可见时隔离服务可能尚未建库。等到原待办可定位再核验库文件，未通过不能批准。

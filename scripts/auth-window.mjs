@@ -4,18 +4,23 @@ import {fixture} from './org-fixture.mjs'
 import {button,reference,rows,sameLocation} from './home-check.mjs'
 import {witness} from './auth-proof.mjs'
 
-/** 每个窗口独立观察页面异常。只在专用实窗设置内容区尺寸并禁止打开电脑中的任何文件选择器。 */
-export async function attach(data,width) {
+/** 自动化一律禁用系统选框。仅手动同窗可主动选取虚构问答材料，项目目录与输出路径始终锁定。 */
+export async function attach(data,width,manualQuestion=false) {
   const {app,profile,folder}=data
   const page=await app.firstWindow(),errors=[]
   page.setDefaultTimeout(8500)
   page.on('pageerror',error=>errors.push(error.name))
-  await app.evaluate(({app,dialog,BrowserWindow},{profile,folder,width})=>{
+  assert.ok(!manualQuestion||data.projectDelivery===true&&await page.evaluate(()=>typeof window.bandi.projectRun==='function'))
+  await app.evaluate(({app,dialog,BrowserWindow},{profile,folder,width,manualQuestion})=>{
     if (app.getPath('userData')!==profile||app.getAppPath()!==folder) throw Error('隔离包不符')
-    dialog.showOpenDialog=async()=>({canceled:true,filePaths:[]})
+    // 旧试验覆盖全部选框，导致手动主会话无法选择或回查原件。只恢复文本及表格的原生选择，拒绝目录导入。
+    const pick=dialog.showOpenDialog.bind(dialog)
+    dialog.showOpenDialog=async(owner,options)=>manualQuestion&&options?.properties?.includes('openFile')&&
+      !options.properties.includes('openDirectory')&&options.filters?.[0]?.extensions?.join(',')==='md,txt,xlsx'
+      ?pick(owner,options):{canceled:true,filePaths:[]}
     dialog.showSaveDialog=async()=>({canceled:true})
     BrowserWindow.getAllWindows()[0].setContentSize(width,900)
-  },{profile,folder,width})
+  },{profile,folder,width,manualQuestion})
   await page.waitForFunction(width=>innerWidth===width&&innerHeight===900,width)
   assert.equal(await page.evaluate(()=>typeof window.actionApproval),'function')
   return {...data,width,page,errors,files:[]}
@@ -30,13 +35,17 @@ export async function openTrial(width,mode='记录') {
   return ui
 }
 
-/** 只从待办列表定位到原步骤，无窗口自动弹出，第一次操作决定必须由本人在原项目进入核对。 */
+/** 从当前工作台总览定位原审批，返回经范围、方案版和步骤核实的目标与通知。导航本身不能代答申请。 */
 export async function locate({app,page}) {
-  await button(page,'工作总览').click()
+  // 提议等待期间搜索或只看项目会隐藏会话下的“工作总览”，旧定位因此超时、提议失联。
+  // 改用不受列表筛选影响的同窗导轨，不清空本人的搜索，也不按项目名猜测申请归属。
+  const rail=page.getByRole('complementary',{name:'快捷导轨',exact:true})
+  await button(rail,'快捷进入总览').click()
   const line=await rows(page,1)
   const ref=await reference(line)
   const {item,target}=await sameLocation(page,ref,'live')
   assert.equal(item.kind,'approval')
+  // 总览只能回到原步骤。此处如已能直接批准，就不能继续模拟后续决定。
   assert.equal(await button(page,'仅允许本次').count(),0)
   await button(line,'查看原项').click()
   // 所选目标必须真正落在原项目的原任务上，不靠项目同名或当前首行推断定位正确。

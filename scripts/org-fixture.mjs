@@ -22,11 +22,15 @@ function copyInterface(folder) {
 }
 
 /** 单独编译审批服务。只有新建的项目提议包持有一次性管道，主进程和预载无法生成申请或发起投递。 */
-async function bundle({folder,define,approval,delivery,plugins,project}) {
+async function bundle({folder,define,approval,delivery,plugins,project,workbench}) {
   const entries=['desktop/main.ts','desktop/preload.ts','desktop/orgWork.ts','desktop/leadTasks.ts','desktop/planWork.ts']
   const service='desktop/service.ts'
   const options={outdir:folder,outExtension:{'.js':'.cjs'},define,
     bundle:true,platform:'node',target:'node24',external:['electron','node-pty']}
+  if(workbench){
+    const {buildWorkbench}=await import('./workbench-build.mjs')
+    return buildWorkbench({options,entries,service,plugins})
+  }
   if (!approval) return build({...options,entryPoints:[...entries,service],plugins})
   // 审批开关为编译期常量，造样函数只在本包服务中可解析，不能由窗口或运行时环境开启。
   await build({...options,entryPoints:entries})
@@ -40,7 +44,8 @@ async function bundle({folder,define,approval,delivery,plugins,project}) {
 }
 
 /** 单独准备本轮空包和虚构资料。预检、审批、交付、独立提议使用各自的造样入口，不复用旧库或历史回合。 */
-export async function prepareFixture({queue=false,plugins=[],checkout=false,noGit=false,approval=false,delivery=false,dualFiles=false,recovery=false,project}={}){
+export async function prepareFixture({queue=false,plugins=[],checkout=false,noGit=false,approval=false,delivery=false,dualFiles=false,recovery=false,project,workbench=false}={}){
+  if(workbench&&(!project||!delivery||!process.env.BANDI_CODEX_RUNTIME))throw Error('缺少同窗专用宿主')
   if (project&&(!approval||dualFiles||recovery||noGit||typeof delivery!=='boolean'||typeof project!=='string'||!/^([a-f0-9]{48})\.[a-f0-9]{48}$/.test(project)))
     throw Error('受控提议必须使用当前独立审批包与全新本机通道')
   if (dualFiles&&(!checkout||queue||approval||delivery||noGit||plugins.length)) throw Error('双引擎预检需要无执行端的独立双仓包')
@@ -71,7 +76,10 @@ export async function prepareFixture({queue=false,plugins=[],checkout=false,noGi
   // 普通应用不带组织试验资格，测试包也不能选用已有资料库。
   writeFileSync(join(folder,'package.json'),JSON.stringify({name:'bandi-org-test',main:'main.cjs'}))
   copyInterface(folder)
-  await bundle({folder,define,approval,delivery,plugins,project})
+  // 本机定位和一次性通道仅交给本次宿主。固定构建不写入安装位置、临时目录或本次随机握手。
+  if(workbench)Object.assign(env,{BANDI_CODEX_RUNTIME:process.env.BANDI_CODEX_RUNTIME,
+    BANDI_PROJECT_CHANNEL:project,BANDI_WORKBENCH_GIT:git,...(process.env.BANDI_CODEX_MEASURE==='1'?{BANDI_CODEX_MEASURE:'1'}:{})})
+  await bundle({folder,define,approval,delivery,plugins,project,workbench})
   return {root,folder,sample,profile,paths,git:!!git,database,queue,env}
 }
 

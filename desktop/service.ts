@@ -1,5 +1,6 @@
 import {ProviderInstances} from './providers/registry'
 import type {LiveCodex} from './providers/liveCodex'
+import {ProjectTracking} from './providers/projectTracking'
 import {questionProvider} from './providers/questions'
 import {Channel} from './channel'
 import {Records} from './records'
@@ -32,6 +33,7 @@ declare const __AUTH_SEED__:(db:Records['db'],home:string)=>AuthTarget
 declare const __PROJECT_TRIAL__:boolean
 type NativeHandoff=(command:ReviewCommand)=>Promise<ReviewAnswer>
 declare const __PROJECT_SEED__:(session:{
+  tracking?:ProjectTracking
   db:Records['db'],home:string,auth:AuthService,providers:ProviderInstances,
   delivery?:{git:string,owner:(scope:string)=>string,reviews:ReviewService}
 })=>NativeHandoff
@@ -44,6 +46,8 @@ if (personal&&(trial||process.argv[2]!==__QUESTION_PROFILE__)) throw Error('问�
 declare const __LIVE_PROFILE__:string
 declare const __LIVE_SETUP__:typeof LiveCodex
 const live=typeof __LIVE_PROFILE__==='string'
+declare const __WORKBENCH__:boolean
+const workbench=typeof __WORKBENCH__==='boolean'&&__WORKBENCH__
 if (live&&(trial||personal||process.argv[2]!==__LIVE_PROFILE__)) throw Error('问答目录不匹配')
 
 // 独立服务只接收父进程传入的数据目录，不读取其他客户端的历史。
@@ -64,6 +68,7 @@ function start() {
     const queue=trial&&typeof __QUEUE_TRIAL__==='boolean'&&__QUEUE_TRIAL__
     // 连接在首次播种前及服务重开时都关闭模拟提交，避免重连丢掉原生凭据后可从队列手工补出回执。
     const project=approval&&queue&&typeof __PROJECT_TRIAL__==='boolean'&&__PROJECT_TRIAL__
+    if(workbench&&(!project||!delivery||live||personal))throw Error('同窗能力不完整')
     if (project) isolateProject(records.db,delivery?'delivery':'proposal')
     // 只有本次新建的隔离队列服务负责失联核对，普通应用与其他预览均不读取队列执行记录。
     if (approval&&!created) atomic(records.db,()=>recoverAuth(records.db))
@@ -89,17 +94,19 @@ function start() {
     // 只给全新项目包的独立通道提供主窗身份。重开不恢复发送资格，也不能沿用模拟审批造样。
     // 普通进程没有实测授权，注册表保持空。只有独立编译的宿主可以在本服务内登记受控实例。
     const providers=new ProviderInstances()
+    // 重开时只恢复原队列，不重新分配提议通道或给旧任务补发权限。
+    const tracking=workbench&&created?new ProjectTracking():undefined
     let handoff:NativeHandoff|undefined
     if (auth&&created) {
-      if (project) handoff=__PROJECT_SEED__({db:records.db,home:__FILE_ROOT__,auth,providers,
+      if (project) handoff=__PROJECT_SEED__({db:records.db,home:__FILE_ROOT__,auth,providers,tracking,
         delivery:reviews&&organization?{git:__FILE_GIT__,owner:id=>organization.actionOwner(id),reviews}:undefined})
       else auth.seed(__AUTH_SEED__(records.db,__FILE_ROOT__))
     } else auth?.changed('')
     // 仅宿主可登记该范围的问答实例。选中它不授予任务执行器或任何项目端口。
     const harness=personal?__QUESTION_SETUP__(providers,records.identity().scopeId):undefined
-    const codex=live?new __LIVE_SETUP__(records,providers):undefined
+    const codex=live||workbench?new __LIVE_SETUP__(records,providers):undefined
     const channel=new Channel(records,questionProvider(providers,records),harness)
-    return {records,providers,channel,organization,checkout,auth,reviews,handoff,codex}
+    return {records,providers,channel,organization,checkout,auth,reviews,handoff,codex,tracking}
   } catch (error) {
     if (error instanceof Error && error.message==='DATABASE_CONFLICT') return
     throw error
@@ -107,6 +114,12 @@ function start() {
 }
 const service=start()
 process.parentPort.on('message',async({data:{seq,cmd}})=>{
+  // 页面不能指定尝试，停止只作用于当前专用构建中唯一在途提议。
+  if(workbench&&['project.begin','project.stop','project.status'].includes(cmd.op)){
+    const projectRun=service?.tracking?.handle(cmd.op.slice(8))??{state:'unavailable',bytes:0}
+    process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,projectRun}})
+    return
+  }
   // 指定宿主只接收主进程的动作枚举。长耗时验证留在后台，状态回查绝不外发。
   if (service?.codex&&(cmd.op==='codex.status'||cmd.op==='codex.verify')) {
     const codex=service.codex.status(cmd.op==='codex.verify')

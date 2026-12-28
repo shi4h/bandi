@@ -3,7 +3,7 @@ import {CheckCircle2,ShieldCheck} from 'lucide-react'
 import type {CodexStatus,LocalBridge} from '../shared/local'
 
 type Request=NonNullable<LocalBridge['codex']>
-type Props={request:Request;disabled:boolean;reviewExpiry?:number;closeReview:()=>void}
+type Props={request:Request;disabled:boolean;running:boolean;reviewExpiry?:number;closeReview:()=>void}
 
 /** 只接受宿主确认的有效期限。无时间或已过期时不展示可用状态，用户可以主动再验。 */
 function current(result:CodexStatus):CodexStatus {
@@ -13,7 +13,7 @@ function current(result:CodexStatus):CodexStatus {
 }
 
 /** 每次只读取一次宿主状态。点击才调用验证，等待期间关掉重复入口，重载及定时刷新只查状态。 */
-function useVerification(request:Request) {
+function useVerification(request:Request,running:boolean) {
   const [status,show]=useState<CodexStatus>()
   const start=useRef<(()=>void)|undefined>(undefined)
   useEffect(()=>{
@@ -38,13 +38,14 @@ function useVerification(request:Request) {
     }
     void read('status')
     return ()=>{active=false;start.current=undefined;window.clearTimeout(timer)}
-  },[request])
+  // 回答终态往往早于下一次轮询。切换在途状态立即重读，避免已完成的历史旁仍显示“正在回答”。
+  },[request,running])
   return {status,start}
 }
 
 /** 在输入框旁说明验证范围、代价与状态。权限丢失或批次改变时撤下旧核对，保留原文供重新检查。 */
-export function CodexVerification({request,disabled,reviewExpiry,closeReview}:Props) {
-  const {status,start}=useVerification(request)
+export function CodexVerification({request,disabled,running,reviewExpiry,closeReview}:Props) {
+  const {status,start}=useVerification(request,running)
   const state=status?.state,expiresAt=status?.expiresAt
   const available=state==='ready'&&expiresAt!==undefined
   const canVerify=state==='idle'||state==='blocked'
@@ -57,7 +58,7 @@ export function CodexVerification({request,disabled,reviewExpiry,closeReview}:Pr
       {available&&<div className="row verified"><CheckCircle2/><b>第三方 Codex 已验证</b>
         <small>有效至 {new Date(expiresAt).toLocaleTimeString()}，不自动续期。仅限虚构问题和虚构资料。</small></div>}
       {state==='checking'&&<p>正在验证第三方 Codex，可继续编辑虚构问题。验证不会发送草稿。</p>}
-      {state==='busy'&&<p>第三方 Codex 正在回答。请等待本次回执。</p>}
+      {state==='busy'&&<p>{running?'第三方 Codex 正在回答。请等待本次回执。':'正在核对第三方 Codex 状态…'}</p>}
       {!state&&<p>正在读取第三方 Codex 验证状态…</p>}
       {state==='blocked'&&<p className="warm">第三方 Codex 验证不可用，请核对本机配置。</p>}
       {canVerify&&<p id="codex-risk" className="small">验证会向本机已选第三方中转发送 4 道虚构题，可能计费，不自动续期。

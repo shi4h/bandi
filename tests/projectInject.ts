@@ -6,9 +6,10 @@ import {seedDelivery,seedProposal} from './reviewFixture'
 import {projectReviewWire} from './projectReviewWire'
 import {selection,selectionQuestion} from './projectSelection'
 import {seedLoginProposal} from './projectLoginFixture'
+import type {ProjectTracking} from '../desktop/providers/projectTracking'
 
 declare const __PROJECT_CHANNEL__:string
-type Session=Parameters<typeof projectReviewWire>[0]
+type Session=Parameters<typeof projectReviewWire>[0]&{tracking?:ProjectTracking}
 type Active=Awaited<ReturnType<typeof propose>>
 
 /** 一条控制消息只接受一行规范 JSON，不能把重复键、分包尾料或正文中的名字解释成第二次指令。 */
@@ -73,16 +74,24 @@ async function selected(session:Session,socket:Socket,input:ReturnType<typeof me
   return key
 }
 
-/** 只实现原控制管道的两段握手。每次独立尝试均须经业务服务校验才能发送许可。 */
-function proposalPort(socket:Socket,input:ReturnType<typeof messages>):ProposalPort {
+/** 仅同窗专用提议接收有限进度。原提议端和安全追加仍只认两段握手及唯一候选。 */
+function proposalPort(socket:Socket,input:ReturnType<typeof messages>,question:string,tracking?:ProjectTracking):ProposalPort {
   return {
     open(attemptId) {
+      tracking?.reserve(attemptId,question)
       socket.write(JSON.stringify({reserved:attemptId})+'\n')
       return read(input)
     },
-    permitted() {
+    async permitted() {
       socket.write('{"permitted":true}\n')
-      return read(input)
+      let row=await read(input)
+      // 每段都要复核预留与连续序号。停止销毁本次管道，迟到的正文不能生成申请。
+      while(tracking&&Object.hasOwn(row,'progress')) {
+        socket.write(JSON.stringify(tracking.observe(row))+'\n')
+        row=await read(input)
+      }
+      tracking?.candidate()
+      return row
     }
   }
 }
@@ -92,11 +101,20 @@ async function serve(session:Session,socket:Socket,nonce:string,channel:{
   input:ReturnType<typeof messages>,wire:ReturnType<typeof projectReviewWire>
 }) {
   let run:Active|undefined
-  socket.setTimeout(110_000,()=>socket.destroy())
+  const {tracking}=session
+  // 同窗允许先做个人问答。开始预检后才限制本次提议的等待时间，不为未点击的项目预留额度。
+  const deadline=()=>socket.setTimeout(110_000,()=>socket.destroy())
+  if(tracking)tracking.connect(()=>{
+    deadline()
+    socket.write('{"begin":true}\n')
+  },()=>socket.destroy())
+  else deadline()
   socket.write(JSON.stringify({hello:nonce})+'\n')
   const {input,wire}=channel
   try {
     const data=await read(input),login=data.login===true
+    if(tracking&&(tracking.handle('status').state!=='checking'||login||!session.delivery||data.question!==undefined))
+      throw Error('SCOPE_DENIED')
     const question=session.delivery&&typeof data.question==='string'?data.question:undefined
     const expected=session.delivery?{case:data.case,login:false,delivery:true,...(question?{question}:{})}:{case:data.case,login}
     if (typeof data.case!=='string'||!/^W17-[a-f0-9]{16}$/.test(data.case)||!isDeepStrictEqual(data,expected))
@@ -105,18 +123,20 @@ async function serve(session:Session,socket:Socket,nonce:string,channel:{
     const seed=session.delivery?seedDelivery:login?seedLoginProposal:seedProposal
     const key=question?await selected(session,socket,input,question):seed(session.db,session.home)
     const {providers}=session,{scopeId}=key
-    const instanceId='proposal-'+data.case,port=proposalPort(socket,input)
+    const instanceId='proposal-'+data.case,port=proposalPort(socket,input,data.case,tracking)
     providers.register({scopeId,instanceId,engine:trialEngines.proposal,driverKind:'codex-app-server',
       available:()=>!socket.destroyed&&session.db.isOpen,ports:{proposal:port,...(login?{supplement:port}:{})}})
     // 只有登录试验包含一次安全暂停后的接收资格。不能从提议端推导复核、任意操作或补充权限。
     providers.select(scopeId,instanceId,'proposal')
     if (login) providers.select(scopeId,instanceId,'supplement')
     run=await propose({...session,key,caseId:data.case})
+    tracking?.offered()
     socket.write('{"offered":true}\n')
     if (login) return await changeLogin(input,socket,run)
     // 最终状态来自本机回执，不接受页面或调试脚本提供的完成状态。
     if (!isDeepStrictEqual(await read(input),{verify:true})) throw Error('INVALID_REQUEST')
     const settled=run.finish()
+    tracking?.settle(settled)
     if (!session.delivery||settled!=='done') return socket.end(JSON.stringify({settled})+'\n')
     // 完整开发回执入账后，才等待本人发起交接。首版退回和二版补测都沿用原交付页。
     const waiting=wire.enable(key)
@@ -125,6 +145,7 @@ async function serve(session:Session,socket:Socket,nonce:string,channel:{
   } finally {
     // 非预期断管保留唯一原尝试，不会按“没有回包”退款，也不会自动再开进程。
     run?.lost()
+    tracking?.close()
     if (!socket.writableEnded) socket.destroy()
   }
 }

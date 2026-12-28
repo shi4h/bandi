@@ -2,7 +2,7 @@ import {app,dialog,shell,BrowserWindow,ipcMain,utilityProcess,type IpcMainInvoke
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
-import {actions,type Action,type CodexStatus} from '../shared/local'
+import {actions,type Action,type CodexStatus,type ProjectStatus} from '../shared/local'
 import {trusted,type HostAnswer} from './channel'
 import {orgActions,type OrgAction,type OrgAnswer} from '../shared/org'
 import {CheckoutHost,type CheckoutWire} from './checkoutHost'
@@ -26,15 +26,26 @@ if (trial && app.getPath('userData')!==__ORG_PROFILE__) throw Error('测试目�
 declare const __LIVE_PROFILE__:string
 const live=typeof __LIVE_PROFILE__==='string'
 if (live&&(trial||app.getPath('userData')!==__LIVE_PROFILE__)) throw Error('问答目录不匹配')
-const runtime=live?process.env.BANDI_CODEX_RUNTIME:undefined
-if (live) delete process.env.BANDI_CODEX_RUNTIME
+// 同窗专用构建沿用独立双仓新库。旧预览、个人专用库与项目演练均不能由环境变量切换模式。
+declare const __WORKBENCH__:boolean
+const workbench=typeof __WORKBENCH__==='boolean'&&__WORKBENCH__
+if(workbench&&(!delivery||live))throw Error('同窗能力不完整')
+const runtime=live||workbench?process.env.BANDI_CODEX_RUNTIME:undefined
+if (live||workbench) delete process.env.BANDI_CODEX_RUNTIME
+// 服务重连只读队列状态。随机握手不应留在渲染进程、终端或用户启动的测试命令环境中。
+const projectEnv=workbench?{BANDI_PROJECT_CHANNEL:process.env.BANDI_PROJECT_CHANNEL,
+  BANDI_WORKBENCH_GIT:process.env.BANDI_WORKBENCH_GIT}:undefined
+if(workbench){
+  delete process.env.BANDI_PROJECT_CHANNEL
+  delete process.env.BANDI_WORKBENCH_GIT
+}
 
 const entry=join(__dirname,'ui','index.html')
 let win:BrowserWindow
 let worker:Electron.UtilityProcess|undefined
 let files:CheckoutHost|undefined
 let next=0, exiting=false
-type Reply=HostAnswer&Partial<CheckoutResponse>&{organization?:OrgAnswer,action?:AuthAnswer,delivery?:ReviewAnswer,impact?:ExitImpact,codex?:CodexStatus}
+type Reply=HostAnswer&Partial<CheckoutResponse>&{organization?:OrgAnswer,action?:AuthAnswer,delivery?:ReviewAnswer,impact?:ExitImpact,codex?:CodexStatus,projectRun?:ProjectStatus}
 const replies=new Map<number,(value:Reply)=>void>()
 
 /** 核对发件窗口、主框架和打包入口；失效框架不能重新获得权限。 */
@@ -63,7 +74,7 @@ function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organ
 function startService() {
   if (worker || exiting) return
   // 重连只恢复本机执行位置，失去原观察和管道后必须重新作出验证决定。
-  const env=runtime?{...process.env,BANDI_CODEX_RUNTIME:runtime}:process.env
+  const env=runtime?{...process.env,...projectEnv,BANDI_CODEX_RUNTIME:runtime}:process.env
   worker=utilityProcess.fork(join(__dirname,'service.cjs'),[app.getPath('userData')],{serviceName:'班底本地服务',env})
   worker.on('message',msg=>{
     if (approval&&typeof msg.actionChanged==='string') {
@@ -273,8 +284,15 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else app.whenReady().then(()=>{
   win=workspaceWindow()
   ipcMain.handle('intent',intent)
-  // 不允许通过状态查询触发验证或恢复失联服务。普通预览和项目窗口没有这个入口。
-  if (live) ipcMain.handle('codex-check',async(event,op)=>{
+  // 同窗项目只接受固定意图，题号、投递次数和进度都由宿主持有。
+  if(workbench)ipcMain.handle('project-run',async(event,op)=>{
+    check(event)
+    if(!['status','begin','stop'].includes(op))throw Error('INVALID_REQUEST')
+    const reply=await ask({op:'project.'+op,requestId:randomUUID()})
+    return reply.projectRun??{state:'unavailable',bytes:0}
+  })
+  // 状态查询不触发验证或恢复失联服务。普通预览和原项目演练没有这个入口。
+  if (live||workbench) ipcMain.handle('codex-check',async(event,op)=>{
     check(event)
     if (op!=='verify'&&op!=='status') return {state:'blocked'}
     const result=await ask({op:'codex.'+op,requestId:randomUUID()})

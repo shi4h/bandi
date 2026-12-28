@@ -94,7 +94,9 @@ export type Answer={
 export type Notice={type:'offline'}
 // 仅独立个人入口报告验证进度。窗口不能提供凭据、实测记录、模型参数或实际命令。
 export type CodexStatus={state:'idle'|'checking'|'ready'|'blocked'|'busy';expiresAt?:number}
+export type ProjectStatus={state:'idle'|'checking'|'running'|'approval'|'unknown'|'done'|'stopped'|'unavailable';bytes:number}
 export interface LocalBridge {
+  projectRun?:(op:'status'|'begin'|'stop')=>Promise<ProjectStatus>
   codex?:(op:'status'|'verify')=>Promise<CodexStatus>
   inspectDrafts:(read:()=>import('./exit').ExitDrafts)=>void
   request:(intent:Action)=>Promise<Answer>

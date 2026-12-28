@@ -1,6 +1,7 @@
 """W19 项目入口离线回归。程序定位、配置和传输均使用替身，真实控制器只处理虚构身份和试验库。"""
 from contextlib import nullcontext
 from dataclasses import replace
+from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -8,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from . import project_live as live
 from . import project_relay as relay
-from .test_codex_trial import MODEL
+from .test_codex_trial import MODEL, response, wire
 from .test_project_relay import CONFIG
 from .test_project_trial import LINKS, RESERVED, window
 
@@ -66,6 +67,102 @@ class LiveTests(TestCase):
             with self.assertRaisesRegex(ValueError, "NOT_READY"):
                 run(case, lambda _: True)
         self.sent.assert_not_called()
+
+    def transfer(self, run, *, advance=0, width=11):
+        """用分块 HTTP 替身复用真实传输与候选解析；只推进本次内存时钟，不启动网络或客户端。"""
+        case, = run.batch.cases
+        answer = live.c.encode(live.project.expected(case)).decode()
+        raw = wire(response(answer, 'response_project'))
+        chunks = iter(raw[i:i+width] for i in range(0, len(raw), width))
+        headers = Message()
+        headers['Content-Type'] = 'text/event-stream'
+        headers['Content-Length'] = str(len(raw))
+
+        def read(limit):
+            """分块时间由本例指定，空串只在完整回执之后返回，序号应跟随实际观察而非读取次数。"""
+            self.now.return_value += advance
+            piece = next(chunks, b'')
+            self.assertLessEqual(len(piece), limit)
+            return piece
+
+        def exchange(*args):
+            """只替代底层套接字，仍检查已许可原包、实际净字节以及仅本题的观察器。"""
+            _, _, body, row, transfer = args
+            self.assertEqual(body, live.c.encode(run.batch.approved[case]))
+            row.update(requestBytes=len(body))
+            peer = Mock(status=200, headers=headers, read1=read)
+            return relay._read(peer, row, transfer.watch)
+
+        sent = self.enterContext(patch.object(relay, '_exchange', side_effect=exchange))
+        return sent, len(raw)
+
+    def test_tracked_round(self):
+        """同窗模式先核权，每条进度仅发尝试、题号和两个整数，短时密集分块与长流都不得刷屏。"""
+        for interval, expected in ((0, 1), (0.25, 32)):
+            run = live._prepare()
+            case, = run.batch.cases
+            sent, size = self.transfer(run, advance=interval)
+            # 完成旧协议的许可和候选交付，只有中间新增回信，其余工序和计费依据不变。
+            decisions = [dict(permitted=True)] + [dict(seq=i, tracking=True) for i in range(1, expected+1)]
+            channel = Mock(side_effect=decisions + [dict(settled='done')])
+            result, usage = live.tracked_round(run, channel, RESERVED)
+            self.assertEqual((result, usage['total_tokens']), (dict(settled='done'), 20))
+            owner = dict(case=case, attemptId=RESERVED['reserved'])
+            frames = [call.args[0] for call in channel.call_args_list]
+            self.assertEqual(frames[0], dict(owner, links=LINKS))
+            self.assertEqual(frames[-1], dict(owner, links=LINKS, answer=live.project.expected(case)))
+            # 限频不截断后续字节，也不能把传输成功、实际模型回答或凭据混入进度帧。
+            self.assertEqual(frames[1:-1], [dict(owner, progress=dict(seq=i, bytes=i*11))
+                                           for i in range(1, expected+1)])
+            self.assertEqual(run.relay.report['http'][0]['responseBytes'], size)
+            sent.assert_called_once()
+
+    def test_stop_after_first_chunk(self):
+        """只在第一块到达后明确停止，外部调用保持已消耗，候选不得送去审批或再次使用原题。"""
+        run = live._prepare()
+        sent, _ = self.transfer(run)
+        self.channel.side_effect = [dict(permitted=True), dict(seq=1, tracking=False)]
+        with self.assertRaisesRegex(ValueError, '^TRACKING_STOPPED$'):
+            live.tracked_round(run, self.channel, RESERVED)
+        row, = run.relay.report['http']
+        self.assertEqual((row['responseBytes'], row['verified']), (11, False))
+        # 只记录一份核权和第一条进度。原生重入也不得再发核权、提议或创建第二次中转。
+        with self.assertRaisesRegex(ValueError, '^NOT_READY$'):
+            live.tracked_round(run, self.channel, RESERVED)
+        self.assertEqual(self.channel.call_count, 2)
+        sent.assert_called_once()
+
+    def test_unknown_progress_reply(self):
+        """严格拒绝错序、布尔冒充数字、夹带指令和断管，均不能当作本人停止或成功回执。"""
+        for wrong in (dict(seq=2, tracking=True), dict(seq=True, tracking=False), dict(seq=1, tracking=0),
+                      dict(seq=1, tracking=False, action='越权'), BrokenPipeError(self.config.token)):
+            run = live._prepare()
+            sent, _ = self.transfer(run)
+            channel = Mock(side_effect=[dict(permitted=True), wrong])
+            with self.assertRaisesRegex(ValueError, '^RELAY_TRANSPORT$'):
+                live.tracked_round(run, channel, RESERVED)
+            self.assertEqual(channel.call_count, 2)
+            self.assertEqual(run.relay.report['completed'], 0)
+            sent.assert_called_once()
+
+    def test_disconnected_during_transfer(self):
+        """接到第一帧时断管，第二块即使已从连接读取也不能发送新观察或候选。"""
+        run = live._prepare()
+        sent, _ = self.transfer(run)
+        self.channel.side_effect = [dict(permitted=True), dict(seq=1, tracking=True)]
+        with self.assertRaisesRegex(ValueError, '^RELAY_TRANSPORT$'):
+            live.tracked_round(run, self.channel, RESERVED, cancelled=lambda: self.channel.call_count >= 2)
+        self.assertEqual(self.channel.call_count, 2)
+        sent.assert_called_once()
+
+    def test_no_watch_on_legacy_flow(self):
+        """旧单题回执仍只经历一次许可与一次候选，不向未声明的窗口发送任何进度。"""
+        run = live._prepare()
+        sent, _ = self.transfer(run)
+        self.channel.side_effect = [dict(permitted=True), dict(settled='done')]
+        live.trial._round(run.batch.cases[0], run, self.channel, RESERVED)
+        self.assertEqual(self.channel.call_count, 2)
+        self.assertIsNone(sent.call_args.args[-1].watch)
 
     def test_expired_or_removed(self):
         """到时和程序入口消失都不能借此前预检的许可发送新内容。"""
