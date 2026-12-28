@@ -1,14 +1,21 @@
-import {statSync} from 'node:fs'
-import {join,delimiter} from 'node:path'
+import {accessSync,constants,statSync} from 'node:fs'
+import {join,delimiter,isAbsolute} from 'node:path'
 
-/** 只在给定的本机 PATH 中查两款入口的文件元数据。返回检测时刻与入口状态，不读取配置或启动客户端核实身份。 */
+/** 在 path（string，默认进程 PATH）的绝对目录中检查两款工具，返回入口状态与检测时间。仅查元数据，不执行客户端。 */
 export function checkTools(path=process.env.PATH??'') {
-  const directories=path.split(delimiter).filter(dir=>/^[a-z]:[\\/]/i.test(dir))
-  /** 按内部固定名找入口。即使有同名脚本也只能标记受限，不能据此推断版本、登录或模型准入。 */
+  const mac=process.platform==='darwin'
+  const directories=path.split(delimiter).filter(dir=>mac?isAbsolute(dir):/^[a-z]:[\\/]/i.test(dir))
+  const extensions=mac?['']:['.exe','.cmd','.bat']
+  /** 检查固定入口 name（'codex' 或 'agy'），返回“受限”或“未检测到”。入口存在不能证明模型准入。 */
   function status(name:'codex'|'agy'):'受限'|'未检测到' {
-    const found=directories.some(dir=>['.exe','.cmd','.bat'].some(ext=>{
-      try {return statSync(join(dir,name+ext),{throwIfNoEntry:false})?.isFile()}
-      catch {return false}
+    const found=directories.some(dir=>extensions.some(ext=>{
+      const file=join(dir,name+ext)
+      try {
+        if (!statSync(file,{throwIfNoEntry:false})?.isFile()) return false
+        // macOS 常由包管理器提供符号链接，按当前用户对实际文件的执行权限判定。
+        if (mac) accessSync(file,constants.X_OK)
+        return true
+      } catch {return false}
     }))
     return found?'受限':'未检测到'
   }

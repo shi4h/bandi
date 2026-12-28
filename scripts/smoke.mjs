@@ -3,16 +3,27 @@ import {_electron} from 'playwright'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {join,resolve} from 'node:path'
-import {mkdirSync,mkdtempSync,writeFileSync} from 'node:fs'
+import {lstatSync,mkdirSync,mkdtempSync,realpathSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import electron from 'electron'
 
 // 同时隔离 Electron 数据目录和工具搜索路径，不能使用已安装客户端或已有数据库。
-const root=mkdtempSync(join(tmpdir(),'bandi-ui-'))
+const mac=process.platform==='darwin'
+const root=mkdtempSync(join(realpathSync.native(tmpdir()),'bandi-ui-'))
+// Mac 复跑使用本轮独立目录，避免改写 Windows 已归档的验收截图。
+if (mac) {
+  const created=lstatSync(root,{bigint:true})
+  process.once('exit',()=>{
+    const current=lstatSync(root,{bigint:true})
+    if (current.dev!==created.dev||current.ino!==created.ino||realpathSync.native(root)!==root)
+      throw Error('实窗临时目录已变化，请核实后清理')
+    rmSync(root,{recursive:true})
+  })
+}
 const env={...process.env,APPDATA:root,LOCALAPPDATA:root}
 for(const key of Object.keys(env)) if(key.toLowerCase()==='path') delete env[key]
 env.PATH=root
-const shots=resolve('docs/evidence/p1')
+const shots=mac?join(root,'screenshots'):resolve('docs/evidence/p1')
 mkdirSync(shots,{recursive:true})
 const app=await _electron.launch({executablePath:electron,args:['--user-data-dir='+root,resolve('.')],env})
 try {
@@ -25,6 +36,18 @@ try {
   const shot=name=>page.screenshot({scale:'css',path:join(shots,name+'.png')})
   const draft=page.getByRole('textbox',{name:'草稿'})
   await draft.waitFor()
+  if (mac) {
+    // 原生按钮与页面按钮不能重叠。隐藏后触发系统激活事件，核对仍是同一扇可见窗口。
+    assert.equal(await page.locator('.bar .winClose').count(),0)
+    const left=await page.locator('.bar .brand').evaluate(el=>el.getBoundingClientRect().left)
+    const bounds=await app.evaluate(({app,BrowserWindow})=>{
+      const [win]=BrowserWindow.getAllWindows()
+      win.hide()
+      app.emit('activate')
+      return {visible:win.isVisible(),count:BrowserWindow.getAllWindows().length,buttons:win.getWindowButtonPosition()}
+    })
+    assert.ok(bounds.visible&&bounds.count===1&&bounds.buttons&&left>bounds.buttons.x+54)
+  }
   // 未安装工具时可用，伪造命令和文件入口在主进程被拒绝。
   assert.equal(await page.locator('aside').getByText('未检测到',{exact:true}).count(),2)
   assert.equal(await page.evaluate(async()=> (await window.bandi.request({op:'terminal'})).error),'INVALID_REQUEST')
@@ -58,9 +81,14 @@ try {
   await page.waitForFunction(()=>document.querySelector('h2').textContent==='主会话')
   assert.equal(await draft.inputValue(),'个人草稿')
   // 空命令文件只供元数据探测，不运行。受限时仍不可发送。
-  writeFileSync(join(root,'codex.cmd'),'')
+  if (mac) {
+    writeFileSync(join(root,'codex'),'',{flag:'wx',mode:0o700})
+    writeFileSync(join(root,'agy'),'',{flag:'wx',mode:0o600})
+  } else writeFileSync(join(root,'codex.cmd'),'')
   await page.locator('aside').getByText('重新检测').click()
-  await page.locator('aside').getByText('受限').waitFor()
+  const tools=page.locator('aside .pair.spread')
+  await tools.filter({hasText:'Codex'}).getByText('受限',{exact:true}).waitFor()
+  assert.ok(await tools.filter({hasText:'Antigravity'}).getByText('未检测到',{exact:true}).isVisible())
   assert.ok(await byName('发送').isDisabled())
   await shot('工具受限')
   const paths=samples(root)

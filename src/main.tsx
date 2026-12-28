@@ -30,18 +30,21 @@ function Avatar({size=34}:{size?:number}) {
   return <span className="avatar" style={{width:size,height:size}}><img src={avatar} alt=""/></span>
 }
 
-/** 标题栏标明当前范围，集成浅色水晶/深色冷灰主题切换，窗口按钮只能控制本窗口。 */
+/** 返回标题栏元素，展示范围 scope（string）与主题 theme（ThemeMode），点击主题调用 onToggleTheme（无参回调）。Mac 使用原生窗口按钮。 */
 function Bar({scope,theme,onToggleTheme}:{scope:string;theme:ThemeMode;onToggleTheme:()=>void}) {
-  return <header className="bar"><div className="row brand"><img src={logo} alt=""/>Bandi</div>
+  const native=window.bandi.nativeWindowControls
+  return <header className={native?'bar mac':'bar'}><div className="row brand"><img src={logo} alt=""/>Bandi</div>
     <span className="vline"/><div className="row trail flex">工作空间 <ChevronRight/><span>{scope}</span></div>
     <div className="row barActions">
       <button className="row themeBtn" aria-label="切换浅色或深色主题"
         title={theme==='light'?'当前为浅色模式，点击切换深色':'当前为深色模式，点击切换浅色'}
         onClick={onToggleTheme}>{theme==='light'?<Sun/>:<Moon/>}<span>{theme==='light'?'浅色':'深色'}</span></button>
-      <span className="vline"/>
-      <button aria-label="最小化" onClick={()=>window.bandi.control('min')}><Minus/></button>
-      <button aria-label="切换最大化" onClick={()=>window.bandi.control('max')}><Square/></button>
-      <button className="winClose" aria-label="退出" title="关闭当前窗口" onClick={()=>window.bandi.control('quit')}><X/></button>
+      {!native&&<>
+        <span className="vline"/>
+        <button aria-label="最小化" onClick={()=>window.bandi.control('min')}><Minus/></button>
+        <button aria-label="切换最大化" onClick={()=>window.bandi.control('max')}><Square/></button>
+        <button className="winClose" aria-label="退出" title="关闭当前窗口" onClick={()=>window.bandi.control('quit')}><X/></button>
+      </>}
     </div></header>
 }
 

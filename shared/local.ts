@@ -96,6 +96,7 @@ export type Notice={type:'offline'}
 export type CodexStatus={state:'idle'|'checking'|'ready'|'blocked'|'busy';expiresAt?:number}
 export type ProjectStatus={state:'idle'|'checking'|'running'|'approval'|'unknown'|'done'|'stopped'|'unavailable';bytes:number}
 export interface LocalBridge {
+  readonly nativeWindowControls:boolean
   projectRun?:(op:'status'|'begin'|'stop')=>Promise<ProjectStatus>
   codex?:(op:'status'|'verify')=>Promise<CodexStatus>
   inspectDrafts:(read:()=>import('./exit').ExitDrafts)=>void

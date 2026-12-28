@@ -265,9 +265,10 @@ function bindDeliveryOwner(owner:BrowserWindow) {
   owner.once('closed',revoke)
 }
 
-/** 组织和个人导航共用唯一工作台，渲染层不能创建其他业务窗口。 */
+/** 创建并返回单个工作台（BrowserWindow），绑定导航、权限及退出核对。Mac 原生窗口按钮与其他入口共用关闭流程。 */
 function workspaceWindow() {
-  const owner=new BrowserWindow({width:1440,height:930,minWidth:900,minHeight:640,frame:false,show:false,
+  const owner=new BrowserWindow({width:1440,height:930,minWidth:900,minHeight:640,show:false,
+    ...(process.platform==='darwin'?{titleBarStyle:'hidden',trafficLightPosition:{x:13,y:11}}:{frame:false}),
     webPreferences:{preload:join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}})
   if (delivery) bindDeliveryOwner(owner)
   // 禁止任意导航、新窗口与运行时权限请求。
@@ -278,6 +279,14 @@ function workspaceWindow() {
   closing.bind(owner)
   owner.once('ready-to-show',()=>owner.show())
   return owner
+}
+
+/** 唤回唯一工作台。最小化或隐藏后点击 Dock 与再次启动共用此入口，关窗清理期间不重建窗口。 */
+function focusWorkspace() {
+  if (exiting||win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  if (!win.isVisible()) win.show()
+  win.focus()
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -323,12 +332,8 @@ else app.whenReady().then(()=>{
     else if (value==='max') win.isMaximized()?win.unmaximize():win.maximize()
     else if (value==='quit') return closing.request(win)
   })
-  // 再次启动只唤起当前工作台，关窗后的服务清理期间不再创建窗口。
-  app.on('second-instance',()=>{
-    if (win.isDestroyed()) return
-    if (win.isMinimized()) win.restore()
-    win.focus()
-  })
+  app.on('second-instance',focusWorkspace)
+  if (process.platform==='darwin') app.on('activate',focusWorkspace)
   win.once('closed',()=>void shutdown())
   void win.loadFile(entry)
 })
