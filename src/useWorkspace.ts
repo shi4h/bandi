@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {matches} from '../shared/view'
+import type {AgentCommand,AgentReply,AgentStart} from '../shared/agent'
 import {useExitDrafts} from './useExitDrafts'
 import type {Review} from '../desktop/question'
 import type {Action,HistoryPage,LocalBridge,Snapshot,View} from '../shared/local'
@@ -72,6 +73,8 @@ function latestPage(previous:HistoryPage,page:HistoryPage):HistoryPage {
 export function useWorkspace() {
   const [data,setData]=useState<Snapshot>()
   const [projectPaths,setProjectPaths]=useState<string[]>([])
+  const [questions,setQuestions]=useState('')
+  const [recentProject,setRecentProject]=useState('')
   const [history,setHistory]=useState<HistoryPage>({items:[]})
   const [error,setError]=useState('')
   const [reason,setReason]=useState('')
@@ -80,7 +83,7 @@ export function useWorkspace() {
   const [switching,setSwitching]=useState(false)
   const [busy,setBusy]=useState(true)
   const [sending,setSending]=useState(false)
-  const [queued,setQueued]=useState<{generation:number;edited:number}>()
+  const [queued,setQueued]=useState<{generation:number;edited:number;folder?:AgentStart}>()
   const saving=useRef(false)
   const submitting=useRef(false)
   const [edit,setEdit]=useState<Edit>()
@@ -148,16 +151,21 @@ export function useWorkspace() {
     return {...result,snapshot:current}
   }
 
-  /** 发送当前草稿，返回 Promise<void>。Mac 工作台在同一次操作内保存、核对和受理，其他入口沿用已确认的核对号。 */
-  async function send() {
+  /** 发送当前草稿，返回 Promise<void>。folder（可选 AgentStart）让本机主会话按已保存的目录派发。 */
+  async function send(folder?:AgentStart) {
     const direct=!!window.bandi.tools
     if (!active.current || !data || submitting.current || error || switching) return
     if (direct) {
       if (running || data.pending || !draft?.body.trim()) return
       // 回车刚好落在自动保存期间时，等修订号更新再提交同一份草稿。
-      if (saving.current) return setQueued({generation:generation.current,edited:edited.current})
+      if (saving.current) return setQueued({generation:generation.current,edited:edited.current,folder})
     } else if (edit || !delivery) return
     if (pending.current || busy) return
+    if(direct&&folder) {
+      const result=await agent(folder)
+      if(result.error)setReason(result.error)
+      return
+    }
     submitting.current=true
     setSending(direct)
     setReview(undefined)
@@ -271,6 +279,47 @@ export function useWorkspace() {
       return true
     } finally {
       if(id===generation.current){setBusy(false);setSwitching(false)}
+    }
+  }
+
+  /** 提交 command（项目智能体意图），返回 Promise<AgentReply>。只在派发和追加时锁定并保存同一份草稿，
+   * 受理后的草稿版本以服务回执为准。后台轮询不能覆盖其他视图或打断输入。 */
+  async function agent(command:AgentCommand):Promise<AgentReply> {
+    if(!active.current||switching||error)return {error:'请重新打开项目。'}
+    const consume=command.kind==='start'||command.kind==='steer'
+    if(consume&&(busy||submitting.current))return {error:'草稿同步中，请稍后再试。'}
+    const id=generation.current
+    try {
+      if(consume) {
+        submitting.current=true
+        setBusy(true)
+        setSending(true)
+        await flush()
+      }
+      const view=active.current,requestId=crypto.randomUUID()
+      if(!view||id!==generation.current)return {error:'视图已更新。'}
+      const result=await window.bandi.request({...view,requestId,op:'agent',command})
+      if(id!==generation.current||requestId!==result.requestId||view.viewId!==result.viewId||!result.agent)
+        throw Error('OFFLINE')
+      if(consume&&result.agent.accepted) {
+        const next=result.snapshot
+        if(!next||!matches(view,result)||next.revision!==view.revision+1)throw Error('OFFLINE')
+        active.current={...view,revision:next.revision}
+        setEdit(undefined)
+        setData(next)
+        if(command.kind==='start'&&result.agent.project&&!next.project) {
+          setRecentProject(result.agent.project)
+          setQuestions('')
+        }
+        setReview(undefined)
+        setReason('')
+      }
+      return result.agent
+    } catch {
+      if(consume&&id===generation.current)setError('执行回执待核实，请重新连接检查任务。')
+      return {error:'未取得工作台回执，请检查任务记录。'}
+    } finally {
+      if(consume){submitting.current=false;setSending(false);if(id===generation.current)setBusy(false)}
     }
   }
 
@@ -455,7 +504,7 @@ export function useWorkspace() {
   useEffect(()=>{
     if (!queued || busy) return
     setQueued(undefined)
-    if (!error && queued.generation===generation.current && queued.edited===edited.current) void send()
+    if (!error && queued.generation===generation.current && queued.edited===edited.current) void send(queued.folder)
   },[queued,busy,error])
   // 受理前可能已送达，不能和未保存的个人编辑合成一句。已入库的未知尝试单独由服务计数。
   useExitDrafts('personal',()=>Number(!!edit))
@@ -468,7 +517,8 @@ export function useWorkspace() {
     return ()=>window.removeEventListener('beforeunload',guard)
   },[data?.pending])
   return {data,card,history,readHistory,error,incompatible:error===incompatible,busy,switching,open,run,draft,update,
-    changeProject,projectPaths,mainChat:!!window.bandi.tools && (!!data?.project||data?.title==='主会话'),
+    agent,changeProject,projectPaths,questions,setQuestions,recentProject,
+    mainChat:!!window.bandi.tools && (!!data?.project||data?.title==='主会话'),
     sending:sending||!!queued,saving:saving.current,
     dirty:!!edit,reason,setReason,review,delivery,send,running,closeReview:()=>{setReview(undefined);setReason('')}}
 }

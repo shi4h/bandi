@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {CheckCircle2,RefreshCw,Settings2,Terminal,X} from 'lucide-react'
-import {cliEngines,roleLabels,roleSettings,workRoles,type RoleSettings,type ToolSettings,type ToolOperation} from '../shared/local'
+import {cliEngines,roleSettings,type RoleSettings,type ToolSettings,type ToolOperation} from '../shared/local'
+import {agentRoles} from '../shared/agent'
 import type {useWorkspace} from './useWorkspace'
 
 type Workspace=ReturnType<typeof useWorkspace>
@@ -55,13 +56,12 @@ export function useEngineSettings(w:Workspace) {
       <button aria-pressed={routing} disabled={loading||!tools} onClick={()=>setRouting(true)}>模型分工</button>
     </div>
     {routing&&current&&tools?<>
-      <p>在主会话输入框下方选择本次用途。每次提问只调用所选角色。</p>
+      <p>主会话默认自动分工。输入“Antigravity 开发，Gemini 审核”可指定当前任务的分工，后续补充会沿用这组客户端。</p>
       {tools.choice==='relay'&&<p className="warm">切换到本机客户端后可使用模型分工。</p>}
-      {workRoles.map(role=>{
-        const route=current[role],label=roleLabels[role]
+      {(Object.keys(agentRoles) as (keyof RoleSettings)[]).map(role=>{
+        const route=current[role]??{engine:'',model:''},label=agentRoles[role]
         return <section className="modelRoute" key={role}>
           <b>{label}</b>
-          <p>{role==='development'?'根据需求给出实现代码和验证步骤。':'检查所选代码，指出具体缺陷和修改建议。'}</p>
           <div className="routeFields">
             <label>客户端<select aria-label={label+'客户端'} value={route.engine} disabled={disabled}
               onChange={event=>setRoles({...current,[role]:{engine:event.target.value,model:''}})}>
@@ -75,11 +75,11 @@ export function useEngineSettings(w:Workspace) {
         </section>
       })}
       {!valid.success&&<p className="warm" role="alert">请填写客户端支持的模型 ID，例如 gpt-5.4，或留空。</p>}
-      <p>分工仅用于本机主会话。引用项目时可预览说明和清单，所选内容会随本题发送。修改文件和执行命令需走项目流程。</p>
+      <p>项目中的测试和独立复核可在「项目设置」启用。分工仅在本机模式生效。</p>
     </>:<>
     <div className="spread engineHead"><b>已检测的客户端</b>
       <button className="link row" disabled={disabled} onClick={()=>void change('scan')}><RefreshCw/>{loading?'正在更新…':'重新检测'}</button></div>
-    <p>默认引擎用于个人问答。也可以在输入框下方为单次提问切换引擎。</p>
+    <p>项目智能体和个人问答共用默认引擎。可在「模型分工」中为不同角色指定客户端和模型。</p>
     <div className="engineList">{cliEngines.map(name=>{
       const version=tools?.versions[name],active=tools?.choice===name
       return <div key={name} className={'engineRow row'+(active?' chosen':'')}>

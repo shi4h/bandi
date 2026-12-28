@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto'
+import {mkdirSync} from 'node:fs'
 import {basename,join} from 'node:path'
 import type {DatabaseSync} from 'node:sqlite'
 import type {Candidate} from '../shared/projectIndex'
@@ -8,12 +9,19 @@ import {atomic} from './queueRecords'
 
 /** 仅在 Mac 手动入口挂载。项目索引与个人聊天共用事务，原工作台库沿用自己的版本和表结构。 */
 export class LocalProjects {
-  /** db（DatabaseSync）为已核验的个人库连接，folder（string）为应用数据目录。 */
-  constructor(private db:DatabaseSync,folder:string) {
+  /** db（DatabaseSync）为个人库，folder（string）为应用数据目录，home（string）为宿主核实的用户目录。 */
+  constructor(private db:DatabaseSync,private folder:string,private home?:string) {
     db.prepare('ATTACH DATABASE ? AS local_projects').run(join(folder,'local-projects-v1.sqlite'))
     db.exec(`CREATE TABLE IF NOT EXISTS local_projects.folders(
       scope TEXT NOT NULL,chat TEXT PRIMARY KEY,identity TEXT NOT NULL,path TEXT,UNIQUE(scope,identity));
       CREATE TABLE IF NOT EXISTS local_projects.reads(attempt TEXT PRIMARY KEY,files TEXT NOT NULL)`)
+  }
+
+  /** 为总管提供独立的本机目录，返回经核实的 Candidate。首次对话时创建，拒绝使用链接。 */
+  managerRoot():Candidate {
+    const path=join(this.folder,'OnCue')
+    mkdirSync(path,{recursive:true,mode:0o700})
+    return directory(path)
   }
 
   /** 只列出 scope（string，个人范围）下 bot（string，任职编号）仍有目录关联的聊天，返回 Chat[]。 */
@@ -27,26 +35,34 @@ export class LocalProjects {
     })
   }
 
-  /** 使用系统选框的 path（string）在 scope（string，个人范围）和 bot（string，个人任职）下打开项目。
-   * 返回聊天编号 string。重复添加或重新关联同一目录复用原草稿，同路径替换的目录使用新会话。 */
-  add(scope:string,bot:string,path:string):string {
+  /** 校验 path（string，原生选框或已保存草稿中的目录），返回目录身份、聊天编号和事务内登记回调。
+   * scope、bot 分别为个人范围和任职编号（string）。校验阶段只读，任务受理失败时不添加项目。 */
+  prepare(scope:string,bot:string,path:string) {
     let root:Candidate
     try {
+      if(path.startsWith('~/')&&this.home)path=this.home+path.slice(1)
+      if(path.length>4096||/[\x00-\x1f\x7f]/.test(path)||path.split('/').some(part=>part==='..'||part==='.'))throw Error()
       root=directory(resolveLocal(path))
       entries(root,{folders:1,entries:4096})
     } catch(error) {
       if(error instanceof Error&&error.message==='SOURCE_LIMIT')throw error
       throw Error('SOURCE_CHANGED')
     }
-    return atomic(this.db,()=>{
-      const prior=this.db.prepare('SELECT chat FROM local_projects.folders WHERE scope=? AND identity=?').get(scope,root.identity)
-      const chat=prior?String(prior.chat):randomUUID()
+    const prior=this.db.prepare('SELECT chat FROM local_projects.folders WHERE scope=? AND identity=?').get(scope,root.identity)
+    const chat=prior?String(prior.chat):randomUUID()
+    return {root,chat,attach:()=>{
+      if(directory(root.path).identity!==root.identity)throw Error('SOURCE_CHANGED')
       if(!prior) {
         this.db.prepare('INSERT INTO chats(scope,id,bot,title) VALUES(?,?,?,?)').run(scope,chat,bot,'本地项目 · '+root.name)
         this.db.prepare('INSERT INTO local_projects.folders(scope,chat,identity,path) VALUES(?,?,?,?)').run(scope,chat,root.identity,root.path)
       } else this.db.prepare('UPDATE local_projects.folders SET path=? WHERE chat=?').run(root.path,chat)
       return chat
-    })
+    }}
+  }
+
+  /** 用选框路径 path（string）关联 scope（个人范围）与 bot（个人任职），返回项目聊天编号 string。 */
+  add(scope:string,bot:string,path:string):string {
+    return atomic(this.db,this.prepare(scope,bot,path).attach)
   }
 
   /** 解除 address（Address，项目会话）的路径关联。保留目录身份摘要和会话，运行中的问题需先结束。 */

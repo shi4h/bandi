@@ -32,7 +32,7 @@ export function ReviewPanel({review,data,close,delivery,disabled,send}:Props) {
       </div>}
       {/* 核对只读当前快照。长内容保留原换行和空格，不将正文夹带进确认请求。 */}
       <div className="questionBody" role="group" aria-label="本次消息"><b>本次消息</b><p>{data.draft.body}</p></div>
-      <p className="explain">问题 {review.questionSize} 字 · 资料 {chars} 字 · {delivery?.cli?'班底仅传入本题与选区':'不含历史消息和记忆'}</p>
+      <p className="explain">问题 {review.questionSize} 字 · 资料 {chars} 字 · {delivery?.cli?'OnCue 仅传入本题与选区':'不含历史消息和记忆'}</p>
       {review.materials.map(item=><div className="pair" key={item.id}>
         <FileText/><small>#{item.first}{item.last!==item.first?'–'+item.last:''}</small><span className="flex">{item.name} · {item.location}</span>
         <small>{item.characters} 字</small>

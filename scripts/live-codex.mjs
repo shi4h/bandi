@@ -64,8 +64,8 @@ async function launch(args) {
     const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:root,TEMP:root,TMP:root,TMPDIR:root,
       USERPROFILE:root,HOME:root,APPDATA:root,LOCALAPPDATA:root,BANDI_CODEX_RUNTIME:runtime()}
     if (verify) return await measure({root,folder,profile,workbench,env:{...env,BANDI_CODEX_MEASURE:'1'}},mode)
-    if (workbench) console.log('工作台资料保存在本机。项目队列为本地模拟，个人问答需单独验证。')
-    console.log('仅限虚构资料。点击“验证第三方 Codex”会外发四题，可能计费。')
+    if (workbench) console.log('OnCue 工作台已启动。项目智能体使用本机客户端的登录与模型配置，可能计费。')
+    else console.log('仅限虚构资料。点击“验证第三方 Codex”会外发四题，可能计费。')
     const child=spawn(electron,['--user-data-dir='+profile,folder],{cwd:root,env,stdio:'ignore'})
     const [code]=await once(child,'exit')
     if (code!==0) throw Error('EXIT')

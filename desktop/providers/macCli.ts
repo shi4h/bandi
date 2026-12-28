@@ -2,11 +2,12 @@ import {spawnSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import {accessSync,constants,lstatSync,readFileSync,realpathSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
-import {cliEngines,roleSettings,toolOperation,workRoles,type CliEngine,type EngineChoice,type RoleSettings,type ToolOperation,type ToolSettings} from '../../shared/local'
+import {cliEngines,roleSettings,toolOperation,type CliEngine,type EngineChoice,type RoleSettings,type ToolOperation,type ToolSettings} from '../../shared/local'
 import {CliSelection,type Profile} from '../admission'
 import {macBins} from '../tools'
 import type {Records} from '../records'
 import {LocalProjects} from '../localProjects'
+import {AgentManager} from '../agentManager'
 import type {LiveCodex} from './liveCodex'
 import type {ProviderInstances} from './registry'
 import type {QuestionDriver} from './questions'
@@ -76,13 +77,13 @@ export class MacCli {
   /** records（Records）为本地库，providers（ProviderInstances）管理注册，relay（LiveCodex）为原中转，directory（string）为专用库目录。 */
   constructor(private records:Records,private providers:ProviderInstances,private relay:LiveCodex,directory:string) {
     this.scopeId=records.identity().scopeId
-    records.projects=new LocalProjects(records.db,directory)
     // 开发启动器把 HOME 指向临时包，两个入口均从已经核实的专用目录定位同一用户。
     this.home=resolve(directory,'../../..')
+    records.projects=new LocalProjects(records.db,directory,this.home)
     this.preferences=join(directory,'personal-engine.json')
     this.clients=discover(this.home)
     const info=lstatSync(this.preferences,{throwIfNoEntry:false})
-    if(info?.isFile()&&info.nlink===1&&info.size<1024) {
+    if(info?.isFile()&&info.nlink===1&&info.size<8192) {
       try {
         const saved=JSON.parse(readFileSync(this.preferences,'utf8'))
         // 旧版只存引擎字符串，首次主动保存时再写入带分工的结构。
@@ -93,6 +94,7 @@ export class MacCli {
       } catch { /* 损坏配置只回到默认选项，启动时始终不发问题。 */ }
     } else if(!info)this.choice=this.clients.keys().next().value??'Codex'
     this.register()
+    records.agents=new AgentManager(records,engine=>this.clients.get(engine))
   }
 
   get local() {return this.choice!=='relay'}
@@ -113,18 +115,18 @@ export class MacCli {
     }
   }
 
-  /** 处理 operation（ToolOperation，查询、检测、默认引擎或两项分工），返回 ToolSettings。调用时拒绝切换，两项分工原子保存。 */
+  /** 处理 operation（ToolOperation，查询、检测、默认引擎或角色分工），返回 ToolSettings。执行中拒绝切换，分工原子保存。 */
   settings(operation:ToolOperation):ToolSettings {
     const op=toolOperation.parse(operation)
-    const busy=this.providers.list(this.scopeId).some(row=>row.busy)||this.relay.status().state==='checking'
+    const busy=!!this.records.agents?.running||this.providers.list(this.scopeId).some(row=>row.busy)||this.relay.status().state==='checking'
     if(!busy&&op!=='list') {
       if(op==='scan')this.clients=discover(this.home)
       else {
         const choice=typeof op==='string'?op:this.choice
         const roles=typeof op==='string'?this.roles:op
         if(typeof op==='string'&&op!=='relay'&&!this.clients.get(op)?.current())throw Error('CLIENT')
-        if(typeof op!=='string')for(const role of workRoles) {
-          const engine=roles[role].engine
+        if(typeof op!=='string')for(const route of Object.values(roles)) {
+          const engine=route?.engine
           if(engine&&!this.clients.get(engine)?.current())throw Error('CLIENT')
         }
         const file=this.preferences+'.'+randomUUID()

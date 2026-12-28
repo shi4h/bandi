@@ -3,7 +3,7 @@ import {isDeepStrictEqual} from 'node:util'
 import {cliEngines,type CliEngine} from '../shared/local'
 import {z} from 'zod'
 
-// 这是已落入班底分工与草稿契约的目标名称。驱动、实例和授权独立核实，不能由名称推断能力。
+// 这是已落入 OnCue 分工与草稿契约的目标名称。驱动、实例和授权独立核实，不能由名称推断能力。
 export const engineName=z.enum(['Codex','Antigravity'])
 export type Engine=z.infer<typeof engineName>
 // Gemini 仅开放个人问答。项目执行和复核继续使用原有两个引擎的契约。
@@ -109,7 +109,7 @@ export function assessQuestion(target:Target,evidence:unknown):ReturnType<typeof
     Date.now()>=evidence.expiresAt||!evidence.current())return assess(target)
   const checks:Check[]=[
     {id:'E01',label:'本机程序',passed:true,reason:current.engine+' '+current.clientVersion+' · 账号与模型由客户端选择'},
-    {id:'E02',label:'班底传入',passed:true,reason:'本次问题、问答规则和选中片段'},
+    {id:'E02',label:'OnCue 传入',passed:true,reason:'本次问题、问答规则和选中片段'},
     {id:'E03',label:'会话方式',passed:true,reason:'新建会话，客户端可加载自己的配置和上下文'},
     {id:'E04',label:'运行方式',passed:true,reason:'临时空目录 · '+(current.engine==='Codex'?'只读模式':current.engine==='Gemini'?'计划模式':'独立 ACP 会话，拒绝工具授权')}
   ]

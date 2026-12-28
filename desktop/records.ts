@@ -1,5 +1,6 @@
 import {Sources} from './sources'
 import type {LocalProjects} from './localProjects'
+import type {AgentManager} from './agentManager'
 import type {Candidate} from '../shared/projectIndex'
 import {memorySchema} from './memory'
 import {feedbackSchema} from './feedback'
@@ -134,6 +135,7 @@ export class Records {
   personalDefault?:CliEngine
   personalRoles?:RoleSettings
   projects?:LocalProjects
+  agents?:AgentManager
   readonly sources:Sources
 
   /** directory 由本地服务提供，只有独立测试入口指定扩展，窗口不能选择库名或版本。 */
@@ -192,7 +194,9 @@ export class Records {
     // 只返回当前聊天正文，左栏列表不携带其他草稿内容。
     const draft=this.db.prepare('SELECT body,engine FROM chats WHERE scope=? AND id=?')
       .get(identity.scopeId,chat.chatId) as {body:string;engine:DraftChoice}
-    const target=chatTarget(draft.engine,identity.defaultEngine,chat.project||chat.title==='主会话'?this.personalRoles:undefined)
+    // 旧主会话可能留下已隐藏的手选引擎或用途。资料选区使用当前默认客户端，保留原稿和旧历史。
+    const automatic=this.agents&&this.personalDefault&&!chat.project&&chat.title==='主会话'
+    const target=chatTarget(automatic?'':draft.engine,identity.defaultEngine,chat.project||chat.title==='主会话'?this.personalRoles:undefined)
     return {...identity,draft,target,chats,...chat,pending:Number(counts?.pending)}
   }
 

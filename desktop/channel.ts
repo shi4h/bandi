@@ -130,6 +130,18 @@ export class Channel {
     }
     // 旧页面即使仍有资源标识也不能回查或改动当前草稿。
     if (key!==this.bound) throw Error('SCOPE_DENIED')
+    if(action.op==='agent') {
+      const agents=this.records.agents
+      if(!agents||paths.length)throw Error('INVALID_REQUEST')
+      const consumes=action.command.kind==='start'||action.command.kind==='steer'
+      if(consumes&&revision!==current.revision)throw Error('REVISION_CONFLICT')
+      const agent=agents.handle(current,action.command,requestId)
+      if(consumes&&agent.accepted) {
+        this.questions.reset()
+        return {requestId,viewId,agent,snapshot:this.records.snapshot(action,false)}
+      }
+      return {requestId,viewId,agent}
+    }
     if(action.op==='project.add'||action.op==='project.remove') {
       const projects=this.records.projects
       if(!projects||current.revision!==revision)throw Error('INVALID_REQUEST')
@@ -139,6 +151,7 @@ export class Channel {
         openChatId=projects.add(scopeId,current.botId,paths[0])
       } else {
         if(!current.chats.some(chat=>chat.project&&chat.chatId===action.projectId))throw Error('SCOPE_DENIED')
+        if(this.records.agents?.busy(action.projectId))throw Error('OUTCOME_UNKNOWN')
         projects.remove({scopeId,chatId:action.projectId})
         if(chatId===action.projectId)openChatId=current.chats[0].chatId
       }

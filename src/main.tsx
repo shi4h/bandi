@@ -1,5 +1,7 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {useEngineSettings} from './EngineSettings'
+import {AgentBoard,mainProject} from './AgentBoard'
+import {turnHint,type AgentStart} from '../shared/agent'
 import {chatTarget,cliEngines,roleLabels,workRoles,type ToolSettings,type CliEngine} from '../shared/local'
 import {createRoot} from 'react-dom/client'
 import {ArrowUp,ChevronRight,Folder,Files,MessageSquare,Minus,Moon,PanelRight,RefreshCw,ShieldCheck,Square,Sun,UserRound,X} from 'lucide-react'
@@ -36,7 +38,7 @@ function Avatar({size=34,main=false}:{size?:number;main?:boolean}) {
 /** 返回标题栏元素，展示范围 scope（string）、theme（ThemeMode）及可选 settings（ReactNode）。点击主题调用 onToggleTheme（无参回调）。 */
 function Bar({scope,theme,onToggleTheme,settings}:{scope:string;theme:ThemeMode;onToggleTheme:()=>void;settings?:ReactNode}) {
   const native=window.bandi.nativeWindowControls
-  return <header className={native?'bar mac':'bar'}><div className="row brand"><img src={logo} alt=""/>Bandi</div>
+  return <header className={native?'bar mac':'bar'}><div className="row brand"><img src={logo} alt=""/>OnCue</div>
     <span className="vline"/><div className="row trail flex">工作空间 <ChevronRight/><span>{scope}</span></div>
     <div className="row barActions">
       {settings}
@@ -79,11 +81,13 @@ function ProjectPicker({workspace:w,close}:{workspace:Workspace;close?:()=>void}
 function Details({workspace:w,close,local,target}:{workspace:Workspace;close?:()=>void;local:boolean;target:ReturnType<typeof chatTarget>}) {
   const d=w.data
   const answering=window.bandi.tools&&w.history.items.find(item=>item.state==='running')
+  const managed=local&&w.mainChat&&!d?.project&&!d?.references.length&&!answering
   return <><div className="tabs spread"><b className="on">本次对话</b>
     {close&&<button aria-label="关闭详情" onClick={close}><X/></button>}</div>
     <div className="details">
       {d?.project&&<ProjectPicker key={d.chatId} workspace={w} close={close}/>}
-      <section className="detailCard">
+      {managed?<section className="detailCard"><h3>OnCue 总管</h3>
+        <p className="explain">输入项目名或文件夹路径即可交代任务。手选资料后，仅按选区进行问答。</p></section>:<section className="detailCard">
         <h3>{answering?'正在回答':'接收方'}</h3>
         {w.mainChat?<><div className="row"><Avatar main/><div><b>{answering?.engine||target.engine}</b>
           <div className="small">{!local?'第三方 Codex 中转':answering?'本机客户端':target.role?roleLabels[target.role]:'通用助手'}</div></div></div>
@@ -96,7 +100,7 @@ function Details({workspace:w,close,local,target}:{workspace:Workspace;close?:()
           <div className="pair"><span className="field">有效权限</span>{local?'本机客户端问答':w.delivery?'本题只读问答':
             window.bandi.codex?'逐题核对后只读':'仅本地预览'}</div>
           <div className="small detailMeta">{w.mainChat?'每题独立会话':'资料整理 v'+d.skillRevision+' · 任职 v'+d.permission} · 跨会话记忆关闭</div></>}
-      </section>
+      </section>}
       {(!d?.project||!!d.references.length)&&<section className="detailCard">
         <h3>{d?.project?'额外资料':'引用资料'}</h3>{d?.references.length?d.references.map(ref=>
           <div className="reference" key={ref.id}><b>{ref.name}</b><div className="small">{ref.location} · {ref.version.slice(0,10)}</div>
@@ -115,7 +119,7 @@ function Details({workspace:w,close,local,target}:{workspace:Workspace;close?:()
           <div className="small">{w.delivery.model} · {w.delivery.version}</div></div>:
           !window.bandi.codex&&<details><summary>如何核对发送条件？</summary>未检测到工具时，请检查安装和 PATH。核对发送内容时会检查当前目标、范围权限和记忆隔离。</details>}
       </section>
-      <div className="scopeNote"><ShieldCheck/>{local?'每题使用独立临时目录。请核对接收方和选区，客户端可能保留本次记录。':'发送前需核对接收方和本次选区。禁用写文件和命令，未验证系统级目录与网络隔离。'}</div>
+      <div className="scopeNote"><ShieldCheck/>{managed?'项目任务沿用项目设置和当前任务分工。':local?'每题使用独立临时目录。请核对接收方和选区，客户端可能保留本次记录。':'发送前需核对接收方和本次选区。禁用写文件和命令，未验证系统级目录与网络隔离。'}</div>
     </div></>
 }
 
@@ -151,7 +155,8 @@ function App() {
   const {mode:theme,toggle:toggleTheme}=useThemeMode()
   const settings=useEngineSettings(w)
   const local=!!window.bandi.tools&&settings.tools?.choice!=='relay'
-  const target=chatTarget(w.draft?.engine??'',d?.defaultEngine??'',local&&w.mainChat?settings.tools?.roles:undefined)
+  const automatic=local&&w.mainChat&&!d?.project
+  const target=chatTarget(automatic?'':w.draft?.engine??'',d?.defaultEngine??'',local&&w.mainChat?settings.tools?.roles:undefined)
   const engine=target.engine
   const version=settings.tools?.versions[engine as CliEngine]
   /** 按 title（string）渲染当前页标题栏和全局引擎设置，返回 React 元素。 */
@@ -159,12 +164,18 @@ function App() {
 
   const dialog=useRef<HTMLDialogElement>(null)
   const [collapsed,setCollapsed]=useState(false)
+  const {questions,setQuestions}=w
+  const canWork=!!(local&&settings.tools&&w.mainChat)
+  const destination=canWork&&automatic&&d&&!d.references.length?mainProject(w):undefined
+  const command:AgentStart|undefined=destination?{kind:'start',project:destination.folder?'draft':destination.selected||'manager',
+    role:'auto',engine:'',permission:'ask',fresh:false,worktree:false,test:false,review:false}:undefined
+  const agent=canWork&&questions!==d?.chatId&&!w.running&&!w.review&&!d?.references.length
   const shell=useWorkbench(w)
   const {org,overview,nav,overlay}=shell
   const disabled=!!w.error||w.busy
   // 分工只在隔离入口开放，个人问题仍走原聊天。新方案落库后才刷新任务卡。
   const [epoch,advance]=useState(0)
-  const hub=!!window.organization&&!org&&!overview&&!shell.briefing&&!w.error&&!w.review&&!d?.project&&d?.title==='主会话'
+  const hub=!agent&&!!window.organization&&!org&&!overview&&!shell.briefing&&!w.error&&!w.review&&!d?.project&&d?.title==='主会话'
   const cards=useTaskCards(hub,epoch)
   // 本地待办数含运行中的回答。失联后无法继续确认进度，才把这些尝试一并提示为待核实。
   const unknown=(d?.pending??0)-(w.running&&!w.error?1:0)
@@ -193,6 +204,9 @@ function App() {
   if (overview&&window.onInboxChange) return <><div className="ambientBg" aria-hidden="true"/><div className="page">
     {header('工作总览')}
     <InboxPage nav={nav()} desk={shell.desk} compare={shell.showBrief}/>{overlay}</div></>
+  if(agent&&d&&settings.tools)return <><div className="ambientBg" aria-hidden="true"/><div className="page">
+    {header(scope)}<div className="frame">{nav()}<AgentBoard key={d.chatId} workspace={w} tools={settings.tools}
+      questions={()=>setQuestions(d.chatId)}/></div>{overlay}</div></>
   return <><div className="ambientBg" aria-hidden="true"/><div className={'page'+(collapsed?' collapsed':'')}>
     {header(scope)}
     <div className="frame">{window.organization?nav():<nav className="side col">
@@ -206,7 +220,8 @@ function App() {
     </nav>}
     <main className="chat col"><div className="top spread"><div className="row flex">
       {d?.project?<Folder/>:d?.title===d?.bot&&d&&<Avatar/>}<h2 title={d?.project?.path}>{d?.title??'主会话'}</h2><span className="tag">{d?.project?'本地项目 · 只读':scope}</span></div>
-      <div className="row headActions">{d&&<MemoryList key={d.chatId} workspace={w}/>}
+      <div className="row headActions">{canWork&&<button className="link" disabled={!!d?.references.length||w.running||!!w.review}
+        title="移除手选资料并结束问答后切换" onClick={()=>setQuestions('')}>{d?.project?'返回项目':'返回主会话'}</button>}{d&&<MemoryList key={d.chatId} workspace={w}/>}
       <button className="row topAction" aria-label="切换详情" onClick={()=>matchMedia('(max-width:1120px)').matches?
         dialog.current?.showModal():setCollapsed(!collapsed)}><PanelRight/>详情</button></div></div>
       {w.error&&<div className="warning spread" role="alert">{w.error}<button className="link" disabled={w.busy} onClick={()=>w.open(d)}>重新连接</button></div>}
@@ -222,7 +237,7 @@ function App() {
             enter={shell.openTask}/>}
         </PlanSpace>}
         {w.review&&d?<ReviewPanel data={d} review={w.review} close={w.closeReview}
-        delivery={w.delivery} disabled={disabled} send={w.send}/>:
+        delivery={w.delivery} disabled={disabled} send={()=>void w.send()}/>:
         d&&w.history.items.length?<History key={d.chatId} workspace={w} avatar={<Avatar main={w.mainChat}/>}/>:cards.length?null:<div className="welcome col">
         <Avatar size={60} main={w.mainChat}/><h1>{d?.project?'想了解这个项目的哪一部分？':d?.title===d?.bot&&d?'想整理哪些资料？':'今天想推进什么？'}</h1>
         {d?.project?<><p className="mute projectPath">{d.project.path}</p>
@@ -236,8 +251,10 @@ function App() {
       {d&&<div className="bottom">
         {/* 重开失联会话后旧验证入口可能再次计费。按当前聊天的未知占用暂停发送，保留原稿和其他会话。 */}
         {d.project&&!local?<div className="warning">项目问答需要在设置里选择本机客户端。</div>:local?<div className="codexVerification row" role="status">
-          {version?<><ShieldCheck/>{w.running?'下一题 · ':''}本机 {engine} · {target.model||version}<span className="small">{d.project?'发送时附带相关源码片段，可能计费。':
-            w.mainChat&&/\/Users\//.test(w.draft?.body??'')?'要读取代码，请在左侧添加或打开本地项目。':'发送时调用，可能计费。仅限虚构资料。'}</span></>:
+          {destination?<><ShieldCheck/>{destination.folder&&'error' in destination.folder?destination.folder.error:
+            destination.path||destination.project?.title||'OnCue 总管'}　{destination.choice&&turnHint(destination.choice)}</>:
+          version?<><ShieldCheck/>{w.running?'下一题 · ':''}本机 {engine} · {target.model||version}<span className="small">{d.project?'发送时附带相关源码片段，可能计费。':
+            automatic?'本次仅根据所选资料回答。':'发送时调用，可能计费。仅限虚构资料。'}</span></>:
             settings.tools?'未检测到 '+engine+'，请在右上角设置中重新检测或切换引擎。':'正在检测本机客户端…'}
         </div>:window.bandi.codex&&engine==='Codex'&&(unknown>0?
           <p className="codexVerification warm">本次对话有待核实的回答，已暂停发送。可继续保存草稿。</p>:
@@ -245,7 +262,7 @@ function App() {
             reviewExpiry={w.delivery?.expiresAt} closeReview={w.closeReview}/>)}
         <div className="compose">
         <Materials key={d.chatId} workspace={w} projectEnabled={local&&!!settings.tools&&w.mainChat&&!d.project}/>
-        <Composer workspace={w} tools={settings.tools} unavailable={local?!version:!!d.project}/>
+        <Composer workspace={w} tools={settings.tools} unavailable={local?!destination&&!version:!!d.project} command={command}/>
       </div><div className="center hint" role="status">{w.reason||(w.running&&!w.error?
         '回答中，可继续编辑下一题':window.bandi.tools?'Enter 发送 · Option / Alt + Enter 换行':'发送前请核对资料、接收方和本次权限')}</div></div>}
     </main>
@@ -263,12 +280,13 @@ function App() {
     <dialog ref={dialog} aria-label="对话详情"><Details workspace={w} local={local} target={target} close={()=>dialog.current?.close()}/></dialog>
     </div>{overlay}</div></>
 }
-/** 用 workspace（Workspace）和 tools（可选 ToolSettings）渲染输入区。unavailable（boolean）标记本次引擎缺失，保留编辑和切换能力。 */
-function Composer({workspace:w,tools,unavailable}:{workspace:Workspace;tools?:ToolSettings;unavailable:boolean}) {
+/** 用 workspace（Workspace）和 tools（可选 ToolSettings）渲染输入区。unavailable（boolean）标记引擎缺失，command（可选 AgentStart）派发主会话任务。 */
+function Composer({workspace:w,tools,unavailable,command}:{workspace:Workspace;tools?:ToolSettings;unavailable:boolean;command?:AgentStart}) {
   const d=w.data!,draft=w.draft!
   const disabled=!!w.error||w.busy
   const direct=!!window.bandi.tools
   const role=workRoles.find(name=>name===draft.engine)
+  const automatic=w.mainChat&&!d.project&&direct&&tools?.choice!=='relay'
   const locked=w.switching||w.sending
   const canSend=!locked&&!w.error&&(!w.busy||w.saving)&&!d.pending&&!w.running&&!unavailable&&!!draft.body.trim()
   /** 预检携带任职与能力版本，服务重新读取资料，失败继续保留原输入。 */
@@ -277,7 +295,7 @@ function Composer({workspace:w,tools,unavailable}:{workspace:Workspace;tools?:To
       .catch(()=>w.setReason('请核对本地服务和草稿版本'))
   }
   return <>
-    <textarea aria-label="草稿" placeholder={d.project?'直接问项目，也可以写出文件路径，如 src/main.tsx…':w.mainChat?'输入问题，输入 @ 选择资料…':'写下想交给资料 Bot 的问题，输入 @ 快速选择资料…'} maxLength={64000}
+    <textarea aria-label="草稿" placeholder={d.project?'直接问项目，也可以写出文件路径，如 src/main.tsx…':w.mainChat&&tools?.choice!=='relay'?'输入问题，或粘贴文件夹路径并描述需求…':w.mainChat?'输入问题，输入 @ 选择资料…':'写下想交给资料 Bot 的问题，输入 @ 快速选择资料…'} maxLength={64000}
       readOnly={locked} value={draft.body} onChange={e=>w.update({body:e.target.value})}
       onKeyDown={event=>{
         // 中文输入法选词时回车只用于确认候选字。长按发送键也不能重复提交。
@@ -290,7 +308,7 @@ function Composer({workspace:w,tools,unavailable}:{workspace:Workspace;tools?:To
             if (input.value.length-(input.selectionEnd-input.selectionStart)>=input.maxLength) return
             input.setRangeText('\n',input.selectionStart,input.selectionEnd,'end')
             w.update({body:input.value})
-          } else if (canSend) void w.send()
+          } else if (canSend) void w.send(command)
           return
         }
         if (event.key==='@' && !draft.body && !disabled) {
@@ -299,20 +317,20 @@ function Composer({workspace:w,tools,unavailable}:{workspace:Workspace;tools?:To
         }
       }}/>
     <div className="spread composeFooter"><div className="row">
-      {w.mainChat&&tools&&tools.choice!=='relay'&&<select aria-label="本次用途" disabled={locked} value={role??''}
+      {d.project&&tools&&tools.choice!=='relay'&&<select aria-label="本次用途" disabled={locked} value={role??''}
         onChange={e=>w.update({engine:e.target.value as typeof draft.engine})}>
         <option value="">通用问答</option>
         {workRoles.map(name=><option key={name} value={name}>{roleLabels[name]}</option>)}
       </select>}
-      {role&&tools&&tools.choice!=='relay'?<b className="small">{tools.roles[role].engine||d.defaultEngine}</b>:
+      {!automatic&&(role&&tools&&tools.choice!=='relay'?<b className="small">{tools.roles[role].engine||d.defaultEngine}</b>:
       <select aria-label="本次引擎" disabled={locked} value={draft.engine}
         onChange={e=>w.update({engine:e.target.value as typeof draft.engine})}>
         <option value="">默认 · {d.defaultEngine}</option>
         {tools?cliEngines.map(name=><option key={name} value={name}
           disabled={tools.choice==='relay'?name!=='Codex':!tools.versions[name]}>{name}</option>):
           <><option>Codex</option><option>Antigravity</option></>}
-      </select>}<span className="small">{w.dirty?'尚未保存':'草稿已同步'}</span></div>
-      {direct?<button className="send" disabled={!canSend} title="发送 (Enter)" aria-label="发送" onClick={()=>void w.send()}><ArrowUp/></button>:
+      </select>)}<span className="small">{w.dirty?'尚未保存':'草稿已同步'}</span></div>
+      {direct?<button className="send" disabled={!canSend} title="发送 (Enter)" aria-label="发送" onClick={()=>void w.send(command)}><ArrowUp/></button>:
         <div className="row"><button className="link" disabled={disabled||unavailable} onClick={check}>核对发送内容</button>
           {!w.delivery&&<button className="send" disabled aria-label="发送"><ArrowUp/></button>}</div>}
     </div>

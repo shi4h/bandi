@@ -1,13 +1,14 @@
 import {copyFileSync,cpSync,mkdirSync,writeFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {build} from 'esbuild'
+import {execFileSync} from 'node:child_process'
 
 /** 在 folder（string）构建应用，返回 Promise<void>。workbench（boolean）启用组织，profile（string）省略时由应用绑定。verify（boolean）固定原中转验收入口。 */
 export async function application(folder,profile,workbench,verify=false) {
   const packaged=profile===undefined
   if(packaged&&(!workbench||process.platform!=='darwin'))throw Error('PROFILE')
   mkdirSync(folder)
-  const name=packaged?'班底':'bandi-codex'
+  const name=workbench?'OnCue':'oncue-codex'
   writeFileSync(join(folder,'package.json'),JSON.stringify({name,main:'main.cjs'}))
   if(packaged) {
     // 发布包只带页面入口与清单实际引用的资源，避免误带构建目录里的其他文件。
@@ -20,6 +21,7 @@ export async function application(folder,profile,workbench,verify=false) {
   const define=workbench?{__QUEUE_TRIAL__:'true',__WORKBENCH__:'"questions"'}:{__LIVE_PROFILE__:JSON.stringify(profile)}
   if(workbench&&!packaged)define.__ORG_PROFILE__=JSON.stringify(profile)
   const tools=workbench&&!verify&&process.platform==='darwin'
+  if(tools&&!packaged)execFileSync('/usr/bin/sips',['-s','format','png','-z','512','512','src/logo.svg','--out',join(folder,'oncue.png')])
   if(tools)define.__CLI_SETTINGS__='true'
   const inject=packaged?['scripts/mac-entry.mjs']:[]
   const options={bundle:true,platform:'node',target:'node24',outdir:folder,outExtension:{'.js':'.cjs'},

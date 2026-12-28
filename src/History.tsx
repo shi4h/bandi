@@ -1,5 +1,6 @@
 import {useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import type {HistoryItem} from '../desktop/history'
+import {MessageBody} from './MessageBody'
 import type {TaskStatus} from '../shared/local'
 import {TaskPanel} from './TaskPanel'
 import {MemoryPanel} from './MemoryPanel'
@@ -8,7 +9,7 @@ import type {Preview} from '../desktop/sources'
 import type {useWorkspace} from './useWorkspace'
 
 type Workspace=ReturnType<typeof useWorkspace>
-const states={running:'回答中',unknown:'待核实',completed:'已完成',failed:'失败',stopped:'已停止'}
+const states={running:'回答中',unknown:'待核实',completed:window.bandi.tools?'已回答':'已完成',failed:'失败',stopped:'已停止'}
 
 /** 在 workspace（Workspace）显示本聊天历史，avatar（ReactNode）为助手头像。返回含出处和操作入口的记录列表。 */
 export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNode}) {
@@ -91,10 +92,10 @@ export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNo
           <span className={'pill'+(item.state==='completed'?'':' a')}>
             {states[item.state==='running'&&w.error?'unknown':item.state]}</span></div>
         {item.projectFiles?.length&&<details className="projectFiles small">
-          <summary>班底已读取 {item.projectFiles.length} 个文件</summary>
+          <summary>OnCue 已读取 {item.projectFiles.length} 个文件</summary>
           {item.projectFiles.map(path=><div key={path}>{path}</div>)}
         </details>}
-        {item.text&&<p className="msg">{item.text}</p>}
+        {item.text&&<MessageBody text={item.text}/>}
         {window.bandi.codex&&item.state==='running'&&!w.error&&<div className="row decisions">
           <button className="btn" disabled={disabled}
             onClick={()=>void w.readHistory({op:'chat.stopTracking',attemptId:item.attemptId})}>停止跟踪</button>

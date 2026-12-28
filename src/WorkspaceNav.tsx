@@ -77,7 +77,8 @@ export function WorkspaceNav(props:Menu) {
   const inOrg=!!active
   const showChats=filter==='all'||filter==='chat'
   const showProjects=filter==='all'||filter==='project'
-  const visibleChats=chats.filter(c=>!c.project&&c.title.toLowerCase().includes(keyword))
+  const visibleChats=chats.filter(c=>!c.project).map(chat=>window.bandi.tools&&chat.title==='资料 Bot'?
+    {...chat,title:'资料整理'}:chat).filter(chat=>chat.title.toLowerCase().includes(keyword))
   const projects=chats.filter(c=>c.project)
   const visibleProjects=projects.filter(c=>c.project?.path.toLowerCase().includes(keyword))
   const projectCount=projects.length+scopes.filter(s=>s.kind==='project').length
@@ -172,7 +173,7 @@ export function WorkspaceNav(props:Menu) {
               !overview&&!!pending&&<button className="link row navNext" disabled={busy||home.busy}
                 onClick={home.next}>查看下一项<ChevronRight/></button>}
           </>}
-          {isFirst&&!keyword&&visibleChats.length>1&&<div className="sub">常用 Bot</div>}
+          {isFirst&&!keyword&&visibleChats.length>1&&<div className="sub">{window.bandi.tools?'资料工具':'常用 Bot'}</div>}
         </div>
       })}
 
@@ -188,7 +189,7 @@ export function WorkspaceNav(props:Menu) {
             <span className="navBadge proj"><Folder/></span><span className="flex">{title}
               {projects.some(other=>other.title===title&&other.chatId!==id)&&<small dir="rtl"><bdi dir="ltr">{project?.path}</bdi></small>}</span>
           </button>
-          <button className="center removeProject" title="从班底移除，保留磁盘文件" aria-label={'移除项目 '+title}
+          <button className="center removeProject" title="从 OnCue 移除，保留磁盘文件" aria-label={'移除项目 '+title}
             disabled={busy||!!props.lockedChat} onClick={()=>void changeProject(id)}><X/></button>
         </div>)}
       </>}

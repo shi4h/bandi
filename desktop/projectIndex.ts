@@ -4,7 +4,7 @@ import {basename,isAbsolute,join,parse,relative,resolve,sep} from 'node:path'
 import type {Candidate,DirectoryIndex,IndexedModule} from '../shared/projectIndex'
 
 // 识别依据限定为清单名称，不能解析项目脚本、读取凭据、运行 Git 或跟随工作树的外部指针。
-const manifests=new Map([
+export const manifests:ReadonlyMap<string,string>=new Map([
   ['package.json','Node.js'],['tsconfig.json','TypeScript'],['vue.config.js','Vue'],
   ['pom.xml','Java · Maven'],['build.gradle','Gradle'],['build.gradle.kts','Gradle'],
   ['go.mod','Go'],['Cargo.toml','Rust'],['pyproject.toml','Python'],['requirements.txt','Python'],

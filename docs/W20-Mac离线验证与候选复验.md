@@ -200,6 +200,28 @@ Apple 芯片 Mac 在仓库根目录运行 `npm run pack:mac`，双击末行路�
 - 本机验收。交付应用在独立用户目录中用 Playwright 驱动，系统目录选框与移除确认注入测试结果。真实班底仓库只做本地预览和提取，核实 README、清单、两个入口和指定 TSX 文件。虚构双项目验证同名隔离、重加去重、取消移除、运行中拦截、草稿和历史恢复、空目录及目录替换、搜索插入路径、中转阻止发送。Codex 和 Gemini 通过真实 CLI 连接环回模拟服务，Antigravity 使用 ACP 测试端，逐题校验输入内容。个人账号及真实上游回答质量待验。
 - `npm run pack:mac`、交付副本 `codesign --verify --deep --strict`、`node scripts/w20-offline.mjs` 129 项、Electron 内置 Node 回归 118 项、`npm run test:codex` 84 项通过。
 
+## OnCue Mac 项目智能体
+
+2026-12-29，在 `35c1a51` 基线上通过 `npm run live:workbench` 所用的开发加载器启动 Apple 芯片 Mac 实窗。测试使用临时 HOME、工作台库、Git 仓库和本地模拟模型服务。旧版数据目录和应用标识沿用原值，产品名、图标与 Mac 窗口采用 OnCue。
+
+- 源码对照 Duolo `639d8f89` 的 `crates/duolo-chat/src/codex.rs`、`crates/duolo-engine/src/dispatch.rs` 和 `crates/duolo-engine/src/chat.rs`，参考原生线程、反向许可和总管派发方式。复用仓内项目身份、相对路径预览、清单、客户端检测和草稿事务。项目执行使用独立的 RPC 生命周期和任务表，以便处理流式工具事件、并行工作树与重启恢复。问答仍可通过「问答与资料」进入。
+- 实窗使用 Codex CLI 0.180.0 与 Gemini CLI 0.73.0 连接环回响应服务，Antigravity 使用 ACP 模拟端。验证 Enter、Option + Enter、主会话点名派发、参考项目、进度汇总、Markdown 表格、代码预览、分工与返修。Codex 实测补充要求、拒绝、停止后立即发送、文件审批、补丁差异、上下文压缩与重启续接。临时项目实际写入文件、提交、推送到本机裸库并读回，主目录与新工作树可并行执行。
+- 用临时库提前触发一次定时检查，核对项目记忆和技能说明进入请求，Codex 只读检查禁用测试 MCP 进程，主动开启后开发回合可启动该进程。定时任务只在工作台运行期间派发。ACP 的权限、会话恢复与用量依赖各客户端支持。外部账号模型、远程 Git 托管和真实 Antigravity 服务待联调。
+- `npm test` 使用独立、规范的 Mac 临时目录。原提交与改动初版均有 18 项 DOC-03 导出失败，原生选框的 Mac 路径被 Windows 盘符检查拒绝。按平台解析 Markdown 路径并复用同卷写入与原件恢复，复跑 604 通过、83 跳过、0 失败。另测 `node scripts/w20-offline.mjs` 131/131、`npm run test:codex` 84/84、`npm run build` 通过。以上测试覆盖面有重叠。此次仅本机运行，未生成应用包。
+
+### 主会话直接指定目录与总管分工
+
+- 对照 Duolo `639d8f89` 的 `crates/duolo-engine/src/dispatch.rs`、`docs/dispatch-bot.md`。采用单一总管入口、独立执行目录和宿主核验分工的方式。复用 OnCue 本机项目校验、草稿修订、任务记录和原生会话。目录从已保存的主会话草稿提取，目录关联与任务受理同一事务完成。总管只生成待选分工，宿主按该轮项目清单核对，用户点选后才派发，重复点击沿用同一任务号。
+- 在独立临时目录启动 Electron 开发窗口。空项目列表可直接聊天，粘贴目录后用本机 Codex CLI 执行 `cat README.md`，在环回模型请求中核实读取到该测试仓库的真实正文。验证无效目录保留草稿、引号及主目录简写、重复关联、跨项目切换、停止和续发。两个项目的分工分别派发并回报，双击一次受理，重启复用总管与两个项目各自的线程。模型文本与工具请求均为本机模拟数据。
+- `npm run build`、`git diff --check` 通过。`npm test` 在独立 Mac 临时目录运行，606 通过、83 跳过、0 失败。`node scripts/w20-offline.mjs` 133 项通过。
+
+### 主会话创建任务与跨轮分工
+
+- 对照 Duolo `639d8f89` 的 `crates/duolo-engine/src/dispatch.rs` 中任务与会话的归属，以及 `crates/duolo-chat/src/acp.rs` 对上下文占用的处理。沿用 OnCue 的目录身份、草稿事务、原生线程和角色配置。个人主会话按项目、工作树和任务保存分工及历次执行，任务摘要索引用于查询状态。旧回合仍可在全部记录查看。
+- Mac 开发窗口用临时 HOME 和测试项目运行。Codex、Gemini CLI 连接本机环回模型，Antigravity 由可控 ACP 对端模拟。主会话点名 Antigravity 开发、Gemini 审核登录功能，执行中补充验证码，切换项目并重启后继续补充有效期，三轮归属同一任务。验证了新建、完成、重开、跨项目派发、按状态筛选和从 46 条样本中打开早期任务。
+- 可控 ACP 对端复现了拒绝命令导致回合取消的路径。验证 `reject_once`、部分输出、取消、拒答、次数和输出上限、空回答与未知终态。上下文占用 218861 与回合用量 37 分开核对。旧回合的具体结束原因及外部账号模型响应待真实客户端复验。
+- `npm run build` 通过。`npm test` 608 通过、83 跳过、0 失败。`node scripts/w20-offline.mjs` 135 项通过。
+
 ## 六个重点场景的证据
 
 | 场景 | 复用的检查 | 本轮新增操作和实际观察 | 交给 Windows 补验 |

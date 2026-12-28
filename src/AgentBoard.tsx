@@ -1,0 +1,457 @@
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {ArrowUp,CheckCircle2,ChevronRight,FileCode2,Folder,GitBranch,ListChecks,Settings2,Square,X} from 'lucide-react'
+import {defaultPolicy,folderRequest,resolveRole,permissions,cliEngines,turnChoice,turnHint,newTaskBody,type AgentTask,type AgentPolicy,type AgentStart,type AgentView,type Approval,type Job} from '../shared/agent'
+import type {ToolSettings} from '../shared/local'
+import type {Workspace} from './DecisionPanel'
+import {CodeBlock,MessageBody} from './MessageBody'
+import logo from './logo.svg'
+import './agent.css'
+
+type AgentProps={workspace:Workspace;tools:ToolSettings;questions:()=>void}
+const states={running:'执行中',ended:'回合结束',failed:'执行异常',attention:'待处理',stopped:'已停止',interrupted:'待核实'}
+const options={auto:'自动分工',development:'主力开发',analysis:'需求分析',review:'代码审核',test:'测试验证',docs:'文档整理'}
+
+/** 检查 text（草稿）是否提及 name（项目名）。英文名仅匹配完整单词，避免短名称误选工作目录。 */
+function mentionsProject(text:string,name:string) {
+  const literal=name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
+  return new RegExp('(?:^|[^a-z0-9_-])'+literal+'(?=$|[^a-z0-9_-])','i').test(text)
+}
+
+/** 根据 w（Workspace，主会话草稿和在册项目）、picked（string，可选固定目标）、last（可选 Job）、fallback（可选项目编号）返回本次目录和匹配项目。
+ * 主会话和资料历史页共用。多项目交总管分工，目录由服务端从草稿复核。 */
+export function mainProject(w:Workspace,picked='',last?:Job,fallback='') {
+  const d=w.data!,body=w.draft!.body.trim()
+  const projects=d.chats.filter(c=>c.project)
+  const folder=d.project?undefined:folderRequest(body)
+  const path=folder&&'path' in folder?folder.path:undefined
+  const mentions=projects.filter(c=>mentionsProject(body,c.title))
+  const recent=projects.find(c=>c.chatId===w.recentProject)?.chatId
+  const followUp=/^(继续|接着|然后|下一步|刚才|上一个)/.test(body)?last?.project:''
+  const global=/^(?:总管|你好[！!。]?$|你是谁)|(?:所有|全部|各个|跨)(?:项目|任务)/.test(body)
+  const automatic=mentions.length===1?mentions[0].chatId:mentions.length?'':fallback||recent||followUp||last?.project||
+    (projects.length===1?projects[0].chatId:'')
+  let selected=d.project?d.chatId:picked||automatic
+  if(!d.project&&(picked==='manager'||global))selected=''
+  if(folder)selected=projects.find(c=>c.project?.path===path)?.chatId??''
+  const project=projects.find(c=>c.chatId===selected)
+  const task=folder&&'task' in folder?folder.task:body
+  const choice=d.project?undefined:turnChoice(task,project?.title??path?.split('/').at(-1))
+  return {folder,path,mentions,selected,project,choice,newTask:!d.project&&newTaskBody(task,project?.title)!==undefined}
+}
+
+/** 渲染 tasks（AgentTask[]，按最近活动排序）、names（项目编号到名称的映射）和 current（当前任务编号）。
+ * open（接收 AgentTask 的回调）切换到该任务，各过滤条件针对完整摘要列表，分页只控制渲染数量。 */
+function TaskList({tasks,names,current,open}:{tasks:AgentTask[];names:Map<string,string>;current?:string;open:(task:AgentTask)=>void}) {
+  const [filter,setFilter]=useState('')
+  const [project,setProject]=useState('')
+  const [status,setStatus]=useState('')
+  const [limit,more]=useState(20)
+  const rows=tasks.filter(task=>(!project||task.project===project)&&(!status||task.status===status)&&
+    task.title.toLowerCase().includes(filter.trim().toLowerCase()))
+  return <section className="detailCard taskList" aria-label="项目任务">
+    <h3>任务 · {rows.length} / {tasks.length}</h3>
+    <input className="navSearch fileSearch" type="search" aria-label="搜索任务" placeholder="搜索任务" value={filter} onChange={e=>setFilter(e.target.value)}/>
+    <div className="row"><select aria-label="筛选项目" value={project} onChange={e=>setProject(e.target.value)}>
+      <option value="">所有项目</option>{[...names].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
+      <select aria-label="筛选状态" value={status} onChange={e=>setStatus(e.target.value)}><option value="">所有状态</option>
+        {['执行中','待确认','待验收','待处理','失败','已停止','待核实','已完成'].map(name=><option key={name}>{name}</option>)}</select></div>
+    {rows.slice(0,limit).map(task=><button key={task.id} className="jobLink" aria-pressed={current===task.id} onClick={()=>open(task)}>
+      <small className="spread"><b>{names.get(task.project)} · {task.rounds} 轮</b><b>{task.status}</b></small>
+      <span>{task.title}</span>
+      {task.status==='执行中'?<small>{task.phase}</small>:task.choice&&<small>{turnHint(task.choice)}</small>}
+    </button>)}
+    {rows.length>limit&&<button className="link" onClick={()=>more(limit+20)}>显示更多任务</button>}
+    {!rows.length&&<p className="explain">{tasks.length?'没有匹配的任务':'在主会话发送项目需求即可创建任务。'}</p>}
+  </section>
+}
+
+/** 为 approval（单次原生请求）显示具体动作，answer（选项或用户输入回调）只作用于此请求。 */
+function ApprovalForm({approval,answer}:{approval:Approval;answer:(value:string)=>void}) {
+  const [value,setValue]=useState('')
+  return <div className="permissionBox">
+    <b>{approval.title}</b><pre>{approval.detail}</pre>
+    <div className="row">{approval.options.map(option=><button className="btn" key={option} onClick={()=>answer(option)}>{option}</button>)}</div>
+    {approval.input&&<form className="row" onSubmit={event=>{event.preventDefault();if(value.trim())answer(value)}}>
+      <input className="flex" value={value} aria-label="补充信息" onChange={event=>setValue(event.target.value)}/>
+      <button className="btn primary" disabled={!value.trim()}>答复</button></form>}
+  </div>
+}
+
+/** 编辑 policy（当前项目偏好），save（保存回调）仅在主动提交时写入，close（关闭回调）放弃本次修改。 */
+function ProjectSettings({policy,save,close}:{policy:AgentPolicy;save:(value:AgentPolicy)=>void;close:()=>void}) {
+  const [value,set]=useState(policy)
+  const dialog=useRef<HTMLDialogElement>(null)
+  useLayoutEffect(()=>{dialog.current?.showModal()},[])
+  return <dialog ref={dialog} className="engineSettings agentOptions" onCancel={close} aria-label="项目设置">
+    <div className="spread"><h2>项目设置</h2><button onClick={close} aria-label="关闭项目设置"><X/></button></div>
+    <label>默认权限<select value={value.permission} onChange={e=>set({...value,permission:e.target.value as AgentPolicy['permission']})}>
+      {Object.entries(permissions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+    <p>Codex 开发模式在写入或提升权限前请求确认。自主模式允许工作区写入。其他客户端使用各自的沙箱与许可机制。</p>
+    <div className="row"><label><input type="checkbox" checked={value.test} onChange={e=>set({...value,test:e.target.checked})}/>开发后测试</label>
+      <label><input type="checkbox" checked={value.review} onChange={e=>set({...value,review:e.target.checked})}/>独立审核</label></div>
+    <label>自动返修上限<select value={value.fixes} onChange={e=>set({...value,fixes:Number(e.target.value)})}>
+      <option value={0}>关闭</option><option value={1}>1 次</option><option value={2}>2 次</option></select></label>
+    <label>项目记忆<textarea value={value.memory} placeholder="偏好、架构约定、验证方式…" maxLength={6000} onChange={e=>set({...value,memory:e.target.value})}/></label>
+    <label>自定义技能<textarea value={value.skill} placeholder="描述项目工作步骤，或指定需要使用的本机 Skill…" maxLength={2000} onChange={e=>set({...value,skill:e.target.value})}/></label>
+    <label><input type="checkbox" checked={value.mcp} onChange={e=>set({...value,mcp:e.target.checked})}/>允许开发时使用 Codex 和 Gemini 已配置的 MCP 服务</label>
+    <label>定时检查<select value={value.interval} onChange={e=>set({...value,interval:e.target.value as AgentPolicy['interval']})}>
+      <option value="off">关闭</option><option value="hourly">每小时</option><option value="daily">每天</option></select></label>
+    {value.interval!=='off'&&<><p>工作台运行时由 Codex 自动只读检查，使用当前项目记忆，可能计费。</p>
+      <textarea aria-label="定时检查内容" value={value.schedule} maxLength={2000} onChange={e=>set({...value,schedule:e.target.value})}/></>}
+    <div className="engineDone row"><button className="btn" onClick={close}>取消</button>
+      <button className="btn primary" disabled={value.interval!=='off'&&!value.schedule.trim()} onClick={()=>save(value)}>保存项目设置</button></div>
+  </dialog>
+}
+
+/** 展示 job（任务详情），由 dispatch（分工编号回调）派发。file、answer、stop、resume 和 retry 分别查看文件、审批、停止、续接与重填。 */
+function TaskRow({job,file,answer,stop,retry,resume,dispatch}:{job:Job;file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;
+  stop:()=>void;retry:()=>void;resume:()=>void}) {
+  const running=job.state==='running'
+  return <article id={'job-'+job.id} className="agentJob">
+    <div className="row userRow outgoing"><span className="userBadge">我</span><div className="flex"><div className="user">{job.question}</div></div></div>
+    <div className="row agent"><img src={logo} className="avatar" alt=""/><div className="flex">
+      <div className="row agentMeta"><b>OnCue</b>{!job.manager&&<span>{job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
+        {job.scheduled&&<small>定时检查</small>}{job.tree&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
+        <span className={'pill '+job.state}>{job.approvals.length?'待确认':states[job.state]}</span>
+        {running&&<button className="link row" onClick={stop}><Square/>停止</button>}</div>
+      {!!job.steps.length&&<details className="jobSteps"><summary>{job.steps.length} 项操作 · {job.steps.at(-1)?.title}</summary>
+        {job.steps.map(step=><details key={step.id}><summary>{({active:'执行中',done:'完成',failed:'失败',pending:'待核实'})[step.state]} · {step.title}</summary>
+          {step.detail&&<pre>{step.detail}</pre>}</details>)}</details>}
+      {job.output&&<MessageBody text={job.output} file={job.manager?undefined:file}/>}
+      {job.assignments?.map(task=><section className="detailCard assignment" key={task.id}>
+        <div className="spread"><b>{task.name}</b><button className="btn" disabled={task.started} onClick={()=>dispatch(task.id)}>
+          {task.started?'已派发':'派发任务'}</button></div><p>{task.request}</p>
+        {task.phase&&<small>{task.phase}{task.result?' · '+task.result:''}</small>}</section>)}
+      {job.approvals.map(a=><ApprovalForm key={a.id} approval={a} answer={value=>answer(a.id,value)}/>)}
+      {job.error&&<p role="alert" className="warm">{job.error==='ACP 回合未正常结束，请检查客户端。'?
+        '这次 ACP 调用未完成，旧记录未保存具体原因。':job.error}</p>}
+      {job.diff&&<details className="jobSteps"><summary>查看本轮差异</summary><CodeBlock source={job.diff} lang="diff"/></details>}
+      {job.git&&<details className="jobSteps"><summary>Git 状态 · {job.git.split('\n')[0]}</summary><pre>{job.cwd+'\n'+job.git}</pre></details>}
+      {!running&&<div className="row jobFoot"><small>{job.model||job.engine} · {new Date(job.created).toLocaleString()}{job.tokens>0?' · '+job.tokens+' tokens':''}</small>
+        {!job.manager&&!job.tree&&<button className="link" onClick={resume}>{job.taskId?'继续任务':'在此项目继续'}</button>}
+        <button className="link" onClick={retry}>重新编辑</button></div>}
+    </div></div>
+  </article>
+}
+
+/** OnCue 项目与主会话共用执行界面。workspace 为当前绑定，tools 为本机设置，questions 切回原资料问答。 */
+export function AgentBoard({workspace:w,tools,questions}:AgentProps) {
+  const d=w.data!,draft=w.draft!
+  const projects=d.chats.filter(c=>c.project)
+  const [picked,pick]=useState(d.project?d.chatId:'')
+  const [reference,refer]=useState('')
+  const [view,setView]=useState<AgentView>()
+  const [error,setError]=useState('')
+  const [config,setConfig]=useState(false)
+  const [fresh,newSession]=useState(false)
+  const [worktree,toggleTree]=useState(false)
+  const [tree,setTree]=useState<{tree?:string;cwd?:string}>()
+  const [focus,setFocus]=useState<string>()
+  const [summary,setSummary]=useState('')
+  const [role,setRole]=useState<AgentStart['role']>('auto')
+  const [engine,setEngine]=useState<AgentStart['engine']>('')
+  const [overrides,override]=useState<Partial<Pick<AgentPolicy,'permission'|'test'|'review'>>>({})
+  const [preview,setPreview]=useState<{path:string;source:string}>()
+  const [filter,search]=useState('')
+  const [older,setOlder]=useState<Job[]>([])
+  const [before,setBefore]=useState<number>()
+  const [pending,queue]=useState<{body:string;project:string;tree?:string;focus?:string;after?:string}>()
+  const [stopping,setStopping]=useState('')
+  const [drawer,showDrawer]=useState(false)
+  const feed=useRef<HTMLElement>(null),follow=useRef(true),editor=useRef<HTMLTextAreaElement>(null)
+  const current=useRef(w)
+  current.current=w
+  const overview=!d.project&&/^(?:请|帮我|现在|目前|当前|查看|汇总|列出|列一下|看看|有哪些|所有|全部|各个|一下|在执行的|正在执行的|的|\s)*(?:项目|任务)(?:列表|总览|状态|进度|在执行|在运行|执行情况|有哪些|怎么样|如何|了|呢|吗|[？?。\s])*$/i.test(draft.body)
+  const jobs=[...older.filter(row=>!view?.jobs.some(job=>job.id===row.id)),...(view?.jobs??[])]
+  const newest=[...jobs].reverse()
+  const last=newest.find(job=>job.origin===d.chatId&&!job.scheduled&&!job.manager)
+  const tasks=view?.tasks??[]
+  const focused=tasks.find(task=>task.id===focus)
+  const {folder,path,mentions,selected,project,choice,newTask}=mainProject(w,fresh?'':picked,last,fresh?picked:'')
+  const creating=newTask||fresh||worktree
+  const latestTask=tasks.find(task=>task.project===selected&&task.tree===tree?.tree)
+  const currentTask=creating?undefined:focused?.project===selected?focused:latestTask?.closed?undefined:latestTask
+  const continuing=currentTask?.closed?undefined:currentTask
+  const assignment=choice&&'error' in choice?choice:choice?{...continuing?.choice,...choice}:continuing?.choice
+  const manager=!d.project&&!folder&&!selected
+  const policy=!selected?defaultPolicy:view?.project===selected?view.policy:undefined
+  const chosen={...policy,...overrides}
+  const active=view?.jobs.find(job=>job.project===(manager?d.chatId:selected)&&job.state==='running'&&job.tree===(folder||manager?undefined:tree?.tree))
+  const working=newest.filter(job=>!job.manager&&job.state==='running')
+  const waiting=working.filter(job=>job.approvals.length)
+  const [epoch,reload]=useState(0)
+  const locked=!!w.error||w.switching||w.sending
+  const steering=!!active&&(manager||!creating&&(!continuing||continuing.id===active.taskId))&&!overview
+  const stoppingHere=steering&&active.id===stopping
+  const named=!d.project&&/^\s*[@＠]([a-z]*)$/i.exec(draft.body)
+  const suggestions=named?cliEngines.filter(name=>name.toLowerCase().startsWith(named[1].toLowerCase())):[]
+  const resolved=d.project?resolveRole(draft.body,role):undefined
+  const route=tools.roles[resolved??'lead']
+  const agentName=engine||route?.engine||d.defaultEngine
+  useEffect(()=>{
+    let live=true,timer:ReturnType<typeof setTimeout>
+    /** 同步当前项目的可见状态；切换后丢弃迟到快照，运行期间加快刷新。 */
+    async function refresh() {
+      const result=await current.current.agent({kind:'list',project:selected||undefined,taskId:focus,summary:!!summary})
+      if(!live)return
+      if(result.view)setView(result.view)
+      if(result.error&&!current.current.switching)setError(result.error)
+      timer=setTimeout(refresh,result.view?.busy.length?200:2500)
+    }
+    void refresh()
+    return ()=>{live=false;clearTimeout(timer)}
+  },[epoch,selected,summary,focus])
+  useEffect(()=>{setOlder([]);setBefore(undefined)},[focus])
+  useEffect(()=>{override({});setConfig(false)},[selected,path])
+  useLayoutEffect(()=>{
+    if(feed.current&&follow.current)feed.current.scrollTop=feed.current.scrollHeight
+  },[view,summary])
+  /** 刷新操作结果。command 为任务或偏好指令，返回 Promise<boolean>，失败时保留编辑状态。 */
+  async function perform(command:Parameters<Workspace['agent']>[0]) {
+    if(command.kind==='stop')setStopping(command.job)
+    const result=await w.agent(command)
+    if(command.kind==='stop'&&!result.accepted)setStopping('')
+    setError(result.error??'')
+    reload(n=>n+1)
+    return !!result.accepted
+  }
+  /** 派发或追加一份当前已保存的草稿。自动保存期间按回车会延迟到同一份草稿保存成功。 */
+  async function submit() {
+    if(locked||!draft.body.trim())return
+    if(named)return setError('请在客户端名称后面写下需求。')
+    if(currentTask?.closed)return setError('这项任务已完成，可重新打开或新建任务。')
+    if(folder&&'error' in folder)return setError(folder.error)
+    if(manager&&reference&&!overview)return setError('请指定执行项目后再引用其他项目。')
+    if(w.busy||stoppingHere||(!policy&&!overview)){queue({body:draft.body,project:selected,tree:tree?.tree,focus});return}
+    follow.current=true
+    if(overview) {
+      setSummary(draft.body)
+      w.update({body:''})
+      setError('')
+      return
+    }
+    setSummary('')
+    const action=project?draft.body.replace(project.title,'').replace(/\s/g,''):draft.body.trim()
+    if(/^(?:请)?(?:停止|取消|中止)(?:当前|这个|本次)?的?(?:任务|执行|回答)?[。！!]*$/.test(action)) {
+      const target=active??(manager&&working.length===1?working[0]:undefined)
+      if(!target)return setError('请在要结束的任务旁点击「停止」。')
+      if(await perform({kind:'stop',job:target.id})&&current.current.draft?.body===draft.body)w.update({body:''})
+      return
+    }
+    if(steering&&active.taskId) {
+      // 开发或审核途中补充需求，等整轮结束后交回原任务，防止误发给当前审核模型。
+      queue({body:draft.body,project:selected,tree:tree?.tree,focus,after:active.id})
+      return
+    }
+    if(steering)return perform({kind:'steer',job:active.id})
+    const command:AgentStart={kind:'start',role,project:path?'draft':manager?'manager':selected,engine,worktree:!manager&&worktree,
+      tree:path||manager?undefined:tree?.tree,taskId:manager||path?undefined:continuing?.id,fresh,reference:reference||undefined,
+      permission:chosen.permission!,review:!!chosen.review,test:!!chosen.test}
+    if(await perform(command)) {
+      if(path||manager||creating&&!d.project){pick('');setTree(undefined)}
+      if(creating||path||manager)setFocus(undefined)
+      newSession(false)
+      toggleTree(false)
+    }
+  }
+  useEffect(()=>{
+    if(!pending)return
+    // 等待草稿、停止回执或权限加载时如用户切换了目录，保留正文并取消原发送意图。
+    if(pending.body!==draft.body||pending.project!==selected||pending.tree!==tree?.tree||pending.focus!==focus)return queue(undefined)
+    if(pending.after) {
+      const prior=jobs.find(job=>job.id===pending.after)
+      if(prior?.state==='running')return
+      if(!prior||prior.state!=='ended'||prior.taskId!==continuing?.id) {
+        queue(undefined)
+        return setError('上一轮未正常结束或任务已切换，补充要求保留在输入框中。')
+      }
+    }
+    if(w.busy||stoppingHere||(!overview&&!policy&&!error))return
+    queue(undefined)
+    if(policy||overview)void submit()
+  },[pending,w.busy,stoppingHere,draft.body,selected,tree,policy,overview,error,view,focus,creating])
+  /** 在项目 id（UUID）内预览 path（相对路径）；job（可选任务）限定工作树，移除行号后交给服务复核目录。 */
+  async function file(id:string,path:string,job?:Job) {
+    const root=projects.find(p=>p.chatId===id)?.project
+    if(!root)return
+    const relative=path.replace(/:\d+(?::\d+)?$|#L\d+$/,'').replace(/^\.\//,'')
+    const cwd=job?.cwd??root.path
+    const result=await w.agent({kind:'file',project:id,tree:job?.tree,path:relative.startsWith(cwd+'/')?relative.slice(cwd.length+1):relative})
+    if(result.file!==undefined)setPreview({path,source:result.file})
+    else setError(result.error??'文件不可读。')
+  }
+  /** 将 body（问题正文）放入当前输入框，用户再次发送前不执行。 */
+  function fill(body:string) {
+    if(draft.body.trim())return setError('请先处理现有草稿。')
+    w.update({body})
+    editor.current?.focus()
+  }
+  const projectOptions=projects.map(c=><option value={c.chatId} key={c.chatId}>{projects.some(other=>other!==c&&other.title===c.title)?c.project?.path:c.title}</option>)
+  const header=project?.title??path?.split('/').at(-1)??'总管'
+  const directory=path??tree?.cwd??project?.project?.path
+  /** 切换 task（可选 AgentTask），省略时回到主会话全部记录。切换后取消尚未提交的发送意图。 */
+  function openTask(task?:AgentTask) {
+    queue(undefined)
+    setFocus(task?.id)
+    pick(task?.project??'')
+    setTree(task?.tree?{tree:task.tree}:undefined)
+    refer('')
+    newSession(false)
+    toggleTree(false)
+    setSummary('')
+    setError('')
+    follow.current=true
+    showDrawer(false)
+    editor.current?.focus()
+  }
+  /** 续接 job（Job）所属的原任务或旧项目会话。 */
+  function resume(job:Job) {
+    const task=tasks.find(row=>row.id===job.taskId)
+    if(task)return openTask(task)
+    openTask()
+    pick(job.manager?'manager':job.project)
+    setTree(job.tree?job:undefined)
+  }
+  const runningCount=focus?tasks.filter(task=>task.status==='执行中'||task.status==='待确认').length:working.length
+  const approvalCount=focus?tasks.filter(task=>task.status==='待确认').length:waiting.length
+  /** 定位 job（任务记录）并暂停自动跟随，便于直接处理跨项目的待确认操作。 */
+  function locate(job:Job) {
+    follow.current=false
+    showDrawer(false)
+    document.getElementById('job-'+job.id)?.scrollIntoView({block:'start'})
+  }
+  const sidebar=<><div className="tabs spread"><b className="on">任务与项目</b></div>
+    <div className="details"><section className="detailCard">
+      {!d.project&&<><h3>OnCue 总管</h3><p>{projects.length} 个项目 · {runningCount} 项执行中 · {approvalCount} 项待确认</p>
+        <button className="link" onClick={()=>{openTask();setSummary('任务进度')}}>查看全部项目进度</button></>}
+      {!manager&&<><h3>执行目录</h3><b className="row"><Folder/>{header}</b></>}
+      <p className="explain projectPath" title={directory}><bdi dir="ltr">{directory}</bdi></p>
+      <div className="stackTags row">{view?.stack?.map(name=><span key={name} className="pill">{name}</span>)}</div>
+      {policy?.memory&&<details><summary>项目记忆</summary><p>{policy.memory}</p></details>}
+      {!!view?.next&&<p className="small">下次检查 · {new Date(view.next).toLocaleString()}</p>}
+      {d.project&&!tree&&<><input type="search" className="navSearch fileSearch" placeholder="搜索项目文件" aria-label="搜索项目文件" value={filter} onChange={e=>search(e.target.value)}/>
+        <div className="projectChoices">{w.projectPaths.filter(p=>p.toLowerCase().includes(filter.toLowerCase())).map(path=>
+          <button key={path} className="row" onClick={()=>void file(selected,path)}><FileCode2/>{path}</button>)}</div></>}
+    </section>
+    {!!waiting.length&&<section className="detailCard"><h3>待你确认 · {waiting.length}</h3>
+      {waiting.map(job=><button key={job.id} className="jobLink" onClick={()=>locate(job)}>{job.name} · {job.approvals[0].title}</button>)}</section>}
+    {!d.project?<TaskList tasks={tasks} names={new Map(projects.map(c=>[c.chatId,c.title]))} current={currentTask?.id} open={openTask}/>:
+    <section className="detailCard"><h3>执行记录 · {view?.total??0}</h3>
+      {newest.slice(0,12).map(job=><button className="jobLink" key={job.id} onClick={()=>locate(job)}>
+        <span>{job.question}</span><small>{job.name} · {job.approvals.length?'待确认':states[job.state]}</small></button>)}
+      {!jobs.length&&<p className="explain">发送需求后在这里跟进执行进度。</p>}
+      {!!view?.tokens&&<small>客户端报告用量 · {view.tokens.toLocaleString()} tokens</small>}
+    </section>}</div></>
+  return <>
+    <main className="chat col agentDesk"><div className="top spread"><div className="row flex"><img src={logo} width="24" alt=""/><h2>{d.title}</h2><span className="tag">{d.project?'项目智能体':'总管'}</span></div>
+      <div className="row">{!d.project&&<button className="topAction row" onClick={()=>{openTask();pick(selected);newSession(true)}}>＋ 新任务</button>}
+        <button className="topAction row" onClick={questions}>{d.project?'问答与资料':'资料与历史'}</button>
+        {selected&&<button className="topAction row" onClick={()=>setConfig(true)} disabled={!policy}><Settings2/>项目设置</button>}
+        <button className="topAction row mobileJobs" onClick={()=>showDrawer(true)}><ListChecks/>任务</button></div></div>
+      {w.error&&<div className="warning spread">{w.error}<button className="link" onClick={()=>void w.open(d)}>重新连接</button></div>}
+      <section className="feed col" ref={feed} onScroll={e=>{const node=e.currentTarget;follow.current=node.scrollHeight-node.clientHeight-node.scrollTop<64}}>
+        {jobs.length||summary?<div className="history">
+          {(older.length?before:view?.older)&&<button className="link" onClick={async()=>{
+            const result=await w.agent({kind:'list',project:selected||undefined,taskId:focus,before:before??view?.older})
+            if(result.view){follow.current=false;setBefore(result.view.older);setOlder([...result.view.jobs,...older])}
+          }}>加载更早记录</button>}
+          {jobs.map(job=><TaskRow key={job.id} job={job} file={path=>void file(job.project,path,job)}
+            dispatch={async assignment=>{
+              follow.current=true
+              if(await perform({kind:'dispatch',job:job.id,assignment}))setOlder(rows=>rows.map(row=>row.id===job.id?
+                {...row,assignments:row.assignments?.map(task=>task.id===assignment?{...task,started:true}:task)}:row))
+            }}
+            answer={(approval,value)=>void perform({kind:'answer',job:job.id,approval,value})}
+            resume={()=>resume(job)}
+            stop={()=>void perform({kind:'stop',job:job.id})} retry={()=>{
+              resume(job);fill(job.question)
+            }}/>)}
+          {summary&&<section className="detailCard" aria-label="任务汇总">
+            <div className="spread"><h3>{summary} · {projects.length} 个项目，{working.length} 项执行中</h3>
+              <button aria-label="关闭任务汇总" onClick={()=>setSummary('')}><X/></button></div>
+            {view?.summary?.map(row=><button className="jobLink" key={row.project} onClick={()=>{
+              openTask();pick(row.project)
+            }}><b>{row.name} · {row.count} 项任务</b>　{row.phase??'暂无任务'}
+              <span>{row.question}</span><small>{row.result}</small></button>)}
+            {!projects.length&&<p>粘贴文件夹路径和需求即可开始第一项任务。</p>}</section>}
+        </div>:<div className="agentWelcome col"><img src={logo} width="48" alt=""/>
+          <h1>{d.project?'在 '+d.title+' 中开始工作':'今天想推进什么？'}</h1>
+          <p>{d.project?'输入需求，智能体会在当前目录中阅读、执行和验证。':'直接和 OnCue 聊天，或粘贴文件夹路径，让总管安排工作。'}</p>
+          {(d.project?['这个项目是做什么的？','检查当前 Git 变更，找出需要修复的问题']:['查看全部任务进度','帮我梳理今天的开发计划']).map(text=><button key={text} className="spread" onClick={()=>fill(text)}>{text}<ChevronRight/></button>)}
+        </div>}
+      </section>
+      <div className="bottom">
+        {!d.project&&<div className="agentHint taskContext" aria-label="当前任务">
+          {focused&&<button className="link" onClick={()=>openTask()}>全部记录</button>}
+          {currentTask?<><strong title={currentTask.title}>{currentTask.title}</strong><span>{currentTask.status}</span>
+            {!active&&<button className="link" onClick={async()=>{
+              if(await perform({kind:'finish',project:currentTask.project,taskId:currentTask.id,latest:currentTask.latest,closed:!currentTask.closed})) {
+                if(currentTask.closed)openTask(currentTask)
+                else openTask()
+              }
+            }}>{currentTask.closed?'重新打开':'标记完成'}</button>}</>:!manager&&<strong>新任务 · {header}</strong>}
+          {fresh&&<button className="link" onClick={()=>newSession(false)}>取消新建</button>}
+        </div>}
+        <details className="agentTools" open={!!d.project}>
+          <summary>{d.project?'执行选项':'项目上下文'}</summary>
+          <div className="row">
+          {!d.project&&<><select aria-label="执行项目" value={folder?'':picked} disabled={!!folder} onChange={e=>{openTask();pick(e.target.value)}}>
+            <option value="">自动 · {header}</option><option value="manager">OnCue 总管</option>{projectOptions}</select>
+            {!!projects.length&&<select aria-label="参考项目" value={reference} onChange={e=>refer(e.target.value)}><option value="">＋ 参考项目</option>{projectOptions}</select>}</>}
+          {d.project&&<label><input type="checkbox" checked={fresh} onChange={e=>newSession(e.target.checked)}/>新会话</label>}
+          {!manager&&<>{tree&&!folder?<button className="link" onClick={()=>setTree(undefined)}>工作树 {tree.tree?.slice(0,8)} ×</button>:
+            <label title="基于 HEAD 在项目旁创建 oncue 分支和独立目录"><input type="checkbox" checked={worktree} onChange={e=>toggleTree(e.target.checked)}/>独立工作树</label>}
+          {d.project&&<><label><input type="checkbox" checked={!!chosen.test} onChange={e=>override({...overrides,test:e.target.checked})}/>测试</label>
+          <label><input type="checkbox" checked={!!chosen.review} onChange={e=>override({...overrides,review:e.target.checked})}/>审核</label></>}</>}
+          </div>
+        </details>
+        {folder?<p className="agentHint projectPath">{'error' in folder?folder.error:(project?'执行目录 · ':'发送后关联并在此目录执行 · ')+path}</p>:
+          manager&&mentions.length>1&&<p className="agentHint">涉及多个项目，总管将先提出分工。</p>}
+        {worktree&&!manager&&<p className="agentHint">将在项目旁从 HEAD 创建独立工作树与 oncue 分支。</p>}
+        {reference&&<p className="agentHint">参考项目的说明及相关代码片段将随本次需求提供给模型。</p>}
+        {suggestions.length>0?<div className="agentHint row" aria-label="本次点名">
+          {suggestions.map(name=><button className="btn" key={name} disabled={locked||!tools.versions[name]}
+            onClick={()=>{w.update({body:'@'+name+' '});editor.current?.focus()}}>{name}{!tools.versions[name]&&' · 未检测到'}</button>)}
+        </div>:assignment&&<p className="agentHint" role="status">任务分工　{turnHint(assignment)}</p>}
+        {pending?.after&&<div className="agentHint spread" role="status">本轮结束后发送补充要求<button className="link" onClick={()=>queue(undefined)}>取消排队</button></div>}
+        {error&&<div className="agentHint warm spread" role="alert">{error}<button onClick={()=>setError('')}><X/></button></div>}
+        <div className="compose">
+          <textarea ref={editor} aria-label="草稿" maxLength={64000} value={draft.body} readOnly={locked}
+            placeholder={d.project?'描述要完成的工作，或输入 /compact 压缩 Codex 上下文…':continuing?'补充当前任务，或点击「＋ 新任务」开始另一项工作…':'输入需求、项目名或文件夹路径，输入 @ 指定任务客户端…'}
+            onChange={e=>w.update({body:e.target.value})} onKeyDown={event=>{
+              if(event.key!=='Enter'||event.nativeEvent.isComposing||event.keyCode===229||event.shiftKey||event.metaKey||event.ctrlKey)return
+              event.preventDefault()
+              if(locked||event.repeat)return
+              if(event.altKey){const input=event.currentTarget;input.setRangeText('\n',input.selectionStart,input.selectionEnd,'end');w.update({body:input.value})}
+              else void submit()
+            }}/>
+          <div className="spread composeFooter"><div className="row">
+            {resolved?<><select aria-label="执行角色" value={role} onChange={e=>setRole(e.target.value as AgentStart['role'])}>
+              {Object.entries(options).map(([id,name])=><option key={id} value={id}>{id==='auto'&&draft.body?'自动 · '+options[resolved]:name}</option>)}</select>
+            <select aria-label="执行引擎" value={engine} onChange={e=>setEngine(e.target.value as AgentStart['engine'])}>
+              <option value="">默认 · {agentName}</option>{cliEngines.map(name=><option key={name} disabled={!tools.versions[name]}>{name}</option>)}</select>
+            <select aria-label="本次权限" disabled={resolved==='analysis'||resolved==='review'}
+              value={resolved==='analysis'||resolved==='review'?'read':chosen.permission??'ask'} onChange={e=>override({...overrides,permission:e.target.value as AgentPolicy['permission']})}>
+              {Object.entries(permissions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></>:
+              <span className="small">{w.dirty?'尚未保存':'草稿已同步'}</span>}
+          </div><div className="row">{steering&&<button className="btn" onClick={()=>void perform({kind:'stop',job:active.id})}><Square/>停止</button>}
+            <button className="send" disabled={locked||!draft.body.trim()||!!pending} aria-label={steering?'追加要求':'发送'} onClick={()=>void submit()}><ArrowUp/></button>
+          </div></div>
+        </div>
+        <div className="center hint">{stoppingHere?'正在停止，结束后可发送下一条':steering?active.taskId?'执行中 · 补充要求会在本轮结束后发送':'执行中 · Codex 回合可追加要求':
+          <> <GitBranch/>{header}　·　Enter 发送　Option + Enter 换行</>}</div>
+      </div>
+    </main>
+    <aside className={'right agentAside'+(drawer?' open':'')}>{drawer&&<button className="link" onClick={()=>showDrawer(false)}>关闭任务</button>}{sidebar}</aside>
+    {config&&policy&&<ProjectSettings policy={policy} close={()=>setConfig(false)} save={async value=>{
+      if(await perform({kind:'save',project:selected,policy:value})){override({});setConfig(false)}
+    }}/>}
+    {preview&&<dialog className="codePreview" ref={node=>{if(node&&!node.open)node.showModal()}} onCancel={()=>setPreview(undefined)}>
+      <div className="spread"><b>{preview.path}</b><button aria-label="关闭文件" onClick={()=>setPreview(undefined)}><X/></button></div>
+      <CodeBlock source={preview.source} lang={preview.path.split('.').pop()??''}/>
+      <button className="btn primary" disabled={locked} onClick={()=>{
+        w.update({body:(draft.body?draft.body+' ':'')+preview.path+' '});setPreview(undefined);editor.current?.focus()
+      }}><CheckCircle2/>加入问题</button>
+    </dialog>}
+  </>
+}

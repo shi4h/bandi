@@ -1,6 +1,7 @@
 import {app,dialog,shell,BrowserWindow,ipcMain,utilityProcess,type IpcMainInvokeEvent} from 'electron'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
+import type {AgentCommand} from '../shared/agent'
 import {pathToFileURL} from 'node:url'
 import {actions,codeExtensions,toolOperation,type ToolOperation,type ToolSettings,type Action,type CodexStatus,type ProjectStatus} from '../shared/local'
 import {trusted,type HostAnswer} from './channel'
@@ -58,14 +59,14 @@ function check(event:IpcMainInvokeEvent) {
 }
 
 /** 通信序号只关联本次应答。文件核权专用消息不含键盘输入，超时后不重发任何操作。 */
-function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organization?:unknown;command?:AuthCommand|ReviewCommand;choice?:ToolOperation}) {
+function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organization?:unknown;command?:AuthCommand|ReviewCommand|AgentCommand;choice?:ToolOperation}) {
   const seq=++next
   return new Promise<Reply>(resolve=>{
     const fail=()=>{replies.delete(seq);resolve({requestId:cmd.requestId??'',error:'OFFLINE'})}
     if (!worker) return fail()
     // 真实复核还需启动独立客户端，原八秒常在收件后过早显示离线。仅新双仓交接按一次完整期限等待。
     const acquiring=delivery&&typeof __PROJECT_DELIVERY__==='boolean'&&__PROJECT_DELIVERY__&&
-      cmd.op==='delivery'&&'command' in cmd&&cmd.command?.op==='handoff'
+      cmd.op==='delivery'&&'command' in cmd&&cmd.command&&'op' in cmd.command&&cmd.command.op==='handoff'
     // 等待上限不代表允许重发。服务关闭或迟到仍撤销原应答，其余本地操作沿用短时限。
     const timer=setTimeout(fail,acquiring?110_000:8000)
     replies.set(seq,value=>{clearTimeout(timer);replies.delete(seq);value?resolve(value):fail()})
@@ -78,7 +79,7 @@ function startService() {
   if (worker || exiting) return
   // 重连只恢复本机执行位置，失去原观察和管道后必须重新作出验证决定。
   const env=runtime?{...process.env,...projectEnv,BANDI_CODEX_RUNTIME:runtime}:process.env
-  worker=utilityProcess.fork(join(__dirname,'service.cjs'),[app.getPath('userData')],{serviceName:'班底本地服务',env})
+  worker=utilityProcess.fork(join(__dirname,'service.cjs'),[app.getPath('userData')],{serviceName:process.platform==='darwin'?'OnCue 本地服务':'班底本地服务',env})
   worker.on('message',msg=>{
     if (approval&&typeof msg.actionChanged==='string') {
       // 工作台只收范围和重读提示，执行回执仍须从原项目核权读取。
@@ -180,14 +181,14 @@ async function intent(event:IpcMainInvokeEvent,raw:unknown) {
     if(typeof __CLI_SETTINGS__!=='boolean'||!__CLI_SETTINGS__)return {requestId:action.requestId,error:'INVALID_REQUEST'}
     if(action.op==='project.add') {
       const picked=await dialog.showOpenDialog(win,{title:'添加本地项目',buttonLabel:'添加项目',
-        message:'在项目中发送问题时，班底会把相关源码片段交给所选模型。',properties:['openDirectory','dontAddToRecent']})
+        message:'项目智能体在此目录工作，可按所选权限读取文件、执行命令并向模型提供上下文。',properties:['openDirectory','dontAddToRecent']})
       check(event)
       if(picked.canceled)return {requestId:action.requestId,viewId:action.viewId}
       return ask({...action,paths:picked.filePaths})
     }
     // 移除只撤销本地目录关联。项目行已经显示名称和路径，页面仅向服务传递编号。
-    const choice=await dialog.showMessageBox(win,{message:'从班底移除此项目？',
-      detail:'磁盘文件、聊天记录和草稿会保留。重新添加同一文件夹即可恢复会话。',
+    const choice=await dialog.showMessageBox(win,{message:'从 OnCue 移除此项目？',
+      detail:'定时检查会关闭。磁盘文件、聊天记录和草稿会保留。重新添加同一文件夹即可恢复会话。',
       buttons:['取消','移除项目'],cancelId:0,defaultId:0})
     check(event)
     if(choice.response!==1)return {requestId:action.requestId,viewId:action.viewId}
@@ -196,6 +197,7 @@ async function intent(event:IpcMainInvokeEvent,raw:unknown) {
     case 'chat.source':case 'task.source':case 'task.review':case 'task.redo':case 'source.pick':
       return chooseSources(event,parsed.data)
   }
+  if(parsed.data.op==='agent'&&(typeof __CLI_SETTINGS__!=='boolean'||!__CLI_SETTINGS__))return {requestId:parsed.data.requestId,error:'INVALID_REQUEST'}
   return ask(parsed.data)
 }
 
@@ -321,6 +323,7 @@ function focusWorkspace() {
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else app.whenReady().then(()=>{
+  if(typeof __CLI_SETTINGS__==='boolean'&&__CLI_SETTINGS__&&!app.isPackaged)app.dock?.setIcon(join(__dirname,'oncue.png'))
   win=workspaceWindow()
   ipcMain.handle('intent',intent)
   // 同窗项目只接受固定意图，题号、投递次数和进度都由宿主持有。

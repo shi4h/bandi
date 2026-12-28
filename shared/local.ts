@@ -10,18 +10,17 @@ import type {Review} from '../desktop/question'
 import type {Preview} from '../desktop/sources'
 import {z} from 'zod'
 import type {Records} from '../desktop/records'
+import {agentCommand,cliEngines,modelRoute,type AgentReply} from './agent'
+export {cliEngines} from './agent'
 
 const requestId=z.uuid()
-export const cliEngines=['Codex','Antigravity','Gemini'] as const
 export const codeExtensions=['json','toml','xml','ts','tsx','js','jsx','mjs','vue','py','rs','go','java','swift','css']
 export type CliEngine=typeof cliEngines[number]
 export type EngineChoice=CliEngine|'relay'
 export const workRoles=['development','review'] as const
 export const roleLabels={development:'主力开发',review:'代码审核'}
-const modelRoute=z.strictObject({engine:z.enum(['',...cliEngines]),
-  model:z.string().trim().max(100).regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]*)*)?$/)})
-  .refine(route=>!!route.engine||!route.model)
-export const roleSettings=z.strictObject({development:modelRoute,review:modelRoute})
+export const roleSettings=z.strictObject({development:modelRoute,review:modelRoute,lead:modelRoute.optional(),
+  analysis:modelRoute.optional(),test:modelRoute.optional(),docs:modelRoute.optional()})
 export type RoleSettings=z.infer<typeof roleSettings>
 export const toolOperation=z.union([z.enum(['list','scan','relay',...cliEngines]),roleSettings])
 export type ToolOperation=z.infer<typeof toolOperation>
@@ -49,6 +48,7 @@ const decision=z.strictObject({id:z.uuid(),revision:z.int().positive()})
 // 严格拒绝多余字段，页面没有文件路径、任意通道、命令或执行入口。
 export const actions=z.discriminatedUnion('op',[
   z.strictObject({op:z.literal('workspace.open'),requestId}),
+  z.strictObject({op:z.literal('agent'),...view,command:agentCommand}),
   z.strictObject({op:z.literal('project.add'),...view}),
   z.strictObject({op:z.literal('project.remove'),...view,projectId:z.uuid()}),
   z.strictObject({op:z.literal('view.subscribe'),...view,lookup:z.uuid().optional()}),
@@ -114,6 +114,7 @@ export type TaskStatus=TaskSummary&{
       remaining:number;budgetRevision:number;canRedo:boolean;comparison?:ReturnType<typeof compareDocuments>;retrySave:boolean}}
 }
 export type Answer={
+  agent?:AgentReply
   requestId:string;viewId?:string;snapshot?:Snapshot;history?:HistoryPage;previews?:Preview[];openChatId?:string;projectPaths?:string[]
   task?:TaskDraft;status?:TaskStatus;source?:{available:boolean;text?:string};memory?:MemoryItem;memories?:MemoryItem[]
   accepted?:number;reason?:string;review?:Review;preview?:ExportPreview;error?:string

@@ -8,7 +8,7 @@ import {notices} from './win-portable.mjs'
 
 /** 用仓库图标生成各档 ICNS。root（string）为本次独占构建目录，resources（string）为包内资源目录。 */
 function icon(root,resources) {
-  const set=join(root,'bandi.iconset')
+  const set=join(root,'oncue.iconset')
   mkdirSync(set)
   for(const size of [16,32,128,256,512]) {
     for(const scale of [1,2]) {
@@ -17,7 +17,7 @@ function icon(root,resources) {
       execFileSync('/usr/bin/sips',['-s','format','png','-z',px,px,'src/logo.svg','--out',file])
     }
   }
-  execFileSync('/usr/bin/iconutil',['-c','icns',set,'-o',join(resources,'bandi.icns')])
+  execFileSync('/usr/bin/iconutil',['-c','icns',set,'-o',join(resources,'oncue.icns')])
   rmSync(set,{recursive:true})
 }
 
@@ -38,20 +38,25 @@ async function host(folder) {
 /** 在 root（string，本次新建目录）制作 Apple 芯片本机应用，签名验证后返回应用路径 Promise<string>。 */
 async function pack(root) {
   const dist=resolve(dirname(electron),'../../..')
-  const bundle=join(root,'班底.app'),contents=join(bundle,'Contents'),resources=join(contents,'Resources')
+  const bundle=join(root,'OnCue.app'),contents=join(bundle,'Contents'),resources=join(contents,'Resources')
   const plist=join(contents,'Info.plist'),folder=join(resources,'app')
   const {version}=JSON.parse(readFileSync('package.json','utf8'))
   execFileSync('/usr/bin/ditto',[join(dist,'Electron.app'),bundle])
-  renameSync(join(contents,'MacOS/Electron'),join(contents,'MacOS/班底'))
+  renameSync(join(contents,'MacOS/Electron'),join(contents,'MacOS/OnCue'))
   rmSync(join(resources,'default_app.asar'))
   rmSync(join(resources,'electron.icns'))
   execFileSync('/usr/bin/plutil',['-remove','ElectronAsarIntegrity',plist])
-  const fields={CFBundleDisplayName:'班底',CFBundleName:'班底',CFBundleExecutable:'班底',CFBundleIconFile:'bandi.icns',
+  const fields={CFBundleDisplayName:'OnCue',CFBundleName:'OnCue',CFBundleExecutable:'OnCue',CFBundleIconFile:'oncue.icns',
     CFBundleIdentifier:'com.shi4h.bandi.workbench',CFBundleShortVersionString:version,CFBundleVersion:version}
   for(const [key,value] of Object.entries(fields))execFileSync('/usr/bin/plutil',['-replace',key,'-string',value,plist])
   icon(root,resources)
   for(const name of ['LICENSE','LICENSES.chromium.html'])copyFileSync(join(dist,name),join(resources,name))
   notices(resources,false)
+  // Mac 窗口中的 Markdown、表格和代码高亮依赖分别使用 MIT、MIT 和 BSD-3-Clause。
+  for(const name of ['react-markdown','remark-gfm','highlight.js']) {
+    const license=name==='highlight.js'?'LICENSE':'license'
+    copyFileSync(join('node_modules',name,license),join(resources,'licenses',name+'.txt'))
+  }
   await application(folder,undefined,true)
   await host(folder)
   execFileSync('/usr/bin/codesign',['--force','--deep','--sign','-',bundle])

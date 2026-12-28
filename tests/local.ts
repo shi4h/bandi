@@ -9,11 +9,150 @@ import {Channel,trusted} from '../desktop/channel'
 import {matches} from '../shared/view'
 import {DatabaseSync} from 'node:sqlite'
 import {Records} from '../desktop/records'
+import {AgentManager} from '../desktop/agentManager'
+import {LocalProjects} from '../desktop/localProjects'
+import {defaultPolicy,folderRequest,newTaskBody,resolveRole,taskTitle,turnChoice,type AgentCommand} from '../shared/agent'
+import {managerPlan,managerPrompt,projectReply,projectRole} from '../desktop/managerPlan'
 
 /** 每次独立分配临时根，所有样本均为虚构数据。 */
 export function fresh() {
   return fs.mkdtempSync(join(tmpdir(),'bandi-test-'))
 }
+
+test('OnCue 角色识别兼容显式分工，分析与写入需求按原文区分',()=>{
+  assert.equal(resolveRole('请分析项目入口','auto'),'analysis')
+  assert.equal(resolveRole('分析后修复异常','auto'),'development')
+  assert.equal(resolveRole('请审核代码','auto'),'review')
+  assert.equal(resolveRole('写一份文档','auto'),'docs')
+  assert.equal(resolveRole('测试一下','auto'),'test')
+  assert.equal(resolveRole('请审核代码','development'),'development')
+})
+
+test('OnCue 任务分工接受明确点名，排除引用、否定句和提问',()=>{
+  const expected={role:'development',engine:'Antigravity',review:'Gemini'}
+  for(const request of ['Antigravity 开发，Gemini 审核 新增一个登录功能','新任务：@Antigravity 开发，Gemini 审核',
+    'demo 这次使用 antigravity 进行代码开发，再让 Gemini 负责代码审核'])assert.deepEqual(turnChoice(request,'demo'),expected)
+  assert.deepEqual(turnChoice('用 Codex 实现登录，Antigravity 测试，Gemini 审核'),{...expected,engine:'Codex',test:'Antigravity'})
+  for(const text of ['登录需要验证码','想了解 Antigravity','不要再用 Antigravity 开发','Codex 开发环境怎么配置？',
+    '文档里写“Antigravity 开发，Gemini 审核”','```\n用 Codex 开发\n```'])assert.equal(turnChoice(text),undefined)
+  assert.ok('error' in turnChoice('让 Codex 开发，让 Gemini 开发')!)
+  assert.equal(newTaskBody('新任务：检查测试'),'检查测试')
+  assert.equal(newTaskBody('demo 新任务：检查测试','demo'),'检查测试')
+  assert.equal(taskTitle('Antigravity 开发，Gemini 审核 新增一个登录功能','demo'),'新增一个登录功能')
+  assert.equal(newTaskBody('查看新任务'),undefined)
+})
+
+test('OnCue 总管直接回答只展示一次，完整分工只接受单个角色',()=>{
+  assert.equal(projectReply('ONCUE_RO'),'')
+  assert.equal(projectReply('ONCUE_ROLE=review'),'')
+  assert.equal(projectRole('ONCUE_ROLE=review'),'review')
+  assert.equal(projectRole('已看完项目。'),undefined)
+  assert.equal(projectReply('项目说明'),'项目说明')
+  for(const reply of ['ONCUE_ROLE=unknown','ONCUE_ROLE=development\nedit','ONCUE_ROLE=lead'])assert.throws(()=>projectRole(reply))
+})
+
+test('OnCue 主会话识别文件夹与只读需求，保留普通问答和网址，多个目录要求明确目标',()=>{
+  const path='/Users/example/gptPro/azt-toc-badge'
+  assert.deepEqual(folderRequest(path+' 看一下这个项目'),{path,task:'看一下这个项目'})
+  assert.equal(resolveRole('看一下这个项目','auto'),'analysis')
+  assert.deepEqual(folderRequest('请分析'+path+'/'),{path,task:'请分析'})
+  assert.deepEqual(folderRequest('请检查 "~/开发 目录"'),{path:'~/开发 目录',task:'请检查'})
+  assert.deepEqual(folderRequest('~/开发\\ 目录 介绍入口'),{path:'~/开发 目录',task:'介绍入口'})
+  assert.deepEqual(folderRequest('file:///Users/example/My%20Project\n查看入口'),{path:'/Users/example/My Project',task:'查看入口'})
+  assert.ok('error' in folderRequest(path+' 和 ~/demo')!)
+  for(const text of ['你好','/compact','分析 src/utils.ts','打开 https://example.org/Users/example/app'])
+    assert.equal(folderRequest(text),undefined)
+})
+
+test('OnCue 总管分工仅接受在册项目和任务正文，越界、重复或指定权限不能生成派发按钮',()=>{
+  const projects=[{project:randomUUID(),name:'甲',count:1,result:'最近回报'},{project:randomUUID(),name:'乙',count:0}]
+  assert.ok(!managerPrompt(projects,'你好').includes('最近回报'))
+  assert.ok(managerPrompt(projects,'总结任务').includes('最近回报'))
+  const first={project:1,request:'查看入口'},second={project:2,request:'核对文档'}
+  const reply=(tasks:unknown[])=>'按项目执行\n```oncue\n'+JSON.stringify({tasks})+'\n```'
+  const plan=managerPlan(reply([second,first]),projects)
+  assert.equal(plan.output,'按项目执行')
+  assert.deepEqual(plan.assignments?.map(row=>row.project),[projects[1].project,projects[0].project])
+  assert.equal(new Set(plan.assignments?.map(row=>row.id)).size,2)
+  for(const tasks of [[first,first],[first,{...second,project:3}],[{...first,permission:'edit'}],[]])
+    assert.deepEqual(managerPlan(reply(tasks),projects),{output:reply(tasks)})
+})
+
+test('OnCue 绑定视图隔离项目，客户端缺失保留草稿，移除解除定时执行，重连撤销旧审批',async t=>{
+  const root=fresh(),records=new Records(root),channel=new Channel(records)
+  t.after(async()=>{
+    await records.agents?.close()
+    channel.close()
+    records.db.close()
+    fs.rmSync(root,{recursive:true,force:true})
+  })
+  records.personalDefault='Codex'
+  const {scopeId,botId}=records.identity()
+  const projects=records.projects=new LocalProjects(records.db,root)
+  records.agents=new AgentManager(records,()=>undefined)
+  const ids=['first','second'].map(name=>{
+    const path=join(root,name)
+    fs.mkdirSync(path)
+    fs.writeFileSync(join(path,'README.md'),name)
+    return projects.add(scopeId,botId,path)
+  })
+  const [project,other]=ids
+  const view={scopeId,chatId:project,revision:0,viewId:randomUUID()}
+  const send=(command:AgentCommand)=>channel.handle({...view,op:'agent',command,requestId:randomUUID()})
+  assert.equal(send({kind:'list'}).error,'SCOPE_DENIED')
+  channel.handle({...view,op:'view.subscribe',requestId:randomUUID()})
+  assert.equal(send({kind:'file',project,path:'README.md'}).agent?.file,'first')
+  assert.ok(send({kind:'file',project,path:'../second/README.md'}).agent?.error)
+  assert.ok(send({kind:'file',project,tree:randomUUID(),path:'README.md'}).agent?.error)
+  assert.ok(send({kind:'file',project:other,path:'README.md'}).agent?.error)
+  assert.equal(send({kind:'save',project,policy:{...defaultPolicy,interval:'daily',schedule:'检查',memory:'记忆'}}).agent?.accepted,true)
+  assert.ok(send({kind:'list'}).agent?.view?.next)
+  records.db.prepare('UPDATE chats SET body=? WHERE id=?').run('保留草稿',project)
+  const command={kind:'start',project,role:'auto',permission:'ask',fresh:false,worktree:false,engine:'Codex',review:false,test:false} as const
+  assert.equal(channel.handle({...view,op:'agent',requestId:randomUUID(),command:{...command,cwd:root}}).error,'INVALID_REQUEST')
+  assert.ok(send(command).agent?.error)
+  assert.equal(records.locate(view).draft.body,'保留草稿')
+  assert.equal(send({kind:'list'}).agent?.view?.total,0)
+  projects.remove(view)
+  assert.equal(projects.add(scopeId,botId,join(root,'first')),project)
+  const restored=send({kind:'list'}).agent?.view
+  assert.equal(restored?.policy?.interval,'off')
+  assert.equal(restored?.policy?.memory,'记忆')
+  await records.agents.close()
+  const id=randomUUID(),approval=randomUUID()
+  records.db.prepare('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,1)')
+    .run(id,scopeId,project,JSON.stringify({id,project,state:'running',approvals:[{id:approval}]}))
+  records.agents=new AgentManager(records,()=>undefined)
+  const job=send({kind:'list'}).agent?.view?.jobs[0]
+  assert.equal(job?.state,'interrupted')
+  assert.deepEqual(job?.approvals,[])
+  assert.ok(send({kind:'answer',job:id,approval,value:'允许一次'}).agent?.error)
+  assert.ok(send({...command,project:'manager'}).agent?.error)
+  const main={...view,chatId:records.locate().chatId,viewId:randomUUID()}
+  channel.handle({...main,op:'view.subscribe',requestId:randomUUID()})
+  records.db.prepare("UPDATE chats SET engine='review' WHERE id=?").run(main.chatId)
+  assert.equal(records.locate(main).target.engine,'Codex')
+  const seq=records.db.prepare('SELECT seq FROM local_projects.jobs WHERE id=?').get(id)!.seq
+  records.db.prepare('INSERT INTO local_projects.agent_tasks(id,scope,project,tree,title,latest,state) VALUES(?,?,?,?,?,?,?)')
+    .run(id,scopeId,project,'','登录功能',seq,'ended')
+  const finish={kind:'finish',project,taskId:id,latest:id,closed:true} as const
+  const manage=(command:AgentCommand)=>channel.handle({...main,op:'agent',requestId:randomUUID(),command}).agent!
+  assert.ok(manage({...finish,project:other}).error)
+  assert.ok(manage({...finish,latest:randomUUID()}).error)
+  assert.equal(manage({kind:'list'}).view?.tasks?.[0].status,'待验收')
+  assert.equal(manage(finish).accepted,true)
+  assert.equal(manage({kind:'list'}).view?.tasks?.[0].status,'已完成')
+  assert.equal(manage({...finish,closed:false}).accepted,true)
+  const path=join(root,'new-project')
+  fs.mkdirSync(path)
+  const body=path+' 看一下这个项目'
+  records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(body,main.chatId)
+  const dispatch={...main,op:'agent',requestId:randomUUID(),command:{...command,project:'draft'}}
+  assert.ok(channel.handle(dispatch).agent?.error)
+  assert.equal(records.locate(main).draft.body,body)
+  assert.equal(projects.list(scopeId,botId).length,2)
+  assert.equal(channel.handle({...dispatch,command:{...dispatch.command,path}}).error,'INVALID_REQUEST')
+})
 
 test('BASE-01 两次打开只产生一份身份，未知尝试不重发，外部历史零枚举',t=>{
   const root=fresh()

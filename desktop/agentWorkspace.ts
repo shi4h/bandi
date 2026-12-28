@@ -1,0 +1,53 @@
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
+import {lstatSync} from 'node:fs'
+import {dirname,join} from 'node:path'
+import {directory,entries,manifests} from './projectIndex'
+import type {Candidate} from '../shared/projectIndex'
+
+const execute=promisify(execFile)
+/** 验证 root（项目身份），返回实际目录。替换或移动后要求用户重新关联。 */
+export function checkedRoot(root:Candidate) {
+  try {if(directory(root.path).identity===root.identity)return root.path}catch { /* 不回显系统路径。 */ }
+  throw Error('项目目录已移动或被替换，请重新添加项目。')
+}
+
+/** 从 root（已授权项目）首层清单推断技术栈，返回标签列表，不执行项目脚本。 */
+export function projectStack(root:Candidate):string[] {
+  const names=new Set(entries(root,{entries:4096,folders:1}).filter(entry=>entry.isFile()).map(entry=>entry.name))
+  const labels=new Map(manifests).set('Package.swift','Swift').set('AGENTS.md','AGENTS.md')
+  return [...new Set([...labels].filter(([name])=>names.has(name)).map(([,label])=>label))]
+}
+
+/** 在 root（项目）调用受限参数 args（由宿主构造的 string[]）。返回 Git 标准输出，限定时长、输出及本地钩子。 */
+async function git(root:Candidate,args:string[]) {
+  const cwd=checkedRoot(root)
+  if(!lstatSync(join(cwd,'.git'),{throwIfNoEntry:false}))throw Error('需要选择 Git 仓库根目录。')
+  const {stdout}=await execute('/usr/bin/git',['--no-optional-locks','-c','core.hooksPath=/dev/null',
+    '-c','core.fsmonitor=false','-c','color.ui=false',...args],{cwd,timeout:15000,maxBuffer:1024*1024,
+    env:{PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',LC_ALL:'C'}})
+  checkedRoot(root)
+  return stdout.trimEnd()
+}
+
+/** 返回 root（项目）当前分支、HEAD、跟踪状态和变更统计。只读本地远端跟踪引用。 */
+export async function gitSummary(root:Candidate) {
+  try {
+    const status=await git(root,['-c','core.quotePath=false','status','-sb','--untracked-files=normal'])
+    const head=await git(root,['rev-parse','--verify','HEAD']).catch(()=>'')
+    const changes=head?await git(root,['diff','--no-ext-diff','--no-textconv','--stat','HEAD','--']).catch(()=>''):''
+    return [status,head&&'HEAD '+head,changes].filter(Boolean).join('\n').slice(0,10000)
+  } catch {return ''}
+}
+
+/** 仅在用户选择独立工作树时，从 root（仓库）当前提交建立 id（任务 UUID）对应分支，返回新目录身份。
+ * 目录保留供查看和后续开发，不移动原项目的未提交内容。 */
+export async function createWorktree(root:Candidate,id:string) {
+  const suffix=id.slice(0,12)
+  const path=join(dirname(root.path),root.name+'-oncue-'+suffix)
+  if(lstatSync(path,{throwIfNoEntry:false}))throw Error('独立工作目录已存在。')
+  try {
+    await git(root,['worktree','add','-b','oncue/'+suffix,'--',path,'HEAD'])
+    return directory(path)
+  } catch {throw Error('工作树创建未核实，请检查 Git 仓库、HEAD 和相邻目录。')}
+}
