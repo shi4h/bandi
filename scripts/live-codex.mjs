@@ -50,19 +50,18 @@ function userProfile() {
   return profile
 }
 
-/** 主进程、预载和服务锁定同一新目录。普通构建没有宿主注入点，页面无法动态打开真实通道。 */
-async function application(folder,profile) {
+/** 在 folder（string）构建绑定 profile（string）的应用，返回 Promise<void>。workbench（boolean）仅为问答工作台启用组织和本地队列。 */
+async function application(folder,profile,workbench) {
   mkdirSync(folder)
   writeFileSync(join(folder,'package.json'),JSON.stringify({name:'bandi-codex',main:'main.cjs'}))
   cpSync(resolve('dist/ui'),join(folder,'ui'),{recursive:true})
   // 服务以外的构建不导入驱动和进程启动逻辑，One 的许可随服务打包保留。
+  const define=workbench?{__ORG_PROFILE__:JSON.stringify(profile),__QUEUE_TRIAL__:'true',__WORKBENCH__:'"questions"'}:
+    {__LIVE_PROFILE__:JSON.stringify(profile)}
   const options={bundle:true,platform:'node',target:'node24',outdir:folder,outExtension:{'.js':'.cjs'},
-    define:{__LIVE_PROFILE__:JSON.stringify(profile)},external:['electron','node-pty'],logLevel:'silent'}
+    define,external:['electron','node-pty'],logLevel:'silent'}
   await build({...options,entryPoints:['desktop/main.ts','desktop/preload.ts']})
-  const setup=join(folder,'setup.ts')
-  const source=JSON.stringify(resolve('desktop/providers/liveCodex.ts').replaceAll('\\','/'))
-  writeFileSync(setup,'export {LiveCodex as __LIVE_SETUP__} from '+source,{flag:'wx'})
-  await build({...options,entryPoints:['desktop/service.ts'],inject:[setup]})
+  await build({...options,entryPoints:['desktop/service.ts'],inject:['scripts/workbench-setup.ts']})
 }
 
 /** 只读本次临时验收计数，未经调用的阶段没有记录。用户入口不写此文件。 */
@@ -96,27 +95,38 @@ async function measure(options,mode) {
   }
 }
 
-/** 根据 args（string[]）启动手动单窗或指定验收，返回 Promise<void>。手动窗口关闭后保留专用库，验证资格仅本次有效。 */
+/** 根据 args（string[]）启动手动单窗或指定验收，返回 Promise<void>。个人专用库可重开，同窗手动库仅本次有效。 */
 async function launch(args) {
-  const verify=args.length===1&&['--verify','--stop','--long'].includes(args[0])
+  const [mode]=args
+  if (mode==='--workbench'&&process.platform==='win32') {
+    // Windows 使用原双仓控制器，由它继续核对手动、离线、验收与停止参数。
+    const controller=spawn('python',['-B','-X','utf8','-m','scripts.workbench_live',...args.slice(1)],{stdio:'inherit'})
+    const [code]=await once(controller,'exit')
+    process.exitCode=code??1
+    return
+  }
   const supported=process.platform==='win32'||(mac&&process.arch==='arm64')
-  if (!supported||(args.length&&!verify)) throw Error('UNSUPPORTED')
+  const workbench=mac&&(mode==='--workbench'||mode==='--verify-workbench')
+  const verify=['--verify','--stop','--long'].includes(mode)||mac&&mode==='--verify-workbench'
+  if (!supported||args.length>1||(args.length&&!verify&&!workbench)) throw Error('UNSUPPORTED')
   const root=realpathSync.native(mkdtempSync(join(tmpdir(),'bandi-live-')))
   const created=lstatSync(root,{bigint:true})
   try {
-    const folder=join(root,'app'),profile=verify?join(root,'profile'):userProfile()
-    if (verify) mkdirSync(profile)
-    await application(folder,profile)
+    const temporary=verify||workbench
+    const folder=join(root,'app'),profile=temporary?join(root,'profile'):userProfile()
+    if (temporary) mkdirSync(profile)
+    await application(folder,profile,workbench)
     // Electron 只得到程序位置和独立环境。运行目录与原生客户端的配置、历史和安装包分开。
     const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:root,TEMP:root,TMP:root,TMPDIR:root,
       USERPROFILE:root,HOME:root,APPDATA:root,LOCALAPPDATA:root,BANDI_CODEX_RUNTIME:runtime()}
-    if (verify) return await measure({root,folder,profile,env:{...env,BANDI_CODEX_MEASURE:'1'}},args[0])
+    if (verify) return await measure({root,folder,profile,workbench,env:{...env,BANDI_CODEX_MEASURE:'1'}},mode)
+    if (workbench) console.log('临时工作台退出后清理本次资料。项目队列为本地模拟，个人问答需单独验证。')
     console.log('仅限虚构资料。点击“验证第三方 Codex”会外发四题，可能计费。')
     const child=spawn(electron,['--user-data-dir='+profile,folder],{cwd:root,env,stdio:'ignore'})
     const [code]=await once(child,'exit')
     if (code!==0) throw Error('EXIT')
   } finally {
-    // Mac 手动模式的临时包与资料库分离。验收模式保留各批独立截图和计量文件。
+    // Mac 仅回收此次手动包及其中的临时工作台。个人专用库位于包外，验收保留各批证据。
     if (mac&&!verify) {
       const current=lstatSync(root,{bigint:true})
       if (current.dev!==created.dev||current.ino!==created.ino||realpathSync.native(root)!==root) throw Error('PROFILE')

@@ -2,6 +2,7 @@ import {createHash,randomBytes} from 'node:crypto'
 import {lstatSync,mkdirSync,readdirSync,realpathSync,renameSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {basename,dirname,join} from 'node:path'
+import {isDeepStrictEqual} from 'node:util'
 import {prepareFileSample} from './file-sample.mjs'
 import {localGitTool} from './file-tools.mjs'
 import {isolatedPaths,orgSample} from './org-sample.mjs'
@@ -50,19 +51,39 @@ function locations({root,profile,sample}) {
   return dirs.map(path=>identity(path)).join('|')
 }
 
-/** 仅在实窗包消费过许可后调用。固定本轮样本的物理身份，选框只返回该父目录，不接触系统的最近资料。 */
+/** 首次选择时才有本轮虚构选段。绑定文件与父目录，后续回查只能返回原物理件，版本内容由资料服务复核。 */
+function restrictExcerpt(scope,original) {
+  const folder=join(scope.root,'personal-question'),path=join(folder,'灯会清单.md')
+  const filters=[{name:'文本和表格',extensions:['md','txt','xlsx']}]
+  const pick={title:'选择本地资料（最多 8 份）',filters,properties:['openFile','multiSelections','dontAddToRecent']}
+  const check={title:'选择当时引用的原件，仅核对该版本和位置',filters,properties:['openFile','dontAddToRecent']}
+  let first
+  /** 只认主进程现用两种选择用途。错误用途、换件和首次选取前回查都按取消处理。 */
+  return options=>{
+    const choosing=isDeepStrictEqual(options,pick)
+    if(!choosing&&(!first||!isDeepStrictEqual(options,check)))return
+    // 只按扩展名和路径检查时，同名重建可以绕过限制。目录及原件各自固定，拒绝链接和跨根替换。
+    if(locations(scope)!==original)return
+    const parent=identity(folder),file=identity(path,true)
+    if(!file)return
+    first??={parent,file}
+    if(parent===first.parent&&file===first.file)return path
+  }
+}
+
+/** 仅在实窗包消费过许可后调用。固定本轮样本的物理身份，选框只返回该父目录或已核实的选段原件。 */
 export function restrictTrialDialogs(dialog,scope) {
   const original=locations(scope)
+  const excerpt=scope.acceptance==='bench'?restrictExcerpt(scope,original):undefined
   /** 只认可组织绑定的固定用途，任何其他请求或样本被替换都按用户取消处理，不能回退到系统选框。 */
   async function choose(_owner,options) {
     const {title,properties}=options??{}
     const refuse={canceled:true,filePaths:[]}
     // 同窗选区验收只认当批固定的虚构灯会文件，拒绝链接、目录替换、文件另存和其他选择。
-    if(scope.acceptance==='bench'&&properties?.includes('openFile')&&!properties.includes('openDirectory')&&
-      options.filters?.[0]?.extensions?.join(',')==='md,txt,xlsx'){
-      const path=join(scope.root,'personal-question','灯会清单.md')
+    if(excerpt&&Array.isArray(properties)&&properties.includes('openFile')){
       try {
-        if(locations(scope)===original&&identity(path,true))return {canceled:false,filePaths:[path]}
+        const file=excerpt(options)
+        if(file)return {canceled:false,filePaths:[file]}
       } catch {return refuse}
       return refuse
     }

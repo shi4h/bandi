@@ -42,7 +42,8 @@ export async function openTrial(width,mode='记录') {
 export async function locate({app,page}) {
   // 提议等待期间搜索或只看项目会隐藏会话下的“工作总览”，旧定位因此超时、提议失联。
   // 改用不受列表筛选影响的同窗导轨，不清空本人的搜索，也不按项目名猜测申请归属。
-  const rail=page.getByRole('complementary',{name:'快捷导轨',exact:true})
+  // Mira 新版将导轨声明为工具栏。按旧的补充区域查询会等不到审批入口，只改自动定位，保留原筛选。
+  const rail=page.getByRole('toolbar',{name:'快捷导轨',exact:true})
   await button(rail,'快捷进入总览').click()
   const line=await rows(page,1)
   const ref=await reference(line)

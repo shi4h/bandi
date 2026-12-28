@@ -26,14 +26,16 @@ if (trial && app.getPath('userData')!==__ORG_PROFILE__) throw Error('测试目�
 declare const __LIVE_PROFILE__:string
 const live=typeof __LIVE_PROFILE__==='string'
 if (live&&(trial||app.getPath('userData')!==__LIVE_PROFILE__)) throw Error('问答目录不匹配')
-// 同窗专用构建沿用独立双仓新库。旧预览、个人专用库与项目演练均不能由环境变量切换模式。
-declare const __WORKBENCH__:boolean
-const workbench=typeof __WORKBENCH__==='boolean'&&__WORKBENCH__
-if(workbench&&(!delivery||live))throw Error('同窗能力不完整')
+// 同窗能力由编译期固定。Mac 组织库仅接入个人问答，双仓包另有项目执行通道。
+declare const __WORKBENCH__:boolean|'questions'
+const workbench=typeof __WORKBENCH__!=='undefined'&&__WORKBENCH__
+const projectWorkbench=workbench===true
+if(workbench==='questions'&&(!trial||approval||live))throw Error('问答工作台目录不符')
+if(projectWorkbench&&(!delivery||live))throw Error('同窗能力不完整')
 const runtime=live||workbench?process.env.BANDI_CODEX_RUNTIME:undefined
 if (live||workbench) delete process.env.BANDI_CODEX_RUNTIME
 // 服务重连只读队列状态。随机握手不应留在渲染进程、终端或用户启动的测试命令环境中。
-const projectEnv=workbench?{BANDI_PROJECT_CHANNEL:process.env.BANDI_PROJECT_CHANNEL,
+const projectEnv=projectWorkbench?{BANDI_PROJECT_CHANNEL:process.env.BANDI_PROJECT_CHANNEL,
   BANDI_WORKBENCH_GIT:process.env.BANDI_WORKBENCH_GIT}:undefined
 if(workbench){
   delete process.env.BANDI_PROJECT_CHANNEL
@@ -294,7 +296,7 @@ else app.whenReady().then(()=>{
   win=workspaceWindow()
   ipcMain.handle('intent',intent)
   // 同窗项目只接受固定意图，题号、投递次数和进度都由宿主持有。
-  if(workbench)ipcMain.handle('project-run',async(event,op)=>{
+  if(projectWorkbench)ipcMain.handle('project-run',async(event,op)=>{
     check(event)
     if(!['status','begin','stop'].includes(op))throw Error('INVALID_REQUEST')
     const reply=await ask({op:'project.'+op,requestId:randomUUID()})

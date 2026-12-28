@@ -132,26 +132,35 @@ async function recover(ui,attempt,output,disconnected=false) {
   }finally{await finishFiles({app,profile:ui.profile})}
 }
 
-/** 开发和独立复核全部结束后切回原主会话。只传回计数及用量，题面、答案和配置留在新库。 */
-async function personal(ui,output) {
+/** 开发和独立复核结束后核实同窗回答。reload 限定实装重载，output 仅收脱敏截图，返回计数、用量和核对结果。 */
+async function personal(ui,output,reload) {
   const file=join(ui.profile,'meter.jsonl')
   const rows=()=>existsSync(file)?readFileSync(file,'utf8').trim().split('\n').map(line=>JSON.parse(line)):[]
   const count=()=>rows().filter(m=>m.stage==='ask').length
-  const summary=await checkPersonalQuestion({...ui,count})
+  const summary=await checkPersonalQuestion({...ui,count,reload})
   assert.deepEqual(rows().map(m=>m.stage),['verify','verify','verify','verify','ask'])
   // 从专用临时截图目录只取当前题的已知阶段，避免归档路径、数据库或程序副本。
   const shots=join(ui.root,'shots-personal')
-  for(const name of readdirSync(shots))if(/^(验证-缺证|选区-核对|选区-完成|选区-深色冷灰)-1280\.png$/.test(name))
+  const stages=/^(验证-缺证|选区-核对|选区-完成|选区-深色冷灰)-1280\.png$/
+  // 重载证据只出现在同版核对。禁止从目录拷入计量以外的控制文件或其他截图。
+  for(const name of readdirSync(shots))if(stages.test(name)||reload&&/^选区-重载-(1024|1280|1440)\.png$/.test(name))
     copyFileSync(join(shots,name),join(output,name))
   return {...summary,tokens:rows().map(m=>m.tokens)}
 }
 
-/** 仅显式专用控制器使用本轮空库。手动窗口不代点核对、不改变导航，不在关闭时自动放行申请。 */
+/** 根据控制帧和实装入口匹配唯一模式，返回该批结束回执。手动窗口不代点、不改导航，不在关闭时放行申请。 */
 export async function workbenchWindow({control,input,pipe,delivery,launch}) {
   const {mode}=input
   assert.deepEqual(input,{scenario:'workbench',mode})
   const disconnect=launch&&['disconnect','disconnect-offline'].includes(mode)?pipe.close:undefined
-  assert.ok((disconnect||['manual','verify','stop','offline'].includes(mode))&&process.env.BANDI_CODEX_RUNTIME)
+  const command=mode==='command'&&launch&&process.env.BANDI_WIN_ACCEPTANCE==='stage'
+  const expiry=mode==='expiry'&&launch&&process.env.BANDI_WIN_ACCEPTANCE==='installed'
+  assert.ok((command||disconnect||expiry||['manual','verify','stop','offline'].includes(mode))&&process.env.BANDI_CODEX_RUNTIME)
+  // 过期演练只能接受空的离线宿主位置。涉及实际模型的审批属于另一批次，不能复用那一批的工作台。
+  if(expiry){
+    const runtime=JSON.parse(process.env.BANDI_CODEX_RUNTIME)
+    assert.ok(['home','python','cli','node','repo','binary'].every(key=>runtime[key]==='offline'))
+  }
   const manual=mode==='manual',stop=mode==='stop'||mode==='offline'||!!disconnect
   // Windows 候选必须由已验原件的启动器创建，既不重编译，也不能在启动失败时降级到开发夹具。
   const data=launch?await launch({mode:'bench',channel:pipe.project,runtime:process.env.BANDI_CODEX_RUNTIME}):
@@ -168,12 +177,12 @@ export async function workbenchWindow({control,input,pipe,delivery,launch}) {
     mkdirSync(output)
     if(!manual)await approve(ui,output)
     // 未点击前没有项目程序预检、外发或队列预留。手动窗口关闭导致管道退出，不能模拟用户点击。
-    const decision=await host.read(2048,manual?0:30000).catch(async error=>{
-      // 手动窗口可以只用个人问答。未选择项目便正常退出时，不能报项目失败，也不能自动开始。
-      if(manual&&await Promise.race([exited.then(()=>true),delay(2000,false)]))return null
-      throw error
-    })
-    if(decision===null)return {unused:true}
+    // 程序收尾超过两秒时，旧的退出竞速会误报失败。仅手动未发起时接受空管道，最终仍须核准正常退出。
+    const decision=await host.read(2048,manual?0:30000,manual)
+    if(decision===null){
+      assert.ok(manual)
+      return {unused:true}
+    }
     assert.deepEqual(decision,{begin:true})
     control.write({begin:true,build:identity(data.folder)})
     const {case:caseId}=await control.read()
@@ -191,11 +200,20 @@ export async function workbenchWindow({control,input,pipe,delivery,launch}) {
       assert.deepEqual(await host.read(),{settled:result})
       return {frames,bytes,settled:result}
     }
+    if(expiry){
+      // 此时已由原工作台收到合成提议。过期对照必须自行关闭、重开和回查同一库，不得进入完整交付分支。
+      const probe=await import('./win-accept-expiry.mjs')
+      const report=await probe.expiry(ui)
+      closed=true
+      return report
+    }
     // 复核必须经原服务决定、二版补测及对端挑战，个人问答不借用任何一次项目权限。
     const evidence=join(tmpdir(),'evidence-'+caseId)
     mkdirSync(evidence)
+    // 安装前可以用合成提议查验打包后的本机命令。仅到首版为止，不得进入真实复核或个人问答。
+    if(command)return await delivery(control,host,ui,evidence,'command')
     const report=await delivery(control,host,ui,evidence,false)
-    const question=await personal(ui,output)
+    const question=await personal(ui,output,!!launch)
     assert.equal(ui.app.windows().length,1)
     assert.deepEqual(ui.errors,[])
     return {frames,bytes,report,question}
@@ -204,6 +222,7 @@ export async function workbenchWindow({control,input,pipe,delivery,launch}) {
     if(manual){
       if(child.exitCode===null&&child.signalCode===null)await exited
       assert.equal(child.exitCode,0)
+      assert.equal(child.signalCode,null)
     }else if(!closed)await finishFiles(data)
   }
 }

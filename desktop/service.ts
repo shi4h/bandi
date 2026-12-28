@@ -46,8 +46,8 @@ if (personal&&(trial||process.argv[2]!==__QUESTION_PROFILE__)) throw Error('问�
 declare const __LIVE_PROFILE__:string
 declare const __LIVE_SETUP__:typeof LiveCodex
 const live=typeof __LIVE_PROFILE__==='string'
-declare const __WORKBENCH__:boolean
-const workbench=typeof __WORKBENCH__==='boolean'&&__WORKBENCH__
+declare const __WORKBENCH__:boolean|'questions'
+const workbench=typeof __WORKBENCH__!=='undefined'&&__WORKBENCH__
 if (live&&(trial||personal||process.argv[2]!==__LIVE_PROFILE__)) throw Error('问答目录不匹配')
 
 // 独立服务只接收父进程传入的数据目录，不读取其他客户端的历史。
@@ -68,7 +68,9 @@ function start() {
     const queue=trial&&typeof __QUEUE_TRIAL__==='boolean'&&__QUEUE_TRIAL__
     // 连接在首次播种前及服务重开时都关闭模拟提交，避免重连丢掉原生凭据后可从队列手工补出回执。
     const project=approval&&queue&&typeof __PROJECT_TRIAL__==='boolean'&&__PROJECT_TRIAL__
-    if(workbench&&(!project||!delivery||live||personal))throw Error('同窗能力不完整')
+    // 组织工作台只给个人会话注册 Codex，不能由模拟队列取得项目审批或双仓执行资格。
+    if(workbench==='questions'&&(!queue||approval||personal||live))throw Error('问答工作台能力不符')
+    if(workbench===true&&(!project||!delivery||live||personal))throw Error('同窗能力不完整')
     if (project) isolateProject(records.db,delivery?'delivery':'proposal')
     // 只有本次新建的隔离队列服务负责失联核对，普通应用与其他预览均不读取队列执行记录。
     if (approval&&!created) atomic(records.db,()=>recoverAuth(records.db))
@@ -95,7 +97,7 @@ function start() {
     // 普通进程没有实测授权，注册表保持空。只有独立编译的宿主可以在本服务内登记受控实例。
     const providers=new ProviderInstances()
     // 重开时只恢复原队列，不重新分配提议通道或给旧任务补发权限。
-    const tracking=workbench&&created?new ProjectTracking():undefined
+    const tracking=workbench===true&&created?new ProjectTracking():undefined
     let handoff:NativeHandoff|undefined
     if (auth&&created) {
       if (project) handoff=__PROJECT_SEED__({db:records.db,home:__FILE_ROOT__,auth,providers,tracking,
@@ -115,7 +117,7 @@ function start() {
 const service=start()
 process.parentPort.on('message',async({data:{seq,cmd}})=>{
   // 页面不能指定尝试，停止只作用于当前专用构建中唯一在途提议。
-  if(workbench&&['project.begin','project.stop','project.status'].includes(cmd.op)){
+  if(workbench===true&&['project.begin','project.stop','project.status'].includes(cmd.op)){
     const projectRun=service?.tracking?.handle(cmd.op.slice(8))??{state:'unavailable',bytes:0}
     process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,projectRun}})
     return

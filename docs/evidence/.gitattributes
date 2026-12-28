@@ -3,3 +3,8 @@ p4-win-msi*/*.json -text
 p4-win-trial*/*.json -text
 p4-win-installed*/*.json -text
 p4-win-single*/*.json -text
+# 本轮实装原始回执与汇总按归档字节复核，检出时保留采集端的换行。
+p4-win-accept-state/*.json -text
+p4-win-accept/*/*.json -text
+# 安装器原始回执为 CRLF。逐字节保留，只将回车识别为换行的一部分。
+p4-win-accept-state/安装核对.json whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

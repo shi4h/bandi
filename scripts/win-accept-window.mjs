@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
+import {once} from 'node:events'
 import {mkdirSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -12,7 +13,8 @@ import {confirmTrialExit,verify} from './win-window.mjs'
 import {safeJson} from './win-report.mjs'
 
 // 只接受已在本机逐件核准的同一安装候选。构建后按包和清单的完整摘要钉住，禁止借用旧版回执。
-const accepted={package:'待构建',manifest:'待核验'}
+const accepted={package:'7ebc3feacc285891d86b755d48ca4c2efa3dfd7665fc66872fde806ca58ea1f3',
+  manifest:'0fbc44d5b596805d9a4b2f9e9dfa0377da337ed5e46810683e24f4d0eb53975d'}
 const verified=new WeakMap()
 
 /** 根据本次实际附接的应用和内存中的原根取得包位置，未登记者只能使用开发夹具自己的 app 目录。 */
@@ -82,18 +84,49 @@ function samples(pack,manual) {
   /** 单轮业务最多重开一次。只把虚构资料位置及窗口交给原有验收函数，不传递安装凭据。 */
   async function launch(options) {
     const current=fresh(options)
+    // 主动试用没有自动验收的造题步骤，只能创建本批虚构清单。不会选择段落、触发验证或代点发送。
+    let checkExcerpt
+    if(manual){
+      assert.equal(options.mode,'bench')
+      const {preparePersonalFixture}=await import('./live-window.mjs')
+      checkExcerpt=preparePersonalFixture(current.root)
+    }
     const first=await open(current,manual)
     const {root,profile,paths,git,database,sample}=current
     let reopened=false
+    /** 首窗已正常退出且原样本可核实才允许签发新号。手动重开沿用本人退出确认，禁止回退到代点模式。 */
     async function reopen() {
       assert.ok(!reopened)
       confirmTrialExit(first.child)
       reopened=true
-      return (await open(current,false)).app
+      checkExcerpt?.()
+      return (await open(current,manual)).app
     }
     return {...first,root,profile,paths,git,database,sample,reopen,folder:pack.appDir,projectDelivery:options.mode==='bench'}
   }
   return {counts,fresh,launch}
+}
+
+/** 实装工作台手动重开只允许同一批一次，先关闭原提议管道，再等本人退出原库，不为重开登记第二个提议。 */
+async function runWorkbench({control,input,listen,delivery,launch,reopen}) {
+  const {workbenchWindow}=await import('./workbench-window.mjs')
+  const pipe=await listen()
+  let first,result
+  /** 首窗启动后保留本轮受控重开函数，不能根据路径或库名寻找旧工作台。 */
+  async function start(options) {
+    assert.ok(!first)
+    first=await launch(options)
+    return first
+  }
+  try{result=await workbenchWindow({control,input,pipe,delivery,launch:start})}
+  finally{pipe.close()}
+  if(reopen){
+    // 首窗业务异常直接抛出，不在异常清理中重开。重开后只等真实的第二次关闭，禁止脚本代为确认或补投。
+    const app=await first.reopen(),child=app.process()
+    if(child.exitCode===null&&child.signalCode===null)await once(child,'exit')
+    confirmTrialExit(child)
+  }
+  return result
 }
 
 /** 启动固定的单窗实测。基础、双仓与并发各自新建库，最终复核不通过时禁止出具当轮通过记录。 */
@@ -110,14 +143,26 @@ export async function acceptWindow(args) {
     assert.deepEqual(input,{scenario:'workbench',mode:'verify'})
     pack.recheck()
   }
+  // 同批重开是手动入口独立选项。外层必须明确请求，两帧任一含有额外字段都不能转入自动审批场景。
+  const reopen=input.reopen===true
+  if(reopen){
+    assert.equal(pack.stage,'installed')
+    assert.deepEqual(input,{reopen:true})
+    control.write({ready:true})
+    input=await control.read()
+    assert.deepEqual(input,{scenario:'workbench',mode:'manual'})
+  }
   const {fresh,launch,counts}=samples(pack,input.mode==='manual')
   try {
     let result
     if(input.scenario==='workbench'){
-      const {workbenchWindow}=await import('./workbench-window.mjs')
-      const pipe=await listen()
-      try {result=await workbenchWindow({control,input,pipe,delivery,launch})}
-      finally {pipe.close()}
+      result=await runWorkbench({control,input,listen,delivery,launch,reopen})
+    }else if(input.scenario==='checkout'){
+      // 双仓差异必须走专用离线夹具，不能沿用外发控制器或开发目录包。
+      assert.equal(pack.stage,'installed')
+      assert.deepEqual(input,{scenario:'checkout'})
+      const {checkout}=await import('./win-accept-checkout.mjs')
+      result=await checkout({launch,listen,runtime:process.env.BANDI_CODEX_RUNTIME})
     }else if(input.scenario==='drift'){
       // 换配置反例必须从专用本机环回环境新开，不能切换运行中的已选中转。
       const {drift}=await import('./win-accept-drift.mjs')

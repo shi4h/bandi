@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import {verifiedFolder} from './win-accept-window.mjs'
 import {randomBytes,randomInt} from 'node:crypto'
 import {lstatSync,mkdirSync,readdirSync,realpathSync,writeFileSync} from 'node:fs'
-import {join,relative} from 'node:path'
+import {basename,dirname,join,relative} from 'node:path'
+import {tmpdir} from 'node:os'
 import electron from 'electron'
 import {_electron} from 'playwright'
 import {button,recorder} from './home-check.mjs'
@@ -39,11 +40,30 @@ function questions(root,long) {
   return items
 }
 
-const projectDb='bandi-p3-review.sqlite'
+/** 手动实装仅在本轮独占空根准备两段灯会资料。返回原件复核器供可选重开使用，不把答案或选择传给窗口。 */
+export function preparePersonalFixture(root) {
+  // 旧手动窗口沿用了验收选框，却没有生成它唯一允许的资料。限定临时根、目录名与新建语义，绝不借用个人文件。
+  assert.ok(dirname(root)===realpathSync.native(tmpdir())&&/^bandi-org-[a-zA-Z0-9]{6}$/.test(basename(root)))
+  assert.ok(lstatSync(root).isDirectory()&&root===realpathSync.native(root))
+  const folder=join(root,'personal-question'),path=join(folder,source)
+  mkdirSync(folder)
+  questions(folder)
+  /** 同名重建或原地改写后，下一次启动不能重新把这份材料认作当批夹具。只查元数据，不读取替换件正文。 */
+  function stamp() {
+    const parent=lstatSync(folder,{bigint:true}),item=lstatSync(path,{bigint:true})
+    assert.ok(parent.isDirectory()&&item.isFile()&&item.nlink===1n&&path===realpathSync.native(path))
+    return [parent.dev,parent.ino,parent.birthtimeNs,item.dev,item.ino,item.birthtimeNs,item.ctimeNs,item.mtimeNs,item.size]
+  }
+  const fixed=stamp()
+  return ()=>assert.ok(stamp().every((value,i)=>value===fixed[i]),'虚构选段原件变化')
+}
 
-/** 在首次加载后固定个人或双仓隔离库的文件身份。重开前再验一次，不能误用另一份同名库。 */
+const projectDb='bandi-p3-review.sqlite'
+const organizationDb='bandi-p2.sqlite'
+
+/** 在首次加载后固定个人、组织或双仓隔离库的文件身份。重开前再验一次，不能误用另一份同名库。 */
 function identity(profile,dbName='bandi-p1.sqlite') {
-  assert.ok([projectDb,'bandi-p1.sqlite'].includes(dbName))
+  assert.ok([projectDb,organizationDb,'bandi-p1.sqlite'].includes(dbName))
   const file=join(profile,dbName)
   const info=lstatSync(file,{bigint:true})
   assert.ok(info.isFile()&&info.nlink===1n&&!relative(file,realpathSync.native(file)))
@@ -55,7 +75,7 @@ async function snapshot({app,profile,dbId,dbName},cursor) {
   assert.deepEqual(identity(profile,dbName),dbId)
   const {file}=dbId
   // 用独立只读连接检查原尝试，防止只凭当前视图误判持久化成功或遗漏额外尝试。
-  return app.evaluate(({app},{file,profile,cursor,project})=>{
+  return app.evaluate(({app},{file,profile,cursor,project,organization})=>{
     if(app.getPath('userData')!==profile||process.getBuiltinModule('node:fs').lstatSync(file).nlink!==1)
       throw Error('不是当前独立测试库')
     const {DatabaseSync}=process.getBuiltinModule('node:sqlite')
@@ -63,14 +83,16 @@ async function snapshot({app,profile,dbId,dbName},cursor) {
     try {
       // 同一读快照内核实应用号和版本。项目库已有开发与交付任务，须保持原数，不能套用空个人库的零值。
       db.exec('BEGIN')
-      if(db.prepare('PRAGMA application_id').get().application_id!==(project?0x42445233:0x42445031)||
-        db.prepare('PRAGMA user_version').get().user_version!==(project?1:7))throw Error('验证库版本不符')
+      const [appId,version]=project?[0x42445233,1]:organization?[0x42445032,5]:[0x42445031,7]
+      if(db.prepare('PRAGMA application_id').get().application_id!==appId||
+        db.prepare('PRAGMA user_version').get().user_version!==version)throw Error('验证库版本不符')
       const counts=db.prepare(`SELECT (SELECT count(*) FROM task_drafts) drafts,
         (SELECT count(*) FROM local_tasks) tasks,(SELECT count(*) FROM sources) refs`).get()
       // 只比较分工、复核、队列的已有工作，不从项目载入对话、文件或交付正文。
-      if(project)Object.assign(counts,db.prepare(`SELECT (SELECT count(*) FROM lead_tasks) assigned,
-        (SELECT count(*) FROM review_tasks) reviews,(SELECT count(*) FROM queue_attempts) runs,
+      if(project||organization)Object.assign(counts,db.prepare(`SELECT (SELECT count(*) FROM lead_tasks) assigned,
+        (SELECT count(*) FROM queue_attempts) runs,
         (SELECT count(*) FROM queue_calls) meters`).get())
+      if(project)counts.reviews=db.prepare('SELECT count(*) n FROM review_tasks').get().n
       const attempts=db.prepare('SELECT count(*) n,coalesce(sum(calls),0) calls FROM attempts').get()
       const last=db.prepare('SELECT coalesce(max(cursor),0) n FROM chat_history').get().n
       if(cursor===undefined)return {counts,attempts,last}
@@ -84,7 +106,7 @@ async function snapshot({app,profile,dbId,dbName},cursor) {
         WHERE h.cursor>? ORDER BY h.cursor`).all(cursor)
       return {rows,counts,attempts,deltas:deltas.map(row=>row.n)}
     } finally {db.close()}
-  },{file,profile,cursor,project:dbName===projectDb})
+  },{file,profile,cursor,project:dbName===projectDb,organization:dbName===organizationDb})
 }
 
 /** 独立窗口从空库核对，已完成项目的同窗问答则与进入主会话前的工作计数比较，不共享任务资格。 */
@@ -213,8 +235,8 @@ async function checkSource(article,item) {
   await modal.waitFor({state:'hidden'})
 }
 
-/** 重载后回查所有已完成回合和所选原件，确认没有串题、重新调用、额外任务或未清资料。 */
-async function restore(ui,items,answers) {
+/** 以 answers 回查重载后的全部回合和选段。prior 是同窗交付后个人问答前的计数，返回本批增量，不能把原项目算进问答。 */
+async function restore(ui,items,answers,prior) {
   const {page}=ui
   const item=items[answers.length-1]
   await page.reload()
@@ -223,7 +245,8 @@ async function restore(ui,items,answers) {
   // 同窗重载不会重发。批次的实际转发计数由宿主独立提供。
   assert.equal(await page.locator('.history article').count(),answers.length)
   assert.equal(await ui.draft.inputValue(),'')
-  assert.equal(await page.locator('.chip').count(),0)
+  // 同窗完成项目后，个人资料和原任务分开核实。其他卡片的标签不代表仍有选中的问答资料。
+  assert.equal(await page.locator(prior?'.compose .chip':'.chip').count(),0)
   for(const width of widths) {
     await resize(ui,width)
     await layout(page)
@@ -232,7 +255,7 @@ async function restore(ui,items,answers) {
   // 历史出处仍由原选框选择首次新建的文件，段落位置相同而内容不同也不能通过。
   await checkSource(page.locator('.history article').first(),items[0])
   assert.equal(await ui.count(),answers.length)
-  return ledger(ui,answers)
+  return ledger(ui,answers,prior)
 }
 
 /** 先在缺证状态验证长草稿不会被投递，再确认用户能看见费用和传输风险，整批只点一次验证。 */
@@ -411,8 +434,8 @@ async function personalReceipt(ui,run,item) {
   }
 }
 
-/** 在已完成双仓工作的同窗同库主动验证四题，再发一题虚构选区。count 只计普通问答，返回本段增量，不重载或退出。 */
-export async function checkPersonalQuestion({app,page,root,profile,count,width=1280,dbName=projectDb}) {
+/** 同库主动验证四题，再发一题虚构选区。count 只计普通问答，reload 供实装重读，返回同窗计数与增量。 */
+export async function checkPersonalQuestion({app,page,root,profile,count,width=1280,dbName=projectDb,reload=false}) {
   const run={stage:'同窗隔离核对'}
   let monitor
   try {
@@ -438,15 +461,41 @@ export async function checkPersonalQuestion({app,page,root,profile,count,width=1
     run.stage='同库回执'
     const deltas=await ledger(ui,[saved],prior)
     assert.equal(await ui.count(),1)
+    // 仅实装同窗补查重载、三档和原件。前后账本须相同，不换程序、不再点验证或发送。
+    if(reload){
+      run.stage='同窗答复重载'
+      assert.deepEqual(await restore(ui,[item],[saved],prior),deltas)
+    }
     return {width,extraWindows:monitor.check(),attempts:1,calls:1,deltas,unverifiedDraftKept:true,
-      sourceChecked:true,cleared:true,matches:true,tasksUnchanged:true,reloads:0}
-  } catch {
-    throw Error('实窗未通过（'+run.stage+'）')
+      sourceChecked:true,cleared:true,matches:true,tasksUnchanged:true,reloads:Number(reload)}
+  } catch(error) {
+    throw Error('实窗未通过（'+run.stage+'）',{cause:error})
   } finally {monitor?.end()}
 }
 
-/** 首次启动逐题核对、确认及重载。前两题必须分别给出完整实答，第三题仅由显式停止模式增加。 */
+/** 在 ui（本次工作台窗口对象）内分别给两个虚构项目分工，返回 Promise<object>，包含问答前的库计数。只核对队列，不触发调度。 */
+async function prepareOrganization(ui) {
+  const {page}=ui
+  assert.ok(await page.evaluate(()=>window.queueTrial===true&&typeof window.organization==='function'&&
+    typeof window.bandi.codex==='function'&&!window.bandi.projectRun&&!window.actionApproval&&!window.reviewDelivery))
+  const {seedQueue}=await import('./queue-setup.mjs')
+  const tasks=await seedQueue(page,{projectsOnly:true})
+  await button(page,'执行队列').click()
+  const panel=page.getByRole('dialog',{name:'执行队列',exact:true})
+  for(const task of tasks)await panel.locator('[data-queue-task="'+task.taskId+'"]').waitFor()
+  await button(panel,'关闭执行队列').click()
+  const prior=await snapshot(ui)
+  assert.deepEqual(prior.counts,{drafts:0,tasks:0,refs:0,assigned:2,runs:0,meters:0})
+  assert.deepEqual(prior.attempts,{n:0,calls:0})
+  return prior
+}
+
+/** 在 ui（窗口对象）内逐题确认并重载，将结果写入 run（本次验收状态对象），返回 Promise<void>。 */
 async function exercise(ui,run) {
+  if(ui.dbName===organizationDb){
+    run.stage='同窗分工'
+    run.prior=await prepareOrganization(ui)
+  }
   run.stage='准入'
   await verify(ui)
   const {app,page,count}=ui
@@ -458,7 +507,7 @@ async function exercise(ui,run) {
     assert.equal(await count(),index)
     run.answers.push(await confirmQuestion(ui,review,item,index,run))
     run.stage=item.name+'重载'
-    run.deltas=await restore(ui,items,run.answers)
+    run.deltas=await restore(ui,items,run.answers,run.prior)
   }
   if(run.stop) {
     run.stage='停止核对'
@@ -509,7 +558,7 @@ async function reopen(ui,run) {
 /** 只以本轮应用和隔离资料库启动。正常退出后才允许再开，任何阶段失败均不补发。 */
 async function withWindow(run,work) {
   const {folder,profile,root,env}=run
-  if(run.dbId)assert.deepEqual(identity(profile),run.dbId)
+  if(run.dbId)assert.deepEqual(identity(profile,run.dbName),run.dbId)
   const app=await _electron.launch({executablePath:electron,args:['--user-data-dir='+profile,folder],cwd:root,env})
   const child=app.process(),errors=[]
   let monitor
@@ -526,7 +575,7 @@ async function withWindow(run,work) {
     const draft=page.getByRole('textbox',{name:'草稿'})
     await draft.waitFor()
     // 启动成功后立即固定数据库身份，禁止以同名新文件补做重开测试。
-    run.dbId??=identity(profile)
+    run.dbId??=identity(profile,run.dbName)
     await work({...run,app,page,draft},run)
     assert.deepEqual(errors,[])
     monitor.check()
@@ -538,11 +587,17 @@ async function withWindow(run,work) {
   confirmTrialExit(child)
 }
 
-/** 默认执行两道实题。stop 额外观察第三题的跟踪停止及同库重开，只返回脱敏计数和实际观察状态。 */
-export async function checkLiveWindow({folder,root,profile,env,count,stop=false,long=false}) {
+/** folder、root、profile（string）为程序包、隔离根和库目录，env（对象）为启动环境，count（函数）读取问答次数。
+ * workbench（boolean）核对组织分工，stop、long（boolean）仅供独立问答。返回 Promise<object>，只含脱敏实测结果。
+ */
+export async function checkLiveWindow({folder,root,profile,env,count,stop=false,long=false,workbench=false}) {
   const shots=join(root,stop?'shots-stop':'shots')
   const run={folder,root,profile,env,count,stop,long,shots,answers:[],stage:'隔离目录'}
   try {
+    if(workbench){
+      assert.ok(process.platform==='darwin'&&!stop&&!long)
+      run.dbName=organizationDb
+    }
     assert.ok(profile===join(root,'profile')&&folder===join(root,'app')&&readdirSync(profile).length===0)
     for(const dir of [root,profile,folder])assert.ok(lstatSync(dir).isDirectory()&&!relative(dir,realpathSync.native(dir)))
     mkdirSync(shots)
@@ -557,6 +612,10 @@ export async function checkLiveWindow({folder,root,profile,env,count,stop=false,
     }
     const result={widths,extraWindows:0,calls:run.answers.length,attempts:run.answers.length,deltas:run.deltas,
       unverifiedDraftKept:true,drafts:0,tasks:0,reloads:long?3:2,sourceChecked:true,cleared:true,matches:true}
+    if(workbench){
+      const {assigned,meters}=run.prior.counts
+      Object.assign(result,{assigned,queueCalls:meters,tasksUnchanged:true})
+    }
     if(stop) {
       // 终态先到、超时、只见空白或未点击均不能据此认定停止有效，更不推断中转已停止。
       const {state,clicked,firstChars,timedOut}=run.observed
