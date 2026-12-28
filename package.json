@@ -8,6 +8,7 @@
     "test:codex":"python -B -X utf8 -m unittest scripts.test_codex_host scripts.test_codex_admission scripts.test_codex_selected scripts.test_codex_probe scripts.test_codex_stream scripts.test_codex_fixture scripts.test_codex_followup scripts.test_codex_trial_context scripts.test_codex_trial",
     "live:project":"npm run build && python -B -X utf8 -m scripts.project_live",
     "live:workbench":"npm run build && node scripts/live-codex.mjs --workbench",
+    "pack:mac":"npm run build && node scripts/mac-pack.mjs",
     "smoke:workbench":"python -B -X utf8 -m scripts.workbench_live --offline",
     "verify:workbench":"npm run build && python -B -X utf8 -m scripts.workbench_live --verify",
     "verify:workbench:stop":"npm run build && python -B -X utf8 -m scripts.workbench_live --stop",

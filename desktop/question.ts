@@ -3,7 +3,7 @@ import {acceptQuestion,previousQuestion} from './accept'
 import type {Delivery,Transport} from './delivery'
 import type {Action,Answer} from '../shared/local'
 import type {Records} from './records'
-import {assess,engineName,type Profile} from './admission'
+import {assessQuestion,questionEngine,CliSelection,type Profile} from './admission'
 import {textInput} from './readonly'
 import {prepareInput} from './input'
 
@@ -13,9 +13,13 @@ type Send=Extract<Action,{op:'chat.send'}>
 export type Route={generation?:string;current:Profile;evidence:unknown;recipient:string;notice:string;transport:Transport}
 // 仅由服务进程提供。检查阶段不启动模型，不把原生身份、命令或认证交给窗口。
 export type Provider=(input:Input)=>Route|undefined
-type Destination={id:string;recipient:string;model:string;version:string;expiresAt:number;notice:string}
+type Destination={id:string;recipient:string;model:string;version:string;expiresAt:number;notice:string;cli?:boolean}
 type Confirmation={id:string;digest:string}
 const feedback:Record<string,string>={
+  PROJECT_CHANGED:'项目目录不可读或已被替换，请检查文件夹并重新添加。草稿已保留。',
+  PROJECT_EMPTY:'尚未找到可读的项目说明或源码。可以添加文件后重试，或在问题中写出源码相对路径。',
+  PROJECT_FILE:'指定文件无法读取。请核对项目内相对路径，并选择不超过 1 MiB 的非空 UTF-8 源码文件。',
+  PROJECT_LOCAL_ONLY:'请在设置中切换到本机客户端后再向项目提问。',
   CAPABILITY_UNVERIFIED:'能力或引擎不可用，请重新选择',
   EMPTY_INPUT:'请先输入问题',
   OUTCOME_UNKNOWN:'有未核实的尝试，请先核实结果',
@@ -31,9 +35,9 @@ function characters(text:string) {
 }
 
 /** 仅把来源位置、版本及字数送回当前视图。资料原文不进入检查日志或历史。 */
-function summarize(input:Input,checks:ReturnType<typeof assess>['checks'],delivery?:Destination) {
+function summarize(input:Input,checks:ReturnType<typeof assessQuestion>['checks'],delivery?:Destination) {
   const {engine,scopeId,chatId,revision}=input
-  if (!engineName.safeParse(engine).success) throw Error('SCOPE_DENIED')
+  if (!questionEngine.safeParse(engine).success) throw Error('SCOPE_DENIED')
   // 使用与本地适配层一致的编号和正文口径。多段整份引用显示连续编号，不把文件元数据计入正文。
   const packet=textInput(input)
   let next=0
@@ -57,7 +61,7 @@ function inspect(input:Input,viewId:string,provider?:Provider) {
   const ready=route && route.current.permissionRevision===String(permission) &&
     route.recipient.trim() && route.notice.trim() && typeof route.transport==='function'
   const target={engine,scopeId,current:ready?route.current:undefined}
-  const {checks,proofKey,expiresAt}=assess(target,route?.evidence)
+  const {checks,proofKey,expiresAt}=assessQuestion(target,route?.evidence)
   if (!route || !proofKey || !expiresAt) return {checks}
   // 同名实例重装或先切走再切回时配置摘要可能相同。绑定本次选择代次，旧核对不能指向新通道。
   const {recipient,notice}=route
@@ -97,6 +101,7 @@ export class Questions {
         const id=randomUUID()
         this.ticket={id,digest}
         destination={id,recipient,notice,model:current.model,version:current.clientVersion,expiresAt}
+        if(verified.route.evidence instanceof CliSelection)destination.cli=true
       }
       // 没有同配置证据时即便检测到命令也保持停用。
       const review=summarize(input,checks,destination)

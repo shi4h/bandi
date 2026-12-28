@@ -27,6 +27,8 @@ const bridge:LocalBridge={
 // 仅显式编译的个人问答窗口可以请求一批验证。核对和确认仍走原有受理通道。
 declare const __LIVE_PROFILE__:string
 declare const __WORKBENCH__:boolean|'questions'
+declare const __CLI_SETTINGS__:boolean
+if(typeof __CLI_SETTINGS__==='boolean'&&__CLI_SETTINGS__)bridge.tools=op=>ipcRenderer.invoke('cli-settings',op)
 const workbench=typeof __WORKBENCH__!=='undefined'&&__WORKBENCH__
 if (typeof __LIVE_PROFILE__==='string'||workbench) bridge.codex=op=>ipcRenderer.invoke('codex-check',op)
 if(workbench===true)bridge.projectRun=op=>ipcRenderer.invoke('project-run',op)

@@ -3,6 +3,12 @@
 .workspaceNav .nav{text-align:left;overflow-wrap:anywhere}
 .workspaceNav .avatar,.organization .workspaceNav .avatar{width:26px;height:26px;border-radius:7px}
 .workspaceNav .navEmpty{padding:6px 10px;font-size:12.5px}
+.workspaceNav .projectAdd{font-size:12px;gap:3px}
+.workspaceNav .localProject{gap:2px}
+.localProject small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim);font-weight:400}
+.workspaceNav .removeProject{flex:none;color:var(--dim);width:24px;height:26px;border-radius:6px}
+.workspaceNav .removeProject:hover{color:var(--ink);background:var(--bg-hover)}
+.projectAdd svg,.removeProject svg{width:14px;height:14px}
 
 /* 只给受控提议进度保留换行位置，闲置入口沿用 Mira 项目徽标和侧栏间距。 */
 .workspaceNav .projectRun:not(:has(.nav)){display:grid;gap:4px;margin:4px 10px 8px}

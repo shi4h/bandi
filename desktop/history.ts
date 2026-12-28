@@ -13,7 +13,7 @@ type Selection=Omit<Citation,'location'>&{parts:{location:string}[]}
 export type HistoryItem={
   cursor:number; requestId:string; attemptId:string; question:string; text:string
   state:AttemptView['state']; seq:number; reason?:string
-  engine:PreparedInput['engine']; sources:Citation[]
+  engine:PreparedInput['engine']; requestedModel?:string; sources:Citation[]; projectFiles?:string[]
 }
 
 // 旧的来源入口只看完成标志，遇到序号缺口时可能把半条回答用作草案。所有引用入口都须同时确认正文与事件连续性。
@@ -179,6 +179,8 @@ export function historyPage(db:DatabaseSync,address:Address,before?:number,activ
   if (!address.scopeId||!address.chatId) throw Error('SCOPE_DENIED')
   if (before!==undefined && (!Number.isSafeInteger(before)||before<=0)) throw Error('INVALID_REQUEST')
   const rows=db.prepare(`SELECT h.cursor,h.requestId,h.attemptId,h.question,h.text,h.reason,h.seq,h.engine,
+    CASE WHEN h.policyRevision='mac-cli-1' AND h.profileRef='cli-'||h.engine AND h.model<>'客户端默认'
+      THEN h.model END requestedModel,
     CASE WHEN ${finalizedAnswer} THEN h.sources ELSE '[]' END sources,
     CASE WHEN a.state='completed' AND NOT (${finalizedAnswer}) THEN 'unknown' ELSE a.state END state
     FROM visible_history h JOIN attempts a ON h.attemptId=a.id
@@ -188,6 +190,7 @@ export function historyPage(db:DatabaseSync,address:Address,before?:number,activ
   const items=rows.slice(0,20).reverse().map(row=>({
     cursor:Number(row.cursor),requestId:String(row.requestId),attemptId:String(row.attemptId),
     question:String(row.question),text:String(row.text),seq:Number(row.seq),
+    ...(row.requestedModel?{requestedModel:String(row.requestedModel)}:{}),
     engine:row.engine as HistoryItem['engine'],sources:JSON.parse(String(row.sources)) as Citation[],
     reason:row.reason===null?undefined:String(row.reason),
     // 只有持有本次投递的服务能证明仍在处理，重启和其他连接一律待核实。

@@ -1,5 +1,6 @@
 import {ProviderInstances} from './providers/registry'
 import type {LiveCodex} from './providers/liveCodex'
+import type {MacCli} from './providers/macCli'
 import {ProjectTracking} from './providers/projectTracking'
 import {questionProvider} from './providers/questions'
 import {Channel} from './channel'
@@ -45,6 +46,7 @@ if (personal&&(trial||process.argv[2]!==__QUESTION_PROFILE__)) throw Error('问�
 // 真实个人问答与合成演练、项目控制器互斥，不能借另一构建的数据或环境开通。
 declare const __LIVE_PROFILE__:string
 declare const __LIVE_SETUP__:typeof LiveCodex
+declare const __LOCAL_CLI__:typeof MacCli
 const live=typeof __LIVE_PROFILE__==='string'
 declare const __WORKBENCH__:boolean|'questions'
 const workbench=typeof __WORKBENCH__!=='undefined'&&__WORKBENCH__
@@ -107,8 +109,10 @@ function start() {
     // 仅宿主可登记该范围的问答实例。选中它不授予任务执行器或任何项目端口。
     const harness=personal?__QUESTION_SETUP__(providers,records.identity().scopeId):undefined
     const codex=live||workbench?new __LIVE_SETUP__(records,providers):undefined
+    const tools=workbench==='questions'&&typeof __LOCAL_CLI__==='function'&&codex?
+      new __LOCAL_CLI__(records,providers,codex,process.argv[2]):undefined
     const channel=new Channel(records,questionProvider(providers,records),harness)
-    return {records,providers,channel,organization,checkout,auth,reviews,handoff,codex,tracking}
+    return {records,providers,channel,organization,checkout,auth,reviews,handoff,codex,tracking,tools}
   } catch (error) {
     if (error instanceof Error && error.message==='DATABASE_CONFLICT') return
     throw error
@@ -122,9 +126,16 @@ process.parentPort.on('message',async({data:{seq,cmd}})=>{
     process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,projectRun}})
     return
   }
+  if(cmd.op==='tools') {
+    try {
+      const tools=service?.tools?.settings(cmd.choice)
+      process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,tools}})
+    } catch {process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,error:'OFFLINE'}})}
+    return
+  }
   // 指定宿主只接收主进程的动作枚举。长耗时验证留在后台，状态回查绝不外发。
   if (service?.codex&&(cmd.op==='codex.status'||cmd.op==='codex.verify')) {
-    const codex=service.codex.status(cmd.op==='codex.verify')
+    const codex=service.tools?.local?{state:'blocked'}:service.codex.status(cmd.op==='codex.verify')
     process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,codex}})
     return
   }

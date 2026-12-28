@@ -7,6 +7,7 @@ import {Delivery} from './delivery'
 import {historySource} from './history'
 import {Questions,type Provider} from './question'
 import {preview} from './sources'
+import {projectCatalog} from './projectContext'
 import {actions,type Answer,type Action} from '../shared/local'
 import type {Records} from './records'
 
@@ -119,13 +120,37 @@ export class Channel {
          WHERE r.id=? AND r.scope=? AND r.chat=? AND (h.requestId IS NULL OR
            (h.scope=r.scope AND h.chat=r.chat AND h.bot=? AND h.permission=? AND h.skill=? AND h.skillRevision=?))`)
         .get(action.lookup,scopeId,chatId,current.botId,current.permission,current.skill,current.skillRevision):undefined
-      return {requestId,viewId,history,snapshot:this.records.snapshot(action),accepted:found?Number(found.revision):undefined}
+      const answer:Answer={requestId,viewId,history,snapshot:this.records.snapshot(action),accepted:found?Number(found.revision):undefined}
+      if(current.project) {
+        // 目录离线仍可查看历史和移除关联。只在订阅时列文件名，历史轮询和草稿保存都不扫盘。
+        try {answer.projectPaths=projectCatalog(current.project).paths}
+        catch {answer.reason='项目目录不可读或已被替换，请检查文件夹并重新添加。'}
+      }
+      return answer
     }
     // 旧页面即使仍有资源标识也不能回查或改动当前草稿。
     if (key!==this.bound) throw Error('SCOPE_DENIED')
+    if(action.op==='project.add'||action.op==='project.remove') {
+      const projects=this.records.projects
+      if(!projects||current.revision!==revision)throw Error('INVALID_REQUEST')
+      let openChatId=chatId
+      if(action.op==='project.add') {
+        if(paths.length!==1)throw Error('INVALID_REQUEST')
+        openChatId=projects.add(scopeId,current.botId,paths[0])
+      } else {
+        if(!current.chats.some(chat=>chat.project&&chat.chatId===action.projectId))throw Error('SCOPE_DENIED')
+        projects.remove({scopeId,chatId:action.projectId})
+        if(chatId===action.projectId)openChatId=current.chats[0].chatId
+      }
+      this.questions.reset()
+      return {requestId,viewId,openChatId}
+    }
     // 重送已受理的意图可查回原回执，即使当前已有新稿件也不能再次清稿。
     if (action.op==='chat.send') return this.questions.send(action)
     if (action.op==='source.replace'||action.op==='draft.save') {
+      // 主会话和本地项目可使用个人分工，资料联系人和中转不能保存这种草稿目标。
+      if (action.op==='draft.save'&&(action.engine==='development'||action.engine==='review')&&
+          (!this.records.personalRoles||(!current.project&&current.title!=='主会话'))) throw Error('INVALID_REQUEST')
       const answer=this.change(action,current.revision)
       if (answer.accepted!==current.revision) this.questions.reset()
       return answer
@@ -195,7 +220,10 @@ export class Channel {
       sources.clear()
       return {requestId,viewId,snapshot}
     }
-    if (action.op==='source.pick') return {requestId,viewId,snapshot,previews:sources.pick(paths)}
+    if (action.op==='source.pick') {
+      if(action.project&&(!this.records.personalDefault||current.project||current.title!=='主会话'))throw Error('INVALID_REQUEST')
+      return {requestId,viewId,snapshot,previews:sources.pick(paths,action.project)}
+    }
     const row=sources.lookup(action,action.id)
     return {requestId,viewId,snapshot,previews:[preview(row.path,row.id,row.version)]}
   }

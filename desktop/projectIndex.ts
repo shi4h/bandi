@@ -83,7 +83,7 @@ export function listCandidates(parent:string):Candidate[]{
 }
 
 /** 拒绝相对目录和被排除的祖先，避免直接选择目录时绕过父层过滤。 */
-function resolveLocal(path:string){
+export function resolveLocal(path:string){
   if(!isAbsolute(path)||(process.platform==='win32'&&!/^[a-z]:[\\/][^:]+$/i.test(path)))throw Error('SOURCE_CHANGED')
   const local=resolve(path)
   const names=local.slice(parse(local).root.length).split(sep)

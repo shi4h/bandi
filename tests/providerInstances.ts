@@ -7,10 +7,13 @@ import {tmpdir} from 'node:os'
 import {setImmediate} from 'node:timers/promises'
 import {Channel} from '../desktop/channel'
 import {Records} from '../desktop/records'
+import {prepareInput} from '../desktop/input'
+import {textInput} from '../desktop/readonly'
 import type {Engine} from '../desktop/admission'
 import {questionProvider,type QuestionDriver} from '../desktop/providers/questions'
-import {acpQuestions} from '../desktop/providers/acp'
+import {acpQuestions,collectAcp,openPersonalAcp} from '../desktop/providers/acp'
 import {ProviderInstances} from '../desktop/providers/registry'
+import {roleSettings} from '../shared/local'
 
 /** 用同一个资料 Bot 和一份真实选区测试主服务读写。所有身份与回包均为本次内存样本。 */
 function fixture(t:TestContext,engine:Engine='Codex') {
@@ -155,6 +158,97 @@ function frames() {
     response(3,{stopReason:'end_turn'})
   ]
 }
+
+test('Mac 本机主会话使用通用助手，资料整理只用于直接联系，切走后主会话仍可引用选段',t=>{
+  const {records}=fixture(t)
+  records.personalDefault='Codex'
+  const main=records.locate()
+  const contact={scopeId:main.scopeId,chatId:main.chats[1].chatId}
+  records.db.prepare("UPDATE chats SET body='请概括' WHERE id=?").run(contact.chatId)
+  const bot=textInput(prepareInput(records,contact))
+  assert.match(bot.rule,/仅根据本次问题和所选资料/)
+  const question=textInput(prepareInput(records,main))
+  assert.match(question.rule,/通用助手/)
+  assert.deepEqual(question.excerpts,[{number:1,text:'仅选本段'}])
+  records.sources.replace(main,[])
+  const plain=textInput(prepareInput(records,records.locate()))
+  assert.match(plain.rule,/通用助手/)
+  assert.doesNotMatch(plain.rule,/资料|引用/)
+})
+
+test('Mac 按用途解析本题模型，更换设置后重新核对，普通联系人无法借用分工',t=>{
+  const {records}=fixture(t)
+  records.personalDefault='Codex'
+  const roles=roleSettings.parse({development:{engine:'Codex',model:'dev-1'},review:{engine:'Gemini',model:'audit-2'}})
+  records.personalRoles=roles
+  const main=records.locate()
+  const set=records.db.prepare("UPDATE chats SET body='请查看代码',engine=? WHERE id=?")
+  set.run('development',main.chatId)
+  const dev=prepareInput(records,main)
+  assert.deepEqual([dev.engine,dev.requestedModel],['Codex','dev-1'])
+  assert.match(textInput(dev).rule,/主力开发/)
+  set.run('review',main.chatId)
+  const review=prepareInput(records,main)
+  assert.deepEqual([review.engine,review.requestedModel],['Gemini','audit-2'])
+  assert.match(textInput(review).rule,/代码审核/)
+  roles.review={engine:'',model:''}
+  assert.equal(prepareInput(records,main).engine,'Codex')
+  set.run('review',main.chats[1].chatId)
+  assert.throws(()=>prepareInput(records,{scopeId:main.scopeId,chatId:main.chats[1].chatId}),/CAPABILITY_UNVERIFIED/)
+  for(const model of ['--model','id with spaces','../config','https://host/path'])
+    assert.equal(roleSettings.safeParse({...roles,review:{engine:'Gemini',model}}).success,false)
+})
+
+test('ACP 模型配置绑定会话，切换回执中的选项不同则中断',async()=>{
+  const option={category:'model',id:'model',type:'select',currentValue:'default'}
+  for(const currentValue of ['audit-2','other']) {
+    const rows=[
+      {jsonrpc:'2.0',id:1,result:{protocolVersion:1,agentInfo:{name:'test',version:'1'},agentCapabilities:{}}},
+      {jsonrpc:'2.0',id:2,result:{sessionId:'new',configOptions:[option]}},
+      {jsonrpc:'2.0',id:5,result:{configOptions:[{...option,currentValue}]}}
+    ]
+    const sent:object[]=[]
+    const pipe={cwd:'独立目录',send:(row:object)=>sent.push(row),receive:async()=>rows.shift(),close:()=>{}}
+    const opening=openPersonalAcp(pipe,'test','1','audit-2')
+    if(currentValue==='audit-2')assert.equal(await opening,'new')
+    else await assert.rejects(opening,/CLI_MODEL/)
+    assert.deepEqual(sent[2],{jsonrpc:'2.0',id:5,method:'session/set_config_option',params:{sessionId:'new',configId:'model',value:'audit-2'}})
+  }
+})
+
+test('Mac Gemini 在确认计划模式时可收到命令列表和模式提示，只有本题正文进入结果',async()=>{
+  const rows:unknown[]=[
+    {jsonrpc:'2.0',id:1,result:{protocolVersion:1,agentInfo:{name:'gemini-cli',version:'0.73.0'},agentCapabilities:{}}},
+    {jsonrpc:'2.0',id:2,result:{sessionId:'new',modes:{currentModeId:'default',availableModes:[{id:'plan',name:'Plan'}]}}},
+    {jsonrpc:'2.0',method:'session/update',params:{sessionId:'new',update:{sessionUpdate:'available_commands_update'}}},
+    {jsonrpc:'2.0',method:'session/update',params:{sessionId:'new',update:{sessionUpdate:'agent_message_chunk',
+      content:{type:'text',text:'[MODE_UPDATE] plan'}}}},
+    {jsonrpc:'2.0',id:4,result:{}},
+    {jsonrpc:'2.0',method:'session/update',params:{sessionId:'new',update:{sessionUpdate:'agent_thought_chunk',
+      content:{type:'text',text:'内部思考'}}}},
+    {jsonrpc:'2.0',method:'session/update',params:{sessionId:'new',update:{sessionUpdate:'agent_message_chunk',
+      content:{type:'text',text:'虚构'}}}},
+    {jsonrpc:'2.0',method:'session/update',params:{sessionId:'new',update:{sessionUpdate:'agent_message_chunk',
+      content:{type:'text',text:'答复'}}}},
+    {jsonrpc:'2.0',method:'session/update',params:{sessionId:'new',update:{sessionUpdate:'usage_update'}}},
+    {jsonrpc:'2.0',id:3,result:{stopReason:'end_turn'}}
+  ]
+  const sent:object[]=[]
+  const pipe={cwd:'独立目录',send:(row:object)=>sent.push(row),receive:async()=>rows.shift(),close:()=>{}}
+  const session=await openPersonalAcp(pipe,'gemini-cli','0.73.0')
+  assert.deepEqual(sent[2],{jsonrpc:'2.0',id:4,method:'session/set_mode',params:{sessionId:'new',modeId:'plan'}})
+  const signal=new AbortController().signal
+  const previews:string[]=[]
+  assert.equal(await collectAcp(pipe,session,signal,true,body=>previews.push(body)),'虚构答复')
+  assert.deepEqual(previews,['虚构','虚构答复'])
+  for(const extra of [{sessionId:'other'},{sessionId:'new',id:5}]) {
+    const {sessionId,...other}=extra
+    rows.push({jsonrpc:'2.0',method:'session/update',...other,params:{sessionId,update:{sessionUpdate:'usage_update'}}},
+      {jsonrpc:'2.0',id:3,result:{stopReason:'end_turn'}})
+    await assert.rejects(collectAcp(pipe,session,signal,true))
+    rows.length=0
+  }
+})
 
 /** 接入同一份班底发送通道，模拟对端只实现帧读写，不读取环境或启动客户端。 */
 function acp(h:Fixture,replies:unknown[],modeId='read') {

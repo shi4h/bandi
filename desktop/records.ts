@@ -1,4 +1,6 @@
 import {Sources} from './sources'
+import type {LocalProjects} from './localProjects'
+import type {Candidate} from '../shared/projectIndex'
 import {memorySchema} from './memory'
 import {feedbackSchema} from './feedback'
 import {cardReceiptSchema} from './cardReceipts'
@@ -10,6 +12,7 @@ import {dispatchSchema} from './dispatchSchema'
 import {taskSchema} from './task'
 import {historySchema} from './history'
 import {checkTools} from './tools'
+import {chatTarget,type CliEngine,type DraftChoice,type RoleSettings} from '../shared/local'
 import {DatabaseSync} from 'node:sqlite'
 import {randomUUID} from 'node:crypto'
 import {existsSync} from 'node:fs'
@@ -36,7 +39,7 @@ export function isApprovalStore(db:DatabaseSync):boolean {
 }
 
 export type Address = {scopeId:string; chatId:string}
-export type Chat = {chatId:string; title:string; revision:number}
+export type Chat = {chatId:string; title:string; revision:number; project?:Candidate}
 type Identity = {
   scopeId:string; scope:string; botId:string; bot:string; avatar:string
   permission:number; skill:string; description:string; skillRevision:number; defaultEngine:string
@@ -127,6 +130,10 @@ function checkVersion(path:string,appId:number,version:number) {
 /** 个人、组织与操作试验分别核验文件及版本，不向已有库补表或转移原有业务记录。 */
 export class Records {
   readonly db:DatabaseSync
+  // 仅供 Mac 个人问答覆盖默认引擎。组织成员、分工和项目权限各自独立。
+  personalDefault?:CliEngine
+  personalRoles?:RoleSettings
+  projects?:LocalProjects
   readonly sources:Sources
 
   /** directory 由本地服务提供，只有独立测试入口指定扩展，窗口不能选择库名或版本。 */
@@ -159,24 +166,34 @@ export class Records {
       FROM scopes s JOIN posts p ON s.id=p.scope JOIN bots b ON p.bot=b.id JOIN skills k ON b.skill=k.id
       WHERE s.kind='personal' AND b.id='research' AND p.active=1 AND b.enabled=1`).get()
     if (!row) throw Error('SCOPE_DENIED')
-    return row as Identity
+    const identity=row as Identity
+    if(this.personalDefault)identity.defaultEngine=this.personalDefault
+    return identity
   }
 
   /** 查询给定范围和聊天的本地快照，只返回当前 Bot 的状态计数，未知结果禁止自动重发。 */
   locate(address?:Address) {
     const identity = this.identity()
     if (address && identity.scopeId !== address.scopeId) throw Error('SCOPE_DENIED')
-    const chats = this.db.prepare(`SELECT id chatId,title,revision FROM chats WHERE scope=? AND bot=?
-      ORDER BY title='主会话' DESC,id`).all(identity.scopeId,identity.botId) as Chat[]
+    const chats:Chat[] = this.db.prepare(`SELECT id chatId,title,revision FROM chats WHERE scope=? AND bot=? AND title NOT LIKE '本地项目 · %'
+      ORDER BY title='主会话' DESC,id`).all(identity.scopeId,identity.botId)
+      .map(row=>({chatId:String(row.chatId),title:String(row.title),revision:Number(row.revision)}))
+    if(this.projects)chats.push(...this.projects.list(identity.scopeId,identity.botId))
     // 显式指定的聊天失效时不能悄悄回落到主会话。
     const chat = address ? chats.find(c=>c.chatId===address.chatId) : chats[0]
     if (!chat) throw Error('SCOPE_DENIED')
-    const counts = this.db.prepare(`SELECT count(*) pending FROM attempts
-      WHERE scope=? AND chat=? AND state IN ('unknown','running')`).get(identity.scopeId,chat.chatId)
+    // 旧版停止与断管都记为 unknown，无法追认哪次主动停止。保留原结果和调用次数，
+    // 仅已领取的单次本机 CLI 问答允许另发新题。运行中、来源不明和中转仍按原规则占用。
+    const counts = this.db.prepare(`SELECT count(*) pending FROM attempts a
+      WHERE a.scope=? AND a.chat=? AND a.state IN ('unknown','running')
+      AND NOT EXISTS (SELECT 1 FROM chat_history h WHERE a.state='unknown' AND a.calls=1
+        AND h.attemptId=a.id AND h.scope=a.scope AND h.chat=a.chat
+        AND h.policyRevision='mac-cli-1' AND h.profileRef='cli-'||h.engine)`).get(identity.scopeId,chat.chatId)
     // 只返回当前聊天正文，左栏列表不携带其他草稿内容。
     const draft=this.db.prepare('SELECT body,engine FROM chats WHERE scope=? AND id=?')
-      .get(identity.scopeId,chat.chatId) as {body:string;engine:''|'Codex'|'Antigravity'}
-    return {...identity,draft,chats,...chat,pending:Number(counts?.pending)}
+      .get(identity.scopeId,chat.chatId) as {body:string;engine:DraftChoice}
+    const target=chatTarget(draft.engine,identity.defaultEngine,chat.project||chat.title==='主会话'?this.personalRoles:undefined)
+    return {...identity,draft,target,chats,...chat,pending:Number(counts?.pending)}
   }
 
   /** 最近入口只能从已获授权的个人范围恢复。失效的聊天不再读取正文或资料。 */
@@ -184,7 +201,9 @@ export class Records {
     const {scopeId,botId}=this.identity()
     const last=this.db.prepare(`SELECT chat FROM last_view v JOIN chats c ON v.scope=c.scope AND v.chat=c.id
       WHERE v.scope=? AND c.bot=?`).get(scopeId,botId)
-    return this.snapshot(last?{scopeId,chatId:String(last.chat)}:undefined)
+    // 当前项目已移除，或在解除关联和新订阅之间退出时，恢复主会话。
+    const available=last&&this.locate().chats.some(chat=>chat.chatId===last.chat)
+    return this.snapshot(available?{scopeId,chatId:String(last.chat)}:undefined)
   }
 
   /** 仅有效订阅更新最近位置。重复订阅不写库，编辑草稿不会改变当前入口。 */

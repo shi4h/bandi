@@ -6,6 +6,7 @@ import {dirname,join} from 'node:path'
 import {test,type TestContext} from 'node:test'
 import {checkoutEntries,permittedPath,readCheckoutText} from '../desktop/checkoutFiles'
 import {directory} from '../desktop/projectIndex'
+import {projectCatalog,projectContext} from '../desktop/projectContext'
 
 const denied={message:'SCOPE_DENIED'},changed={message:'SOURCE_CHANGED'},unsupported={message:'SOURCE_UNSUPPORTED'}
 const file='字段 说明.md'
@@ -38,6 +39,40 @@ async function forbidden(root:string,paths:string[]) {
     await assert.rejects(readCheckoutText(root,path),denied)
   }
 }
+
+test('本地项目按路径优先取源码，扩展名相同的文件不能挤掉说明、清单和入口',t=>{
+  const {root}=fixture(t)
+  const src=folder(root,'src')
+  fs.writeFileSync(join(root,'README.md'),'项目说明')
+  fs.writeFileSync(join(root,'package.json'),'{}')
+  fs.writeFileSync(join(src,'main.tsx'),'入口')
+  fs.writeFileSync(join(src,'Panel.tsx'),'目标')
+  for(let i=0;i<12;i++)fs.writeFileSync(join(src,'Extra'+i+'.tsx'),'无关内容')
+  const result=projectContext(directory(root),'说明 src/Panel.tsx')
+  assert.equal(result.files[0].text,'目标')
+  assert.deepEqual(result.files.map(file=>file.path).sort(),['README.md','package.json','src/Panel.tsx','src/main.tsx'])
+  assert.ok(!JSON.stringify(result).includes(root))
+})
+
+test('本地项目拒绝越界路径、二进制及目录替换，隐藏文件和嵌套仓库不进入问题',t=>{
+  const {root,other}=fixture(t)
+  const bound=directory(root)
+  fs.writeFileSync(join(root,'README.md'),'说明')
+  fs.writeFileSync(join(root,'.env'),'隐藏')
+  fs.writeFileSync(join(root,'token.ts'),'敏感')
+  fs.writeFileSync(join(root,'bad.ts'),Buffer.from([0,1]))
+  fs.writeFileSync(join(other,'main.ts'),'越界')
+  const nested=folder(root,'child')
+  folder(nested,'.git')
+  fs.writeFileSync(join(nested,'main.ts'),'子仓')
+  assert.deepEqual(projectCatalog(bound).paths.sort(),['README.md','bad.ts'])
+  for(const path of ['bad.ts','../other/main.ts','child/main.ts','token.ts']) {
+    assert.throws(()=>projectContext(bound,path),{message:'PROJECT_FILE'},path)
+  }
+  fs.renameSync(root,root+'-原件')
+  fs.mkdirSync(root)
+  assert.throws(()=>projectContext(bound,'介绍项目'),{message:'PROJECT_CHANGED'})
+})
 
 test('FILE-01 每次仅列一个子层，正文、未选同名文件和绝对位置不进入清单',async t=>{
   const {root,other}=fixture(t),source=folder(root,'源码')

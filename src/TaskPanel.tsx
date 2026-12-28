@@ -59,13 +59,15 @@ export function TaskPanel({workspace:w,item,initial,close}:Props) {
   const [goal,setGoal]=useState(shown?.goal??'')
   const [criteria,setCriteria]=useState(shown?.criteria??'')
   const [owner,setOwner]=useState(shown?.owner??d.botId)
-  const [engine,setEngine]=useState<TaskInput['engine']>(shown?.engine??item.engine)
+  // Gemini 仅为个人问答引擎。新建任务草稿需在现有任务引擎中单独选择。
+  const initialEngine=shown?.engine??(item.engine==='Gemini'?'Codex':item.engine)
+  const [engine,setEngine]=useState<TaskInput['engine']>(initialEngine)
   const [indices,setIndices]=useState(shown?.indices??item.sources.map((_,index)=>index))
   const attemptId=item.attemptId
   const revision=saved?.revision??initial.revision
   // 展开快捷草案没有改变内容。仅相对原草案的实际改动需要离开提醒，保存成功后不再计入。
   useExitDrafts('plan',()=>Number(editing&&(goal!==(shown?.goal??'')||criteria!==(shown?.criteria??'')||
-    owner!==(shown?.owner??d.botId)||engine!==(shown?.engine??item.engine)||
+    owner!==(shown?.owner??d.botId)||engine!==initialEngine||
     JSON.stringify(indices)!==JSON.stringify(shown?.indices??item.sources.map((_,index)=>index)))))
 
   /** 主动退回编辑即撤下旧核对。即使最后没有修改文字，也不复用之前的原件校验。 */

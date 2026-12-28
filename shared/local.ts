@@ -12,6 +12,31 @@ import {z} from 'zod'
 import type {Records} from '../desktop/records'
 
 const requestId=z.uuid()
+export const cliEngines=['Codex','Antigravity','Gemini'] as const
+export const codeExtensions=['json','toml','xml','ts','tsx','js','jsx','mjs','vue','py','rs','go','java','swift','css']
+export type CliEngine=typeof cliEngines[number]
+export type EngineChoice=CliEngine|'relay'
+export const workRoles=['development','review'] as const
+export const roleLabels={development:'主力开发',review:'代码审核'}
+const modelRoute=z.strictObject({engine:z.enum(['',...cliEngines]),
+  model:z.string().trim().max(100).regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]*)*)?$/)})
+  .refine(route=>!!route.engine||!route.model)
+export const roleSettings=z.strictObject({development:modelRoute,review:modelRoute})
+export type RoleSettings=z.infer<typeof roleSettings>
+export const toolOperation=z.union([z.enum(['list','scan','relay',...cliEngines]),roleSettings])
+export type ToolOperation=z.infer<typeof toolOperation>
+export type ToolSettings={choice:EngineChoice;versions:Partial<Record<CliEngine,string>>;busy:boolean;roles:RoleSettings}
+export type DraftChoice=''|CliEngine|typeof workRoles[number]
+
+/** 按草稿 choice（DraftChoice）和默认引擎 fallback（string）解析本次目标。roles（可选 RoleSettings）来自本机设置。
+ * 返回引擎、分工和模型 ID。角色失效时返回空引擎，避免静默转给其他客户端。 */
+export function chatTarget(choice:DraftChoice,fallback:string,roles?:RoleSettings) {
+  if(choice==='development'||choice==='review') {
+    const route=roles?.[choice]
+    return {role:choice,engine:route?(route.engine||fallback):'',model:route?.model??''}
+  }
+  return {engine:choice||fallback,role:undefined,model:''}
+}
 const view={requestId,scopeId:z.uuid(),chatId:z.uuid(),viewId:z.uuid(),revision:z.int().nonnegative()}
 // 提议修订与聊天草稿修订分开，不授予模型或页面传入引用正文、版本和已确认状态的权限。
 const text=z.string().trim().min(1).max(2000)
@@ -24,6 +49,8 @@ const decision=z.strictObject({id:z.uuid(),revision:z.int().positive()})
 // 严格拒绝多余字段，页面没有文件路径、任意通道、命令或执行入口。
 export const actions=z.discriminatedUnion('op',[
   z.strictObject({op:z.literal('workspace.open'),requestId}),
+  z.strictObject({op:z.literal('project.add'),...view}),
+  z.strictObject({op:z.literal('project.remove'),...view,projectId:z.uuid()}),
   z.strictObject({op:z.literal('view.subscribe'),...view,lookup:z.uuid().optional()}),
   z.strictObject({op:z.literal('chat.history'),...view,before:z.int().positive().optional()}),
   z.strictObject({op:z.literal('chat.stopTracking'),...view,attemptId:z.uuid()}),
@@ -62,12 +89,12 @@ export const actions=z.discriminatedUnion('op',[
   z.strictObject({op:z.literal('memory.revoke'),...view,input:decision}),
   z.strictObject({op:z.literal('memory.list'),...view,botId:z.string().min(1)}),
   z.strictObject({op:z.literal('draft.save'),...view,body:z.string().max(64000),
-    engine:z.enum(['','Codex','Antigravity'])}),
+    engine:z.enum(['',...cliEngines,...workRoles])}),
   // 页面只能确认本视图刚核对的内容。接收方、证据、模型与资料正文均由服务重新取得。
   z.strictObject({op:z.literal('chat.send'),...view,reviewId:z.uuid()}),
   z.strictObject({op:z.literal('chat.check'),...view,permission:z.int().positive(),skillRevision:z.int().positive()}),
   z.strictObject({op:z.literal('source.cancel'),...view}),
-  z.strictObject({op:z.literal('source.pick'),...view}),
+  z.strictObject({op:z.literal('source.pick'),...view,project:z.literal(true).optional()}),
   z.strictObject({op:z.literal('source.preview'),...view,id:z.uuid()}),
   z.strictObject({op:z.literal('source.replace'),...view,items:z.array(z.strictObject({
     id:z.uuid(),location:z.string().min(1).max(128)
@@ -87,7 +114,7 @@ export type TaskStatus=TaskSummary&{
       remaining:number;budgetRevision:number;canRedo:boolean;comparison?:ReturnType<typeof compareDocuments>;retrySave:boolean}}
 }
 export type Answer={
-  requestId:string;viewId?:string;snapshot?:Snapshot;history?:HistoryPage;previews?:Preview[]
+  requestId:string;viewId?:string;snapshot?:Snapshot;history?:HistoryPage;previews?:Preview[];openChatId?:string;projectPaths?:string[]
   task?:TaskDraft;status?:TaskStatus;source?:{available:boolean;text?:string};memory?:MemoryItem;memories?:MemoryItem[]
   accepted?:number;reason?:string;review?:Review;preview?:ExportPreview;error?:string
 }
@@ -96,6 +123,7 @@ export type Notice={type:'offline'}
 export type CodexStatus={state:'idle'|'checking'|'ready'|'blocked'|'busy';expiresAt?:number}
 export type ProjectStatus={state:'idle'|'checking'|'running'|'approval'|'unknown'|'done'|'stopped'|'unavailable';bytes:number}
 export interface LocalBridge {
+  tools?:(op:ToolOperation)=>Promise<ToolSettings>
   readonly nativeWindowControls:boolean
   projectRun?:(op:'status'|'begin'|'stop')=>Promise<ProjectStatus>
   codex?:(op:'status'|'verify')=>Promise<CodexStatus>

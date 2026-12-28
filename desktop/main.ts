@@ -2,7 +2,7 @@ import {app,dialog,shell,BrowserWindow,ipcMain,utilityProcess,type IpcMainInvoke
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
-import {actions,type Action,type CodexStatus,type ProjectStatus} from '../shared/local'
+import {actions,codeExtensions,toolOperation,type ToolOperation,type ToolSettings,type Action,type CodexStatus,type ProjectStatus} from '../shared/local'
 import {trusted,type HostAnswer} from './channel'
 import {orgActions,type OrgAction,type OrgAnswer} from '../shared/org'
 import {CheckoutHost,type CheckoutWire} from './checkoutHost'
@@ -28,6 +28,7 @@ const live=typeof __LIVE_PROFILE__==='string'
 if (live&&(trial||app.getPath('userData')!==__LIVE_PROFILE__)) throw Error('问答目录不匹配')
 // 同窗能力由编译期固定。Mac 组织库仅接入个人问答，双仓包另有项目执行通道。
 declare const __WORKBENCH__:boolean|'questions'
+declare const __CLI_SETTINGS__:boolean
 const workbench=typeof __WORKBENCH__!=='undefined'&&__WORKBENCH__
 const projectWorkbench=workbench===true
 if(workbench==='questions'&&(!trial||approval||live))throw Error('问答工作台目录不符')
@@ -47,7 +48,7 @@ let win:BrowserWindow
 let worker:Electron.UtilityProcess|undefined
 let files:CheckoutHost|undefined
 let next=0, exiting=false
-type Reply=HostAnswer&Partial<CheckoutResponse>&{organization?:OrgAnswer,action?:AuthAnswer,delivery?:ReviewAnswer,impact?:ExitImpact,codex?:CodexStatus,projectRun?:ProjectStatus}
+type Reply=HostAnswer&Partial<CheckoutResponse>&{organization?:OrgAnswer,action?:AuthAnswer,delivery?:ReviewAnswer,impact?:ExitImpact,codex?:CodexStatus,projectRun?:ProjectStatus,tools?:ToolSettings}
 const replies=new Map<number,(value:Reply)=>void>()
 
 /** 核对发件窗口、主框架和打包入口；失效框架不能重新获得权限。 */
@@ -57,7 +58,7 @@ function check(event:IpcMainInvokeEvent) {
 }
 
 /** 通信序号只关联本次应答。文件核权专用消息不含键盘输入，超时后不重发任何操作。 */
-function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organization?:unknown;command?:AuthCommand|ReviewCommand}) {
+function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organization?:unknown;command?:AuthCommand|ReviewCommand;choice?:ToolOperation}) {
   const seq=++next
   return new Promise<Reply>(resolve=>{
     const fail=()=>{replies.delete(seq);resolve({requestId:cmd.requestId??'',error:'OFFLINE'})}
@@ -140,12 +141,22 @@ async function revealExport(event:IpcMainInvokeEvent,action:Extract<Action,{op:'
 
 type PickSource=Extract<Action,{op:'chat.source'|'task.source'|'task.review'|'task.redo'|'source.pick'}>
 
-/** 原件路径只由系统选择器提供。历史回查一次限一份，重选任务或聊天资料可多选，每次返回先复核原框架。 */
+/** 由 event（IpcMainInvokeEvent）所属窗口按 action（PickSource）选择原件，返回服务预览 Promise<Reply>。路径仅来自系统选框。 */
 async function chooseSources(event:IpcMainInvokeEvent,action:PickSource) {
+  const macTools=typeof __CLI_SETTINGS__==='boolean'&&__CLI_SETTINGS__
+  if(action.op==='source.pick'&&action.project) {
+    if(!macTools)throw Error('INVALID_REQUEST')
+    const picked=await dialog.showOpenDialog(win,{title:'选择项目目录，仅预览根目录说明和项目清单',
+      properties:['openDirectory','dontAddToRecent']})
+    check(event)
+    return ask({...action,paths:picked.canceled?[]:picked.filePaths})
+  }
   const single=action.op==='chat.source'||action.op==='task.source'
   const title=single?'选择当时引用的原件，仅核对该版本和位置':
     action.op==='source.pick'?'选择本地资料（最多 8 份）':'重选本次任务引用的全部原件'
-  const picked=await dialog.showOpenDialog(win,{title,filters:[{name:'文本和表格',extensions:['md','txt','xlsx']}],
+  const extensions=['md','txt','xlsx']
+  if(macTools)extensions.push(...codeExtensions)
+  const picked=await dialog.showOpenDialog(win,{title,filters:[{name:macTools?'文本、代码和表格':'文本和表格',extensions}],
     properties:single?['openFile','dontAddToRecent']:['openFile','multiSelections','dontAddToRecent']})
   // 取消明确传空列表，不能携带先前的选区、旧授权或失效框架的路径。
   check(event)
@@ -164,6 +175,23 @@ async function intent(event:IpcMainInvokeEvent,raw:unknown) {
   }
   if (parsed.data.op==='task.exportPrepare') return chooseExport(event,parsed.data)
   if (parsed.data.op==='task.exportReveal') return revealExport(event,parsed.data)
+  if(parsed.data.op==='project.add'||parsed.data.op==='project.remove') {
+    const action=parsed.data
+    if(typeof __CLI_SETTINGS__!=='boolean'||!__CLI_SETTINGS__)return {requestId:action.requestId,error:'INVALID_REQUEST'}
+    if(action.op==='project.add') {
+      const picked=await dialog.showOpenDialog(win,{title:'添加本地项目',buttonLabel:'添加项目',
+        message:'在项目中发送问题时，班底会把相关源码片段交给所选模型。',properties:['openDirectory','dontAddToRecent']})
+      check(event)
+      if(picked.canceled)return {requestId:action.requestId,viewId:action.viewId}
+      return ask({...action,paths:picked.filePaths})
+    }
+    // 移除只撤销本地目录关联。项目行已经显示名称和路径，页面仅向服务传递编号。
+    const choice=await dialog.showMessageBox(win,{message:'从班底移除此项目？',
+      detail:'磁盘文件、聊天记录和草稿会保留。重新添加同一文件夹即可恢复会话。',
+      buttons:['取消','移除项目'],cancelId:0,defaultId:0})
+    check(event)
+    if(choice.response!==1)return {requestId:action.requestId,viewId:action.viewId}
+  }
   switch (parsed.data.op) {
     case 'chat.source':case 'task.source':case 'task.review':case 'task.redo':case 'source.pick':
       return chooseSources(event,parsed.data)
@@ -301,6 +329,15 @@ else app.whenReady().then(()=>{
     if(!['status','begin','stop'].includes(op))throw Error('INVALID_REQUEST')
     const reply=await ask({op:'project.'+op,requestId:randomUUID()})
     return reply.projectRun??{state:'unavailable',bytes:0}
+  })
+  // 只允许工作台的可信主窗选择固定客户端，命令、目录和参数均由服务确定。
+  if(typeof __CLI_SETTINGS__==='boolean'&&__CLI_SETTINGS__)ipcMain.handle('cli-settings',async(event,op)=>{
+    check(event)
+    const parsed=toolOperation.safeParse(op)
+    if(!parsed.success)throw Error('INVALID_REQUEST')
+    const result=await ask({op:'tools',requestId:randomUUID(),choice:parsed.data})
+    if(!result.tools)throw Error('OFFLINE')
+    return result.tools
   })
   // 状态查询不触发验证或恢复失联服务。普通预览和原项目演练没有这个入口。
   if (live||workbench) ipcMain.handle('codex-check',async(event,op)=>{

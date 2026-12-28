@@ -54,7 +54,7 @@ function runtime(bin) {
 }
 
 /** 从实际解析到的依赖提取许可和版本。调度器由 React DOM 引入，避免误取顶层另一版本。 */
-function notices(bin,terminal) {
+export function notices(bin,terminal) {
   const names=[...previewModules]
   const versions={}
   if(terminal)names.push('node-pty')

@@ -33,13 +33,20 @@ export class LiveCodex {
   private actor?:ReturnType<Records['identity']>
 
   /** 仅登记个人问答能力。绑定公开范围，账号、实测结果和一次性调用权都不能由页面注入。 */
-  constructor(private records:Records,providers:ProviderInstances,private connect=openPipe,private meter:Observer=observe) {
+  constructor(private records:Records,private providers:ProviderInstances,private connect=openPipe,private meter:Observer=observe) {
     const {scopeId}=records.identity()
     // 二次 JSON 编码会转义引号与反斜杠。给外层规则和模型留足空间，拒绝超限整题。
     const question:QuestionDriver={maxBytes:31000,excerpts:true,probe:target=>this.probe(target)}
     providers.register({scopeId,engine:'Codex',driverKind:'codex-app-server',instanceId,ports:{question},
       available:()=>this.current(),dispose:()=>this.block()})
     providers.select(scopeId,instanceId,'question')
+  }
+
+  /** 切换设置时撤销旧验证。active（boolean）指示是否重新选择中转，切回后由本人另行验证。 */
+  selectRelay(active:boolean) {
+    if(this.pipe)this.block()
+    this.state='idle'
+    if(active)this.providers.select(this.records.identity().scopeId,instanceId,'question')
   }
 
   /** 先解除原管道归属再关闭，避免迟到的退出事件撤销下一批身份。 */

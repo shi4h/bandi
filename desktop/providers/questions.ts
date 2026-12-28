@@ -6,7 +6,7 @@ import {textInput} from '../readonly'
 import type {ProviderInstances} from './registry'
 
 type Packet=ReturnType<typeof textInput>
-type Metadata=Pick<PreparedInput,'engine'|'permission'|'scopeId'>
+type Metadata=Pick<PreparedInput,'engine'|'permission'|'scopeId'|'requestedModel'>
 type Inspection=Omit<Route,'transport'|'generation'>&{
   transport:(packet:Packet,emit:(text:string)=>void,signal:AbortSignal,canSend:()=>boolean)=>ReturnType<Route['transport']>
 }
@@ -35,7 +35,7 @@ export function questionProvider(instances:ProviderInstances,records:Records):Pr
     const expected=textInput(input)
     if (!supports(port,expected)) return
     // profileRef 是既有证据和历史记录中的配置引用。只接收本范围内该实例的报告，禁止串用同驱动另一账号。
-    const route=port.probe({scopeId,engine,permission})
+    const route=port.probe({scopeId,engine,permission,...(input.requestedModel?{requestedModel:input.requestedModel}:{})})
     if (!route||route.current.profileRef!==instanceId||typeof route.transport!=='function') return
     const {current,evidence,recipient,notice,transport}=route
     // ACP 初始化可能跨越撤权或配置切换，发送前再次核对原任职。受理已清空草稿，不能重新读取下一份输入。

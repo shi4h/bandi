@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto'
 import {closeSync,fstatSync,lstatSync,openSync,readSync,realpathSync,type BigIntStats} from 'node:fs'
-import {basename,extname,relative,resolve} from 'node:path'
+import {basename,extname,join,relative,resolve} from 'node:path'
+import {codeExtensions} from '../shared/local'
 import {workbook,type Part} from './xlsx'
 import type {Address} from './records'
 import type {DatabaseSync} from 'node:sqlite'
@@ -51,7 +52,9 @@ export function preview(path:string,id:string=randomUUID(),expected=''):Preview 
   const base={id,name:basename(path),version:expected,parts:[]}
   try {
     const format=extname(path).toLowerCase()
-    if (!['.md','.txt','.xlsx'].includes(format)) return {...base,error:'不支持此格式'}
+    const code=process.platform==='darwin'&&(codeExtensions.includes(format.slice(1))||base.name==='go.mod')
+    if (!['.md','.txt','.xlsx'].includes(format)&&!code)
+      return {...base,error:'不支持此格式'}
     const {bytes,version}=readLocalFile(path)
     if (expected && expected!==version) return {...base,error:'资料已变化，请重新选择'}
     // UTF-8 文本以空行分段。拒绝无法解码的资料，不静默截断。
@@ -92,9 +95,19 @@ export class Sources {
   /** 视图变化后丢弃待选清单，禁止旧视图继续提交。 */
   clear() {this.candidates.clear()}
 
-  /** 原生选择器有且仅有本次明确的文件，逐项返回读取结果。 */
-  pick(paths:string[]) {
+  /** 读取系统选框 paths（string[]），project（boolean）表示只检查所选目录的固定说明和清单。返回 Preview[] 并暂存候选句柄。 */
+  pick(paths:string[],project=false) {
     this.clear()
+    if (project&&paths.length) {
+      if(paths.length!==1)throw Error('INVALID_REQUEST')
+      const [root]=paths
+      // 不遍历子目录。每份原件仍由 preview 校验链接、实际位置、大小和版本。
+      const names=['README.md','README.txt','package.json','pyproject.toml','Cargo.toml','pom.xml','go.mod','Package.swift']
+      try {
+        paths=names.map(name=>join(root,name)).filter(path=>lstatSync(path,{throwIfNoEntry:false})?.isFile())
+      } catch {throw Error('SOURCE_CHANGED')}
+      if(!paths.length)return [{id:randomUUID(),name:'项目目录',parts:[],version:'',error:'未找到项目说明或清单，请用“选择资料”指定文件。'}]
+    }
     if (paths.length>8) throw Error('SOURCE_LIMIT')
     return paths.map(path=>{
       const item=preview(path)

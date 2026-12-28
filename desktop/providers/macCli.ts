@@ -1,0 +1,148 @@
+import {spawnSync} from 'node:child_process'
+import {randomUUID} from 'node:crypto'
+import {accessSync,constants,lstatSync,readFileSync,realpathSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs'
+import {join,resolve} from 'node:path'
+import {cliEngines,roleSettings,toolOperation,workRoles,type CliEngine,type EngineChoice,type RoleSettings,type ToolOperation,type ToolSettings} from '../../shared/local'
+import {CliSelection,type Profile} from '../admission'
+import {macBins} from '../tools'
+import type {Records} from '../records'
+import {LocalProjects} from '../localProjects'
+import type {LiveCodex} from './liveCodex'
+import type {ProviderInstances} from './registry'
+import type {QuestionDriver} from './questions'
+import {askCli,type Client} from './cliSession'
+
+const commands={Codex:'codex',Antigravity:'agy',Gemini:'gemini'}
+
+/** 返回入口 file（string）及其实际目标的身份串。替换链接或程序后要求重新检测。 */
+function identity(file:string) {
+  const path=realpathSync.native(file)
+  const info=statSync(path,{bigint:true})
+  accessSync(path,constants.X_OK)
+  if(!info.isFile())throw Error('CLIENT')
+  return [path,info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].join(':')
+}
+
+/** 在 home（string，当前 Mac 用户目录）检测固定入口。返回按引擎索引的 Map，只执行版本查询，不读取登录内容。 */
+function discover(home:string) {
+  const bins=macBins(home),clients=new Map<CliEngine,Client>()
+  for(const engine of cliEngines) {
+    for(const dir of bins) {
+      const file=join(dir,commands[engine])
+      try {
+        const original=identity(file)
+        const env={HOME:home,PATH:[dir,...bins,'/usr/bin','/bin','/usr/sbin','/sbin'].join(':'),
+          LANG:'en_US.UTF-8',NO_COLOR:'1',GEMINI_CLI_NO_RELAUNCH:'1'}
+        const run=spawnSync(file,['--version'],{env,cwd:home,encoding:'utf8',timeout:2000,maxBuffer:8192,stdio:['ignore','pipe','ignore']})
+        const version=run.stdout?.trim().match(/^(?:codex-cli )?(\d+\.\d+\.\d+(?:-[\w.-]+)?)$/)?.[1]
+        if(run.status!==0||!version||identity(file)!==original)continue
+        clients.set(engine,{engine,file,version,env,current:()=>identity(file)===original})
+        break
+      } catch { /* 缺失或版本输出无法识别时继续检查下一处安装。 */ }
+    }
+  }
+  return clients
+}
+
+/** 给客户端 client（Client）建立个人问答端口（QuestionDriver）。短期核对绑定当前个人范围和任职修订。 */
+function questions(client:Client):QuestionDriver {
+  let selection:CliSelection|undefined
+  return {maxBytes:256000,excerpts:true,probe({engine,scopeId,permission,requestedModel}) {
+    if(engine!==client.engine)return
+    const model=requestedModel||'客户端默认'
+    if(!selection||selection.profile.model!==model||selection.expiresAt<=Date.now()||selection.profile.permissionRevision!==String(permission)) {
+      // 本机模式的工具、账号和模型由客户端配置。保留与中转实测报告不同的权限声明。
+      const profile:Profile={engine,scopeId,clientVersion:client.version,profileRef:'cli-'+engine,model,
+        accountRef:'client-managed',policyRevision:'mac-cli-1',permissionRevision:String(permission),toolsRevision:'text-1',
+        isolatedContext:false,nativeMemory:false,threadReadOnly:false,turnReadOnly:false,hostActionsDisabled:true,nativeApprovalEnforced:false}
+      selection=new CliSelection(profile,client.current)
+    }
+    const selected=selection
+    return {current:selected.profile,evidence:selected,recipient:'本机 '+engine+' CLI',
+      notice:'客户端按自己的登录和配置访问模型，可能计费并保留记录。仅限虚构问题和资料。',
+      transport:(packet,emit,signal,canSend)=>askCli(client,packet,emit,signal,()=>canSend()&&Date.now()<selected.expiresAt,requestedModel)}
+  }}
+}
+
+/** 仅在 Mac 手动工作台注入。保存默认引擎与分工，每次启动重新定位程序和注册问答端口。 */
+export class MacCli {
+  private choice:EngineChoice='Codex'
+  private roles:RoleSettings={development:{engine:'',model:''},review:{engine:'',model:''}}
+  private clients:Map<CliEngine,Client>
+  private readonly preferences:string
+  private readonly home:string
+  private readonly scopeId:string
+
+  /** records（Records）为本地库，providers（ProviderInstances）管理注册，relay（LiveCodex）为原中转，directory（string）为专用库目录。 */
+  constructor(private records:Records,private providers:ProviderInstances,private relay:LiveCodex,directory:string) {
+    this.scopeId=records.identity().scopeId
+    records.projects=new LocalProjects(records.db,directory)
+    // 开发启动器把 HOME 指向临时包，两个入口均从已经核实的专用目录定位同一用户。
+    this.home=resolve(directory,'../../..')
+    this.preferences=join(directory,'personal-engine.json')
+    this.clients=discover(this.home)
+    const info=lstatSync(this.preferences,{throwIfNoEntry:false})
+    if(info?.isFile()&&info.nlink===1&&info.size<1024) {
+      try {
+        const saved=JSON.parse(readFileSync(this.preferences,'utf8'))
+        // 旧版只存引擎字符串，首次主动保存时再写入带分工的结构。
+        const choice=typeof saved==='string'?saved:saved.choice
+        if(choice==='relay'||cliEngines.includes(choice))this.choice=choice
+        const roles=roleSettings.safeParse(saved.roles)
+        if(roles.success)this.roles=roles.data
+      } catch { /* 损坏配置只回到默认选项，启动时始终不发问题。 */ }
+    } else if(!info)this.choice=this.clients.keys().next().value??'Codex'
+    this.register()
+  }
+
+  get local() {return this.choice!=='relay'}
+
+  /** 按当前模式重建实例。撤销原选择代次，旧的确认按钮不能把请求投给新客户端。 */
+  private register() {
+    const scopeId=this.scopeId
+    for(const engine of cliEngines)this.providers.remove(scopeId,'cli-'+engine)
+    this.relay.selectRelay(!this.local)
+    this.records.personalDefault=this.choice==='relay'?undefined:this.choice
+    this.records.personalRoles=this.local?this.roles:undefined
+    if(!this.local)return
+    for(const [engine,client] of this.clients) {
+      const instanceId='cli-'+engine
+      this.providers.register({scopeId,engine,instanceId,driverKind:engine==='Codex'?'codex-app-server':'acp',
+        available:client.current,ports:{question:questions(client)}})
+      this.providers.select(scopeId,instanceId,'question')
+    }
+  }
+
+  /** 处理 operation（ToolOperation，查询、检测、默认引擎或两项分工），返回 ToolSettings。调用时拒绝切换，两项分工原子保存。 */
+  settings(operation:ToolOperation):ToolSettings {
+    const op=toolOperation.parse(operation)
+    const busy=this.providers.list(this.scopeId).some(row=>row.busy)||this.relay.status().state==='checking'
+    if(!busy&&op!=='list') {
+      if(op==='scan')this.clients=discover(this.home)
+      else {
+        const choice=typeof op==='string'?op:this.choice
+        const roles=typeof op==='string'?this.roles:op
+        if(typeof op==='string'&&op!=='relay'&&!this.clients.get(op)?.current())throw Error('CLIENT')
+        if(typeof op!=='string')for(const role of workRoles) {
+          const engine=roles[role].engine
+          if(engine&&!this.clients.get(engine)?.current())throw Error('CLIENT')
+        }
+        const file=this.preferences+'.'+randomUUID()
+        try {
+          writeFileSync(file,JSON.stringify({choice,roles}),{flag:'wx',mode:0o600})
+          renameSync(file,this.preferences)
+        } finally {rmSync(file,{force:true})}
+        this.choice=choice
+        this.roles=roles
+      }
+      this.register()
+    }
+    const versions:ToolSettings['versions']={}
+    for(const [engine,client] of this.clients) {
+      try {if(client.current())versions[engine]=client.version} catch { /* 安装发生变化，等待重新检测。 */ }
+    }
+    return {choice:this.choice,versions,busy,roles:structuredClone(this.roles)}
+  }
+}
+
+export {MacCli as __LOCAL_CLI__}

@@ -1,20 +1,24 @@
-import {createHash} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
+import {isDeepStrictEqual} from 'node:util'
+import {cliEngines,type CliEngine} from '../shared/local'
 import {z} from 'zod'
 
 // 这是已落入班底分工与草稿契约的目标名称。驱动、实例和授权独立核实，不能由名称推断能力。
 export const engineName=z.enum(['Codex','Antigravity'])
 export type Engine=z.infer<typeof engineName>
+// Gemini 仅开放个人问答。项目执行和复核继续使用原有两个引擎的契约。
+export const questionEngine=z.enum(cliEngines)
 
 const ref=z.string().min(1).refine(value=>value.trim()===value)
 const profile=z.strictObject({
-  engine:engineName,scopeId:ref,clientVersion:ref,profileRef:ref,
+  engine:questionEngine,scopeId:ref,clientVersion:ref,profileRef:ref,
   accountRef:ref,model:ref,policyRevision:ref,permissionRevision:ref,toolsRevision:ref,
   // 运行目录、线程和缓存归属应由适配器核对，禁止传入凭据和本地路径。
   isolatedContext:z.boolean(),nativeMemory:z.boolean(),threadReadOnly:z.boolean(),
   turnReadOnly:z.boolean(),hostActionsDisabled:z.boolean(),nativeApprovalEnforced:z.boolean()
 })
 export type Profile=z.infer<typeof profile>
-type Target={engine:Engine;scopeId:string;current?:Profile;requireSystemIsolation?:boolean}
+type Target={engine:CliEngine;scopeId:string;current?:Profile;requireSystemIsolation?:boolean}
 
 const labels={E01:'身份与目标',E02:'资料范围',E03:'记忆隔离',E04:'问答权限'}
 type Id=keyof typeof labels
@@ -65,7 +69,7 @@ function restriction(id:Id,current:Profile,requireSystemIsolation?:boolean) {
 /** 为指定引擎和范围生成问答检查。当前配置用于解释限制，只有同批有效证据全部通过才返回可核对的摘要。 */
 export function assess(target:Target,evidence?:unknown,now=Date.now()) {
   const current=currentProfile(target)
-  const proof=current&&applicable(current,evidence,now)
+  const proof=current&&target.engine!=='Gemini'?applicable(current,evidence,now):undefined
   const missing:Record<Id,string>={
     E01:target.engine==='Antigravity'?'隔离登录、客户端版本与模型目标未核实':'当前账号、客户端版本与模型目标未核实',
     E02:'尚未验证引擎只会收到本次选中的资料',
@@ -87,4 +91,27 @@ export function assess(target:Target,evidence?:unknown,now=Date.now()) {
   // 仅核对批次和期限会漏掉同批内被替换的实测依据。对校验后的固定字段顺序取摘要，连同核验时刻与权限一起绑定。
   const proofKey=allowed&&proof?createHash('sha256').update(JSON.stringify(proof)).digest('hex'):undefined
   return {allowed,checks,proofKey,runId:proof?.runId,expiresAt:proof?.expiresAt}
+}
+
+/** 只在服务内存绑定本机命令和本次选择。切换、重扫、程序变化或退出后，旧核对失效。 */
+export class CliSelection {
+  readonly id=randomUUID()
+  readonly expiresAt=Date.now()+15*60_000
+  /** profile 为个人目标快照（Profile），current 为复查程序身份和选择状态的无参布尔回调。 */
+  constructor(readonly profile:Profile,readonly current:()=>boolean) {}
+}
+
+/** 按 target（Target）与 evidence（服务内的选择或验证结果）返回个人问答核对。CLI 仅核对本机程序，远端账号由客户端管理。 */
+export function assessQuestion(target:Target,evidence:unknown):ReturnType<typeof assess> {
+  if(!(evidence instanceof CliSelection))return assess(target,evidence)
+  const current=currentProfile(target)
+  if(!current||target.requireSystemIsolation||!isDeepStrictEqual(current,evidence.profile)||
+    Date.now()>=evidence.expiresAt||!evidence.current())return assess(target)
+  const checks:Check[]=[
+    {id:'E01',label:'本机程序',passed:true,reason:current.engine+' '+current.clientVersion+' · 账号与模型由客户端选择'},
+    {id:'E02',label:'班底传入',passed:true,reason:'本次问题、问答规则和选中片段'},
+    {id:'E03',label:'会话方式',passed:true,reason:'新建会话，客户端可加载自己的配置和上下文'},
+    {id:'E04',label:'运行方式',passed:true,reason:'临时空目录 · '+(current.engine==='Codex'?'只读模式':current.engine==='Gemini'?'计划模式':'独立 ACP 会话，拒绝工具授权')}
+  ]
+  return {allowed:true,checks,proofKey:evidence.id,runId:evidence.id,expiresAt:evidence.expiresAt}
 }

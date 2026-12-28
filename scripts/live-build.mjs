@@ -1,0 +1,33 @@
+import {copyFileSync,cpSync,mkdirSync,writeFileSync} from 'node:fs'
+import {join,resolve} from 'node:path'
+import {build} from 'esbuild'
+
+/** 在 folder（string）构建应用，返回 Promise<void>。workbench（boolean）启用组织，profile（string）省略时由应用绑定。verify（boolean）固定原中转验收入口。 */
+export async function application(folder,profile,workbench,verify=false) {
+  const packaged=profile===undefined
+  if(packaged&&(!workbench||process.platform!=='darwin'))throw Error('PROFILE')
+  mkdirSync(folder)
+  const name=packaged?'班底':'bandi-codex'
+  writeFileSync(join(folder,'package.json'),JSON.stringify({name,main:'main.cjs'}))
+  if(packaged) {
+    // 发布包只带页面入口与清单实际引用的资源，避免误带构建目录里的其他文件。
+    const {pageAssets}=await import('./win-portable.mjs')
+    mkdirSync(join(folder,'ui/assets'),{recursive:true})
+    for(const file of ['ui/index.html',...pageAssets(resolve('dist/ui'))])
+      copyFileSync(join('dist',file),join(folder,file))
+  } else cpSync('dist/ui',join(folder,'ui'),{recursive:true})
+  // 只有主进程和本地服务可接触专用目录。预加载脚本仅按编译期开关开放工作台桥接。
+  const define=workbench?{__QUEUE_TRIAL__:'true',__WORKBENCH__:'"questions"'}:{__LIVE_PROFILE__:JSON.stringify(profile)}
+  if(workbench&&!packaged)define.__ORG_PROFILE__=JSON.stringify(profile)
+  const tools=workbench&&!verify&&process.platform==='darwin'
+  if(tools)define.__CLI_SETTINGS__='true'
+  const inject=packaged?['scripts/mac-entry.mjs']:[]
+  const options={bundle:true,platform:'node',target:'node24',outdir:folder,outExtension:{'.js':'.cjs'},
+    define,external:['electron','node-pty'],logLevel:'silent'}
+  await build({...options,entryPoints:['desktop/preload.ts'],define:packaged?{...define,__ORG_PROFILE__:'"active"'}:define})
+  await build({...options,entryPoints:['desktop/main.ts'],inject})
+  // 服务以外的构建不导入驱动和进程启动逻辑，One 的许可随服务打包保留。
+  const service=[...inject,'scripts/workbench-setup.ts']
+  if(tools)service.push('desktop/providers/macCli.ts')
+  await build({...options,entryPoints:['desktop/service.ts'],inject:service})
+}

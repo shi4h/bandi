@@ -49,6 +49,12 @@ function stamp(target:string,info:BigIntStats) {
 
 /** 在已核准的目录内按清单指纹读取指定文本。最多 1 MiB，二进制和无效 UTF-8 只报告限制，不交付部分原文。 */
 export async function readCheckoutText(root:string,path:string,expected?:string) {
+  return readCheckoutTextSync(root,path,expected)
+}
+
+/** 在 root（已核验根目录，string）内读取 path（相对路径，string），可指定 expected（元数据指纹，string）。
+ * 返回 UTF-8 正文和版本，供同步的问答复验与异步的检出预览共用。 */
+export function readCheckoutTextSync(root:string,path:string,expected?:string) {
   try {
     const item=resolveItem(root,path)
     if (!item?.info.isFile()) throw Error('SOURCE_CHANGED')

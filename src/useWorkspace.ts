@@ -71,6 +71,7 @@ function latestPage(previous:HistoryPage,page:HistoryPage):HistoryPage {
 /** 同一视图串行保存。服务不可用时只保留当前输入，恢复后先比对持久化的草稿与修订号。 */
 export function useWorkspace() {
   const [data,setData]=useState<Snapshot>()
+  const [projectPaths,setProjectPaths]=useState<string[]>([])
   const [history,setHistory]=useState<HistoryPage>({items:[]})
   const [error,setError]=useState('')
   const [reason,setReason]=useState('')
@@ -78,6 +79,10 @@ export function useWorkspace() {
   const edited=useRef(0)
   const [switching,setSwitching]=useState(false)
   const [busy,setBusy]=useState(true)
+  const [sending,setSending]=useState(false)
+  const [queued,setQueued]=useState<{generation:number;edited:number}>()
+  const saving=useRef(false)
+  const submitting=useRef(false)
   const [edit,setEdit]=useState<Edit>()
   // 只跟踪尚未核实的本地写入，断线重连不推测其执行结果。
   const pending=useRef<string|undefined>(undefined)
@@ -143,26 +148,48 @@ export function useWorkspace() {
     return {...result,snapshot:current}
   }
 
-  /** 用户确认后只提交核对标识。同步记下请求，双击、切换或失联均不能重复发起。 */
+  /** 发送当前草稿，返回 Promise<void>。Mac 工作台在同一次操作内保存、核对和受理，其他入口沿用已确认的核对号。 */
   async function send() {
-    const view=active.current
-    if (!view || pending.current || busy || edit || error || !delivery) return
+    const direct=!!window.bandi.tools
+    if (!active.current || !data || submitting.current || error || switching) return
+    if (direct) {
+      if (running || data.pending || !draft?.body.trim()) return
+      // 回车刚好落在自动保存期间时，等修订号更新再提交同一份草稿。
+      if (saving.current) return setQueued({generation:generation.current,edited:edited.current})
+    } else if (edit || !delivery) return
+    if (pending.current || busy) return
+    submitting.current=true
+    setSending(direct)
     setReview(undefined)
-    if (delivery.expiresAt<=Date.now()) return setReason(expired)
     const id=generation.current
+    const before=edited.current
     setBusy(true)
     setReason('正在等待本地受理回执…')
     try {
-      const result=await submit(view,{op:'chat.send',reviewId:delivery.id})
+      let target=delivery
+      if (direct) {
+        await flush()
+        if (id!==generation.current || before!==edited.current) return
+        const checked=await submit(active.current,{op:'chat.check',permission:data.permission,skillRevision:data.skillRevision})
+        if (id!==generation.current || before!==edited.current) return
+        target=destination(checked.review,checked.snapshot)
+        if (!target) return setReason(checked.reason||'发送条件未满足，已保留草稿')
+      }
+      if (!target || target.expiresAt<=Date.now()) return setReason(direct?'本次核对已过期，请重新发送':expired)
+      const result=await submit(active.current,{op:'chat.send',reviewId:target.id})
       if (id!==generation.current) return
       // 受理只清掉已核对的版本。等候回执期间输入的下一题接续新修订，由自动保存处理。
       if (result.accepted!==undefined) {
         setEdit(latest=>latest&&{...latest,revision:result.snapshot.revision})
-        setReason('已受理，请在对话记录中查看结果')
+        setReason(direct?'':'已受理，请在对话记录中查看结果')
       } else setReason(result.reason||'未受理，已保留草稿')
     } catch (cause) {
       if (id===generation.current) setReason(cause instanceof Error?cause.message:'操作未确认，请重新核对对话')
-    } finally {if (id===generation.current) setBusy(false)}
+    } finally {
+      submitting.current=false
+      setSending(false)
+      if (id===generation.current) setBusy(false)
+    }
   }
 
   /** 仅确认本次写入的文字。等待受理期间的新输入仍是待保存内容。 */
@@ -203,6 +230,8 @@ export function useWorkspace() {
       active.current={...view,revision:current.revision}
       // 草稿、历史和聊天地址必须来自同一次订阅，不能把上一聊天的正文带入空会话。
       setHistory(result.history??{items:[]})
+      setProjectPaths(result.projectPaths??[])
+      setReason(result.reason??'')
       setData(current)
       // 回执丢失后用户可能继续输入。仅当本聊天最近修订正是原请求时允许衔接。
       if (error && edit && edit.revision!==current.revision) {
@@ -214,6 +243,35 @@ export function useWorkspace() {
       setError('')
     } catch {setError(previous=>previous||offline)}
     finally {if (id===generation.current) {setBusy(false);setSwitching(false)}}
+  }
+
+  /** 保存当前草稿后添加本地目录，或移除 projectId（可选 string）对应的项目。
+   * 返回 Promise<boolean>，仅在明确收到目标会话后重订阅，取消选框时保留原页面。 */
+  async function changeProject(projectId?:string):Promise<boolean> {
+    if(!active.current||busy||error||switching)return false
+    setBusy(true)
+    setSwitching(true)
+    setReason('')
+    const id=generation.current
+    try {
+      await flush()
+      const view=active.current
+      if(!view||generation.current!==id)return false
+      const requestId=crypto.randomUUID()
+      const result=await window.bandi.request(projectId?{...view,requestId,op:'project.remove',projectId}:
+        {...view,requestId,op:'project.add'})
+      if(active.current!==view||generation.current!==id||requestId!==result.requestId)return false
+      if(result.error) {
+        const messages:Record<string,string>={SOURCE_LIMIT:'目录中的条目过多，请选择具体的代码目录。',
+          OUTCOME_UNKNOWN:'该项目仍在回答，结束后即可移除。',SOURCE_CHANGED:'无法读取此文件夹，请选择可访问的项目目录。'}
+        throw Error(messages[result.error]??'项目操作失败，请重新打开工作台。')
+      }
+      if(!result.openChatId||result.viewId!==view.viewId)return false
+      await open(undefined,result.openChatId)
+      return true
+    } finally {
+      if(id===generation.current){setBusy(false);setSwitching(false)}
+    }
   }
 
   /** 引用或检查前先同步输入。核对既不自动发送，也不代替后续受理时的授权检查。 */
@@ -291,6 +349,10 @@ export function useWorkspace() {
       if (!page) return failure()
       // 停止确认与完成可能交错，沿用服务最后一次核实的历史，不能从按钮点击推导远端已停止。
       if (operation.op==='chat.stopTracking') {
+        // 停止和终态可能同一轮返回，此后轮询会退出。只同步占用数，保留下一题编辑。
+        const snapshot=result.snapshot
+        if (!snapshot || !matches(view,result) || snapshot.revision!==view.revision) return failure()
+        setData(previous=>previous&&{...previous,pending:snapshot.pending})
         setHistory(current=>latestPage(current,page))
         return
       }
@@ -354,7 +416,7 @@ export function useWorkspace() {
     if (!running || error || switching) return
     let stopped=false
     // 短回答常在首轮 800 毫秒轮询前完成。仅在专用问答有在途消息时加快读取原快照。
-    const interval=window.bandi.codex?220:800
+    const interval=window.bandi.tools?100:window.bandi.codex?220:800
     let timer=setTimeout(refresh,interval)
     /** 一次仅查询一页，等待回包后再计时。编辑产生新修订时丢弃旧页，下次用最新订阅补齐。 */
     async function refresh() {
@@ -384,9 +446,17 @@ export function useWorkspace() {
   useEffect(()=>{
     // 短暂合并连续编辑。失联、保存中或正切换时暂停计时。
     if (!edit || busy || error) return
-    const timer=setTimeout(()=>void run().catch(()=>setReason('草稿尚未保存')),500)
+    const timer=setTimeout(()=>{
+      saving.current=true
+      void run().catch(()=>setReason('草稿尚未保存')).finally(()=>{saving.current=false})
+    },500)
     return ()=>clearTimeout(timer)
   },[edit,busy,error])
+  useEffect(()=>{
+    if (!queued || busy) return
+    setQueued(undefined)
+    if (!error && queued.generation===generation.current && queued.edited===edited.current) void send()
+  },[queued,busy,error])
   // 受理前可能已送达，不能和未保存的个人编辑合成一句。已入库的未知尝试单独由服务计数。
   useExitDrafts('personal',()=>Number(!!edit))
   useExitDrafts('submitting',()=>Number(!!pending.current))
@@ -398,5 +468,7 @@ export function useWorkspace() {
     return ()=>window.removeEventListener('beforeunload',guard)
   },[data?.pending])
   return {data,card,history,readHistory,error,incompatible:error===incompatible,busy,switching,open,run,draft,update,
+    changeProject,projectPaths,mainChat:!!window.bandi.tools && (!!data?.project||data?.title==='主会话'),
+    sending:sending||!!queued,saving:saving.current,
     dirty:!!edit,reason,setReason,review,delivery,send,running,closeReview:()=>{setReview(undefined);setReason('')}}
 }
