@@ -42,7 +42,7 @@ export function ProjectRun({request,visible}:{request:Request;visible:boolean}) 
   if(!status||!state||!visible&&!['running','checking'].includes(state))return null
   return <section aria-label="虚构项目提议" className="projectRun">
     {state==='idle'?<button className="nav" onClick={()=>dialog.current?.showModal()}>
-      <ListChecks/>{titles.idle}</button>:<>
+      <span className="navBadge proj"><ListChecks/></span><span className="flex">{titles.idle}</span></button>:<>
       <div className="row small"><ListChecks/><b>{titles[state]}</b></div>
       {/* 进度按间隔抽样。完成后不把最后一次观察误当成整份回执的字节数。 */}
       {status.bytes>0&&(state==='running'||state==='unknown')&&<small className="mute">已接收 {status.bytes.toLocaleString()} 字节</small>}

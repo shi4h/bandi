@@ -208,6 +208,14 @@ export function InboxPage({nav,desk,compare}:{nav:ReactNode,desk:InboxDesk,compa
       <Results {...desk}/>
     </main>
     <aside className="right"><Summary view={view}/></aside>
+    <div role="toolbar" aria-orientation="vertical" className="utilRail" aria-label="右侧工具栏">
+      <button className={'railBtn'+(!collapsed?' active':'')} title="展开或收起摘要" aria-label="右侧工具：切换摘要" onClick={toggle}>
+        <PanelRight/>
+      </button>
+      <button className="railBtn" title="刷新总览" aria-label="右侧工具：刷新总览" disabled={busy} onClick={refresh}>
+        <RefreshCw/>
+      </button>
+    </div>
     <dialog ref={drawer} aria-label="总览摘要"><Summary view={view} close={()=>drawer.current?.close()}/></dialog>
   </div>
 }

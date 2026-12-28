@@ -94,6 +94,8 @@ function outcome(origin:CallOrigin,signal:keyof typeof messages) {
     // 启动计量共用一套入口，成功语义各自独立，不能把内存复测写成另一次外部调用。
     if (origin==='handoff') return ['独立复核已收件','Antigravity 已核对本版两项证据，等待逐项确认。']
     if (origin==='recheck') return ['本机补测已结束','本版两项内存检查已结束，请核对实际观察。']
+    // 只读任务没有本机操作。若沿用开发提议的文案，会把收到列顺序误报为写入和测试均已完成。
+    if (origin==='readonly') return ['只读提议已核对','表头顺序为姓名、房间、电话。未写入、未运行命令。']
     if (origin==='proposal') return ['开发步骤已核对','提议已核对，写入和测试各有本机回执。独立复核和验收另行确认。']
   }
   return [names[signal],messages[signal]]

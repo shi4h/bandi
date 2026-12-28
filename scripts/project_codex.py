@@ -1,7 +1,9 @@
 """W17 的只读开发提议端。只接受本轮核实过的程序，不读取用户配置或取得中转凭据。"""
+from dataclasses import dataclass
 import hashlib
 import re
 import secrets
+from typing import Callable
 
 from . import codex_probe as c
 from . import codex_trial as trial
@@ -67,6 +69,24 @@ def candidate(text, case):
     return data
 
 
+@dataclass(frozen=True)
+class _ObservedClient(c.ProjectClient):
+    """单题负载取样沿用项目版全部回执校验，仅向受信宿主交出本次新建子进程原句柄。"""
+    observer: Callable
+
+    def launch(self, binary, root):
+        """由原客户端核验摘要并启动。取样器异常发生在探针接管之前，须在此回收本路进程。"""
+        proc = CLIENT.launch(binary, root)
+        try:
+            self.observer(proc)
+            return proc
+        except BaseException:
+            # 阻止异常启动的单路在宿主退出后继续运行，不能按名称查找或终止用户自己的进程。
+            with proc:
+                proc.kill()
+            raise
+
+
 class Batch:
     """控制单次试验的独立题号、原生预检和逐题放行。无凭据、无默认网络或补发入口。"""
 
@@ -85,6 +105,13 @@ class Batch:
         self.contexts = trial._Contexts(model)
         self.salt = secrets.token_bytes(32)
         self.prepared, self.consumed = set(), set()
+        self._observer = None
+
+    def observe_process(self, observer):
+        """仅预检通过、未领取的独立单题可登记一次进程观察，不影响预检、登录追加和原默认路径。"""
+        c.require(len(self.cases) == 1 and self.prepared == set(self.cases) and not self.consumed, "NOT_READY")
+        c.require(callable(observer) and self._observer is None, "DUPLICATE")
+        self._observer = observer
 
     @property
     def approved(self):
@@ -119,7 +146,10 @@ class Batch:
             receipt.update(links=links, answer=candidate(text, case), usage=usage, text=text)
             return c.reply_stream(text, self.model, usage)
 
-        final = c.native_probe((CLIENT, self.binary), self.model, self._prompt(case), inspect)
+        # 观察只附着到本次提议。普通入口原样使用固定程序，调用方不能指定别的执行器或绕开策略。
+        observer, self._observer = self._observer, None
+        client = CLIENT if observer is None else _ObservedClient(CLIENT.version, CLIENT.digest, observer)
+        final = c.native_probe((client, self.binary), self.model, self._prompt(case), inspect)
         c.require(receipt and final == receipt.pop("text"), "FINAL_MISMATCH")
         return receipt
 

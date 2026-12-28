@@ -86,8 +86,8 @@ def _environment(root):
 
 
 @contextmanager
-def _controller(root, *, manual=False, workbench=None):
-    """仅同窗候选可指定本机定位信息。手动模式等待本人退出，其他驱动沿用原有限等待和隔离环境。"""
+def _controller(root, *, manual=False, workbench=None, windows=None):
+    """仓内受控驱动仅接受固定场景。Windows 核验端另需核对系统登记，日常服务仍只得到本轮隔离根。"""
     c.require(type(manual) is bool, "WINDOW_PLATFORM")
     executable = shutil.which("node.exe")
     c.require(executable and os.name == "nt", "WINDOW_PLATFORM")
@@ -95,6 +95,13 @@ def _controller(root, *, manual=False, workbench=None):
     c.require(binary.name.lower() == "node.exe" and binary.is_file() and ROOT not in binary.parents, "WINDOW_NODE")
     # 只执行仓内固定驱动，标准错误不入报告，绝不向此进程传送模型、地址、认证或第三方回包。
     env = _environment(root)
+    if windows is not None:
+        c.require(windows in ('stage', 'installed') and workbench is not None, "WINDOW_PLATFORM")
+        env['BANDI_WIN_ACCEPTANCE'] = windows
+        # 只有实装控制器核对当前用户的固定产品。应用环境从空白重建，绝不继承这里的本机路径。
+        if windows == 'installed':
+            for key in ('LOCALAPPDATA', 'ProgramFiles'):
+                env[key] = os.environ[key]
     if workbench is not None:
         c.require(set(workbench) == {"home", "python", "cli", "node", "repo", "binary", "scratch"}, "WINDOW_PLATFORM")
         env["BANDI_CODEX_RUNTIME"] = c.encode(workbench).decode()
@@ -125,6 +132,14 @@ def _controller(root, *, manual=False, workbench=None):
             # 仅保留仓内测试脚本行号供定位，避免断言原文泄漏临时路径或动作身份。
             line = reply.get("line")
             source = "_" + str(line) if type(line) is int and 0 < line < 5000 else ""
+            # Windows 专项只接收前端预先限定的模块名和短码，防止误用调用方行号定位实窗问题。
+            point, reason = reply.get('point'), reply.get('reason')
+            if windows and point in ('win-accept-parallel', 'win-accept-ime', 'win-accept-metrics', 'win-accept-window',
+                                     'win-accept-basic', 'workbench-window', 'live-window', 'project-window-trial',
+                                     'win-input', 'win-window', 'win-terminal', 'win-trial-navigation'):
+                label = point.split('-')[-1].upper()
+                if type(reason) is str and re.fullmatch('IME_[A-Z]+|TimeoutError|ERR_ASSERTION|CHECK', reason):
+                    raise ValueError('WIN_' + label + '_' + reason.upper() + source)
             raise ValueError("WINDOW_" + phase.upper() + source)
         return reply
 

@@ -86,7 +86,9 @@ export async function prepareQuestion({app,page,question,files=[],locations=[]})
   assert.equal(files.length,locations.length)
   if (files.length) {
     // 只替代系统文件选择器的返回结果，资料解析、位置选择和确认仍走实际界面。
-    await app.evaluate(({dialog},paths)=>{
+    await app.evaluate(({dialog,app},paths)=>{
+      // 同版安装入口已锁定当批虚构材料。不能通过后置替身绕过选框或冒用另一批同名文件。
+      if(app.isPackaged&&Object.getOwnPropertyDescriptor(dialog,'showOpenDialog')?.writable===false)return
       dialog.showOpenDialog=async()=>({canceled:false,filePaths:paths})
     },files)
     await button(page,'选择资料').click()

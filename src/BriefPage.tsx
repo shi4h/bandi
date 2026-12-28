@@ -149,6 +149,11 @@ export function BriefPage({nav,desk,back}:Props) {
       </div></section>
     </main>
     <aside className="right"><Boundary desk={desk}/></aside>
+    <div role="toolbar" aria-orientation="vertical" className="utilRail" aria-label="右侧工具栏">
+      <button className={'railBtn'+(!folded?' active':'')} title="展开或收起查询边界" aria-label="右侧工具：切换边界" onClick={toggle}>
+        <PanelRight/>
+      </button>
+    </div>
     <dialog ref={drawer} aria-label="查询边界"><Boundary desk={desk} close={()=>drawer.current?.close()}/></dialog>
   </div>
 }

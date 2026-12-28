@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {verifiedFolder} from './win-accept-window.mjs'
 import {createHash} from 'node:crypto'
 import {existsSync,lstatSync,mkdirSync,realpathSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -45,7 +46,8 @@ export function checkProjectFiles(ui,output,delivery=false) {
   assert.ok(isAbsolute(output)&&profile===join(root,'profile')&&database===join(profile,file))
   // 仅新建双仓专用包可采用交付库。已有审批、登录与普通复核场景不通过此入口扩权。
   if (delivery) {
-    assert.ok(ui.git&&ui.folder===join(root,'app')&&!relative(tmpdir(),dirname(root))&&/^bandi-org-[a-z0-9]{6}$/i.test(basename(root)))
+    // 只有本轮实际核过打包入口和资料目录的窗口可以使用安装位置。开发版仍限新建的 app 子目录。
+    assert.ok(ui.git&&ui.folder===verifiedFolder(ui.app,root)&&!relative(tmpdir(),dirname(root))&&/^bandi-org-[a-z0-9]{6}$/i.test(basename(root)))
     // 交付图只写入控制器已新建的本案临时目录。不能接受其他位置的同名文件夹或由脚本代建。
     assert.ok(!relative(tmpdir(),dirname(output))&&/^evidence-W17-[a-f0-9]{16}$/.test(basename(output)))
     for(const dir of [root,profile,ui.folder,output,join(root,'商城研发'),join(root,'商城研发','前端'),join(root,'商城研发','服务')])

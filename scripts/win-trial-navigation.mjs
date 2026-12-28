@@ -72,10 +72,10 @@ async function roundTrip({ui,pack,width,output}) {
     同名文件:['前端甲原文','服务乙原文'],取消退出后保持原会话:true,文件目录:'服务',终端目录:'前端',退出码:0,截图:record.files}
 }
 
-/** 仅重开本档已结束终端的演练库。用原 scopeId 在原项目重新核对文件授权和宿主会话，不能只看页面。 */
+/** 仅重开本档已结束终端的演练库。先复验对应版本桥，再用原 scopeId 核对授权与宿主会话。 */
 async function reenter(ui,width,scopeId) {
   const {page,click,checkWindows}=ui
-  await trialWindow(page)
+  await trialWindow(page,ui.acceptance)
   await resize(ui,width)
   await visit(page,'主会话')
   await visit(page,'导出服务','小林')

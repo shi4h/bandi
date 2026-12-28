@@ -1,53 +1,75 @@
-/* 三类页面沿用相同侧栏、极窄图标轨和断点。长项目名自然换行，退出应用与项目切换分开。 */
+/* Mira 风格极简侧栏：纯中性灰底 #f7f7f8、圆角搜索框 #e7e7e8、群青蓝选中胶囊、左下角白底状态卡 */
 .workspaceNav>*{flex:none}
 .workspaceNav .nav{text-align:left;overflow-wrap:anywhere}
-.workspaceNav .avatar,.organization .workspaceNav .avatar{width:24px;height:24px;border-radius:7px}
+.workspaceNav .avatar,.organization .workspaceNav .avatar{width:26px;height:26px;border-radius:7px}
 .workspaceNav .navEmpty{padding:6px 10px;font-size:12.5px}
+
+/* 只给受控提议进度保留换行位置，闲置入口沿用 Mira 项目徽标和侧栏间距。 */
 .workspaceNav .projectRun:not(:has(.nav)){display:grid;gap:4px;margin:4px 10px 8px}
 .projectRun .row{gap:7px}
 .projectRun .row svg{width:15px;height:15px}
 .projectRun small{line-height:1.5}
 .details .projectDecision{margin-top:16px}
-.workspaceNav .scopeMeta{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--green);margin-top:1px;font-weight:500}
-.workspaceNav .scopeDot{width:6px;height:6px;border-radius:50%;background:var(--green);flex:none}
 
-/* Mira 风格圆角搜索框与胶囊筛选 */
-.navSearchWrap{position:relative;margin:0 2px 8px}
-.navSearchIcon{position:absolute;left:9px;top:50%;transform:translateY(-50%);width:14px;height:14px;color:var(--dim);pointer-events:none}
+.workspaceNav .scope{gap:2px}
+.workspaceNav .scope b{font-size:15.5px;letter-spacing:-.2px;color:var(--ink)}
+.workspaceNav .scopeMeta{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--green);font-weight:500}
+.workspaceNav .scopeDot{width:6px;height:6px;border-radius:50%;background:#18a058;flex:none}
+
+/* Mira 实测紧凑几何头像底标 */
+.navBadge{
+  width:26px;
+  height:26px;
+  border-radius:7px;
+  display:grid;
+  place-items:center;
+  flex:none;
+}
+.navBadge svg{width:14px;height:14px}
+.navBadge.chat{background:#2d4ba5;color:#fff}
+.navBadge.inbox{background:#3b82f6;color:#fff}
+.navBadge.org{background:#6366f1;color:#fff}
+.navBadge.proj{background:#0284c7;color:#fff}
+.navBadge.team{background:#0d9488;color:#fff}
+.nav.active .navBadge svg{color:#fff}
+
+/* Mira 圆角浅灰搜索框（#e7e7e8） */
+.navSearchWrap{position:relative;margin:2px 0 8px}
+.navSearchIcon{position:absolute;left:9px;top:50%;transform:translateY(-50%);width:13.5px;height:13.5px;color:var(--dim);pointer-events:none}
 .navSearch{
   width:100%;
-  height:31px;
-  padding:0 10px 0 30px;
+  height:30px;
+  padding:0 10px 0 29px;
   border:1px solid transparent;
-  border-radius:9px;
+  border-radius:8px;
   background:var(--bg-input-soft);
   color:var(--ink);
   font:inherit;
   font-size:12.5px;
-  transition:border-color 150ms var(--ease),background 150ms var(--ease),box-shadow 150ms var(--ease);
+  transition:border-color 140ms var(--ease),background 140ms var(--ease);
 }
 .navSearch::placeholder{color:var(--dim)}
 .navSearch:focus{
   outline:none;
   background:var(--bg-canvas);
   border-color:var(--accent-border);
-  box-shadow:0 0 0 3px var(--pale);
 }
 
-.navFilterTabs{gap:4px;margin:0 2px 8px}
+/* Mira 筛选胶囊：选中态群青蓝实心胶囊（#3f5aad + 白字） */
+.navFilterTabs{gap:5px;margin:0 0 8px}
 .navFilterTab{
-  padding:4px 10px;
-  border-radius:8px;
+  padding:3px 10px;
+  border-radius:999px;
   font-size:12px;
   font-weight:500;
-  color:var(--dim);
-  transition:all 150ms var(--ease);
+  color:var(--ink-secondary);
+  transition:background 130ms ease,color 130ms ease;
 }
 .navFilterTab:hover{background:var(--bg-hover);color:var(--ink)}
 .navFilterTab.active{
-  background:var(--pale);
-  color:var(--accent-text);
-  font-weight:600;
+  background:var(--accent-mid);
+  color:#fff;
+  font-weight:500;
 }
 
 .workspaceNav .navInbox{gap:4px}
@@ -56,33 +78,51 @@
   padding:1px 7px;
   margin-left:auto;
   color:var(--accent-text);
-  background:var(--pale);
-  border-color:var(--accent-border);
+  background:var(--bg-rail-active);
+  border:none;
   border-radius:999px;
 }
 .workspaceNav .navBell{
-  width:32px;
-  height:32px;
+  width:28px;
+  height:28px;
   position:relative;
   color:var(--dim);
-  border-radius:9px;
-  transition:background 150ms var(--ease),color 150ms var(--ease);
+  border-radius:7px;
+  transition:background 140ms ease,color 140ms ease;
 }
-.workspaceNav .navBell:hover{background:var(--pale);color:var(--accent-text)}
+.workspaceNav .navBell:hover{background:var(--bg-hover);color:var(--ink)}
 .workspaceNav .navBell[data-unread=true]::after{
   content:"";
   position:absolute;
-  top:6px;
-  right:6px;
-  background:var(--accent);
+  top:5px;
+  right:5px;
+  background:#e11d48;
   width:6px;
   height:6px;
   border-radius:50%;
 }
-.workspaceNav .navNext{padding:3px 10px 4px 38px;font-size:12.5px}
-.workspaceExit{margin-top:auto;padding:12px 0 4px;border-top:1px solid var(--line)}
-.workspaceExit .nav{color:var(--dim);font-size:13px}
-.workspaceExit .nav:hover{color:var(--ink)}
+.workspaceNav .navNext{padding:3px 9px 4px 44px;font-size:12px}
+
+/* Mira 左下角白色圆角状态底卡 */
+.workspaceExit{margin-top:auto;padding-top:10px}
+.sideStatusCard{
+  background:var(--bg-card);
+  border:1px solid var(--border-glass);
+  border-radius:10px;
+  padding:10px 10px 6px;
+  box-shadow:var(--shadow-card);
+}
+.sideStatusHead{font-size:12px;font-weight:600;color:var(--ink);margin-bottom:7px;padding:0 2px}
+.sideStatusBar{height:4px;border-radius:999px;background:var(--bg-input-soft);overflow:hidden;margin:0 2px 8px}
+.sideStatusBar>span{display:block;width:36%;height:100%;border-radius:999px;background:var(--accent)}
+.sideStatusCard .exitBtn{
+  min-height:30px;
+  padding:4px 6px;
+  font-size:12.5px;
+  color:var(--ink-secondary);
+  border-radius:7px;
+}
+.sideStatusCard .exitBtn:hover{background:var(--bg-hover);color:var(--ink)}
 
 .page .bar .trail{min-width:0;white-space:nowrap;overflow:hidden}
 .page .bar .trail span{overflow:hidden;text-overflow:ellipsis}

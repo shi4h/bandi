@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
-# 只核对当前用户已安装的这一件 W19 实窗产品。无输入参数，禁止调用方改选包、目录、产品号或注册表项。
-param()
+# 默认仍只查固定实窗版，显式 Accept 只查并排验收版。禁止调用方指定路径、产品编号或注册表项。
+param([switch]$Accept)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -54,30 +54,58 @@ function Read-TrialProductCode($Installer, [string]$Path) {
     }
 }
 
-# 只查指定产品的已安装登记及本地功能，返回公开名称、版本和状态。安装器的产品号与账户信息不进入回执。
-function Read-TrialRegistration($Installer, [string]$Code) {
+# 按用途从仓内固定位置确定产品。验收版件数来自当次静态凭证，不能沿用既有实窗的产品号或组件数。
+function Get-TrialProduct([string]$Repo, [bool]$Acceptance) {
+    if (!$Acceptance) {
+        return @{ Name='Bandi W19 Trial'; Feature='BandiTrial'; Registry='Software\Bandi\W19Trial\Components'
+            Components=104; Digest='c0580c103a9f1dbdc8ce8879f1d95c710ac72c763a7538b005476190309acc4f'
+            Original=[IO.Path]::Combine($Repo,'release','Bandi-W19-Trial-0.1.0-c0580c103a9f','Bandi-W19-trial.msi') }
+    }
+    # 在完整原始回执上解析字段。共享只读句柄，直到取到本批摘要和件数才释放，脚本不接受外部传入的摘要。
+    $path = [IO.Path]::Combine($Repo,'docs','evidence','p4-win-msi-accept-checked','静态核验.json')
+    $stream = Open-TrialOriginal $path
+    try {
+        if ($stream.Length -gt 64KB) { throw '验收回执超限' }
+        $reader = [IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false,$true))
+        try { $proof = (ConvertFrom-Json -InputObject ($reader.ReadToEnd())).校验 }
+        finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+    # 只用验证过的十六进制前缀定位交付目录。完整摘要与本机功能仍须从原包和安装器分别核验。
+    $digest = $proof.msiSha256
+    $count = $proof.verified
+    if ($digest -isnot [string] -or $digest -cnotmatch '\A[a-f0-9]{64}\z' -or
+        $proof.root -cne 'LocalAppDataFolder/BandiW19Acceptance' -or $proof.version -cne '0.1.0' -or
+        ($count -isnot [int] -and $count -isnot [long]) -or $count -lt 1 -or $count -gt 1024 -or
+        $count -ne $proof.files) { throw '验收回执不符' }
+    $folder = 'Bandi-W19-Acceptance-0.1.0-' + $digest.Substring(0,12)
+    return @{ Name='Bandi W19 Acceptance'; Feature='BandiAcceptance'; Registry='Software\Bandi\W19Acceptance\Components'
+        Components=[int]$count; Digest=$digest; Original=[IO.Path]::Combine($Repo,'release',$folder,'Bandi-W19-accept.msi') }
+}
+
+# 用原件的产品编号和本次目标的功能名查登记，只返回公开名称、版本和状态，产品编号与账户信息不进入回执。
+function Read-TrialRegistration($Installer, [string]$Code, $Product) {
     $state = $Installer.ProductState($Code)
-    $feature = $Installer.FeatureState($Code,'BandiTrial')
+    $feature = $Installer.FeatureState($Code,$Product.Feature)
     # 5 为已安装产品，3 为本地安装功能。仅有广告登记或缺少文件功能不能算作安装成功。
     if ($state -ne 5 -or $feature -ne 3) { throw '产品或功能状态不符' }
     $name = $Installer.ProductInfo($Code,'InstalledProductName')
     $version = $Installer.ProductInfo($Code,'VersionString')
     # AssignmentType 必须是当前用户登记，不能把同名的计算机级安装计入本次核验。
     $scope = $Installer.ProductInfo($Code,'AssignmentType')
-    if ($name -cne 'Bandi W19 Trial' -or $version -cne '0.1.0' -or $scope -cne '0') { throw '已安装产品信息不符' }
+    if ($name -cne $Product.Name -or $version -cne '0.1.0' -or $scope -cne '0') { throw '已安装产品信息不符' }
     return [ordered]@{product=$name; version=$version; productState=[int]$state; featureState=[int]$feature; perUser=$true}
 }
 
-# 只读 HKCU 内本件产品的 64 位组件标记。逐一核对固定名称、字符串类型和字面值，返回实际核实的组件数。
-function Get-TrialComponentCount {
+# 只读 HKCU 内 Product 的 64 位组件标记。按该产品实际件数核对名称、字符串类型和字面值，返回实核数。
+function Get-TrialComponentCount($Product) {
     $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
     $key = $null
     try {
-        $key = $base.OpenSubKey('Software\Bandi\W19Trial\Components',$false)
-        if ($null -eq $key -or $key.ValueCount -ne 104) { throw '组件标记数不符' }
+        $key = $base.OpenSubKey($Product.Registry,$false)
+        if ($null -eq $key -or $key.ValueCount -ne $Product.Components) { throw '组件标记数不符' }
         # 名称来自安装表的组件标识 C，而非 Registry 表内部的行号 R。仅按固定名称读取值，不遍历其它设置。
         $names = $key.GetValueNames()
-        for ($n = 1; $n -le 104; $n++) {
+        for ($n = 1; $n -le $Product.Components; $n++) {
             $id = 'C{0:D6}' -f $n
             if ($id -cnotin $names -or $key.GetValueKind($id) -ne [Microsoft.Win32.RegistryValueKind]::String) {
                 throw '组件登记不符'
@@ -96,7 +124,8 @@ function Get-TrialComponentCount {
 # 锁定脚本所在仓库的原始交付，核对完整摘要后才读安装登记。返回固定范围的核验结果，不读取已安装应用资料。
 function Test-InstalledTrial {
     $repo = [IO.Path]::GetDirectoryName($PSScriptRoot)
-    $path = [IO.Path]::Combine($repo,'release','Bandi-W19-Trial-0.1.0-c0580c103a9f','Bandi-W19-trial.msi')
+    $product = Get-TrialProduct $repo ([bool]$Accept)
+    $path = $product.Original
     $source = Open-TrialOriginal $path
     $installer = $null
     try {
@@ -105,13 +134,13 @@ function Test-InstalledTrial {
         $hasher = [Security.Cryptography.SHA256]::Create()
         try { $digest = [BitConverter]::ToString($hasher.ComputeHash($source)).Replace('-','').ToLowerInvariant() }
         finally { $hasher.Dispose() }
-        if ($digest -cne 'c0580c103a9f1dbdc8ce8879f1d95c710ac72c763a7538b005476190309acc4f') { throw '原包不符' }
+        if ($digest -cne $product.Digest) { throw '原包不符' }
         $installer = New-Object -ComObject WindowsInstaller.Installer
         $code = Read-TrialProductCode $installer $path
         # 仅合并独立通过的登记和组件证据。安装树上实际运行文件另由调用端按已验清单核对。
-        $result = Read-TrialRegistration $installer $code
+        $result = Read-TrialRegistration $installer $code $product
         $result.msiSha256 = $digest
-        $result.components = Get-TrialComponentCount
+        $result.components = Get-TrialComponentCount $product
         return $result
     } finally {
         try { Close-TrialObject $installer } finally { $source.Dispose() }

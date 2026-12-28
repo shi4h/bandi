@@ -9,7 +9,7 @@ import {meterView} from './queueMeter'
 import {descendants} from './queueImpact'
 import {fingerprint,items,type Item} from './queueRecords'
 import {checkSource} from './queueSource'
-import {barrier,frozen,options,stepWithdrawn} from './queueState'
+import {barrier,frozen,isIsolatedProject,options,stepWithdrawn} from './queueState'
 import {isReviewStore} from './records'
 
 type Meter=ReturnType<typeof meterView>
@@ -107,7 +107,8 @@ function state(db:DatabaseSync,item:Item,meter:Meter):Status|undefined {
   const decision='attempt:'+item.id+':'+item.attemptId
   if (item.state==='unknown') return {kind:'unknown',decision,reason:'原尝试待核实，保留占用，不自动重试。'}
   // 在途或请求停止均不构成新的授权、失败或验收决定。
-  if (item.state==='running') return {kind:'running',decision,reason:'模拟执行中。'}
+  // 同一展示函数也用于受控提议。以当前连接的调度来源区分，不能把在途提议写成模拟执行。
+  if (item.state==='running') return {kind:'running',decision,reason:isIsolatedProject(db)?'受控步骤执行中。':'模拟执行中。'}
   if (item.state==='claimed') return {kind:'running',decision,reason:'已预留，尚未核实启动。'}
   if (item.state==='stopping') return {kind:'running',decision,reason:'已请求停止，等待回执。'}
   if (item.state==='done') return
@@ -131,7 +132,8 @@ function source(db:DatabaseSync,area:Area,task:Task,item:Item,status:Status):Inb
   const actor=area.context.posts.find(p=>p.id===item.source.postId)!
   const group=kind==='recent'?'recent':kind==='running'?'running':'pending'
   // 普通问题不归任何任务。任务重试和换版共用本机额度，未知预留与已用次数分列。
-  const progress=taskId?'本机模拟已用 '+meter.used+' / '+meter.limit+' 次，预留 '+meter.held+' 次，剩余 '+
+  const counter=isIsolatedProject(db)?'本机计量已用 ':'本机模拟已用 '
+  const progress=taskId?counter+meter.used+' / '+meter.limit+' 次，预留 '+meter.held+' 次，剩余 '+
     (meter.limit-meter.used-meter.held)+' 次。真实用量和费用未知。':undefined
   const common=kind==='budget'||kind==='dispatch'||kind==='recent'
   const title=common||!taskId?task.title:task.title+' · '+titleOf(item.source.title,'任务步骤',[item.source])
@@ -228,7 +230,7 @@ function projectTask(db:DatabaseSync,area:Area,entries:Item[],denied:Set<string>
   }
   // 所有项均撤回时没有可核对的成果；仅发生模拟完成也不意味着用户验收通过。
   if (complete&&last) return [source(db,area,task,last,{kind:'recent',decision:'result:'+taskId+':'+task.version,
-    reason:'模拟步骤已完成，成果仍待核对。'})]
+    reason:isIsolatedProject(db)?'受控步骤已完成，成果仍待核对。':'模拟步骤已完成，成果仍待核对。'})]
   return [...sources.values()]
 }
 
@@ -330,7 +332,8 @@ export function queueOutcome(db:DatabaseSync,area:Area,prior:InboxSource):string
     db.prepare('SELECT state,startedAt,endedAt FROM queue_attempts WHERE itemId=? AND id=?').get(item.id,item.attemptId)
   // 预留不算启动；未核实终态时只能证明原调度启动过，其他未知提醒不能提前给出处理结论。
   if (!attempt?.startedAt) return !dispatch&&attempt?.endedAt&&attempt.state==='notStarted'?'原尝试已核实未启动。':undefined
-  if (!attempt.endedAt) return dispatch?'原调度对应的模拟回合已启动，尚未核实结束。':undefined
+  const label=isIsolatedProject(db)?'受控':'模拟'
+  if (!attempt.endedAt) return dispatch?'原调度对应的'+label+'回合已启动，尚未核实结束。':undefined
   if (attempt.state==='done') return '原尝试已完成，仍需核对成果。'
   if (attempt.state==='stopped') return '原尝试已停止。'
   if (attempt.state==='failed') return '原尝试已核实失败。'

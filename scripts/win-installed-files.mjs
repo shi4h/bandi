@@ -1,17 +1,17 @@
 import {lstatSync,readdirSync,realpathSync} from 'node:fs'
 import {basename,isAbsolute,join,normalize,relative} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
-import {complete,fileDigest} from './win-msi-files.mjs'
+import {complete,fileDigest,msiFolder,verifyAcceptanceApp} from './win-msi-files.mjs'
 
-/** 从宿主已核实的清单取固定字段，返回能独立比较的文件记录。不得在降级为普通包后沿用实窗执行资格。 */
-function checkedFiles(manifest) {
+/** 从宿主已核实的清单取固定字段，按指定实窗或验收产品返回能独立比较的记录。禁止降级为普通包。 */
+function checkedFiles(manifest,trial) {
   const files=manifest.files.map(({path,size,sha256})=>{
     if(typeof path!=='string'||!Number.isSafeInteger(size)||size<=0||
       typeof sha256!=='string'||!/^[0-9a-f]{64}$/.test(sha256))throw Error()
     return {path,size,sha256}
   })
   // 只检查文件名会遗漏错误产品版本和额外字段。沿用实窗验包要求，再排除 Windows 大小写别名。
-  if(!isDeepStrictEqual(complete(files,true),manifest)||
+  if(!isDeepStrictEqual(complete(files,trial),manifest)||
     new Set(files.map(file=>file.path.toLowerCase())).size!==files.length)throw Error()
   return files
 }
@@ -67,15 +67,16 @@ function verifyBytes(root,files) {
   return bytes
 }
 
-/** 只核对宿主给定的实窗安装根 root 与已验清单 manifest。返回实际读回的总件数、字节数，不返回路径。 */
-export function verifyInstalledFiles(root,manifest) {
+/** 核对宿主给定的安装根 root 与已验清单 manifest。默认实窗，验收须显式指定。只返回实际件数和字节数。 */
+export function verifyInstalledFiles(root,manifest,trial=true) {
   try {
     // 末级同名不足以证明位置。宿主已按系统位置组合绝对路径，检查前禁止隐式折叠上级或改从共享路径读取。
-    if(!isAbsolute(root)||normalize(root)!==root||basename(root)!=='BandiW19Trial'||
+    if(trial===false||!isAbsolute(root)||normalize(root)!==root||basename(root)!==msiFolder(trial)||
       process.platform==='win32'&&!/^[a-z]:\\[^:*?"<>|]+$/i.test(root))throw Error()
-    const files=checkedFiles(manifest),tree=directories(root,files)
+    const files=checkedFiles(manifest,trial),tree=directories(root,files)
     // 单件核验后仍可能在读后续文件时换掉前件。前后比对整批身份和精确目录，仅说明本次检查时的状态。
     const before=snapshot(root,tree,files)
+    if(trial==='accept')verifyAcceptanceApp(root,manifest)
     const bytes=verifyBytes(root,files)
     if(!isDeepStrictEqual(before,snapshot(root,tree,files)))throw Error()
     return {files:files.length,bytes}

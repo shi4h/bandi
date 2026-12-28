@@ -3,6 +3,7 @@ import {lstatSync,mkdirSync,readdirSync,realpathSync,renameSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {basename,dirname,join} from 'node:path'
 import {prepareFileSample} from './file-sample.mjs'
+import {localGitTool} from './file-tools.mjs'
 import {isolatedPaths,orgSample} from './org-sample.mjs'
 
 /** 内部校验失败只给出固定类别，不能把操作系统异常中的本机路径或一次性标记交给启动日志。 */
@@ -25,9 +26,11 @@ function temporary() {
 }
 
 /** 路径只由本次固定根推导。传入参数、窗口和许可均无权另行指定目录或库名。 */
-function paths(root) {
+function paths(root,accept=false) {
   const profile=join(root,'profile')
-  return {root,profile,sample:join(root,'商城研发'),database:join(profile,'bandi-p2.sqlite')}
+  // 实装同窗始终使用交付库。P2 许可不能用于打开同名目录下的交付记录，反向也不允许。
+  const file=accept?'bandi-p3-review.sqlite':'bandi-p2.sqlite'
+  return {root,profile,sample:join(root,'商城研发'),database:join(profile,file)}
 }
 
 /** 仅按本机物理身份核对，不打开任何数据库。目录重建和同名库替换会改变身份，正常写入不会。 */
@@ -54,6 +57,15 @@ export function restrictTrialDialogs(dialog,scope) {
   async function choose(_owner,options) {
     const {title,properties}=options??{}
     const refuse={canceled:true,filePaths:[]}
+    // 同窗选区验收只认当批固定的虚构灯会文件，拒绝链接、目录替换、文件另存和其他选择。
+    if(scope.acceptance==='bench'&&properties?.includes('openFile')&&!properties.includes('openDirectory')&&
+      options.filters?.[0]?.extensions?.join(',')==='md,txt,xlsx'){
+      const path=join(scope.root,'personal-question','灯会清单.md')
+      try {
+        if(locations(scope)===original&&identity(path,true))return {canceled:false,filePaths:[path]}
+      } catch {return refuse}
+      return refuse
+    }
     if(title!=='选择虚构项目父目录'||!Array.isArray(properties)||properties.length!==2||
        properties[0]!=='openDirectory'||properties[1]!=='dontAddToRecent')return refuse
     // 手动终端可以改名或换掉目录。不能只比较路径，也不能在原目录缺失时尝试其他候选。
@@ -79,9 +91,11 @@ function closedDatabase(database) {
 }
 
 /** 绑定单次随机号、目录和原库的物理身份。磁盘不存随机号、启动参数或可读取的资料。 */
-function ticket({root,nonce,origin,original}) {
+function ticket({root,nonce,origin,original,binding}) {
   // Windows 下 Playwright 经外壳拉起程序，父进程号会改变。身份依据保持为本轮凭据与原件，许可仍只能改名消费一次。
   const inputs=[root,nonce,origin,original]
+  // 绑定同版模式、通道和运行位置的摘要，不把配置或程序位置写入标记。旧包许可仍是原四项。
+  if(binding)inputs.push(binding)
   return join(root,'.w19-'+createHash('sha256').update(JSON.stringify(inputs)).digest('hex'))
 }
 
@@ -98,9 +112,34 @@ export function freshTrial() {
   return checked('试验样本核验失败',()=>controller(root,env))
 }
 
-/** 仅父驱动持有本次根及原库的身份，不能在重开控制器后恢复许可。每次授权必须由同轮窗口确认。 */
-function controller(root,env) {
-  const scope=paths(root),origin=locations(scope)
+/** 仅核对固定模式和本机随机通道。返回真实传给服务的启动项，后续任何一项被替换都会使本次许可失效。 */
+function acceptance(env) {
+  const {BANDI_PROJECT_CHANNEL:channel,BANDI_WORKBENCH_GIT:git,BANDI_CODEX_RUNTIME:runtime}=env
+  const mode=/^(base|bench|p[0124]):[a-f0-9]{48}\.[a-f0-9]{48}$/.exec(channel)?.[1]
+  if(!mode||typeof runtime!=='string'||!runtime||runtime.length>8192)throw new TrialError('同窗宿主不符')
+  // 非双仓试验不持有个人问答的运行位置和 Git 入口，任何额外位置均视为切换了样本。
+  if(mode==='bench'?!git:git||runtime!=='{}')throw new TrialError('同窗用途不符')
+  return {mode,binding:[mode,channel,git||'',runtime]}
+}
+
+/** 实装同窗只从新系统临时根创建目录和库，mode 指定固定使用范围。仅双仓交付需要 Git 与问答运行位置。 */
+export function freshAcceptance({mode,channel,runtime='{}'}) {
+  const git=mode==='bench'?localGitTool():''
+  const additions={BANDI_PROJECT_CHANNEL:mode+':'+channel,BANDI_WORKBENCH_GIT:git,BANDI_CODEX_RUNTIME:runtime}
+  const {binding}=acceptance(additions)
+  return checked('同窗样本创建失败',()=>{
+    const parent=temporary(),{root,sample,env}=orgSample()
+    if(dirname(root)!==parent)throw new TrialError('同窗样本不在临时目录')
+    // 基础与只读并发只使用无工具样本，不能从审批样本复制待批准的操作。
+    const bench=mode==='bench'
+    const files=prepareFileSample({root,sample,git,approval:bench,delivery:bench,projectDelivery:bench})
+    return {...controller(root,{...env,...additions},binding),paths:files,git:!!git,acceptance:mode}
+  })
+}
+
+/** 仅父驱动持有本次根及原库的身份。binding 只在同窗构建传入，用来阻止同名程序交换启动用途。 */
+function controller(root,env,binding) {
+  const scope=paths(root,!!binding),origin=locations(scope)
   let pending,original=''
 
   /** 每次启动前签发一个新号。首启必须为空，后续只接受已在上次实窗就绪时确认的物理库。 */
@@ -112,7 +151,7 @@ function controller(root,env) {
       if(closedDatabase(scope.database)!==original) throw new TrialError('试验原库已替换')
       // 只用上次确认的身份制作许可，不能在检查后重新读入刚被换掉的库。旧号在主进程改名后即失效。
       const nonce=randomBytes(24).toString('hex')
-      const marker=ticket({root,nonce,origin,original})
+      const marker=ticket({root,nonce,origin,original,binding})
       mkdirSync(marker)
       pending={marker,id:identity(marker)}
       return {BANDI_W19_TRIAL:nonce}
@@ -136,10 +175,21 @@ function controller(root,env) {
 
 /** 主进程在加载业务模块前核准本次许可。只读取七个固定环境项和随机号，不传递环境、缓存或原始错误。 */
 export function consumeTrial(env,profile) {
+  return consume(env,profile)
+}
+
+/** 专用入口从本次环境重算凭证绑定。只有当前用途和路径完全一致才返回原件范围，不读 P2 库。 */
+export function consumeAcceptance(env,profile) {
+  const {mode,binding}=acceptance(env)
+  return {...consume(env,profile,binding),acceptance:mode}
+}
+
+/** 票据及目录只能共同消费一次。原临时根、原文件身份或运行参数中任一项不符均禁止加载服务。 */
+function consume(env,profile,binding) {
   const nonce=env?.BANDI_W19_TRIAL
   if(typeof nonce!=='string'||!/^[a-f0-9]{48}$/.test(nonce)) throw new TrialError('缺少本次试验许可')
   if(typeof profile!=='string') throw new TrialError('缺少试验资料目录')
-  const root=dirname(profile),scope=paths(root)
+  const root=dirname(profile),scope=paths(root,!!binding)
   // 先核对输入形状，再对固定位置取元数据。传入用户目录、共享路径或其他应用的库时不作探测。
   if(!/^[a-z]:\\[^:*?"<>|]+$/i.test(root)||!/^bandi-org-[a-z0-9]{6}$/i.test(basename(root))||
      profile!==scope.profile||isolatedPaths.some(key=>env[key]!==root)) throw new TrialError('试验环境不匹配')
@@ -148,7 +198,7 @@ export function consumeTrial(env,profile) {
     const parent=temporary()
     if(root!==parent&&dirname(root)!==parent) throw new TrialError('试验根不属于本轮临时目录')
     const origin=locations(scope),original=closedDatabase(scope.database)
-    const marker=ticket({root,nonce,origin,original})
+    const marker=ticket({root,nonce,origin,original,binding})
     // 不从标记中读取任何路径或身份。缺失及已消费的标记均不得触发后续业务构造。
     const used=marker+'.used'
     if(!lstatSync(marker,{throwIfNoEntry:false})||lstatSync(used,{throwIfNoEntry:false}))

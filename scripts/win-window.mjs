@@ -40,8 +40,8 @@ async function exerciseWindow(ui,work) {
   }
 }
 
-/** 从 Electron 核实程序、包、用户目录和工具路径。选框只返回本轮虚构目录，交互体验由本人决定是否退出。 */
-async function verify(app,pack,manual) {
+/** 用 Electron 的 app 对照本轮 pack 核实程序、会话与工具路径，返回版本号。manual 手动入口另查选框锁定。 */
+export async function verify(app,pack,manual) {
   const {appDir,root,profile,executablePath,sample,isolatedEntry}=pack
   const version=await app.evaluate(({app,dialog},expected)=>{
     // 安装输入树的入口不接受外部资料位置，必须在本次临时根内另开全新环境。普通包仍核对原路径。
@@ -109,7 +109,8 @@ export async function inWindow(pack,work,{manual=false}={}) {
       await button(page,'主会话').waitFor()
       pack.capture()
     }
-    const ui={app,page,click,field,errors,root,at}
+    // 只把本轮夹具用途传给断言。是否具备对应桥和验证状态仍须从窗口读取，不能根据版本号推断。
+    const ui={app,page,click,field,errors,root,at,acceptance:pack.acceptance}
     const result=manual?await work(ui):await exerciseWindow(ui,work)
     // 各专项结束时只允许主窗留存。不允许意外新窗被忽略。
     assert.deepEqual(errors,[])
@@ -119,12 +120,36 @@ export async function inWindow(pack,work,{manual=false}={}) {
       return result
     }
     assert.equal(app.windows().length,1)
+    if(pack.acceptance==='base')await checkBaseLedger(app,pack)
     return {运行版本:version,打包入口和隔离目录已核实:true,主窗数量:1,...result}
   } finally {
     if(!manual||app.windows().length)await app.close()
     // 自动化场景也会在同库重开。关闭请求完成后核实进程，避免误把失联当成一次正常重启。
     if(!manual&&pack.trial===true)confirmTrialExit(child)
   }
+}
+
+/** 基础演练结束时只读本次交付库的计数。即使界面未显示回执，后台发生领取、排队或附加资料也须拒绝。 */
+async function checkBaseLedger(app,pack) {
+  const {database,profile}=pack
+  assert.equal(pack.trial,true)
+  assert.equal(relative(profile,database),'bandi-p3-review.sqlite')
+  assert.deepEqual(await app.evaluate(({app},{profile,database})=>{
+    // 目录与库身份仍由本次许可核实。此处只开只读连接，不触发历史尝试的恢复逻辑。
+    const fs=process.getBuiltinModule('node:fs')
+    const file=fs.lstatSync(database)
+    if(app.getPath('userData')!==profile||!file.isFile()||file.nlink!==1||fs.realpathSync.native(database)!==database)
+      throw Error('本次交付库位置不符')
+    const db=new (process.getBuiltinModule('node:sqlite').DatabaseSync)(database,{readOnly:true})
+    try {
+      // 主会话与项目队列使用不同领取表，须同时为空，不能只检查其中一类。
+      if(db.prepare('PRAGMA application_id').get().application_id!==0x42445233||
+        db.prepare('PRAGMA user_version').get().user_version!==1)throw Error('本次交付库版本不符')
+      return db.prepare(`SELECT (SELECT count(*) FROM attempts) asks,(SELECT count(*) FROM sources) sources,
+        (SELECT count(*) FROM local_tasks) tasks,(SELECT count(*) FROM lead_tasks) assignments,
+        (SELECT count(*) FROM queue_attempts) runs,(SELECT count(*) FROM queue_calls) calls`).get()
+    } finally {db.close()}
+  },{profile,database}),{asks:0,sources:0,tasks:0,assignments:0,runs:0,calls:0})
 }
 
 /** 按内容区而非外框宽度调整同一扇窗口。等待页面布局完成，避免窄屏误判为宽屏。 */

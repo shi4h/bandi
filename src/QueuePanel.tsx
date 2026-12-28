@@ -17,6 +17,8 @@ export function QueuePanel(props:Props){
 
 /** 名额属于本机，调用额度属于单项任务。关闭或切换只释放视图，不代替用户暂停、打断或撤回。 */
 function QueueDesk({scopeId,focusId,initial,onClose,onChanged}:Props){
+  // 同窗宿主禁用模拟派发。沿用原卡片与控件，仅在该能力存在时说明实际预算及外发边界。
+  const controlled=typeof window.bandi.projectRun==='function'
   const [selected,select]=useState<Choice>()
   const [revision,advance]=useState(0)
   /** next 指定待核对的条目，留空回到记录。仅明确切换时重建右栏，避免后台更新打断正在输入的文字。 */
@@ -50,8 +52,8 @@ function QueueDesk({scopeId,focusId,initial,onClose,onChanged}:Props){
   const controls={scopeId,disabled,submit}
   return <DecisionPanel title="执行队列" busy={busy} close={onClose} error={error}>
     <div className="spread queueHeader">
-      <div className="row"><span className="pill a">隔离演练</span>
-        <span className="explain">仅模拟执行与回执，不调用外部引擎。</span></div>
+      <div className="row"><span className="pill a">{controlled?'受控项目':'隔离演练'}</span>
+        <span className="explain">{controlled?'外部执行可能计费，实际结果以原回执为准。':'仅模拟执行与回执，不调用外部引擎。'}</span></div>
       <button className="link row" disabled={busy} onClick={()=>refresh()}><RefreshCw/>刷新队列</button>
     </div>
     {pending&&<div className="spread">
@@ -81,7 +83,7 @@ function QueueDesk({scopeId,focusId,initial,onClose,onChanged}:Props){
         </aside>
       </div>
       <div className="footer queueFooter">
-        <span className="small">{scopeId?'仅调度当前范围。':'调低名额不会打断运行项。'}额度按本机模拟启动次数计算，成员和重试共享。</span>
+        <span className="small">{scopeId?'仅调度当前范围。':'调低名额不会打断运行项。'}额度按{controlled?'本机':'本机模拟'}启动次数计算，成员和重试共享。</span>
         {notice&&<p role="status">最近回执　{notice}</p>}
       </div>
     </>}

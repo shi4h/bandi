@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {verifiedFolder} from './win-accept-window.mjs'
 import {randomBytes,randomInt} from 'node:crypto'
 import {lstatSync,mkdirSync,readdirSync,realpathSync,writeFileSync} from 'node:fs'
 import {join,relative} from 'node:path'
@@ -129,8 +130,8 @@ async function themePreview(ui,review,item,width) {
     await page.waitForFunction(mode=>document.documentElement.dataset.theme===mode&&
       getComputedStyle(document.documentElement).colorScheme===mode,mode)
     const name=mode==='light'?'浅色水晶':'深色冷灰'
-    // 外观变化后原核对仍可用，不能因切换主题丢弃本人的决定机会。
-    assert.equal(await toggle.innerText(),name)
+    // 新导轨将按钮缩为两字。沿用原证据文件名，但必须核对实际模式、对应按钮和仍可用的核对表单。
+    assert.equal(await toggle.innerText(),mode==='light'?'浅色':'深色')
     assert.equal(await review.locator('.questionBody p').textContent(),item.question)
     assert.ok(await button(review,'确认发送').isEnabled())
     await layout(page)
@@ -361,7 +362,8 @@ async function confirmQuestion(ui,review,item,index,run) {
 async function openPersonal(ui) {
   const {app,page,root,profile,dbName,width}=ui
   assert.ok(dbName===projectDb&&widths.includes(width)&&profile===join(root,'profile'))
-  const folder=join(root,'app')
+  // 打包程序不能位于用户数据目录。按本轮已验证的应用对象识别，其他窗口仍要求开发夹具路径。
+  const folder=verifiedFolder(app,root)
   for(const dir of [root,profile,folder])assert.ok(lstatSync(dir).isDirectory()&&!relative(dir,realpathSync.native(dir)))
   // 先验明同一个新包及其独立配置，再读取库的身份与计数。不会打开默认工作空间或读取旧回答。
   assert.ok(await app.evaluate(({app},{profile,folder})=>app.getPath('userData')===profile&&
@@ -383,7 +385,9 @@ async function personalReceipt(ui,run,item) {
   const {app,page,width}=ui
   const restore=await app.evaluateHandle(({dialog})=>{
     const original=dialog.showOpenDialog
-    return ()=>{dialog.showOpenDialog=original}
+    // 安装包在主程序启动前就锁定虚构资料选框，始终保持原锁，仅恢复开发环境中的替身。
+    const locked=Object.getOwnPropertyDescriptor(dialog,'showOpenDialog')?.writable===false
+    return ()=>{if(!locked)dialog.showOpenDialog=original}
   })
   try {
     const review=await prepareQuestion({...ui,...item})

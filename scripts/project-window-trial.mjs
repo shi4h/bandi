@@ -41,12 +41,15 @@ function channel(input,output) {
 }
 
 /** 新建一次性命名管道，只接受新服务连接。独立随机握手避免同机误连的其他窗口得到题号或投递事实。 */
-async function listen() {
-  const name=randomBytes(24).toString('hex'),nonce=randomBytes(24).toString('hex')
+async function listen(group) {
+  const name=group?.name??randomBytes(24).toString('hex'),nonce=group?.nonce??randomBytes(24).toString('hex')
+  const suffix=group?'-'+group.index:''
+  // 每个只读任务有独立管道，范围由本进程生成，不能让窗口自行指定接收者。
+  if(group)assert.ok(/^[a-f0-9]{48}$/.test(name)&&/^[a-f0-9]{48}$/.test(nonce)&&/^[0-3]$/.test(group.index))
   const server=createServer()
   let socket
   server.maxConnections=1
-  server.listen('\\\\.\\pipe\\bandi-'+name)
+  server.listen('\\\\.\\pipe\\bandi-'+name+suffix)
   await once(server,'listening')
   const connected=once(server,'connection',{signal:AbortSignal.timeout(30000)}).then(([client])=>{
     socket=client
@@ -55,7 +58,15 @@ async function listen() {
   })
   // 先登记错误处理，防止构建异常时留下未被等待的超时拒绝。
   connected.catch(()=>{})
-  return {project:name+'.'+nonce,nonce,connected,close:()=>{socket?.destroy();server.close()}}
+  // 主动断线与常规收尾都需要释放同一管道，二次收尾不得再关闭另一轮服务。
+  let closed=false
+  function close() {
+    if(closed)return
+    closed=true
+    socket?.destroy()
+    server.close()
+  }
+  return {project:name+'.'+nonce,nonce,connected,close}
 }
 
 /** 每个原生回合均须核对新预留。控制器确认本次投递后才交给服务，首轮和追加分开匹配结束通知。 */
@@ -154,6 +165,12 @@ async function selectMessage(control,host) {
 /** 只允许固定的虚构场景。手动试用只定位原步骤，其他场景由测试驱动点击并单独标记。 */
 async function trial(control) {
   const input=await control.read(),{scenario,case:caseId}=input
+  if(process.env.BANDI_WIN_ACCEPTANCE) {
+    // 实装与目录预演均从受限打包入口打开。安装核验失败后绝不能改由开发程序代跑。
+    phase='workbench'
+    const {acceptWindow}=await import('./win-accept-window.mjs')
+    return acceptWindow({control,input,listen,delivery})
+  }
   if(scenario==='workbench'&&process.env.BANDI_CODEX_RUNTIME){
     phase='workbench'
     const {workbenchWindow}=await import('./workbench-window.mjs')
@@ -226,7 +243,14 @@ try {
   const line=Number(/project-(?:(?:(?:login|delivery)-)?window(?:-trial)?|manual)\.mjs:(\d+)/.exec(error?.stack??'')?.[1]??0)
   // 同窗实测只输出本仓代码行号，避免把系统路径和页面正文加入联调日志。
   const at=Number(/workbench-window\.mjs:(\d+)/.exec(error?.stack??'')?.[1]??0)
-  control.write({failed:phase,line:line||at})
+  const win=Number(/win-accept-[\w-]+\.mjs:(\d+)/.exec(error?.stack??'')?.[1]??0)
+  // 只记录白名单脚本的首个失败位置和固定错误枚举，不输出断言或底层诊断中的路径与资料。
+  const source=error?.cause?.stack??error?.stack??''
+  const point=/(win-accept-(?:parallel|ime|metrics|window|basic)|win-(?:input|window|terminal|trial-navigation)|workbench-window|live-window|project-window-trial)\.mjs:(\d+)/.exec(source)
+  const token=/^(IME_[A-Z]+|ERR_ASSERTION|TimeoutError)$/
+  const reason=token.test(error?.message)?error.message:token.test(error?.name)?error.name:'CHECK'
+  if(process.env.BANDI_WIN_ACCEPTANCE&&point)control.write({failed:phase,line:Number(point[2]),point:point[1],reason})
+  else control.write({failed:phase,line:line||at||win})
   process.exitCode=1
 } finally {
   control.close()

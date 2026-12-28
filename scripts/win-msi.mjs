@@ -1,11 +1,12 @@
 import {spawnSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
 import {constants,copyFileSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmdirSync,unlinkSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {basename,dirname,isAbsolute,join,relative,resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {isDeepStrictEqual} from 'node:util'
 import {installerTree} from './win-portable.mjs'
-import {checkDelivery,complete,fileDigest,manifestBytes,manifestOf,receiptBytes,verifySummary} from './win-msi-files.mjs'
+import {checkDelivery,complete,fileDigest,manifestBytes,manifestOf,msiFolder,receiptBytes,verifyAcceptanceApp,verifySummary} from './win-msi-files.mjs'
 import {safeJson} from './win-report.mjs'
 
 const source=dirname(fileURLToPath(import.meta.url)),repo=dirname(source)
@@ -13,7 +14,10 @@ const list='manifest.json',record='静态核验.json'
 const published=join(repo,'release')
 /** 安装目的决定固定的程序名与档案，不能从输入清单、回执或命令行任意指定目录。 */
 function productOf(trial) {
-  if(typeof trial!=='boolean')throw Error('安装包类型不明')
+  msiFolder(trial)
+  // 验收和现有试用版并排保留，交付、证据与安装登记均不能复用旧版身份。
+  if(trial==='accept')return {product:'Bandi-W19-accept.msi',prefix:'Bandi-W19-Acceptance-',
+    archived:join(repo,'docs','evidence','p4-win-msi-accept-checked')}
   const product=trial?'Bandi-W19-trial.msi':'Bandi-W19-preview.msi'
   // 实窗版按用户决定切换为单窗构建。以往清单只供离线追踪，重建及实装不得覆盖或借用旧包记录。
   const archived=join(repo,'docs','evidence',trial?'p4-win-msi-single-checked':'p4-win-msi-checked')
@@ -36,7 +40,8 @@ function shell() {
 
 /** 只运行固定建库脚本或只读验包脚本，无安装会话。传入单一临时根，异常只显示允许的阶段说明。 */
 export function invoke(root,verify,trial=false) {
-  if(typeof trial!=='boolean'||typeof verify!=='boolean'||!/^bandi-msi-[a-z0-9]{6}$/i.test(basename(root))||
+  msiFolder(trial)
+  if(typeof verify!=='boolean'||!/^bandi-msi-[a-z0-9]{6}$/i.test(basename(root))||
     relative(realpathSync.native(tmpdir()),dirname(root))||relative(root,realpathSync.native(root)))throw Error('非本轮打包位置')
   const script=join(source,verify?'win-msi-verify.ps1':'win-msi-build.ps1')
   if(!lstatSync(script).isFile()||relative(script,realpathSync.native(script)))throw Error('验包入口变化')
@@ -46,7 +51,7 @@ export function invoke(root,verify,trial=false) {
     TMP:tmpdir(),TEMP:tmpdir(),PATH:join(process.env.SystemRoot,'System32'),POWERSHELL_TELEMETRY_OPTOUT:'1'}
   // 脚本不加载个人配置。不允许将外部配置、下载器、私有模块或桌面服务认证信息传给打包进程。
   const args=['-NoProfile','-NonInteractive','-File',script,'-Stage',root]
-  if(trial)args.push('-Trial')
+  if(trial)args.push(trial==='accept'?'-Accept':'-Trial')
   const run=spawnSync(executable,args,
     {cwd:root,windowsHide:true,timeout:240000,maxBuffer:16384,env,encoding:'utf8'})
   if(run.error||run.status!==0) {
@@ -136,7 +141,7 @@ function deliver(pack,manifest,proof,{archive,trial}) {
   // 防止原件在验包后至交付前被替换。即使源与副本一致，也必须与本次验包值相符。
   for(const file of [product,list])copyFileSync(join(pack.root,file),join(out,file),constants.COPYFILE_EXCL)
   const checked=checkDelivery({msi:join(out,product),index:join(out,list),manifest,proof})
-  const label=trial?'Windows x64 独立实窗测试包':'Windows x64 测试安装包'
+  const label=trial==='accept'?'Windows x64 并排验收包':trial?'Windows x64 独立实窗测试包':'Windows x64 测试安装包'
   const report={时间:new Date().toISOString(),范围:label+'，仅静态核验，未安装、升级、卸载或签名',
     构建:pack.versions,清单摘要:checked,校验:proof}
   const text=safeJson(report)
@@ -154,8 +159,8 @@ function deliver(pack,manifest,proof,{archive,trial}) {
   console.log('已生成并逐件核对',proof.verified,'个文件，未安装。位置',relative(repo,join(out,product)))
 }
 
-/** 仅复验本仓库已归档的确切包，无需重建。先核对摘要，再交给静态程序读取表和压缩柜。 */
-export function recheck(trial=false) {
+/** 静态验包和装机查验共用两份档案与交付原件。只核实固定目录、回执和完整摘要，不提取或启动程序。 */
+function archivedDelivery(trial) {
   const {product,archived,prefix}=productOf(trial)
   // 换包期间或只复制了部分仓库时，文件异常只会显示内部位置。明确缺少原始证据，不能转用旧版。
   if(![record,list].every(name=>lstatSync(join(archived,name),{throwIfNoEntry:false})?.isFile()))
@@ -167,7 +172,28 @@ export function recheck(trial=false) {
     throw Error('缺少本机归档指定的测试安装包、清单或核验回执。请使用完整的原包目录。')
   // 交付和归档必须各自具有匹配的两份记录，任一处缺失就不再复制大包。
   checkEvidence(out,report)
-  if(fileDigest(join(out,product)).sha256!==hash)throw Error('交付内容与归档不同')
+  const actual=fileDigest(join(out,product))
+  if(actual.sha256!==hash||actual.size!==report.校验.msiBytes)throw Error('交付内容与归档不同')
+  return {report,out,product,hash}
+}
+
+/** 只读已静态核实的验收原件。装机侧无需重建或解包，本轮运行资格仍由上层核对固定摘要后决定。 */
+export function acceptanceArchive() {
+  const {report,out}=archivedDelivery('accept')
+  const bytes=receiptBytes(join(out,list))
+  if(createHash('sha256').update(bytes).digest('hex')!==report.清单摘要)throw Error('验收清单已变化')
+  // 同一份字节完成摘要和结构核对，防止一边读清单一边调换原件。
+  const manifest=JSON.parse(bytes.toString('utf8'))
+  if(!isDeepStrictEqual(manifest,complete(manifest.files,'accept'))||!bytes.equals(manifestBytes(manifest)))
+    throw Error('并排验收包原件不符')
+  const {msiBytes,msiSha256}=report.校验
+  verifySummary({ok:report.校验,files:manifest.files,digest:{msiBytes,msiSha256},trial:'accept'})
+  return {report,manifest}
+}
+
+/** 仅复验本仓库已归档的确切包，无需重建。先核对摘要，再交给静态程序读取表和压缩柜。 */
+export function recheck(trial=false) {
+  const {report,out,product,hash}=archivedDelivery(trial)
   const {root,finish}=emptyStage(trial)
   try {
     for(const [file,digest] of [[list,report.清单摘要],[product,hash]]) {
@@ -185,12 +211,13 @@ export function recheck(trial=false) {
   } finally {finish()}
 }
 
-/** 按唯一目标装配空白测试版本。控制器保留内存清单，组包和复查使用相同产品种类的两个独立子进程。 */
-function build({archive,trial}) {
+/** 按唯一目标装配测试版本。验收版先等计数插件完成，再核对整套自身标识及清单，旧同步入口保持不变。 */
+async function build({archive,trial}) {
   const {product}=productOf(trial)
-  const pack=installerTree(trial),finish=finalizer(pack.root,product)
+  const pack=await installerTree(trial),finish=finalizer(pack.root,product)
   try {
     const manifest=complete(manifestOf(dirname(pack.executablePath),trial),trial)
+    if(trial==='accept')verifyAcceptanceApp(dirname(pack.executablePath),manifest)
     if(pack.versions.version!==manifest.version)throw Error('当前版本尚未核准此安装包规则')
     writeFileSync(join(pack.root,list),manifestBytes(manifest),{flag:'wx'})
     // 生成期间仅操作临时目录。不会将测试库、真实用户目录、驱动脚本或安装副作用放入构建。
@@ -202,14 +229,21 @@ function build({archive,trial}) {
   }
 }
 
+/** 只解析互斥的用途和操作，不创建任何文件。验收版允许用 --check 复验，不能因拼写错误意外开始组包。 */
+export function msiOptions(flags) {
+  const accept=flags.includes('--accept'),trial=accept?'accept':flags.includes('--trial')
+  const archive=flags.includes('--report'),check=flags.includes('--check'),verify=flags.includes('--verify')
+  // 只接受互斥的生成与原包复验。重复标志或未登记参数不得默认为重新打包。
+  if(new Set(flags).size!==flags.length||accept&&flags.includes('--trial')||check&&!accept||
+    [check,verify,archive].filter(Boolean).length>1||flags.some(flag=>!['--report','--verify','--trial','--accept','--check'].includes(flag)))
+    throw Error('不支持的安装包操作')
+  return {trial,archive,verify:verify||check}
+}
+
 // 导入离线反例时不触发正式组包，只有仓库根的显式命令可以选择创建或复验。
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   if(process.platform!=='win32'||process.arch!=='x64'||process.cwd()!==repo)throw Error('仅支持仓库根目录下的 Windows x64 本机打包')
-  const flags=process.argv.slice(2)
-  const trial=flags.includes('--trial'),archive=flags.includes('--report'),verify=flags.includes('--verify')
-  // 只接受互斥的生成与原包复验。重复标志或未登记参数不得默认为重新打包。
-  if(new Set(flags).size!==flags.length||archive&&verify||flags.some(flag=>!['--report','--verify','--trial'].includes(flag)))
-    throw Error('不支持的安装包操作')
+  const {trial,archive,verify}=msiOptions(process.argv.slice(2))
   if(verify)recheck(trial)
-  else build({archive,trial})
+  else await build({archive,trial})
 }

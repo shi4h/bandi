@@ -902,6 +902,13 @@ export function Organization(props:OrgPage){
       </PlanSpace>}
     </main>
     {!stale&&<><aside className="right"><Profile view={view} post={current} task={focused}/></aside>
+      <div role="toolbar" aria-orientation="vertical" className="utilRail" aria-label="右侧工具栏">
+        <button className={'railBtn'+(!collapsed?' active':'')} title="展开或收起详情" aria-label="右侧工具：切换详情" onClick={toggleDetails}>
+          <PanelRight/>
+        </button>
+        {canBrowse&&<button className="railBtn" title="文件与终端" aria-label="右侧工具：打开文件" disabled={busy}
+          onClick={()=>browse({scopeId:scope.id})}><FolderOpen/></button>}
+      </div>
       <dialog ref={drawer} aria-label={focused?'任务详情':'任职详情'}>
         <Profile view={view} post={current} task={focused} close={()=>drawer.current?.close()}/></dialog></>}
     {panel&&<Editor panel={panel} form={{...desk,close:state.close,error,edits,stale}}/>}

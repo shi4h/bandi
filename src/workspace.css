@@ -1,5 +1,5 @@
 /* ============================================================================
-   工作空间核心交互样式（Mira 极简冷灰白 × Apple 冰蓝 × 高对比水晶玻璃）
+   工作空间核心样式 · Mira 极简去边框化美学（实测色阶 + 优雅高对比）
    ============================================================================ */
 
 .bar{-webkit-app-region:drag}
@@ -9,26 +9,26 @@ button:not(:disabled):hover{color:var(--accent-text)}
 button.primary:not(:disabled):hover{color:#fff}
 button:disabled{cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-svg{width:17px;height:17px;stroke-width:1.8;flex:none}
+svg{width:16px;height:16px;stroke-width:1.8;flex:none}
 .bar svg,.btn svg,.link svg,.themeBtn svg{width:14px;height:14px}
-.bar button:not(.themeBtn){display:grid;place-items:center;width:28px;height:28px;border-radius:7px;color:var(--dim);transition:background 140ms ease,color 140ms ease}
+.bar button:not(.themeBtn){display:grid;place-items:center;width:28px;height:26px;border-radius:6px;color:var(--dim);transition:background 130ms ease,color 130ms ease}
 .bar button:not(.themeBtn):hover{background:var(--bg-hover);color:var(--ink)}
 .bar button.winClose:hover{background:var(--danger-bg);color:var(--danger)}
 
-/* 柔和统一的 Bot 头像底座（去刺眼粉红，融于冰蓝冷灰体系） */
-.avatar{background:var(--pale);border:1px solid var(--accent-border)}
-.avatar img{width:86%;filter:hue-rotate(-135deg) saturate(.92)}
+/* 柔和统一的 Bot 头像 */
+.avatar{background:var(--pale);border:none}
+.avatar img{width:84%;filter:hue-rotate(-135deg) saturate(.90)}
 .nav{width:100%}
 .side .mute,.explain,.hint{color:var(--dim);font-size:12.5px}
 
-/* 顶栏次级动作按钮统一圆角水晶悬停态 */
+/* 顶栏次级动作按钮 */
 .topAction,.headActions>button:not(.btn):not(.link),.top>button:not(.btn):not(.link){
-  padding:5px 10px;
-  border-radius:8px;
-  font-size:13px;
+  padding:5px 9px;
+  border-radius:7px;
+  font-size:12.5px;
   color:var(--ink-secondary);
-  gap:6px;
-  transition:background 150ms var(--ease),color 150ms var(--ease);
+  gap:5px;
+  transition:background 130ms ease,color 130ms ease;
 }
 .topAction:hover,.headActions>button:not(.btn):not(.link):hover,.top>button:not(.btn):not(.link):hover{
   background:var(--bg-hover);
@@ -36,37 +36,36 @@ svg{width:17px;height:17px;stroke-width:1.8;flex:none}
 }
 
 /* 空状态欢迎页 */
-.welcome{align-items:center;gap:10px;padding-block:40px 24px;text-align:center}
+.welcome{align-items:center;gap:10px;padding-block:44px 24px;text-align:center}
 .welcome h1{margin-top:8px}
-.welcome .btn{margin-top:12px}
+.welcome .btn{margin-top:10px}
 
-/* 悬浮输入舱内部细节 */
-textarea{resize:vertical;width:100%;padding:3px 2px;border:none;background:transparent;min-height:60px;max-height:20vh;line-height:1.65;color:var(--ink)}
+/* 输入舱 */
+textarea{resize:vertical;width:100%;padding:2px 2px 4px;border:none;background:transparent;min-height:56px;max-height:20vh;line-height:1.65;color:var(--ink)}
 textarea::placeholder{color:var(--dim)}
 textarea:focus-visible{outline:none}
 .compose:focus-within{
-  border-color:var(--accent);
-  box-shadow:0 8px 24px rgba(0,122,255,.10),0 0 0 3px var(--pale),var(--specular-top);
+  border-color:var(--accent-border);
+  box-shadow:0 0 0 3px var(--pale);
 }
-.composeFooter{padding-top:8px;margin-top:4px;border-top:1px solid var(--line);gap:10px;flex-wrap:wrap}
-.hint{margin-top:7px;font-size:11.5px;color:var(--dim)}
+.composeFooter{padding-top:7px;margin-top:4px;border-top:1px solid var(--line);gap:10px;flex-wrap:wrap}
+.hint{margin-top:6px;font-size:11.5px;color:var(--dim)}
 
-/* 右侧详情模块化微卡 */
+/* 右侧详情区（干净平实微卡片） */
 .right,.details{overflow-wrap:anywhere}
 .detailCard{
-  padding:13px 14px;
-  margin-bottom:12px;
-  border-radius:12px;
-  background:var(--bg-card);
+  padding:12px 13px;
+  margin-bottom:10px;
+  border-radius:10px;
+  background:var(--bg-card-subtle);
   border:1px solid var(--line);
-  box-shadow:var(--shadow-card),var(--specular-card);
 }
 .detailCard:last-of-type{margin-bottom:0}
 .detailMeta{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);line-height:1.5}
 .details .spread h3{margin-bottom:0}
 .details .spread{margin-bottom:8px}
 .details .pair{margin:0}
-.explain{margin:8px 0;line-height:1.6}
+.explain{margin:7px 0;line-height:1.6}
 details{font-size:12.5px;color:var(--dim)}
 summary{color:var(--accent-text);cursor:pointer;font-weight:500}
 
@@ -75,44 +74,43 @@ summary{color:var(--accent-text);cursor:pointer;font-weight:500}
   background:var(--amber-bg);
   color:var(--amber);
   border-bottom:1px solid var(--amber-border);
-  padding:9px 20px;
+  padding:8px 18px;
   font-size:13px;
 }
 
-/* 景深水晶玻璃抽屉与弹窗 */
+/* 抽屉与弹窗 */
 dialog{
   margin:0 0 0 auto;
-  width:344px;
+  width:340px;
   height:100dvh;
   max-height:none;
   padding:0;
   border:0;
   border-left:1px solid var(--line-strong);
   background:var(--bg-modal);
-  backdrop-filter:blur(var(--blur-modal)) saturate(170%);
-  -webkit-backdrop-filter:blur(var(--blur-modal)) saturate(170%);
+  backdrop-filter:blur(var(--blur-modal)) saturate(155%);
+  -webkit-backdrop-filter:blur(var(--blur-modal)) saturate(155%);
   color:var(--ink);
   box-shadow:var(--shadow-modal);
 }
 dialog::backdrop{
   background:var(--bg-backdrop);
-  backdrop-filter:blur(6px);
-  -webkit-backdrop-filter:blur(6px);
+  backdrop-filter:blur(4px);
+  -webkit-backdrop-filter:blur(4px);
 }
 
-/* 响应式断点：确保 1440 / 1280 / 1120 / 900 全宽度均无横向溢出 */
-@media(max-width:1280px){.page{--rail:46px;--left:222px;--right:280px}}
+/* 响应式断点：确保 1440 / 1280 / 1120 / 1024 均无任何横向溢出 */
+@media(max-width:1280px){.page{--rail:44px;--left:216px;--right:272px;--util:36px}}
 .collapsed .right{display:none}
 .collapsed{--right:0px}
-@media(max-width:1120px){.page{--rail:44px;--left:212px;--right:0px}.right{display:none}}
+@media(max-width:1120px){.page{--rail:42px;--left:208px;--right:0px;--util:34px}.right{display:none}}
 
-/* 资料选择芯片 */
-.attachments{display:flex;gap:7px;flex-wrap:wrap;max-height:17vh;overflow:auto;padding:2px 0 6px;margin-bottom:4px}
+/* 资料芯片 */
+.attachments{display:flex;gap:6px;flex-wrap:wrap;max-height:17vh;overflow:auto;padding:2px 0 6px;margin-bottom:3px}
 .chip{
   background:var(--pale);
   color:var(--accent-text);
-  border:1px solid var(--accent-border);
-  border-radius:7px;
+  border-radius:6px;
   font-size:12px;
   font-weight:500;
   padding:3px 8px;
@@ -123,8 +121,8 @@ dialog::backdrop{
 .reference{
   padding:8px 10px;
   margin-top:6px;
-  border-radius:9px;
-  background:var(--bg-card-subtle);
+  border-radius:8px;
+  background:var(--bg-card);
   border:1px solid var(--line);
   font-size:12.5px;
 }
@@ -137,41 +135,40 @@ dialog::backdrop{
   width:min(660px,calc(100vw - 48px));
   max-height:86vh;
   height:fit-content;
-  border-radius:18px;
+  border-radius:14px;
   border:1px solid var(--line-strong);
-  padding:22px 24px;
+  padding:20px 22px;
   background:var(--bg-modal);
-  backdrop-filter:blur(var(--blur-modal)) saturate(175%);
-  -webkit-backdrop-filter:blur(var(--blur-modal)) saturate(175%);
-  box-shadow:var(--shadow-modal),var(--specular-top);
+  backdrop-filter:blur(var(--blur-modal)) saturate(160%);
+  -webkit-backdrop-filter:blur(var(--blur-modal)) saturate(160%);
+  box-shadow:var(--shadow-modal);
 }
 .choices{overflow:auto;padding-right:6px;min-height:0;flex:0 1 auto;scrollbar-width:thin}
-.picker .btn.primary:disabled{background:var(--bg-input-soft);border-color:var(--line);color:var(--dim);box-shadow:none}
-.source{border-top:1px solid var(--line);padding-block:12px;overflow-wrap:anywhere}
+.picker .btn.primary:disabled{background:var(--bg-input-soft);border-color:var(--line);color:var(--dim)}
+.source{border-top:1px solid var(--line);padding-block:11px;overflow-wrap:anywhere}
 .source label{font-size:13px;cursor:pointer}
 .source input{accent-color:var(--accent);margin:6px;vertical-align:middle}
-.part{display:block;padding:7px 8px;border-radius:9px;transition:background 140ms ease}
+.part{display:block;padding:6px 8px;border-radius:8px;transition:background 130ms ease}
 .part:hover,.part:has(:checked){background:var(--pale)}
 .part p{white-space:pre-wrap;margin-left:25px}
 .part span{font-size:12px;color:var(--dim)}
-.footer{padding-top:14px;border-top:1px solid var(--line)}
+.footer{padding-top:13px;border-top:1px solid var(--line)}
 .link:disabled{color:var(--dim);opacity:.65}
 .source>.spread{position:sticky;top:0;background:var(--bg-modal);padding-block:4px}
 .picker .part{scroll-margin-top:44px}
 
-/* 核对卡与工作卡（高对比水晶卡） */
-.review{padding:20px 0;overflow-wrap:anywhere}
+/* 工作卡与核对卡 */
+.review{padding:18px 0;overflow-wrap:anywhere}
 .reviewBox{
   background:var(--bg-card);
-  border:1px solid var(--line-strong);
+  border:1px solid var(--line);
   border-radius:var(--r-card);
-  padding:15px 18px;
-  margin:12px 0 16px;
-  box-shadow:var(--shadow-card),var(--specular-card);
-  transition:border-color 180ms var(--ease),box-shadow 180ms var(--ease);
+  padding:14px 17px;
+  margin:12px 0 14px;
+  transition:border-color 150ms ease;
 }
-.reviewBox:hover{border-color:var(--accent-border)}
-.reviewBox>small{display:block;margin-top:10px}
+.reviewBox:hover{border-color:var(--line-strong)}
+.reviewBox>small{display:block;margin-top:9px}
 .review h3{margin-bottom:6px}
 .review h3 svg{color:var(--amber)}
 .review .pair svg{color:var(--dim);width:15px}
@@ -182,35 +179,33 @@ dialog::backdrop{
 .review .questionBody{margin-top:10px;font-size:13px}
 .review .questionBody p{white-space:pre-wrap;overflow-wrap:anywhere;max-height:16vh;overflow:auto;scrollbar-width:thin}
 
-/* 专用验证沿用主栏输入区的宽度和主题 */
-.codexVerification{gap:12px;max-width:820px;margin:0 auto 10px;font-size:13px;overflow-wrap:anywhere}
+/* 专用验证 */
+.codexVerification{gap:12px;max-width:860px;margin:0 auto 10px;font-size:13px;overflow-wrap:anywhere}
 .codexVerification svg{flex:none;width:15px;height:15px}
 .codexVerification .verified{color:var(--green);gap:5px}
 .codexVerification .btn:disabled{color:var(--dim);background:var(--bg-input-soft)}
 .chat:has(.codexVerification) .review{padding-block:10px}
-.chat:has(.codexVerification) .reviewBox{padding:12px 16px;margin:10px 0 14px}
+.chat:has(.codexVerification) .reviewBox{padding:12px 15px;margin:10px 0 12px}
 .chat:has(.codexVerification) .review .questionBody{display:flex;gap:10px}
 .chat:has(.codexVerification) .review .questionBody b{flex:none}
 .chat:has(.codexVerification) .review .questionBody p{min-width:0}
-.chat:has(.codexVerification) .review>.pair{min-height:30px;padding:4px 0}
+.chat:has(.codexVerification) .review>.pair{min-height:29px;padding:4px 0}
 .review>.pair svg{color:var(--green)}
 .confirmSend{margin-top:14px}
-.confirmSend .btn:disabled{background:var(--bg-input-soft);border-color:var(--line);color:var(--dim);box-shadow:none}
-@media(max-height:820px){.review{padding-block:14px}.reviewBox{padding:12px 16px;margin:10px 0 14px}}
+.confirmSend .btn:disabled{background:var(--bg-input-soft);border-color:var(--line);color:var(--dim)}
+@media(max-height:820px){.review{padding-block:14px}.reviewBox{padding:12px 15px;margin:10px 0 12px}}
 
 /* ============================================================================
-   Mira 风格统一左对齐协作消息流
-   - 用户提问：淡冰蓝高对比深墨字气泡（.user）
-   - Bot 回答：柔和冷灰水晶气泡（.msg）
+   Mira 1:1 复刻左对齐消息流（纯色阶无硬边框：用户 #e3e9f7 / Bot #eeeeee）
    ============================================================================ */
-.feed>.history{margin:0 auto;overflow-wrap:anywhere;padding:20px 0 10px}
-.history article+article,.history .center+article{margin-top:24px}
+.feed>.history{margin:0 auto;overflow-wrap:anywhere;padding:18px 0 8px}
+.history article+article,.history .center+article{margin-top:20px}
 
-.userRow{align-items:flex-start;gap:11px;margin-bottom:16px}
+.userRow{align-items:flex-start;gap:10px;margin-bottom:14px}
 .userBadge{
-  width:34px;
-  height:34px;
-  border-radius:9px;
+  width:30px;
+  height:30px;
+  border-radius:8px;
   display:grid;
   place-items:center;
   flex:none;
@@ -218,61 +213,59 @@ dialog::backdrop{
   font-weight:600;
   color:var(--accent-text);
   background:var(--bg-bubble-user);
-  border:1px solid var(--accent-border);
   margin-top:2px;
 }
-.msgAuthor{font-size:12.5px;margin-bottom:5px;color:var(--ink-secondary)}
+.msgAuthor{font-size:12px;margin-bottom:4px;color:var(--dim)}
 .user{
-  max-width:92%;
+  max-width:90%;
   width:fit-content;
-  padding:11px 16px;
+  padding:10px 15px;
   background:var(--bg-bubble-user);
-  border:1px solid var(--accent-border);
-  border-radius:14px;
+  border:none;
+  border-radius:12px;
   margin:0;
   color:var(--ink);
-  font-size:14.5px;
-  line-height:1.75;
+  font-size:14px;
+  line-height:1.7;
   white-space:pre-wrap;
-  box-shadow:var(--specular-card);
 }
 
-.agent{align-items:flex-start;gap:11px}
-.agentMeta{gap:8px;margin-bottom:6px;flex-wrap:wrap}
+.agent{align-items:flex-start;gap:10px}
+.agent .avatar{width:30px!important;height:30px!important;border-radius:8px;margin-top:2px}
+.agentMeta{gap:7px;margin-bottom:5px;flex-wrap:wrap;font-size:12.5px}
 .msg{
   display:inline-block;
-  max-width:94%;
-  padding:12px 16px;
+  max-width:92%;
+  padding:11px 15px;
   background:var(--bg-bubble-bot);
-  border:1px solid var(--line);
-  border-radius:14px;
-  font-size:14.5px;
-  line-height:1.78;
+  border:none;
+  border-radius:12px;
+  font-size:14px;
+  line-height:1.72;
   margin:0;
   white-space:pre-wrap;
   color:var(--ink);
-  box-shadow:var(--specular-card);
 }
-.citations{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.citations{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
 .citation{
   margin-top:0;
   text-align:left;
   max-width:100%;
   overflow-wrap:anywhere;
-  padding:4px 10px;
-  border-radius:8px;
+  padding:3px 9px;
+  border-radius:7px;
   font-size:12px;
   background:var(--bg-card-subtle);
   border:1px solid var(--line);
   color:var(--accent-text);
 }
 .citation:hover{background:var(--pale);border-color:var(--accent-border)}
-.history .source{margin-top:14px}
+.history .source{margin-top:12px}
 
 /* 弹窗内部引用与决定区 */
-.headActions{gap:12px;flex:none}
-.decisions{margin-top:10px;gap:12px;flex-wrap:wrap}
-.decisions .btn{padding:5px 11px;font-size:12.5px}
+.headActions{gap:8px;flex:none}
+.decisions{margin-top:8px;gap:10px;flex-wrap:wrap}
+.decisions .btn{padding:4px 10px;font-size:12px}
 .decision{gap:14px;overflow-wrap:anywhere}
 .decision fieldset{padding:0;margin:10px 0 0;min-width:0;border:0}
 .decision fieldset>label{display:block;margin-bottom:12px;font-size:13px}
@@ -283,8 +276,8 @@ dialog::backdrop{
   font-size:13.5px;
   margin-top:6px;
   border:1px solid var(--line-strong);
-  border-radius:10px;
-  padding:9px 12px;
+  border-radius:9px;
+  padding:8px 11px;
   background:var(--bg-input);
   color:var(--ink);
 }
@@ -311,12 +304,12 @@ dialog::backdrop{
 .picker.decision:has(.docColumns){width:min(940px,calc(100vw - 56px))}
 .docColumns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);grid-template-rows:minmax(0,1fr);gap:18px;min-height:0}
 .docPaper{
-  padding:18px 20px;
-  border:1px solid var(--line-strong);
-  border-radius:14px;
+  padding:16px 18px;
+  border:1px solid var(--line);
+  border-radius:12px;
   background:var(--bg-card);
 }
-.docPaper h3{font-size:16.5px}
+.docPaper h3{font-size:16px}
 .docPaper section p{font-size:14.5px;line-height:1.85;margin:14px 0}
 .docPaper .source{margin-top:20px}
 .docPaper .source .explain{margin:6px 0 0}
@@ -324,7 +317,7 @@ dialog::backdrop{
 .docRefs{font-size:13px}
 .docSource{border-top:1px solid var(--line);padding:12px 0}
 .docSource .citation{margin:0 0 4px}
-.docSource .excerpt{margin-top:10px;padding:10px 12px;background:var(--bg-card-subtle);border:1px solid var(--line);border-radius:9px}
+.docSource .excerpt{margin-top:10px;padding:10px 12px;background:var(--bg-card-subtle);border-radius:8px}
 .docSource .warm{margin-top:6px}
 @media(max-width:760px){.docColumns{display:block;overflow:auto}.docRefs{margin-top:16px}}
 
@@ -340,16 +333,16 @@ dialog::backdrop{
 .releaseRecord{margin-top:4px;color:var(--ink);font-size:13px}
 .releaseRecord .link{margin-left:10px;white-space:nowrap}
 .docActions:has(.releaseRecord)>div{min-width:0;flex:1}
-.docPaper .manual{display:inline-flex;background:var(--pale);color:var(--accent-text);border-color:var(--accent-border);margin-right:8px}
+.docPaper .manual{display:inline-flex;background:var(--pale);color:var(--accent-text);margin-right:8px}
 .opinions,.parentDiff{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
-.opinions details{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--ink);background:var(--bg-card-subtle)}
+.opinions details{margin-top:10px;border:1px solid var(--line);border-radius:9px;padding:10px 12px;color:var(--ink);background:var(--bg-card-subtle)}
 .opinions details[open] summary{margin-bottom:6px}
 .opinions .pair{align-items:baseline;min-height:0;margin-top:5px}
 .opinions .pair>.field{width:84px}
 .opinions .decisions{margin-top:8px}
 .opinions .decisions .btn:disabled{color:var(--dim);background:var(--bg-input-soft)}
 .parentDiff .changes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:6px;font-size:13px}
-.changes>div,.originals .excerpt{min-width:0;padding:10px 12px;background:var(--bg-card-subtle);border:1px solid var(--line);border-radius:9px}
+.changes>div,.originals .excerpt{min-width:0;padding:10px 12px;background:var(--bg-card-subtle);border-radius:8px}
 .changes .excerpt{margin-top:6px}
 .parentDiff .pair{min-height:26px}
 .editor .docPaper textarea[aria-label="文档草稿"]{min-height:clamp(180px,38vh,390px);max-height:54vh;line-height:1.8}

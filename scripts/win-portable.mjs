@@ -83,6 +83,13 @@ function builtFile(path) {
 /** 从本次 Vite 入口追踪静态引用、延迟加载与样式，返回确定顺序的相对路径，清单本身不随包交付。 */
 export function pageAssets(ui) {
   const entries=loadJson(builtFile(join(ui,'build-map.json')))
+  const names=readdirSync(join(ui,'assets')).sort().map(name=>'assets/'+name)
+  for(const name of names)builtFile(join(ui,name))
+  return checkedAssets(entries,names)
+}
+
+/** 同版内存构建与旧目录构建共用入口和资源闭包规则。所有静态引用必须在本次唯一输出集合内。 */
+function checkedAssets(entries,names) {
   if(entries['index.html']?.isEntry!==true)throw Error('缺少页面构建入口')
   const wanted=new Set(),visited=new Set(),pending=['index.html']
   while(pending.length) {
@@ -100,22 +107,30 @@ export function pageAssets(ui) {
     }
     pending.push(...imports,...dynamicImports)
   }
-  const names=readdirSync(join(ui,'assets')).sort().map(name=>'assets/'+name)
   if(names.length!==wanted.size||names.some(name=>!wanted.has(name)))throw Error('页面资源清单与实际文件不符')
-  for(const name of names)builtFile(join(ui,name))
   return names.map(name=>'ui/'+name)
 }
 
-/** 普通包使用既有构建，实窗包使用内存中固定的三份程序，两者复用同一页面依赖。返回程序与页面摘要。 */
-function application(folder,target,compiled) {
+/** 只读本轮 Vite 的内存输出，已有页面与其他构建的增量文件均不能补齐本轮缺件。 */
+function compiledAssets(compiled) {
+  const entries=JSON.parse(compiled.get('ui/build-map.json').toString('utf8'))
+  const names=[...compiled.keys()].filter(path=>path.startsWith('ui/assets/')).sort().map(path=>path.slice(3))
+  if(compiled.size!==names.length+6||!compiled.has('ui/index.html'))throw Error('验收页面来源不完整')
+  return checkedAssets(entries,names)
+}
+
+/** 所有用途使用同一资源核对规则。accept 只允许同批内存构建，返回相对路径及应用文件内容的摘要。 */
+function application(folder,target,compiled,accept) {
   mkdirSync(target,{recursive:true})
-  const files=['main.cjs','preload.cjs','service.cjs','ui/index.html',...pageAssets(join(folder,'ui'))]
+  if(accept)mkdirSync(join(target,'ui','assets'),{recursive:true})
+  const pages=accept?compiledAssets(compiled):pageAssets(join(folder,'ui'))
+  const files=['main.cjs','preload.cjs','service.cjs','ui/index.html',...pages]
   const digest=createHash('sha256')
   // 页面用相对路径加载的资源必须都在副本内。打包不清空 dist，也不等待另一轮构建。
   for(const name of files) {
     const targetFile=join(target,name)
     // 实窗程序从内存直接入包，不能回退到不带组织或终端的普通构建。页面仍只从仓内核准资源取件。
-    if(compiled&&!name.startsWith('ui/'))writeFileSync(targetFile,compiled.get(name),{flag:'wx'})
+    if(accept||compiled&&!name.startsWith('ui/'))writeFileSync(targetFile,compiled.get(name),{flag:'wx'})
     else copy(builtFile(join(folder,name)),targetFile)
     digest.update(name).update(readFileSync(targetFile))
   }
@@ -140,7 +155,7 @@ function newProfile(prefix) {
 }
 
 /** 按入口核对本轮物理范围和空库。安装包固定使用普通构建，禁止附带演练数据或编译期专用桥。 */
-function checkSource({root,folder,profile,sample,queue,git},localQueue,installer=false) {
+function checkSource({root,folder,profile,sample,queue,git},localQueue,installer=false,accept=false) {
   const expected=installer?/^bandi-msi-[a-z0-9]{6}$/i:sample?/^bandi-org-[a-z0-9]{6}$/i:/^bandi-win-[a-z0-9]{6}$/i
   if(installer&&(sample||queue||localQueue))throw Error('安装包仅支持普通预览')
   if(process.platform!=='win32'||relative(tmpdir(),dirname(root))||!expected.test(basename(root))||!!queue!==localQueue||git)
@@ -149,7 +164,9 @@ function checkSource({root,folder,profile,sample,queue,git},localQueue,installer
   if(folder!==(sample?join(root,'app'):resolve('dist')))throw Error('构建来源不匹配')
   if(profile!==join(root,'profile')||sample&&sample!==join(root,'商城研发'))throw Error('预检资料目录不匹配')
   // 路径文字相同并不保证指向本轮位置，还需逐级排除目录链接和已有的资料。
-  for(const dir of [root,profile,folder,join(folder,'ui'),join(folder,'ui','assets'),...(sample?[sample]:[])])
+  // 同版页面没有共享的输出目录，复查磁盘只能验证本轮安装树，旧版仍检查 dist 或独占夹具。
+  const sources=accept?[]:[folder,join(folder,'ui'),join(folder,'ui','assets')]
+  for(const dir of [root,profile,...sources,...(sample?[sample]:[])])
     if(!lstatSync(dir).isDirectory()||relative(dir,realpathSync.native(dir)))throw Error('预检目录发生变化')
   if(readdirSync(profile).length)throw Error('预检仅支持空资料目录')
 }
@@ -187,13 +204,18 @@ export function packWindows(stage) {
   return buildPackage(stage)
 }
 
-/** 仅供 W19 生成安装输入树。trial 为真时选择本地实窗构建，拒绝外部程序、路径和动态权限。 */
+/** 只选择内置构建。新同版包需等待原审批观察插件，旧两种构建仍同步返回，不接收外来程序。 */
 export function installerTree(trial=false) {
+  if(trial==='accept')return import('./win-accept-build.mjs').then(async module=>installation(await module.acceptSources(),true))
   if(typeof trial!=='boolean')throw Error('安装包类型不明')
-  const compiled=trial?trialSources():undefined
+  return installation(trial?trialSources():undefined,false)
+}
+
+/** 总在编译成功后才创建独占安装树。accept 只影响产品名，样本与用户文件一律不能打包。 */
+function installation(compiled,accept) {
   const stage=newProfile('bandi-msi-')
-  checkSource(stage,false,true)
-  return buildPackage(stage,{installer:true,compiled})
+  checkSource(stage,false,true,accept)
+  return buildPackage(stage,{installer:true,compiled,accept})
 }
 
 /** 只装配已经核过的目录。安装包入口由本模块选择，不能由目录包的外来 stage 指定。 */
@@ -210,11 +232,11 @@ function buildPackage(stage,mode={}) {
 }
 
 /** 按内部构建模式组装空白程序。只有文件包与独立实窗包携带手动终端，任何测试数据均不随安装包交付。 */
-function assemble({root,profile,folder,sample},bin,release,{installer,compiled}) {
+function assemble({root,profile,folder,sample},bin,release,{installer,compiled,accept}) {
   const appDir=join(bin,'resources','app'),terminal=!!(sample||compiled)
   const engine=runtime(bin),dependencies=notices(bin,terminal)
   const {name,productName,version}=loadJson(resolve('package.json'))
-  const sha256=application(folder,appDir,compiled)
+  const sha256=application(folder,appDir,compiled,accept)
   // 严格按用途选择入口，路径固定在仓内。两个安装产品的启动条件不同，均不能接触日常用户目录。
   if(terminal)copyTerminalRuntime(appDir)
   const target=join(appDir,'entry.mjs')
@@ -227,6 +249,8 @@ function assemble({root,profile,folder,sample},bin,release,{installer,compiled})
   let info={name,productName}
   if(installer)info=compiled?{name:'bandi-w19-trial',productName:'Bandi W19 Trial'}:
     {name:'bandi-w19-preview',productName:'Bandi W19 Preview'}
+  // 与旧试用程序并排安装，用独立标识阻止开始菜单或系统目录混淆两版。
+  if(accept)info={name:'bandi-w19-acceptance',productName:'Bandi W19 Acceptance'}
   writeFileSync(join(appDir,'package.json'),JSON.stringify({...info,version,main:'entry.mjs'}),{flag:'wx'})
   // 环境按允许项重建。两种包都不继承工作站已配置的客户端、用户目录或认证信息。
   const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:root,TEMP:root,TMP:root,

@@ -11,12 +11,19 @@ const folders=new Set(['','locales','licenses','resources',app,app+'/ui',app+'/u
 const allowed=new Set(['Bandi.exe',...runtimeFiles,...previewModules.map(name=>'licenses/'+name.replace('/','-')+'.txt'),
   ...['entry.mjs','package.json','main.cjs','preload.cjs','service.cjs','ui/index.html'].map(name=>app+'/'+name)])
 
-// 终端运行库只允许进入独立实窗产品。必须从固定运行文件反推目录，不能放行整棵 node_modules。
+// 终端运行库只允许进入实窗或验收产品。必须从固定运行文件反推目录，不能放行整棵 node_modules。
 const terminal=new Set(['licenses/node-pty.txt',...terminalFiles('x64').map(name=>app+'/node_modules/node-pty/'+name)])
 const terminalFolders=new Set()
 for(const path of terminal){
   const parts=path.split('/')
   for(let i=1;i<parts.length;i++)terminalFolders.add(parts.slice(0,i).join('/'))
+}
+
+/** 按显式用途返回固定的安装末级目录。旧布尔值语义不变，禁止把其他真值误作独立实窗。 */
+export function msiFolder(trial) {
+  if(trial==='accept')return 'BandiW19Acceptance'
+  if(typeof trial!=='boolean')throw Error('安装包类型不明')
+  return trial?'BandiW19Trial':'BandiW19Preview'
 }
 
 /** 固定安装清单的 UTF-8 字节，交付端与首次构造端共用，禁止用同名的另一份内容替代原件。 */
@@ -90,9 +97,23 @@ export function fileDigest(file) {
   })
 }
 
-/** 只遍历本轮新建的 Bandi 目录。trial 只在独立实窗产品接纳固定终端清单，其余规则与普通预览一致。 */
+/** 核实验收版 Electron 自身的名称与入口。外层安装目录不同仍可能错包，读取的元信息必须也属于当前清单。 */
+export function verifyAcceptanceApp(bin,manifest) {
+  const path=app+'/package.json'
+  const bytes=receiptBytes(join(bin,path))
+  const entry=manifest.files.find(file=>file.path===path)
+  if(entry?.size!==bytes.length||entry.sha256!==createHash('sha256').update(bytes).digest('hex'))
+    throw Error('验收程序入口与原件不符')
+  // 不能让主进程名称或依赖解析落回试用产品，非法元信息也不能通过解析错误进入日志。
+  const expected={name:'bandi-w19-acceptance',productName:'Bandi W19 Acceptance',version:'0.1.0',main:'entry.mjs'}
+  let current
+  try {current=JSON.parse(bytes.toString('utf8'))} catch {throw Error('验收程序入口格式不符')}
+  if(!isDeepStrictEqual(current,expected))throw Error('验收程序身份不符')
+}
+
+/** 只遍历本轮新建的 Bandi 目录。实窗和验收产品接纳同一份固定终端清单，其余规则与普通预览一致。 */
 export function manifestOf(bin,trial=false) {
-  if(typeof trial!=='boolean')throw Error('安装包类型不明')
+  msiFolder(trial)
   const root=dirname(bin)
   if(basename(bin)!=='Bandi'||!/^bandi-msi-[a-z0-9]{6}$/i.test(basename(root))||
     relative(realpathSync.native(tmpdir()),dirname(root))||relative(root,realpathSync.native(root)))throw Error('安装输入目录无效')
@@ -116,10 +137,11 @@ export function manifestOf(bin,trial=false) {
 
 /** 按本次目标核实所有依赖齐全且唯一。某一包缺少终端组件不可退回普通预览，反向也禁止夹带终端。 */
 export function complete(files,trial=false) {
+  msiFolder(trial)
   const found=new Set(files.map(file=>file.path))
-  if(typeof trial!=='boolean'||found.size!==files.length||files.some(file=>!permitted(file.path,trial)))
+  if(found.size!==files.length||files.some(file=>!permitted(file.path,trial)))
     throw Error('安装输入超出本次产品范围')
-  // 两个产品要求不同的完整集合。额外的命令脚本、未授权运行库或重复文件不能冒充必需项。
+  // 按目标确定是否必须包含终端运行库。额外的命令脚本、未授权运行库或重复文件不能冒充必需项。
   const required=trial?[...allowed,...terminal]:[...allowed]
   if(!required.every(name=>found.has(name))||!found.has('locales/zh-CN.pak')||
     !files.some(file=>file.path.startsWith(app+'/ui/assets/')&&file.path.endsWith('.js')))
@@ -129,12 +151,11 @@ export function complete(files,trial=false) {
 
 /** 独立只读验包成功后将结果与本次输入及本机重新读取的 MSI 比较。多余字段和额外操作一律拒绝。 */
 export function verifySummary({ok,files,digest,trial=false}) {
-  if(typeof trial!=='boolean')throw Error('安装包类型不明')
+  const root='LocalAppDataFolder/'+msiFolder(trial)
   const bytes=files.reduce((n,file)=>n+file.size,0)
   if(!ok||!Number.isSafeInteger(ok.cabinetBytes)||ok.cabinetBytes<=0||ok.cabinetBytes>=digest.msiBytes||
     typeof ok.cabinetSha256!=='string'||!/^([0-9a-f]{64})$/.test(ok.cabinetSha256))throw Error('内嵌压缩柜未核实')
   // 原九表未描述当前用户组件标记或卸载时的空目录。新包须由验包器逐行核对两张新增表及标准动作。
-  const root=trial?'LocalAppDataFolder/BandiW19Trial':'LocalAppDataFolder/BandiW19Preview'
   const expected={ok:true,version:'0.1.0',arch:'x64',scope:'per-user',root,
     files:files.length,bytes,verified:files.length,cabinetBytes:ok.cabinetBytes,cabinetSha256:ok.cabinetSha256,
     ...digest,tables:11,actions:16,customActions:0}

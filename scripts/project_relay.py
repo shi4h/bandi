@@ -136,6 +136,12 @@ class Watch:
 
     cancelled: Callable[[], bool]
     observe: Callable[[bytes], None] | None = None
+    written: Callable[[int], None] | None = None
+    disconnect_first: bool = False
+
+
+class _Disconnected(Exception):
+    """仅在本次套接字双向关闭成功、响应文件释放且描述符失效后才可标记故障注入完成。"""
 
 
 @dataclass(frozen=True)
@@ -177,14 +183,21 @@ def _read(response, row, watch=None):
         # P1 的解析上限也是本传输的接收上限，不能等分配完成后才发现超长。
         c.require(re.fullmatch(r"[0-9]{1,10}", length) and int(length) <= trial.MAX_STREAM, "RELAY_SIZE")
     body = bytearray()
-    # 多看一个字节才能区分恰好达到上限的合法流和仍在继续的超长流。
-    while chunk := response.read1(min(65536, trial.MAX_STREAM + 1 - len(body))):
+    # 显式断线验收只观察首次读取的至多 1 KiB，不把已经收到完整答复后的正常 EOF 当作在途故障。
+    cut = watch is not None and watch.disconnect_first
+    limit = 1024 if cut else 65536
+    while chunk := response.read1(min(limit, trial.MAX_STREAM + 1 - len(body))):
         body.extend(chunk)
         row["responseBytes"] = len(body)
         c.require(len(body) <= trial.MAX_STREAM, "RELAY_SIZE")
+        if cut:
+            c.require(not response.isclosed() and b"response.completed" not in chunk
+                      and (length is None or len(body) < int(length)), "RELAY_ENDED")
         # 只观察本次原始分块，截断和超限不能通过观察回调伪造完整回执。
         if watch and watch.observe:
             watch.observe(chunk)
+        if cut:
+            return None
     # 明确长度时必须收足，不能凭一条恰好完整的终态帧掩盖异常断线。
     c.require(length is None or len(body) == int(length), "RELAY_TRUNCATED")
     return bytes(body)
@@ -206,7 +219,9 @@ def _exchange(target, token, body, row, transfer):
         if remaining <= 0:
             raise TimeoutError
         # 除连接自身的套接字超时，再限制请求与完整响应的总用时。
-        timer = threading.Timer(remaining, _interrupt, args=(client.sock,))
+        # HTTPConnection 收到 Connection: close 时可提前清空 sock 属性，响应文件仍持有原套接字。
+        stream = client.sock
+        timer = threading.Timer(remaining, _interrupt, args=(stream,))
         timer.start()
         # 原生握手后可能在建连期间丢失桌面。首字节发出前再检查，之后断管只停止跟踪。
         if watch:
@@ -218,8 +233,24 @@ def _exchange(target, token, body, row, transfer):
         client.request("POST", target.path, body=body, headers=headers)
         # 请求成功写完才计正文长度，响应头、认证和原始回包均不写入统计。
         row["requestBytes"] = len(body)
+        if watch and watch.written:
+            # 负载验收只取写完时点和字节数。连接建立、原生收件、本人许可均不能当作已经发出。
+            watch.written(len(body))
         with client.getresponse() as response:
             result = _read(response, row, watch)
+            if result is None:
+                # 只有专用首块握手已返回才能走此分支；正常关闭、超时和停止跟踪都不能替代实际 shutdown。
+                c.require(watch and watch.disconnect_first and watch.cancelled() is False, "RELAY_STOPPED")
+                timer.cancel()
+                done.set()
+                c.require(time.monotonic() < deadline and stream.fileno() >= 0, "RELAY_ENDED")
+                stream.shutdown(socket.SHUT_RDWR)
+                stream.close()
+        # 响应文件可能延长底层连接寿命，退出上下文后还须确认文件描述符已释放。绝不再读余下正文。
+        if result is None:
+            c.require(stream.fileno() == -1, "RELAY_OPEN")
+            row["disconnected"] = True
+            raise _Disconnected()
         # 断管也可能留下恰好可解析的终帧，不再将它作为当前桌面的完成依据。
         if watch:
             c.require(watch.cancelled() is False, "RELAY_STOPPED")
@@ -281,7 +312,10 @@ class Relay:
         return body, row
 
     def send(self, name, packet, *, watch=None):
-        """按题号一次性领取；watch 只能观察当前流，最终返回仍需通过完整生命周期、模型和身份校验。"""
+        """按题号一次性领取；专用断线模式仅限单题首块，完整答复仍须通过严格生命周期和身份校验。"""
+        if watch is not None:
+            c.require(type(watch.disconnect_first) is bool and (not watch.disconnect_first or
+                      (len(self._batch) == 1 and callable(watch.observe))), "RELAY_WATCH")
         body, row = self._reserve(name, packet)
         started = time.monotonic()
         error = "RELAY_TRANSPORT"
@@ -301,6 +335,10 @@ class Relay:
                 # 这里只能确认传输协议有效，业务答案仍须由宿主核实后再形成回执。
                 row["verified"] = True
             return raw
+        except _Disconnected:
+            # 观察回调抛错不能替代本机关闭凭证。故障试验不推断远端停止或是否收费。
+            if row.get("disconnected") is True:
+                error = "RELAY_DISCONNECTED"
         except TimeoutError:
             error = "RELAY_TIMEOUT"
         except Exception:

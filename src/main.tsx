@@ -36,8 +36,8 @@ function Bar({scope,theme,onToggleTheme}:{scope:string;theme:ThemeMode;onToggleT
     <span className="vline"/><div className="row trail flex">工作空间 <ChevronRight/><span>{scope}</span></div>
     <div className="row barActions">
       <button className="row themeBtn" aria-label="切换浅色或深色主题"
-        title={theme==='light'?'当前为浅色水晶模式，点击切换深色冷灰':'当前为深色冷灰模式，点击切换浅色水晶'}
-        onClick={onToggleTheme}>{theme==='light'?<Sun/>:<Moon/>}<span>{theme==='light'?'浅色水晶':'深色冷灰'}</span></button>
+        title={theme==='light'?'当前为浅色模式，点击切换深色':'当前为深色模式，点击切换浅色'}
+        onClick={onToggleTheme}>{theme==='light'?<Sun/>:<Moon/>}<span>{theme==='light'?'浅色':'深色'}</span></button>
       <span className="vline"/>
       <button aria-label="最小化" onClick={()=>window.bandi.control('min')}><Minus/></button>
       <button aria-label="切换最大化" onClick={()=>window.bandi.control('max')}><Square/></button>
@@ -199,6 +199,16 @@ function App() {
         '回答中，可继续编辑下一题':'发送前请核对资料、接收方和本次权限')}</div></div>}
     </main>
     <aside className="right"><Details workspace={w}/></aside>
+    <div role="toolbar" aria-orientation="vertical" className="utilRail" aria-label="右侧工具栏">
+      <button className={'railBtn'+(!collapsed?' active':'')} title="展开或收起详情" aria-label="右侧工具：切换详情"
+        onClick={()=>matchMedia('(max-width:1120px)').matches?dialog.current?.showModal():setCollapsed(!collapsed)}>
+        <PanelRight/>
+      </button>
+      <div className="railBottom">
+        <button className="railBtn" title={theme==='light'?'切换深色模式':'切换浅色模式'} aria-label="右侧工具：切换主题"
+          onClick={toggleTheme}>{theme==='light'?<Moon/>:<Sun/>}</button>
+      </div>
+    </div>
     <dialog ref={dialog} aria-label="对话详情"><Details workspace={w} close={()=>dialog.current?.close()}/></dialog>
     </div>{overlay}</div></>
 }

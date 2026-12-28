@@ -1,10 +1,10 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
-import {Bell,ChevronRight,Folder,LayoutList,LogOut,MessageSquare,Search,UserRound,Users} from 'lucide-react'
+import {Bell,ChevronRight,Folder,LayoutList,LogOut,MessageSquare,Search,Users} from 'lucide-react'
 import type {OrgView} from '../shared/org'
 import type {InboxDesk} from './useInbox'
+import {ProjectRun} from './ProjectRun'
 import avatar from './bot.svg'
 import './workspaceNav.css'
-import {ProjectRun} from './ProjectRun'
 
 type Scopes=OrgView['scopes']
 type Binding={view:OrgView,busy:boolean,select:(id:string)=>void}
@@ -50,8 +50,8 @@ function ScopeLinks({scopes,select,busy,active,query}:Props) {
     return <div key={kind}><div className="sub">{kind==='project'?'项目':'团队'}</div>
       {list.map(item=><button className={'nav'+(active===item.id?' active':'')} key={item.id} disabled={busy}
         data-scope-id={item.id} onClick={()=>select(item.id)}>
-        {kind==='project'?<Folder/>:<Users/>}
-        <span>{item.name}{all.some(other=>other.name===item.name&&other.id!==item.id)&&' · '+item.id.slice(-6)}</span>
+        <span className={'navBadge '+(kind==='project'?'proj':'team')}>{kind==='project'?<Folder/>:<Users/>}</span>
+        <span className="flex">{item.name}{all.some(other=>other.name===item.name&&other.id!==item.id)&&' · '+item.id.slice(-6)}</span>
       </button>)}
       {!list.length&&<p className="navEmpty mute">暂无项目</p>}
     </div>
@@ -61,7 +61,7 @@ function ScopeLinks({scopes,select,busy,active,query}:Props) {
 // 位置只属于当前窗口的导航。切换中栏时保留左侧滚动位置，不将其他项目的表单或输入留在页面上。
 let lastTop=0
 
-/** 主窗始终保留相同的个人聊天、总览和项目入口，采用 Mira 极窄图标轨 + 搜索筛选列表双栏结构。 */
+/** 主窗采用 Mira 极窄图标轨（#efeff0）+ 搜索筛选列表（#f7f7f8）+ 左下角白色状态底卡结构。 */
 export function WorkspaceNav(props:Menu) {
   const {busy,chats,chatId,openChat,scopes,active,select,home,showHome,overview,returning}=props
   const root=useRef<HTMLElement>(null)
@@ -76,6 +76,7 @@ export function WorkspaceNav(props:Menu) {
   const showChats=filter==='all'||filter==='chat'
   const showProjects=filter==='all'||filter==='project'
   const visibleChats=keyword?chats.filter(c=>c.title.toLowerCase().includes(keyword)):chats
+  const projectCount=scopes.filter(s=>s.kind==='project').length
   const hasVisibleProjects=scopes.some(s=>(s.kind==='project'||s.kind==='team')&&(!keyword||s.name.toLowerCase().includes(keyword)))
   const showOrgBtn=!keyword||'ai 组织'.includes(keyword)
 
@@ -84,14 +85,13 @@ export function WorkspaceNav(props:Menu) {
     nav.scrollTop=lastTop
     return ()=>{lastTop=nav.scrollTop}
   },[])
-  // 保留长清单的选择，进入列表外的原任务时仅滚动到当前项目，不滚动主内容。
   useLayoutEffect(()=>{
     root.current?.querySelector('.nav.active')?.scrollIntoView({block:'nearest'})
   },[active,chatId,overview,scopes.length])
 
   return <>
-    {/* 左侧极窄快捷图标轨：与 nav.side 内精确命名按钮解耦，提供 Mira 风格高频直达 */}
-    <aside className="iconRail" aria-label="快捷导轨">
+    {/* 左侧极窄快捷图标轨（Mira 精确底色 #efeff0） */}
+    <div role="toolbar" aria-orientation="vertical" className="iconRail" aria-label="快捷导轨">
       <button className={'railBtn'+(inChat?' active':'')} title="主会话与对话" aria-label="快捷进入对话"
         disabled={busy||!primaryChat||(!!props.lockedChat&&props.lockedChat!==primaryChat.chatId)}
         onClick={()=>primaryChat&&openChat(primaryChat.chatId)}>
@@ -113,23 +113,27 @@ export function WorkspaceNav(props:Menu) {
           {props.unread>0&&<span className="railBadge">{props.unread>99?'99':props.unread}</span>}
         </button>}
       </div>
-    </aside>
+    </div>
 
     <nav className="side col workspaceNav" ref={root} aria-label="工作空间">
-      <div className="scope row">
-        <span className="scopeicon center"><UserRound/></span>
-        <div className="flex">
+      {/* Mira 极简头部：大标题 + 绿色在线状态点 */}
+      <div className="scope col">
+        <div className="spread">
           <b>个人空间</b>
-          <div className="scopeMeta"><span className="scopeDot"/>本机工作台</div>
+          {home&&!props.briefing&&<button className="navBell center" title="通知记录" aria-label="通知记录" disabled={busy}
+            data-unread={props.unread>0} onClick={props.reminders}><Bell/></button>}
         </div>
+        <div className="scopeMeta"><span className="scopeDot"/>本机已连接</div>
       </div>
 
-      {/* Mira 风格紧凑搜索框 + 胶囊筛选（默认「全部」，不隐藏任何默认入口） */}
+      {/* Mira 实测圆角搜索框（#e7e7e8） */}
       <div className="navSearchWrap">
         <Search className="navSearchIcon" aria-hidden="true"/>
-        <input type="search" className="navSearch" aria-label="筛选会话或项目" placeholder="搜索会话或项目…"
+        <input type="search" className="navSearch" aria-label="筛选会话或项目" placeholder="搜索会话或项目"
           value={query} onChange={e=>setQuery(e.target.value)}/>
       </div>
+
+      {/* Mira 胶囊筛选（选中态群青蓝 #3f5aad） */}
       <div className="navFilterTabs row" role="group" aria-label="侧栏视图筛选">
         <button className={'navFilterTab'+(filter==='all'?' active':'')} onClick={()=>setFilter('all')}>全部</button>
         <button className={'navFilterTab'+(filter==='chat'?' active':'')} onClick={()=>setFilter('chat')}>会话</button>
@@ -141,14 +145,14 @@ export function WorkspaceNav(props:Menu) {
         return <div key={chat.chatId}>
           <button className={'nav'+(chat.chatId===chatId?' active':'')}
             disabled={busy||!!props.lockedChat&&props.lockedChat!==chat.chatId} onClick={()=>openChat(chat.chatId)}>
-            {!isFirst?<span className="avatar"><img src={avatar} alt=""/></span>:<MessageSquare/>}{chat.title}</button>
+            {!isFirst?<span className="avatar"><img src={avatar} alt=""/></span>:
+              <span className="navBadge chat"><MessageSquare/></span>}
+            <span className="flex">{chat.title}</span></button>
           {isFirst&&home&&!keyword&&<>
             <div className="navInbox row">
               <button aria-label="工作总览" className={'nav flex'+(overview?' active':'')} disabled={busy}
-                onClick={showHome}><LayoutList/>工作总览
+                onClick={showHome}><span className="navBadge inbox"><LayoutList/></span><span className="flex">工作总览</span>
                 {pending!==undefined&&pending>0&&<span className="pill">{pending}</span>}</button>
-              {!props.briefing&&<button className="navBell center" title="通知记录" aria-label="通知记录" disabled={busy}
-                data-unread={props.unread>0} onClick={props.reminders}><Bell/></button>}
             </div>
             {props.returnBrief&&<button className="link row navNext" disabled={busy} onClick={props.returnBrief}>返回简报<ChevronRight/></button>}
             {returning?<button disabled={busy} className="link row navNext" onClick={showHome}>返回总览<ChevronRight/></button>:
@@ -160,20 +164,27 @@ export function WorkspaceNav(props:Menu) {
       })}
 
       {showProjects&&(showOrgBtn||hasVisibleProjects||!keyword)&&<div className="sub">组织与项目</div>}
-      {/* 提议由原服务持有，切换列表时保留在途停止入口，不改变既有会话及项目筛选。 */}
+      {/* 侧栏改版后若把提议一同放入筛选分支，在途切到会话就无法停止。保留同一组件，由它区分闲置和在途。 */}
       {window.bandi.projectRun&&<ProjectRun request={window.bandi.projectRun} visible={showProjects&&!keyword}/>}
       {showProjects&&<>
         {showOrgBtn&&<button className={'nav'+(personal&&active===personal.id?' active':'')} disabled={busy||!personal}
-          onClick={()=>personal&&select(personal.id)}><Users/>AI 组织</button>}
+          onClick={()=>personal&&select(personal.id)}><span className="navBadge org"><Users/></span><span className="flex">AI 组织</span></button>}
         <ScopeLinks scopes={scopes} select={select} busy={busy} active={active} query={query}/>
       </>}
 
       {keyword&&!visibleChats.length&&!showOrgBtn&&!hasVisibleProjects&&
         <p className="navEmpty mute">没有匹配“{query}”的条目</p>}
 
-      {/* 单窗退出沿用标题栏的未保存检查，底部紧凑隔离卡片 */}
+      {/* Mira 左下角白色圆角状态底卡：展示本机状态与退出应用 */}
       <div className="workspaceExit">
-        <button className="nav" disabled={busy} onClick={()=>void window.bandi.control('quit')}><LogOut/>退出应用</button>
+        <div className="sideStatusCard">
+          <div className="spread sideStatusHead">
+            <span>本机工作台</span>
+            <small>{projectCount} 项目</small>
+          </div>
+          <div className="sideStatusBar" aria-hidden="true"><span/></div>
+          <button className="nav exitBtn" disabled={busy} onClick={()=>void window.bandi.control('quit')}><LogOut/>退出应用</button>
+        </div>
       </div>
     </nav>
   </>

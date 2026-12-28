@@ -14,11 +14,14 @@ export async function attach(data,width,manualQuestion=false) {
   await app.evaluate(({app,dialog,BrowserWindow},{profile,folder,width,manualQuestion})=>{
     if (app.getPath('userData')!==profile||app.getAppPath()!==folder) throw Error('隔离包不符')
     // 旧试验覆盖全部选框，导致手动主会话无法选择或回查原件。只恢复文本及表格的原生选择，拒绝目录导入。
-    const pick=dialog.showOpenDialog.bind(dialog)
-    dialog.showOpenDialog=async(owner,options)=>manualQuestion&&options?.properties?.includes('openFile')&&
-      !options.properties.includes('openDirectory')&&options.filters?.[0]?.extensions?.join(',')==='md,txt,xlsx'
-      ?pick(owner,options):{canceled:true,filePaths:[]}
-    dialog.showSaveDialog=async()=>({canceled:true})
+    // 打包版已在入口锁定四个选框。覆盖只读属性会阻断实窗附接，故只在开发版装配选框替身。
+    if(!app.isPackaged) {
+      const pick=dialog.showOpenDialog.bind(dialog)
+      dialog.showOpenDialog=async(owner,options)=>manualQuestion&&options?.properties?.includes('openFile')&&
+        !options.properties.includes('openDirectory')&&options.filters?.[0]?.extensions?.join(',')==='md,txt,xlsx'
+        ?pick(owner,options):{canceled:true,filePaths:[]}
+      dialog.showSaveDialog=async()=>({canceled:true})
+    }else if(Object.getOwnPropertyDescriptor(dialog,'showOpenDialog')?.writable!==false)throw Error('选框未锁定')
     BrowserWindow.getAllWindows()[0].setContentSize(width,900)
   },{profile,folder,width,manualQuestion})
   await page.waitForFunction(width=>innerWidth===width&&innerHeight===900,width)

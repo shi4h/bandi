@@ -30,7 +30,9 @@ const recoveryOnly=recoveryReport||process.argv.includes('--recovery')
 // 研发复核用全新的双仓任务。个人文档的同名验收测试仍在原清单中，不能混入本批统计。
 const groups=[briefReport&&brief,fileOnly&&checkout,authOnly&&approval,reviewOnly&&reviews,dualOnly&&dual,recoveryOnly&&recovery].filter(Boolean)
 if(groups.length>1)throw Error('请分开运行各专项，避免混合验证范围。')
-const selected=groups[0]??[...suites,...brief,...checkout,...approval,...reviews,...dual,...recovery]
+// Windows 命名管道专项只在本机全量回归运行，避免影响其他平台与既有专项证据计数。
+const windows=process.platform==='win32'?['winParallel.test']:[]
+const selected=groups[0]??[...suites,...brief,...checkout,...approval,...reviews,...dual,...recovery,...windows]
 // 文件专项与普通全量入口使用同一份本机 Git 核验结果。归档只需知道是否已找到，不传递实际安装位置。
 const git=briefReport||authOnly||dualOnly||recoveryOnly?'':localGitTool()
 await build({entryPoints:selected.map(name=>'tests/'+name+'.ts'),platform:'node',target:'node24',

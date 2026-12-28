@@ -1,6 +1,6 @@
 #requires -Version 7.4
-# 仅核对本轮全新 Windows 测试包。Stage 是临时根的直接子目录，Trial 只选独立实窗，默认只核普通预览。
-param([Parameter(Mandatory)][string] $Stage, [switch] $Trial)
+# 仅核对本轮全新 Windows 测试包。Stage 是临时根的直接子目录，实窗与并排验收不能混用。
+param([Parameter(Mandatory)][string] $Stage, [switch] $Trial, [switch] $Accept)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -9,7 +9,11 @@ $ProgressPreference = 'SilentlyContinue'
 $script:phase = '临时目录'
 
 # 独立固定预期值，不能借用构造端数据或待核包内字段选择模式。长短名、用户标记和回执根逐一绑定。
-$script:expectedPackage = if ($Trial) {
+if ($Trial -and $Accept) { throw '实窗与并排验收不能共用安装目标。' }
+$script:expectedPackage = if ($Accept) {
+    @{File='Bandi-W19-accept.msi'; Name='Bandi W19 Acceptance'; Feature='BandiAcceptance'; Folder='BandiAcceptanceFolder'
+        Destination='BANDIA19|BandiW19Acceptance'; Registry='Software\Bandi\W19Acceptance\Components'; Root='LocalAppDataFolder/BandiW19Acceptance'}
+} elseif ($Trial) {
     @{File='Bandi-W19-trial.msi'; Name='Bandi W19 Trial'; Feature='BandiTrial'; Folder='BandiTrialFolder'
         Destination='BANDIT19|BandiW19Trial'; Registry='Software\Bandi\W19Trial\Components'; Root='LocalAppDataFolder/BandiW19Trial'}
 } else {
@@ -486,7 +490,7 @@ function Test-PreviewContents([string] $Path, $Manifest) {
 function Test-PreviewStage {
     Assert-PreviewStage $Stage
     $script:phase = '清单与测试包'
-    # 两种包同处一根会让验包人误用另一份结果。只检查临时根的包名，不跟随子目录或从文件名猜测模式。
+    # 多个包同处一根会让验包人误用另一份结果。只检查临时根的包名，不跟随子目录或从文件名猜测模式。
     $packages = @([IO.Directory]::EnumerateFileSystemEntries($Stage,'*.msi'))
     if ($packages.Count -ne 1 -or ![IO.Path]::GetFileName($packages[0]).Equals($script:expectedPackage.File)) {
         throw '测试包名称或模式不符'

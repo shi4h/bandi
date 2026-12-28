@@ -1,12 +1,16 @@
 #requires -Version 7.4
-# 只为本轮 W19 生成离线 MSI 数据库。普通预览为默认值，只有显式的 Trial 开关才选择独立实窗。
+# 只为本轮 W19 生成离线 MSI 数据库。普通预览为默认值，实窗与并排验收各有独立开关。
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Stage, [switch]$Trial)
+param([Parameter(Mandatory)][string]$Stage, [switch]$Trial, [switch]$Accept)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# 同目录或共用当前用户标记会使两种产品互相影响。一次选择全部身份，清单不能指定产品、目录或注册表路径。
-$script:packageSpec = if ($Trial) {
+# 同目录或共用当前用户标记会使并排产品互相影响。一次选择全部身份，清单不能指定产品、目录或注册表路径。
+if ($Trial -and $Accept) { throw '实窗与并排验收不能共用安装目标。' }
+$script:packageSpec = if ($Accept) {
+    @{File='Bandi-W19-accept.msi'; Name='Bandi W19 Acceptance'; Feature='BandiAcceptance'; Folder='BandiAcceptanceFolder'
+        Destination='BANDIA19|BandiW19Acceptance'; Registry='Software\Bandi\W19Acceptance\Components'}
+} elseif ($Trial) {
     @{File='Bandi-W19-trial.msi'; Name='Bandi W19 Trial'; Feature='BandiTrial'; Folder='BandiTrialFolder'
         Destination='BANDIT19|BandiW19Trial'; Registry='Software\Bandi\W19Trial\Components'}
 } else {
@@ -36,7 +40,7 @@ function Test-BandiStage([string]$Path) {
     for ($dir = [IO.DirectoryInfo]::new($Path); $null -ne $dir; $dir = $dir.Parent) {
         $null = Get-BandiInputItem $dir.FullName $true
     }
-    # profile 为夹具的同级空目录。两种模式都不能收集其中的文件，也不能复用已存在任一成品的目录。
+    # profile 为夹具的同级空目录。任何模式都不能收集其中的文件，也不能复用已存在任一成品的目录。
     foreach ($item in [IO.Directory]::EnumerateFileSystemEntries($Path)) {
         if ([IO.Path]::GetFileName($item) -cnotin @('Bandi','manifest.json','profile')) { throw '本轮构建区不是全新目录。' }
     }
