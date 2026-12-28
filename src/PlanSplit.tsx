@@ -1,4 +1,5 @@
 import {useEffect,useEffectEvent,useRef,useState} from 'react'
+import {useExitDrafts} from './useExitDrafts'
 import type {PlanAnswer,PlanCommand,PlanPart,PlanScope} from '../shared/plan'
 import {DecisionPanel} from './DecisionPanel'
 import './planSplit.css'
@@ -59,13 +60,7 @@ export function PlanSplit({initial,busy,error,request,close}:Props){
   const ready=valid&&!missing&&included.length>0
 
   // 编辑仅留在本窗口，退出桌面应用时交由宿主保护未保存的消息，不能自动创建任务。
-  useEffect(()=>{
-    if(!dirty)return
-    /** 主进程决定是否离开，窗口不能在退出事件中替用户确认拆单。 */
-    function protect(event:BeforeUnloadEvent){event.preventDefault()}
-    window.addEventListener('beforeunload',protect)
-    return ()=>window.removeEventListener('beforeunload',protect)
-  },[dirty])
+  useExitDrafts('plan',()=>Number(dirty))
 
   /** 分句位置随正文变化，即使用户改回原文也须重新核对，不能沿用上次的分句编号。 */
   function edit(value:string){

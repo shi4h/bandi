@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import {useExitDrafts} from './useExitDrafts'
 import type {MemoryItem} from '../desktop/memory'
 import {DecisionPanel,useDecision,type CardProps,type Workspace} from './DecisionPanel'
 
@@ -60,6 +61,8 @@ export function MemoryPanel({workspace:w,item,close}:CardProps) {
   const [editing,setEditing]=useState(true)
   const [body,setBody]=useState('')
   const [kind,setKind]=useState<MemoryItem['kind']>('preference')
+  // 仅点修改或改回原提议时没有未保存的变化。对照最近一次已核对版本，退出清单不替本人确认记忆。
+  useExitDrafts('decision',()=>Number(editing&&(body!==(proposal?.body??'')||kind!==(proposal?.kind??'preference'))))
   /** 原回答只用于定位，重新核对后必须用最新修订作决定。 */
   async function preview() {
     const input={attemptId:item.attemptId,revision:proposal?.revision??0,botId:d.botId,kind,body}

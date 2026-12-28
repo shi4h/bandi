@@ -1,4 +1,4 @@
-import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react'
+import {createContext,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {GitBranch,MessageSquarePlus} from 'lucide-react'
 import type {PlanAnswer,PlanCommand,PlanEdit,PlanEntry,PlanList,PlanModel,PlanTask} from '../shared/plan'
 import type {TaskCard,TaskDraft} from '../shared/leadTasks'
@@ -27,8 +27,13 @@ const messages:Record<string,string>={
   REVISION_CONFLICT:'任务或草案已经变化，请重开并比较最新版。',REQUEST_CONFLICT:'本次请求与原记录不同，请先核对回执。'
 }
 
-// 只有本机当前窗口持有这些未发文字。入口、范围、任务和原版本分别定位，不能被其他窗口或角色取用。
+// 只有本机当前窗口持有这些未发文字。入口、范围、任务和原版本分别定位，不能被其他角色取用。
 const pending=new Map<string,string>()
+
+/** 已展开补充在编辑器内核对，收起后仍须提醒本窗保存。只列原入口缓存的份数，不将正文交给退出流程。 */
+export function unsavedReplies(){
+  return pending.size
+}
 // 同窗口组件重挂后保留未核实的请求号。回执丢失时重新点同一决定不能再建一批任务。
 const requests=new PlanRequests()
 /** 未记录文字只能由同入口、同原任务版本的用户继续编辑。 */
@@ -37,8 +42,7 @@ function pendingKey(entry:PlanEntry,task:Target) {
 }
 
 /** 二次调整补充时同步原入口的未发草稿。新旧版本、对话与详情不共用文本。 */
-function remember(entry:PlanEntry,task:Target,text:string) {
-  const key=pendingKey(entry,task)
+function remember(key:string,text:string) {
   if (text) pending.set(key,text)
   else pending.delete(key)
 }
@@ -50,6 +54,12 @@ function Append({panel,tools,close}:{panel:Extract<Panel,{kind:'append'}>,tools:
   const task=list.tasks.find(t=>t.taskId===target?.taskId&&t.scopeId===target.scopeId&&t.version===target.version)
   const [body,write]=useState(target?pending.get(pendingKey(entry,target))??panel.body:panel.body)
   const [previous,compare]=useState<string>()
+  const [revoked,revoke]=useState(false)
+  // 旧目标可能来自任职消息而非用户的新输入。权限变动后不再展示这段正文和交付人，仅保留原任务的本人草稿。
+  const scopeId=tools.scopeId??target?.scopeId
+  useLayoutEffect(()=>window.onOrgChange?.((id,keepPlan)=>{
+    if(id===scopeId&&!keepPlan) revoke(true)
+  }),[scopeId])
   /** 跨项目可能出现同一任务号。重号选项连同所属项目定位，不能按列表顺序把补充投到另一项目。 */
   function identity(row:Target) {
     return list.tasks.some(other=>other.taskId===row.taskId&&other.scopeId!==row.scopeId)?
@@ -68,9 +78,12 @@ function Append({panel,tools,close}:{panel:Extract<Panel,{kind:'append'}>,tools:
   function edit(text:string) {
     write(text)
     if (!task) return
-    remember(entry,task,text)
+    remember(pendingKey(entry,task),text)
   }
-  // 另一窗口更新后，背景刷新会被模态框挡住。只有本次提交期间禁止关闭，入口失效仍可保留草稿后退出。
+  if(revoked)return <DecisionPanel title="追加要求" busy={false} close={close}>
+    <p className="warm">当前入口需要重新核对，请关闭后重新选择任务。未发回复仍在原入口。</p>
+  </DecisionPanel>
+  // 版本更新后，背景刷新会被模态框挡住。只有本次提交期间禁止关闭，入口失效仍可保留草稿后退出。
   return <DecisionPanel title="追加要求" busy={tools.submitting} error={error} close={close}>
     <div className="choices">
       <p className="explain">{entries[entry]} · 选择原任务，核对影响后再记录。</p>
@@ -100,21 +113,21 @@ function Append({panel,tools,close}:{panel:Extract<Panel,{kind:'append'}>,tools:
   </DecisionPanel>
 }
 
-/** 服务端副窗只返回当前项目。主会话汇总摘要也不能根据重名目标替用户决定。 */
+/** 项目入口只展示当前项目。主会话汇总摘要也不能根据重名目标替用户决定。 */
 function scopeName(list:PlanList,id:string) {
   const item=list.scopes.find(s=>s.id===id)
   if (!item) return '范围已变更'
   return list.scopes.some(s=>s.name===item.name&&s.id!==id)?item.name+' · 编号 '+item.number:item.name
 }
 
-/** 同一范围的刷新可由两窗触发，只让最后一次请求替换摘要，避免旧任务在确认后回现。 */
+/** 同一范围可能连续刷新，只让最后一次请求替换摘要，避免旧任务在确认后回现。 */
 function useList(scopeId:string|undefined,epoch:number) {
   const [list,setList]=useState(empty)
   useEffect(()=>{
     let active=''
     const query=window.organization
     if (!query) return
-    /** 失去当前入口时清空派生摘要，不展示其他窗口的缓存或身份。 */
+    /** 失去当前入口时清空派生摘要，不展示过期的缓存或身份。 */
     function load(id?:string) {
       if (id&&scopeId&&id!==scopeId) return
       const requestId=crypto.randomUUID()
@@ -133,9 +146,14 @@ function useList(scopeId:string|undefined,epoch:number) {
 export type Destination={target:InboxTarget,plan?:PlanModel,queue?:QueueView}
 type Props={children:ReactNode,entry:PlanEntry,scopeId?:string,changed:()=>void,disabled:boolean,jump?:Destination}
 
+/** 只释放指定的本窗分工核对。旧响应晚到或已退出时不补发，不能取消用户此前已保存、已确认的工作。 */
+function releasePlan(sessionId:string) {
+  void window.organization?.({op:'plan',requestId:crypto.randomUUID(),command:{kind:'close',sessionId}}).catch(()=>{})
+}
+
 /** 每次会话只保留当前范围的一份编辑现场，入口改变后丢弃在途响应。模型和用户决定使用不同命令。 */
 export function PlanSpace({children,entry,scopeId,changed,disabled,jump}:Props) {
-  // 仅在首次到达时使用随原引用核准的快照。关闭后即使他窗刷新，也不会重新打开或替换用户的决定。
+  // 仅在首次到达时使用随原引用核准的快照。关闭后即使后台刷新，也不会重新打开或替换用户的决定。
   const [panel,setPanel]=useState<Panel|undefined>(()=>jump?.target.page==='queue'&&jump.queue?
     {kind:'queue',focusId:jump.target.itemId,view:jump.queue}:undefined)
   const [model,setModel]=useState<PlanModel|undefined>(jump?.plan)
@@ -144,17 +162,37 @@ export function PlanSpace({children,entry,scopeId,changed,disabled,jump}:Props) 
   const [notice,report]=useState('')
   const [busy,lock]=useState(false)
   const active=useRef('')
-  // 联系草稿有独立收件人和版本。仅直接回复的未发文字才由本入口保存和释放。
-  const replyDraft=useRef(false)
+  const requesting=useRef<string|undefined>(undefined)
+  const current=useRef(jump?.plan)
+  const [revoked,revoke]=useState(false)
+  // 联系草稿有独立收件人和版本。仅直接回复才沿用打开时的原键，重新比较后也不复制到下一版。
+  const replyDraft=useRef<string|undefined>(undefined)
   const list=useList(scopeId,epoch)
+  // 原先项目正文撤下后，外层弹窗仍保留旧资料和确认号。主会话亦可直达草案，故按实际请求和会话逐一核对范围。
+  useLayoutEffect(()=>window.onOrgChange?.((id,keepPlan)=>{
+    if(keepPlan) return
+    // 先拦截在途响应，防止撤任恰好发生在服务核验与渲染之间。已受理的决定只能重查，不重新提交。
+    if(id===requesting.current){
+      active.current=''
+      requesting.current=undefined
+      lock(false)
+    }
+    // 后续计划、截止或工作进度变化只能继续原有冲突比较，绝不解除已发生的撤权。
+    if(current.current?.context.scope.id!==id) return
+    releasePlan(current.current.sessionId)
+    current.current=undefined
+    revoke(true)
+  }),[])
   useEffect(()=>()=>{
     // 卸载时仅丢弃旧页应答，不从此处取消已提交的任务或恢复工作。
     active.current=''
   },[])
   /** 关闭只释放临时核对号，不为草案填入取消原因，也不接触已经登记的要求。 */
   function close() {
-    if (model) void window.organization?.({op:'plan',requestId:crypto.randomUUID(),
-      command:{kind:'close',sessionId:model.sessionId}}).catch(()=>{})
+    if(current.current) releasePlan(current.current.sessionId)
+    current.current=undefined
+    replyDraft.current=undefined
+    revoke(false)
     setPanel(undefined)
     setModel(undefined)
     fail('')
@@ -162,14 +200,19 @@ export function PlanSpace({children,entry,scopeId,changed,disabled,jump}:Props) 
   /** 原版本补充只有真正登记后才释放原入口草稿。失败、关闭、查看任务不改变其他入口。 */
   function receive(reply:PlanAnswer,cmd:PlanCommand) {
     if (reply.model) {
-      if (cmd.kind!=='edit') replyDraft.current=cmd.kind==='append'&&panel?.kind==='append'
+      // 服务重比时可能变更任务基线。原入口草稿只绑定最初提交的版本，不能随模型悄悄迁移。
+      if (cmd.kind!=='edit') replyDraft.current=cmd.kind==='append'&&panel?.kind==='append'?
+        pendingKey(cmd.entry,{scopeId:cmd.scopeId,taskId:cmd.taskId,version:cmd.baseVersion}):undefined
+      current.current=reply.model
       setModel(reply.model)
       setPanel(undefined)
     }
     if (reply.problem) {fail(reply.problem);return}
     if (reply.notice) report(reply.notice)
-    if (cmd.kind==='edit'&&cmd.edit.kind==='record'&&model&&replyDraft.current)
-      pending.delete(pendingKey(model.entry,{scopeId:model.context.scope.id,taskId:model.taskId,version:model.baseVersion}))
+    if (cmd.kind==='edit'&&cmd.edit.kind==='record'&&replyDraft.current){
+      pending.delete(replyDraft.current)
+      replyDraft.current=undefined
+    }
     // 先使本窗口工作卡失效，再从服务读取核实后的版本。只保存草案时无需刷新整个项目。
     if (reply.changed) changed()
     if (reply.draftIds||reply.changed||cmd.kind==='edit') advance(value=>value+1)
@@ -177,20 +220,28 @@ export function PlanSpace({children,entry,scopeId,changed,disabled,jump}:Props) 
   }
   /** 未取得受理回执时先保留输入，不猜测任务已启动。旧窗口或不同请求的结果不能打开确认按钮。 */
   async function request(command:PlanCommand) {
-    if (active.current||!window.organization) return
+    if (active.current||revoked||!window.organization) return
     const requestId=crypto.randomUUID()
     active.current=requestId
+    requesting.current='scopeId' in command?command.scopeId:undefined
     lock(true)
     fail('')
     try {
       const reply=await requests.send(command,window.organization)
-      if (active.current!==requestId) return
+      if (active.current!==requestId) {
+        // 迟到的打开请求也会建立服务会话。仅释放它自己的会话号，不能关掉后来重开的新卡。
+        if (reply.plan?.model) releasePlan(reply.plan.model.sessionId)
+        return
+      }
       if (!reply.plan) {fail(messages[reply.error??'']??'未取得本地回执，请先核对原记录。');return}
       // 重查已保存的决定只返回原编号。重新打开当前仍有效的草案，不能从旧回执重新签发确认权。
       if (command.kind==='edit'&&reply.plan.draftIds?.length&&!reply.plan.model) {
         const cmd={kind:'open',scopeId:command.scopeId,draftId:command.draftId,entry} as const
         const restored=await requests.send(cmd,window.organization)
-        if (active.current!==requestId) return
+        if (active.current!==requestId) {
+          if (restored.plan?.model) releasePlan(restored.plan.model.sessionId)
+          return
+        }
         if (!restored.plan?.model) {fail('已查到受理记录，原草案状态有变，请重开任务核对。');return}
         reply.plan.model=restored.plan.model
       }
@@ -199,12 +250,12 @@ export function PlanSpace({children,entry,scopeId,changed,disabled,jump}:Props) 
     } catch {
       if (active.current===requestId) fail('无法核实本地回执，请重新连接后先查原记录。')
     } finally {
-      if (active.current===requestId) {active.current='';lock(false)}
+      if (active.current===requestId) {active.current='';requesting.current=undefined;lock(false)}
     }
   }
   /** 统一绑定最初打开的会话、草案号和版本。界面无法指定正式任务的下一版本。 */
   async function send(edit:PlanEdit) {
-    if (!model) return false
+    if (!model||current.current?.sessionId!==model.sessionId) return false
     const {sessionId,draftId,revision,baseVersion,context}=model
     return !!await request({kind:'edit',sessionId,draftId,revision,baseVersion,scopeId:context.scope.id,edit})
   }
@@ -217,8 +268,8 @@ export function PlanSpace({children,entry,scopeId,changed,disabled,jump}:Props) 
     {panel?.kind==='split'&&<PlanSplit initial={panel.body} busy={busy} error={error} request={request} close={close}/>}
     {panel?.kind==='append'&&<Append panel={panel} tools={tools} close={close}/>}
     {model&&<PlanEditor key={model.sessionId} model={{...model,error}} busy={busy} close={close} send={send}
-      onSupplement={text=>replyDraft.current&&remember(model.entry,
-        {scopeId:model.context.scope.id,taskId:model.taskId,version:model.baseVersion},text)}/>}
+      revoked={revoked} countedReply={()=>!!replyDraft.current&&pending.has(replyDraft.current)}
+      onSupplement={text=>{if(replyDraft.current) remember(replyDraft.current,text)}}/>}
   </Desk.Provider>
 }
 

@@ -4,7 +4,7 @@ import {join,resolve} from 'node:path'
 import {fixture} from './org-fixture.mjs'
 import {seedQueue} from './queue-setup.mjs'
 
-const output=resolve('docs/evidence/p2-home')
+const output=resolve('docs/evidence/p2-home/single')
 const first='登录页复查入口',second='登录页核对输入提示'
 
 /** 按所属窗口和准确的控件名称操作，避免同名按钮落到另一个项目或背景页面。 */
@@ -12,7 +12,7 @@ function button(root,name){
   return root.getByRole('button',{name,exact:true})
 }
 
-/** 仅本次隔离包可以调节尺寸。预先记录主窗编号，副窗出现后不依赖系统窗口排列次序。 */
+/** 仅本次隔离包可以调节尺寸。预先记录主窗编号，切换项目后不依赖系统窗口排列次序。 */
 async function size({app,profile,folder},width,count){
   return app.evaluate(({app,BrowserWindow,dialog},{profile,folder,width,count})=>{
     const windows=BrowserWindow.getAllWindows()
@@ -46,7 +46,7 @@ async function counts({app,profile,folder}){
   },{profile,folder})
 }
 
-/** 两个窗口均验证实际内容宽度和横向溢出。证据为窗口原始截图，不拼接另一窗的内容。 */
+/** 按当前内容宽度核对横向溢出，只记录本轮工作台原始截图。 */
 async function capture(page,width,label){
   const overflow=await page.evaluate(width=>{
     if(innerWidth!==width||innerHeight!==900)return ['窗口尺寸不符',innerWidth,innerHeight]
@@ -56,12 +56,12 @@ async function capture(page,width,label){
       .map(el=>[el.className,el.clientWidth,el.scrollWidth])
   },width)
   assert.deepEqual(overflow,[],label)
-  const file='双窗-'+label+'-'+width+'.png'
+  const file='单窗待办-'+label+'-'+width+'.png'
   await page.screenshot({path:join(output,file),scale:'css'})
   return file
 }
 
-/** 先使用主窗筛选，再由副窗操作草案。后续只等待主窗实际列表变化，不能点刷新掩盖漏发通知。 */
+/** 先使用主窗筛选，再回到项目操作草案。后续只等待主窗实际列表变化，不能点刷新掩盖漏发通知。 */
 async function overview(page){
   await button(page,'工作总览').click()
   await page.getByRole('heading',{name:'工作总览',exact:true}).waitFor()
@@ -75,14 +75,14 @@ async function overview(page){
   await page.getByText('共 0 项',{exact:true}).waitFor()
 }
 
-/** 经副窗原项目的分工按钮保存单独草案，不确认分工、调度或发送消息。 */
+/** 经项目原项目的分工按钮保存单独草案，不确认分工、调度或发送消息。 */
 async function save(page,title){
   await button(page,'拟定分工').click()
   const editor=page.getByRole('dialog',{name:'任务分工',exact:true})
   await editor.getByLabel('任务目标',{exact:true}).fill(title)
   await editor.getByLabel('验收条件',{exact:true}).fill('核对一项本地虚构样本')
   await editor.getByLabel('步骤1名称',{exact:true}).fill('本机复查')
-  await editor.getByLabel('步骤1输入',{exact:true}).fill('仅限副窗草案的输入')
+  await editor.getByLabel('步骤1输入',{exact:true}).fill('仅限项目草案的输入')
   // 保存成功才允许关闭。关闭只离开临时核对现场，不能连同草案一起取消。
   await button(editor,'保存草案').click()
   await editor.getByText('草案已保存',{exact:true}).waitFor()
@@ -91,13 +91,13 @@ async function save(page,title){
   await page.locator('[data-plan-draft]').filter({hasText:title}).waitFor()
 }
 
-/** 用户只取消第一份，明确填写原因。主窗可查看旧决定，但该原因不得随提醒回到另一窗口。 */
+/** 用户只取消第一份，明确填写原因。主窗可查看旧决定，但该原因不得随提醒回到总览。 */
 async function cancel(side){
   const row=side.locator('[data-plan-draft]').filter({hasText:first})
   await button(row,'打开草案').click()
   const editor=side.getByRole('dialog',{name:'任务分工',exact:true})
   await button(editor,'取消草案').click()
-  await editor.getByLabel('取消原因',{exact:true}).fill('副窗取消说明仅存本机')
+  await editor.getByLabel('取消原因',{exact:true}).fill('项目取消说明仅存本机')
   await button(editor,'确认取消').click()
   await editor.waitFor({state:'hidden'})
   await row.waitFor({state:'hidden'})
@@ -116,7 +116,7 @@ async function observe(page){
       }
     })
     observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open']})
-    window.dualWindowProbe={events,stop:()=>{observer.disconnect();release()}}
+    window.inboxProbe={events,stop:()=>{observer.disconnect();release()}}
   })
 }
 
@@ -131,7 +131,7 @@ async function visible(page,titles){
   // 不能仅依赖角标。切回全部范围、误跳项目、正文泄露和额外弹窗均须中止本档记录。
   const filters=await page.locator('.inboxControls select option:checked').allTextContents()
   assert.deepEqual(filters,['A 商城','全部 Bot','待派发'])
-  assert.doesNotMatch(await page.locator('main').innerText(),/仅限副窗草案的输入|副窗取消说明/)
+  assert.doesNotMatch(await page.locator('main').innerText(),/仅限项目草案的输入|项目取消说明/)
   assert.equal(await page.locator('dialog[open],[role="alertdialog"],[role="alert"]').count(),0)
   return {时点:new Date().toISOString(),待办:titles.length,筛选:filters}
 }
@@ -142,7 +142,7 @@ async function duplicate(context,page,mainId){
   const row=page.locator('[data-inbox-key]').filter({hasText:first})
   await button(row,'查看原项').focus()
   const previous=await row.getAttribute('data-inbox-stamp')
-  const before=await page.evaluate(()=>window.dualWindowProbe.events.count)
+  const before=await page.evaluate(()=>window.inboxProbe.events.count)
   await app.evaluate(({app,BrowserWindow},{mainId,profile,folder})=>{
     const win=BrowserWindow.fromId(mainId)
     if(!win||app.getPath('userData')!==profile||app.getAppPath()!==folder)throw Error('隔离主窗不匹配')
@@ -150,7 +150,7 @@ async function duplicate(context,page,mainId){
     win.webContents.send('inbox-change')
   },{mainId,profile,folder})
   // 等监听与下一轮绘制完成后再核对同一行的印记和焦点，不能把消息进入通道当作重读成功。
-  await page.waitForFunction(count=>window.dualWindowProbe.events.count>=count+2,before)
+  await page.waitForFunction(count=>window.inboxProbe.events.count>=count+2,before)
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
   const snapshot=await visible(page,[first,second])
   assert.equal(await row.getAttribute('data-inbox-stamp'),previous)
@@ -161,7 +161,7 @@ async function duplicate(context,page,mainId){
 /** 仅在主窗等待刷新时累计自动弹窗次数，主动打开原项与下一项前解除监听。 */
 async function observed(page){
   const events=await page.evaluate(()=>{
-    const {events,stop}=window.dualWindowProbe
+    const {events,stop}=window.inboxProbe
     stop()
     return events
   })
@@ -169,7 +169,7 @@ async function observed(page){
   return events
 }
 
-/** 用户主动打开原草案，再按导航返回原筛选。此时不做任何编辑或确认，副窗仍可单独取消。 */
+/** 用户主动打开原草案，再按导航返回原筛选。此时不做任何编辑或确认，项目仍可单独取消。 */
 async function revisit(page){
   const row=page.locator('[data-inbox-key]').filter({hasText:first})
   await button(row,'查看原项').click()
@@ -181,24 +181,29 @@ async function revisit(page){
   return visible(page,[first,second])
 }
 
-/** 在两窗已备妥时验证新增、重读和取消。关闭的通知只查原结论，下一项另由用户主动定位。 */
-async function exercise(context,page,side,width,mainId){
-  await observe(page)
-  await save(side,first)
+// 在同一工作台往返项目与总览。草案保存、取消后仍须沿用筛选并重新读取真实状态。
+async function exercise(context,page,width,mainId){
+  await button(page,'A 商城').click()
+  await save(page,first)
+  await button(page,'工作总览').click()
   const added=await visible(page,[first])
+  // 记住第一版待办，取消后还需验证其旧定位号只能读结论。
   const old=await page.locator('[data-inbox-key]').evaluate(node=>({key:node.dataset.inboxKey,stamp:node.dataset.inboxStamp}))
-  await save(side,second)
+  await button(page,'A 商城').click()
+  await save(page,second)
+  const sideShot=await capture(page,width,'项目草案')
+  // 重复通知应当保留焦点，不得自动打开任务。
+  await button(page,'工作总览').click()
   const both=await visible(page,[first,second])
-  // 首份筛选结果在新决定加入后仍然可见。两窗分别截图，不能把同窗切换误称为异窗更新。
-  const sideShot=await capture(side,width,'副窗草案')
-  await page.bringToFront()
+  await observe(page)
   const duplicateEvent=await duplicate(context,page,mainId)
   const listShot=await capture(page,width,'主窗列表')
   const entering=await observed(page)
   const restored=await revisit(page)
   // 返回后取消刚看过的第一项，验证保留的“上一项”位置不能继续指向旧卡片。
-  await observe(page)
-  await cancel(side)
+  await button(page,'A 商城').click()
+  await cancel(page)
+  await button(page,'工作总览').click()
   const removed=await visible(page,[second])
   // 使用本次列表给出的原键和修订，通过受限定位协议核对过期结果，不向服务指定草案号或任务目标。
   const closed=await page.evaluate(async ref=>{
@@ -207,8 +212,7 @@ async function exercise(context,page,side,width,mainId){
     return location?.state==='closed'&&!('target' in location)&&location.reason.includes('已取消')
   },old)
   assert.ok(closed)
-  const leaving=await observed(page)
-  assert.ok(entering.count>=4&&leaving.count>=1)
+  assert.ok(entering.count>=2)
   // 真实按钮必须跳过已取消的首项，且不能代替用户确认剩余方案。
   await button(page,'查看下一项').click()
   const editor=page.getByRole('dialog',{name:'任务分工',exact:true})
@@ -216,16 +220,16 @@ async function exercise(context,page,side,width,mainId){
   const nextShot=await capture(page,width,'下一项')
   await button(editor,'关闭任务分工').click()
   return {新增:added,两项:both,重复:duplicateEvent,返回总览:restored,取消后:removed,旧项只读:closed,
-    自动弹窗:entering.dialogs+leaving.dialogs,重读信号:entering.count+leaving.count,
+    自动弹窗:entering.dialogs,重读信号:entering.count,
     下一项:'已定位未取消草案',截图:[sideShot,listShot,nextShot]}
 }
 
-/** 每档使用新建虚构样本。只有副窗负责草案的保存与取消，主窗从业务通知重读，不触发任何客户端。 */
+/** 每档使用新建虚构样本。由项目负责草案的保存与取消，主窗从业务通知重读，不触发任何客户端。 */
 async function run(width){
   const context=await fixture({queue:true})
   const {app,profile}=context
   const errors=[]
-  /** 两窗独立观察脚本异常和原生弹窗，任何意外弹窗均不能写出通过结论。 */
+  /** 观察脚本异常和原生弹窗，任何意外弹窗均不能写出通过结论。 */
   function watch(page){
     page.setDefaultTimeout(10000)
     page.on('pageerror',error=>errors.push(error.message))
@@ -239,21 +243,15 @@ async function run(width){
     assert.equal(tasks.length,3)
     const before=await counts(context)
     assert.deepEqual(before,{已确认:3,待确认:0,已取消:0,已排队:3,队列尝试:0,个人问答:0})
-    // 先订阅真实开窗事件，再从主窗开启独立组织窗口，副窗只显示其选定的项目。
+    // 日常导航不能创建新工作台，即便新窗口立即关闭也要记录。
+    app.on('window',()=>errors.push('意外开窗'))
     await overview(page)
-    const opened=app.waitForEvent('window')
-    await button(page,'窗口选项').click()
-    await button(page,'另开组织窗口').click()
-    const side=watch(await opened)
-    await size(context,width,2)
-    await button(side,'A 商城').click()
-    assert.equal(await button(side,'工作总览').count(),0)
-    const result=await exercise(context,page,side,width,mainId)
+    const result=await exercise(context,page,width,mainId)
     const after=await counts(context)
     assert.deepEqual(after,{...before,待确认:1,已取消:1})
     assert.deepEqual(errors,[])
-    assert.equal(app.windows().length,2)
-    return {宽度:width,高度:900,窗口数:2,场景:'新建隔离库与本地双窗，重复刷新为模拟信号，未调用外部客户端',
+    assert.equal(app.windows().length,1)
+    return {宽度:width,高度:900,窗口数:1,场景:'新建隔离库与本地单窗待办，重复刷新为模拟信号，未调用外部客户端',
       起点:before,...result,结束:after}
   } finally {
     // 仅关闭本次进程，绝不访问其他项目工作区，也不按进程名批量结束任何窗口。
@@ -271,6 +269,6 @@ mkdirSync(output,{recursive:true})
 const results=[]
 for(const width of [1440,1280,1024]){
   results.push(await run(width))
-  console.log('HOME-01 双窗实测通过',width)
+  console.log('HOME-01 单窗待办实测通过',width)
 }
-writeFileSync(join(output,'双窗记录.json'),JSON.stringify(results,null,2)+'\n')
+writeFileSync(join(output,'单窗待办记录.json'),JSON.stringify(results,null,2)+'\n')

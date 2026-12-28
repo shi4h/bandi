@@ -66,7 +66,8 @@ export async function withSendWindow({providerPath,env,withTask=false},run) {
     page.setDefaultTimeout(8000)
     // 独立测试只接受此窗口关于离开未决记录的提示，避免重载或异常退出时等待人工选择。
     await app.evaluate(({dialog})=>{
-      dialog.showMessageBoxSync=(_window,options)=>options.message.includes('待核实')?1:0
+      // 新退出清单可能只含待验收或编辑。仅在本轮隔离窗收尾时放行退出，不自动同意其他业务决定。
+      dialog.showMessageBoxSync=(_window,options)=>options.title==='关闭工作空间'||options.message.includes('待核实')?1:0
     })
     const errors=[]
     page.on('pageerror',error=>errors.push(error.name))

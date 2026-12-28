@@ -12,3 +12,11 @@
 .decision .taskContactActions{justify-content:flex-end}
 .decision .taskModes{flex-wrap:wrap;margin:16px 0 10px}
 .decision .taskModes .btn[aria-pressed=true]{color:var(--purple);background:var(--pale);border-color:var(--purple)}
+/* 项目内时间沿用任务卡的字段字号与链接入口。较长的时区信息可单独换行，不挤出确认按钮。 */
+.leadTask .taskDeadline{margin:10px 0;flex-wrap:wrap}
+.taskDeadline>span{font-size:13px;color:var(--dim)}
+.taskDeadline>.link{gap:5px}
+.taskDeadlineEdit h3{margin-top:4px}
+.taskDeadlineEdit label{display:block;margin:16px 0 6px}
+.taskDeadlineEdit input{font:inherit;color:inherit;margin-left:12px;border:1px solid #d9dae3;border-radius:8px;padding:6px 10px}
+.taskDeadlineEdit p:not(.small,.scopeNote){margin-top:12px}

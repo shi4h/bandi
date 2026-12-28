@@ -1,8 +1,19 @@
 import {contextBridge,ipcRenderer} from 'electron'
 import type {LocalBridge} from '../shared/local'
 
+let listening=false
 // 只提供固定业务请求、失联反馈和窗体按钮，页面不接触 IPC 事件或进程。
 const bridge:LocalBridge={
+  /** 每页只登记一次未保存计数器。退出由宿主发起，窗口无法指定请求号、直接确认关闭。 */
+  inspectDrafts(read) {
+    if(listening||typeof read!=='function')return
+    listening=true
+    ipcRenderer.on('inspect-drafts',(_,id:string)=>{
+      // 计数失效时让宿主提示无法核实。禁止把读取失败当成没有未保存内容。
+      try{void ipcRenderer.invoke('exit-drafts',id,read()).catch(()=>{})}
+      catch{ /* 文档被替换时由主进程按未核实处理。 */ }
+    })
+  },
   request:intent=>ipcRenderer.invoke('intent',intent),
   control:action=>ipcRenderer.invoke('control',action),
   /** 按本次订阅返回解绑函数，避免组件重载后重复提示。 */
@@ -17,17 +28,35 @@ contextBridge.exposeInMainWorld('bandi',bridge)
 // 普通构建没有组织试验通道，页面无法指定测试目录或伪造原生选择结果。
 declare const __ORG_PROFILE__:string
 declare const __QUEUE_TRIAL__:boolean
+declare const __FILE_ROOT__:string
+declare const __AUTH_TRIAL__:boolean
+declare const __DELIVERY_TRIAL__:boolean
+declare const __RECOVERY_TRIAL__:boolean
 if (typeof __ORG_PROFILE__==='string') {
+  // 该标志只允许实验窗口记忆位置编号。重开后的项目与收件人仍由服务按当前权限解析。
+  if (typeof __RECOVERY_TRIAL__==='boolean'&&__RECOVERY_TRIAL__) contextBridge.exposeInMainWorld('recoveryTrial',true)
   // 只有隔离队列包显示模拟端。服务端另按编译时能力校验，页面参数无权开放。
   if (typeof __QUEUE_TRIAL__==='boolean'&&__QUEUE_TRIAL__) {
     contextBridge.exposeInMainWorld('queueTrial',true)
-    // 只投递“需重查”信号。实际待办内容由主窗口重新请求，副窗不接收跨范围摘要。
-    if (!process.argv.includes('--bandi-organization')) contextBridge.exposeInMainWorld('onInboxChange',(listener:()=>void)=>{
+    if (typeof __AUTH_TRIAL__==='boolean'&&__AUTH_TRIAL__) {
+      // 不暴露底层执行器、回执写入或宿主程序。工作台在原项目重新读取变更后的申请。
+      contextBridge.exposeInMainWorld('actionApproval',(command:unknown)=>ipcRenderer.invoke('action-approval',command))
+      // 旧的单仓审批包没有复核库或独立角色。编译期单独启用，不能由页面选项或环境变量扩权。
+      if (typeof __DELIVERY_TRIAL__==='boolean'&&__DELIVERY_TRIAL__)
+        contextBridge.exposeInMainWorld('reviewDelivery',(command:unknown)=>ipcRenderer.invoke('review-delivery',command))
+      contextBridge.exposeInMainWorld('onActionChange',(listener:(scopeId:string)=>void)=>{
+        const receive=(_:unknown,scopeId:string)=>listener(scopeId)
+        ipcRenderer.on('action-change',receive)
+        return ()=>{ipcRenderer.off('action-change',receive)}
+      })
+    }
+    // 只投递“需重查”信号。实际待办内容由主窗口重新请求。
+    contextBridge.exposeInMainWorld('onInboxChange',(listener:()=>void)=>{
       const receive=()=>listener()
       ipcRenderer.on('inbox-change',receive)
       return ()=>{ipcRenderer.off('inbox-change',receive)}
     })
-    // 不传跨项目内容。队列进度与任职失效各自通知，避免打断另一窗口的编辑。
+    // 不传跨项目内容。队列进度与任职失效各自通知，避免打断当前编辑。
     contextBridge.exposeInMainWorld('onQueueChange',(listener:()=>void)=>{
       const receive=()=>listener()
       ipcRenderer.on('queue-change',receive)
@@ -35,12 +64,21 @@ if (typeof __ORG_PROFILE__==='string') {
     })
   }
   contextBridge.exposeInMainWorld('organization',(action:unknown)=>ipcRenderer.invoke('organization',action))
-  const secondary=process.argv.includes('--bandi-organization')
-  contextBridge.exposeInMainWorld('orgSecondary',secondary)
-  if (!secondary) contextBridge.exposeInMainWorld('openOrgWindow',()=>ipcRenderer.invoke('org-window'))
-  // 只交付失效范围编号。窗口必须重新向服务核对接收方，不能从事件获得聊天或权限。
-  contextBridge.exposeInMainWorld('onOrgChange',(listener:(id:string)=>void)=>{
-    const receive=(_:unknown,id:string)=>listener(id)
+  // 文件和手动终端只在隔离演练包启用，页面参数不能开启这些能力。
+  if (typeof __FILE_ROOT__==='string') {
+    contextBridge.exposeInMainWorld('fileTrial',true)
+    // 手动终端与所有任务服务分离，不暴露任意频道、进程、程序路径或启动参数。
+    contextBridge.exposeInMainWorld('checkout',(command:unknown)=>ipcRenderer.invoke('checkout',command))
+    contextBridge.exposeInMainWorld('manualTerminal',(command:unknown)=>ipcRenderer.invoke('manual-terminal',command))
+    contextBridge.exposeInMainWorld('onManualTerminal',(listener:(event:unknown)=>void)=>{
+      const receive=(_:unknown,event:unknown)=>listener(event)
+      ipcRenderer.on('manual-output',receive)
+      return ()=>{ipcRenderer.off('manual-output',receive)}
+    })
+  }
+  // 只交付范围、修订与能否保留分工供比较。无修订时按需重核，事件本身不赋予读取或决定权。
+  contextBridge.exposeInMainWorld('onOrgChange',(listener:(id:string,keepPlan?:boolean,revision?:number)=>void)=>{
+    const receive=(_:unknown,id:string,keepPlan?:boolean,revision?:number)=>listener(id,keepPlan===true,revision)
     ipcRenderer.on('org-change',receive)
     return ()=>{ipcRenderer.off('org-change',receive)}
   })

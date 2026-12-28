@@ -1,0 +1,210 @@
+[
+  {
+    "width": 1440,
+    "height": 900,
+    "visits": [
+      {
+        "name": "预填主会话",
+        "windows": 1
+      },
+      {
+        "name": "AI 组织",
+        "windows": 1
+      },
+      {
+        "name": "A 商城",
+        "windows": 1
+      },
+      {
+        "name": "B 订单",
+        "windows": 1
+      },
+      {
+        "name": "主会话",
+        "windows": 1
+      },
+      {
+        "name": "资料 Bot",
+        "windows": 1
+      },
+      {
+        "name": "工作总览",
+        "windows": 1
+      },
+      {
+        "name": "B 订单",
+        "windows": 1
+      },
+      {
+        "name": "主会话",
+        "windows": 1
+      },
+      {
+        "name": "A 商城",
+        "windows": 1
+      },
+      {
+        "name": "主会话",
+        "windows": 1
+      }
+    ],
+    "before": {
+      "terms": 2,
+      "saved": 0,
+      "drafts": 0,
+      "queued": 0,
+      "started": 0,
+      "calls": 0
+    },
+    "after": {
+      "terms": 2,
+      "saved": 0,
+      "drafts": 0,
+      "queued": 0,
+      "started": 0,
+      "calls": 0
+    },
+    "draftsCompared": 3,
+    "自动保存期间导航禁用次数": 0
+  },
+  {
+    "width": 1280,
+    "height": 900,
+    "visits": [
+      {
+        "name": "预填主会话",
+        "windows": 1
+      },
+      {
+        "name": "AI 组织",
+        "windows": 1
+      },
+      {
+        "name": "A 商城",
+        "windows": 1
+      },
+      {
+        "name": "B 订单",
+        "windows": 1
+      },
+      {
+        "name": "主会话",
+        "windows": 1
+      },
+      {
+        "name": "资料 Bot",
+        "windows": 1
+      },
+      {
+        "name": "工作总览",
+        "windows": 1
+      },
+      {
+        "name": "B 订单",
+        "windows": 1
+      },
+      {
+        "name": "主会话",
+        "windows": 1
+      },
+      {
+        "name": "A 商城",
+        "windows": 1
+      },
+      {
+        "name": "主会话",
+        "windows": 1
+      }
+    ],
+    "before": {
+      "terms": 2,
+      "saved": 0,
+      "drafts": 0,
+      "queued": 0,
+      "started": 0,
+      "calls": 0
+    },
+    "after": {
+      "terms": 2,
+      "saved": 0,
+      "drafts": 0,
+      "queued": 0,
+      "started": 0,
+      "calls": 0
+    },
+    "draftsCompared": 3,
+    "自动保存期间导航禁用次数": 0
+  },
+  {
+    "width": 1024,
+    "height": 900,
+    "visits": [
+      {
+        "name": "预填主会话",
+        "windows": 1
+      },
+      {
+        "name": "AI 组织",
+        "windows": 1
+      },
+      {
+        "name": "A 商城",
+        "windows": 1
+      },
+      {
+        "name": "B 订单",
+        "windows": 1
+      },
+      {
+        "name": "主会话",
+        "windows": 1
+      },
+      {
+        "name": "资料 Bot",
+        "windows": 1
+      },
+      {
+        "name": "工作总览",
+        "windows": 1
+      },
+      {
+        "name": "收起摘要",
+        "windows": 1
+      },
+      {
+        "name": "B 订单",
+        "windows": 1
+      },
+      {
+        "name": "主会话",
+        "windows": 1
+      },
+      {
+        "name": "A 商城",
+        "windows": 1
+      },
+      {
+        "name": "主会话",
+        "windows": 1
+      }
+    ],
+    "before": {
+      "terms": 2,
+      "saved": 0,
+      "drafts": 0,
+      "queued": 0,
+      "started": 0,
+      "calls": 0
+    },
+    "after": {
+      "terms": 2,
+      "saved": 0,
+      "drafts": 0,
+      "queued": 0,
+      "started": 0,
+      "calls": 0
+    },
+    "draftsCompared": 3,
+    "自动保存期间导航禁用次数": 0
+  }
+]

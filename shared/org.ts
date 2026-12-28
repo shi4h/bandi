@@ -8,6 +8,8 @@ import {taskTarget,taskDraft} from './taskTarget'
 import {planCommand,type PlanAnswer} from './plan'
 import {queueCommand,type QueueAnswer} from './queue'
 import {inboxCommand,inboxRef,type InboxAnswer} from './inbox'
+import {briefCommand,briefProof} from './briefCommand'
+import type {BriefAnswer} from './brief'
 
 const id=z.uuid(), name=z.string().trim().min(1).max(60)
 const ids=z.array(id).max(24).refine(values=>new Set(values).size===values.length)
@@ -22,15 +24,20 @@ const selection=z.array(z.strictObject({id,alias:name})).max(24)
 // 内置资料 Bot 沿用个人聊天的固定身份，其他公共身份由组织服务分配。
 const member={botId:z.union([id,z.literal('research')]).optional(),botName:name.optional(),...config}
 export const orgActions=z.discriminatedUnion('op',[
+  z.strictObject({op:z.literal('brief'),requestId:id,command:briefCommand}),
+  z.strictObject({...base,op:z.literal('deadline'),taskId:z.string().min(1).max(100),version:z.int().positive(),
+    dueRevision:z.int().nonnegative(),at:z.iso.datetime({offset:true}).max(48).nullable()}),
   z.strictObject({op:z.literal('inbox'),requestId:id,command:inboxCommand}),
   z.strictObject({op:z.literal('scopes'),requestId:id}),
-  z.strictObject({op:z.literal('visit'),requestId:id,targetId:id,origin:inboxRef.optional()}),
+  z.strictObject({op:z.literal('visit'),requestId:id,targetId:id,origin:inboxRef.optional(),proof:briefProof.optional()}),
   z.strictObject({op:z.literal('queue'),requestId:id,command:queueCommand}),
   z.strictObject({op:z.literal('plan'),requestId:id,command:planCommand}),
   z.strictObject({op:z.literal('open'),requestId:id,targetId:id.optional(),taskId:z.string().min(1).max(100).optional()}),
   z.strictObject({op:z.literal('hub'),requestId:id}),
   z.strictObject({...base,op:z.literal('sync')}),
   z.strictObject({...base,op:z.literal('work')}),
+  // 项目只读检查沿用窗口绑定。页面不能提交程序路径、账号、报告或要求启动哪款客户端。
+  z.strictObject({...base,op:z.literal('engineCheck')}),
   z.strictObject({...base,op:z.literal('leadReview'),...lead}),
   z.strictObject({...base,op:z.literal('leadChange'),...lead,reviewId:id}),
   z.strictObject({...base,op:z.literal('term'),termId:id}),
@@ -67,14 +74,19 @@ export type OrgView={scope:Scope,scopes:Pick<Scope,'id'|'name'|'kind'>[],bots:Bo
   work:WorkView[],terms:LeadTerm[],cards:TaskCard[]}
 export type OrgInput=Pick<Post,'botId'|'permission'|'skills'|'engine'|'draft'|'memories'>&{
   scopeId:string,postId:string,revision:number,sources:Pick<Resource,'id'|'name'|'modules'>[]}
-export type OrgAnswer={requestId:string,error?:string,scopes?:OrgView['scopes'],inbox?:InboxAnswer,queue?:QueueAnswer,plan?:PlanAnswer,view?:OrgView,work?:WorkView[],candidates?:Folder[],preview?:Resource[],impact?:WorkView[],
+// 只给当前项目展示确认时选中的引擎与未核实项，不返回输入、目录、账号或可拿来发起调用的凭证。
+export type EngineCheck={
+  scopeId:string,revision:number,checked:number
+  clients:{engine:Post['engine'],status:'受限'|'未检测到',reasons:string[]}[]
+  steps:{taskId:string,title:string,version:number,stepId:string,name:string,executor:string,engine:Post['engine'],status:WorkView['status']}[]
+}
+export type OrgAnswer={requestId:string,error?:string,engineCheck?:EngineCheck,scopes?:OrgView['scopes'],inbox?:InboxAnswer,brief?:BriefAnswer,queue?:QueueAnswer,plan?:PlanAnswer,view?:OrgView,work?:WorkView[],candidates?:Folder[],preview?:Resource[],impact?:WorkView[],
   reviewId?:string,input?:OrgInput,term?:LeadTerm,lead?:LeadReview,cards?:TaskCard[],contact?:TaskContact}
 declare global {interface Window {
+  recoveryTrial?:boolean
   queueTrial?:boolean
   onQueueChange?:(listener:()=>void)=>()=>void
   onInboxChange?:(listener:()=>void)=>()=>void
   organization?:(action:OrgAction)=>Promise<OrgAnswer>
-  onOrgChange?:(listener:(scopeId:string)=>void)=>()=>void
-  openOrgWindow?:()=>Promise<void>
-  orgSecondary?:boolean
+  onOrgChange?:(listener:(scopeId:string,keepPlan?:boolean,revision?:number)=>void)=>()=>void
 }}

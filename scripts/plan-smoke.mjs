@@ -7,7 +7,7 @@ import {checkContact} from './plan-contact-check.mjs'
 import {observePlan} from './plan-observe.mjs'
 
 const preview=process.argv.includes('--preview')
-const evidence=resolve('docs/evidence/p2-plan')
+const evidence=resolve('docs/evidence/p2-plan/single')
 const message='A 商城新增登录，B 订单修复翻页，C 报表分析慢查询'
 const login='A 商城新增登录'
 const names=['A 商城','B 订单','C 报表']
@@ -291,7 +291,7 @@ async function transition(context,ui) {
   return {changed,revoked}
 }
 
-/** 双窗分别提出接手人。议案未确认前，旧版和原交付人仍然可查，旧授权不带入下一次决定。 */
+/** 在当前项目提出接手人。议案未确认前，旧版和原交付人仍然可查，旧授权不带入下一次决定。 */
 async function proposal(ui,name) {
   const {card,dialog,field,click,button}=ui
   await card.getByText('查看分工').click()
@@ -311,54 +311,22 @@ async function proposal(ui,name) {
   assert.equal(summary.includes('前端'),name==='小林')
 }
 
-/** 先确认改派再提交另一个窗口的旧版决定。冲突后可重设基线，放弃另一份不能恢复旧交付人。 */
-async function reassign(context,ui,width) {
+/** 改派只在当前项目确认，版本冲突由服务层测试。核对原署名、交付人和其他项目保持独立。 */
+async function reassign(context,ui) {
   const {page}=ui
-  const {app}=context
   await ui.click('AI 组织')
-  const opened=app.waitForEvent('window')
-  // 仅在验证两份独立决定冲突时，通过窗口选项主动开副窗。
-  await ui.click('窗口选项')
-  await ui.click('另开组织窗口')
-  const side=controls(context,await opened,width)
-  await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows().forEach(win=>win.setContentSize(width,900)),width)
   await ui.click(names[0])
-  await side.click(names[0])
-  // 另一窗修改任职时，弹窗仍可关闭，刷新后未发原稿还在。只改未参与该任务的总管默认配置。
-  await side.card.getByText('回复任务').click()
-  await side.field('追加草稿').fill('副窗未发的草稿')
+  // 更改不参与任务的总管配置，不能替用户改派。
   await ui.click('配置AI 总管')
   await ui.field('默认引擎').selectOption('Antigravity')
   await ui.click('确认保存')
-  await side.page.getByText(/当前入口需要重新核对/).waitFor()
-  await side.page.keyboard.press('Escape')
-  await side.click('刷新')
-  await side.card.getByText('回复任务').click()
-  assert.equal(await side.field('追加草稿').inputValue(),'副窗未发的草稿')
-  await side.field('追加草稿').fill('')
-  await side.click('关闭追加要求')
   await proposal(ui,'小周')
-  await proposal(side,'小林')
   const before=await observePlan(context)
   assert.equal(before.versions.filter(v=>v.scope===names[0]).at(-1).delivery,'研发')
   await ui.shot('改派接手预览')
   await ui.click('确认变更')
   await ui.dialog.waitFor({state:'hidden'})
-  await side.click('确认变更')
-  await side.dialog.getByText(/基于 v4.*当前为 v5/).waitFor()
-  assert.equal(await side.button('确认变更').count(),0)
-  await side.shot('基线冲突')
-  await side.click('重新比较')
-  await side.dialog.getByText(/变更草案.*第 5 版/).waitFor()
-  assert.equal(await side.field('交付负责人').locator('option:checked').innerText(),'小林')
-  await side.click('核对分工')
-  await side.button('确认变更').waitFor()
-  await side.shot('重比差异')
-  await side.click('取消草案')
-  await side.field('取消原因').fill('采用另一窗口已确认的改派')
-  await side.click('确认取消')
-  await side.dialog.waitFor({state:'hidden'})
-  await Promise.all([side.page.waitForEvent('close'),side.click('关闭组织窗口')])
+  assert.equal(context.app.windows().length,1)
   // 回看第 1 版仍是原署名，当前版兼任只显示一次。改派不能使其他项目出现商城正文。
   await ui.card.getByText('联系负责人兼交付人').waitFor()
   await ui.card.getByText(/原提议人.*小林.*已确认分工 v5/).waitFor()
@@ -404,7 +372,7 @@ async function run(width) {
     const initial=await first(context,ui)
     const receipts=await additions(context,ui)
     const change=await transition(context,ui)
-    const reassignment=await reassign(context,ui,width)
+    const reassignment=await reassign(context,ui)
     assert.deepEqual(context.errors,[])
     return {width,drafts,initial,receipts,change,reassignment}
   } catch (error) {

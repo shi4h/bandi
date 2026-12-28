@@ -1,14 +1,18 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import type {InboxLocation,InboxRef} from '../shared/inbox'
+import type {BriefJump,BriefProof} from '../shared/brief'
 import type {TaskCard,TaskTarget} from '../shared/leadTasks'
 import type {Workspace} from './DecisionPanel'
 import {InboxOverlay,type Overlay} from './InboxOverlay'
 import {useOrganizationEdits} from './Organization'
+import {previousProject,rememberProject,type ProjectPlace} from './organizationLocation'
 import {useInbox} from './useInbox'
+import {useBrief} from './useBrief'
 import {useScopes,WorkspaceNav,type RenderNav} from './WorkspaceNav'
 
 type Route={
-  scopeId:string,entry?:{card:Pick<TaskCard,'scopeId'|'taskId'>,target?:TaskTarget},jump?:Extract<InboxLocation,{state:'live'}>
+  scopeId:string,entry?:{card:Pick<TaskCard,'scopeId'|'taskId'>,target?:TaskTarget},
+  jump?:Extract<InboxLocation,{state:'live'}>|BriefJump,proof?:BriefProof,restore?:ProjectPlace
 }
 
 /** 当前主窗管理导航和未发草稿。个人编辑器不随项目卸载，切换目的地时仍完整卸载上一个项目的详情。 */
@@ -16,29 +20,65 @@ export function useWorkbench(w:Workspace){
   const [org,enter]=useState<Route>()
   const [visit,advance]=useState(0)
   const [overview,show]=useState(false)
+  const [briefing,compare]=useState(false)
   const [orgTitle,setOrgTitle]=useState('AI 组织')
   const [panel,display]=useState<Overlay>()
   const enabled=!!window.organization&&!!w.data&&!w.error
   const scopes=useScopes(enabled,!!org)
   const drafts=useOrganizationEdits()
+  const connected=useRef(false)
   const home=enabled&&!!window.onInboxChange
-  const {desk,notices,opening,enterOverview}=useInbox({enabled:home,overview,open:locate})
+  // 简报与原项目回跳期间暂停总览的全范围刷新，否则窗口恢复焦点会隐式查询未选项目。
+  const {desk,notices,opening,enterOverview}=useInbox({enabled:home&&!briefing,overview,open:locate})
+  const brief=useBrief({enabled:home&&briefing,visible:briefing&&!org,scopes,visit:fromBrief})
+  // 过去失联重连只回到个人聊天，原项目也随页面消失。只在首次有效订阅或显式重连后核对一次，
+  // 不随同窗聊天切换、草稿保存或后台刷新重开项目。恢复入口绝不携带旧简报、待办凭据和操作弹窗。
+  useLayoutEffect(()=>{
+    if (!enabled) {connected.current=false;return}
+    if (connected.current) return
+    connected.current=true
+    const restore=previousProject()
+    if (restore) project({scopeId:restore.scopeId,restore})
+  },[enabled])
   // 原先失联时项目仍占着中栏，所有导航又被禁用，实际无法重连。撤下旧详情后回到原会话的显式重连入口。
   useEffect(()=>{
     if (!w.error) return
     enter(undefined)
     show(false)
+    compare(false)
     display(undefined)
   },[w.error])
 
   /** scopeId 来自服务返回的范围。显式任务、负责人和通知各走自己的通道，不能用名称替代收件人。 */
   function project(route:Route){
+    if (!route.proof) leaveBrief()
     display(undefined)
     show(false)
     setOrgTitle('正在核对范围…')
     // 同一目标可能在关闭后再次被明确打开。每次访问独立挂载，避免沿用上次已消费的定位和其他项目的现场。
     advance(n=>n+1)
     enter(route)
+  }
+  /** 进入或离开简报都不借用主会话历史。进入原项目暂存返回位置，直接去个人聊天或总览则清空本次选择。 */
+  function leaveBrief(){
+    if (!briefing) return
+    brief.close()
+    compare(false)
+  }
+  /** 从总览发起全新选择。返回时只重验原查看，绝不把旧卡片或其余项目的资料交给原任务。 */
+  function showBrief(){
+    rememberProject()
+    display(undefined)
+    enter(undefined)
+    show(false)
+    if (briefing) void brief.resume()
+    else compare(true)
+  }
+  /** 仅交付原项目所需的查看凭据和可选定位。点击项目名称与点击原请求分别处理。 */
+  function fromBrief(proof:BriefProof,jump?:BriefJump){
+    const {scopeId}=proof
+    const taskId=jump?.target.taskId
+    project({scopeId,proof,jump,entry:taskId?{card:{scopeId,taskId}}:undefined})
   }
   /** 由用户主动点击后只进入已授权的原现场。旧通知和个人原件在当前列表上方只读查看。 */
   function locate(result:InboxLocation,ref?:InboxRef) {
@@ -50,12 +90,17 @@ export function useWorkbench(w:Workspace){
   }
   /** 个人对话用已有保存与切换流程。返回同一份草稿不重新打开服务，以免冲掉尚未落盘的输入。 */
   function chat(id?:string) {
+    rememberProject()
+    leaveBrief()
     enter(undefined)
     show(false)
     if (w.data&&id&&w.data.chatId!==id) void w.open(w.data,id)
   }
   /** 重新进入总览沿用原筛选和已读页数。同一入口被再次点击时只更新工作快照。 */
   function showHome(){
+    rememberProject()
+    leaveBrief()
+    display(undefined)
     enter(undefined)
     if (overview) desk.refresh()
     else enterOverview()
@@ -70,9 +115,11 @@ export function useWorkbench(w:Workspace){
     active={binding?.view.scope.id} busy={!!binding?.busy||w.switching||!!w.error||opening}
     lockedChat={w.busy?w.data?.chatId:undefined}
     select={binding?.select??(scopeId=>project({scopeId}))}
-    chats={w.data?.chats??[]} chatId={!org&&!overview?w.data?.chatId:undefined} openChat={chat}
-    home={home?desk:undefined} showHome={showHome} overview={overview} unread={notices.length}
-    reminders={()=>display('notices')} returning={!!org?.jump}/>
+    chats={w.data?.chats??[]} chatId={!org&&!overview&&!briefing?w.data?.chatId:undefined} openChat={chat}
+    home={home?desk:undefined} showHome={showHome} overview={overview||briefing&&!org} unread={notices.length}
+    reminders={()=>display('notices')} returning={!!org?.jump&&!briefing}
+    briefing={briefing} returnBrief={org?.proof?showBrief:undefined}/>
   const overlay=home&&panel?<InboxOverlay panel={panel} desk={desk} notices={notices} close={()=>display(undefined)}/>:null
-  return {org,visit,overview,orgTitle,setOrgTitle,nav,overlay,desk,openTask,drafts,back:()=>chat()}
+  return {org,visit,overview,orgTitle,setOrgTitle,nav,overlay,desk,openTask,drafts,back:()=>chat(),
+    briefing,brief:brief.desk,showBrief,showHome}
 }

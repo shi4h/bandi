@@ -6,7 +6,7 @@ import {scopeOf} from './orgRecords'
 import {addBudget,setCapacity} from './queueMeter'
 import {atomic,enqueue,fingerprint,itemOf,items,logEvent,move,type Item} from './queueRecords'
 import {checkSource,questionSource} from './queueSource'
-import {arm,frozen,pauseLater,pauseOne,syncStep} from './queueState'
+import {arm,frozen,isIsolatedProject,pauseLater,pauseOne,syncStep} from './queueState'
 import {checkedRow,queueView,taskGroup} from './queueView'
 import {checkReceivers,interrupt,sample} from './queueFacts'
 import {schedule} from './queueSchedule'
@@ -92,10 +92,11 @@ function changeItem(db:DatabaseSync,c:ItemCommand):Result {
     if (!row.actions.includes(c.action)) throw Error('REVISION_CONFLICT')
     return control(db,item,c.action)
   }
-  // 只有释放名额的明确回执能触发下一次调度。失联或补充签收都不能借机重发。
+  // 同一服务核停仍可继续已调度队列。重开前的尝试已撤下标记，先补到启动再补到结束也只核实原回合。
   if (c.kind==='sample') {
     if (!row.signals.includes(c.signal)) throw Error('REVISION_CONFLICT')
-    return {scope:item.scope,notice:sample(db,item,c.signal),drive:['stopped','done','failed','notStarted'].includes(c.signal)}
+    const drive=item.armed>0&&['stopped','done','failed','notStarted'].includes(c.signal)
+    return {scope:item.scope,notice:sample(db,item,c.signal),drive}
   }
   // 下一条只沿用本步骤，不能靠聊天追加参与者或改变分工。运行中的回合仍占第一位。
   if (!row.canFollow) throw Error('REVISION_CONFLICT')
@@ -182,8 +183,11 @@ export class QueueService {
     const scope='scopeId' in c?c.scopeId:undefined
     if (scope?(scope!==current||scopeOf(db,scope).kind==='team'):this.secondary) throw Error('SCOPE_DENIED')
     if (c.kind==='list') return {view:queueView(db,scope)}
+    // 原窗口也不能手工拼接演练投递、追发或终态。预算和停止意图本身不会创建或结算真实调用。
+    if (isIsolatedProject(db)&&!['capacity','budget','taskPause'].includes(c.kind)&&!(c.kind==='act'&&c.action==='stop'))
+      throw Error('SCOPE_DENIED')
     const result=accept(db,a.requestId,c)
-    // 回执释放的是全局名额，其他已准入的等待项可继续。手动调度只能推进所选范围。
+    // 仅本轮服务允许接续的回执才推动全局调度。手动调度只能推进所选范围，旧回执重查不驱动任何项。
     const changed=result.drive?schedule(db,c.kind==='sample'?undefined:scope):new Set<string>()
     if (result.scope) changed.add(result.scope)
     // 旧回执重查时若原任职已经失效，告知撤回已落实，避免客户端把禁止回显误当成尚未撤回并反复请求。

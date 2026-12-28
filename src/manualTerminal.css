@@ -1,0 +1,21 @@
+/* 和文件主栏共享浅底、边线和操作。终端字符区用主题墨色衬底，保留命令行默认浅色字符的可读性。 */
+.manualTerminal{flex:none;min-width:0;gap:3px;padding:10px 22px 12px;border-top:1px solid var(--line);background:white}
+.manualTerminal.open{height:min(34dvh,340px,calc(100% - 180px));min-height:170px}
+.manualTools{flex:none;flex-wrap:wrap;gap:8px 12px}
+.manualTools h3{font-size:14px;white-space:nowrap}
+.manualTools h3 svg{color:var(--purple)}
+.manualTools .btn{padding:4px 10px}
+.manualTools .btn:disabled{background:#f7f8fb;color:var(--dim)}
+.manualTools .pill,.manualTools select{min-width:0;max-width:min(40%,240px);overflow:hidden;text-overflow:ellipsis}
+.manualTools .pill{display:block}
+.manualTools select{font-size:13px;border:1px solid #d9dae3;border-radius:8px;background:white;padding:4px 6px}
+.manualTools .link{white-space:nowrap}
+.manualOrigin{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex:none}
+.manualOrigin bdi{color:var(--ink)}
+.manualActions{justify-content:flex-end}
+/* xterm 的自适应插件直接量取字符容器。内边距放在其子层，避免最后一行或输入法候选被裁掉。 */
+.manualScreen{flex:1;min-height:0;margin-top:4px;background:var(--ink);border-radius:8px;overflow:hidden}
+.manualScreen:focus-within{outline:2px solid var(--purple);outline-offset:1px}
+.manualScreen .xterm{height:100%;padding:8px 10px}
+.manualScreen .xterm-helper-textarea{min-height:0;max-height:none}
+@media(max-width:1280px){.manualTerminal{padding-inline:16px}.manualTools{gap:6px 10px}}

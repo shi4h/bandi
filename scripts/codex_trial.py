@@ -60,10 +60,10 @@ def _verify_text(stage, spec, text):
     preference.verify(spec, text)
 
 
-def _reply(raw, model, seen):
-    """确认完整事件流、唯一响应身份和实际模型。终态缺失或别名不符均不得借其他样本完成。"""
+def _reply(raw, model, seen, *, project=False):
+    """按调用方指定的完整流规则核实模型及唯一响应，项目元信息不会替代终态或加入已用身份集合。"""
     c.require(type(raw) is bytes and 0 < len(raw) <= MAX_STREAM, "STREAM_SIZE")
-    result = stream.parse_stream(raw)
+    result = stream.parse_stream(raw, project=project)
     completed = False
     for _, data in stream._frames(raw):
         if data == "[DONE]":

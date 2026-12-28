@@ -5,7 +5,7 @@ import {observeSampleSignal,requiredStarts} from './planWork'
 import {settleCall} from './queueMeter'
 import {attemptOf,itemOf,logEvent,move,type Item} from './queueRecords'
 import {checkSource} from './queueSource'
-import {applyStart,original,type Ticket} from './queueSchedule'
+import {applyStart,original,requireCallOrigin,type CallOrigin,type Ticket} from './queueSchedule'
 import {frozen,pauseLater,syncStep} from './queueState'
 
 type Change={taskId:string,draftId:string,version:number,requestId:string,proof:string}
@@ -82,12 +82,27 @@ export function interrupt(db:DatabaseSync,item:Item) {
   pauseLater(db,next)
 }
 
-const messages={done:'模拟执行已完成，尚未验收成果。',failed:'执行失败，不会自动重试。',
+// 结束时写入的说明还会在用户验收后回看。只记录本次执行事实，当前验收状态由版本记录给出。
+const messages={done:'模拟执行已完成，成果验收单独记录。',failed:'执行失败，不会自动重试。',
   stopped:'已核实停止，原调用仍计入已用次数。',unknown:'结果未知，保留原占用，请核实。'}
 const names={done:'模拟完成',failed:'模拟失败',stopped:'已核实停止',unknown:'结果待核实'}
 
-/** 在用户决定的事务内按原尝试核销。错误回合、结束后的消息与旧版重放不能多释放名额。 */
-export function finish(db:DatabaseSync,ticket:Ticket,signal:keyof typeof messages) {
+/** 把实际来源和结束事实映射为工作卡提示。只有独立复核的两项意见齐备才能写成已收件，仍须本人核对。 */
+function outcome(origin:CallOrigin,signal:keyof typeof messages) {
+  if (origin==='handoff'&&signal==='failed') return ['复核意见未通过','Antigravity 未同时确认列顺序与空房间号用例，不能提交本版。']
+  if (signal==='done') {
+    // 启动计量共用一套入口，成功语义各自独立，不能把内存复测写成另一次外部调用。
+    if (origin==='handoff') return ['独立复核已收件','Antigravity 已核对本版两项证据，等待逐项确认。']
+    if (origin==='recheck') return ['本机补测已结束','本版两项内存检查已结束，请核对实际观察。']
+    if (origin==='proposal') return ['开发步骤已核对','提议已核对，写入和测试各有本机回执。独立复核和验收另行确认。']
+  }
+  return [names[signal],messages[signal]]
+}
+
+/** 在原决定事务内按来源、凭证和真实终态核销。旧回放或错回合不能多释放名额，演练回执不结算专用工作。 */
+export function finish(db:DatabaseSync,ticket:Ticket,signal:keyof typeof messages,origin:CallOrigin='sample') {
+  // 两份本地操作完成与开发终态之间仍可能断管。拒绝默认模拟来源，防止内部误调替专用宿主确认完成。
+  requireCallOrigin(db,origin)
   const {item,attempt}=original(db,ticket)
   if (!attempt.startedAt||!['running','stopping','unknown'].includes(item.state)) throw Error('REVISION_CONFLICT')
   if (signal==='unknown') {
@@ -101,24 +116,27 @@ export function finish(db:DatabaseSync,ticket:Ticket,signal:keyof typeof message
       WHERE id=?`).run(signal,ticket.id)
   }
   // 撤权或追加造成的外部冻结由原分工处理。只有正常回执可以直接推进旧工作卡。
-  const next=move(db,item,signal,messages[signal])
-  logEvent(db,next,names[signal],messages[signal])
-  if (frozen(item)&&signal!=='unknown') closeFrozen(db,next)
+  const [title,detail]=outcome(origin,signal)
+  const next=move(db,item,signal,detail)
+  logEvent(db,next,title,detail)
+  if (frozen(item)&&signal!=='unknown') closeFrozen(db,next,origin)
   else syncStep(db,next)
   // 用户已经决定暂停时，即便回合恰好正常结束，也不能让刚暂停的下游偷偷继续。
   if (signal!=='done'||frozen(item)||item.state==='stopping') pauseLater(db,next)
 }
 
-/** 外部撤权与补充会把未核实的工作留在旧版。终态仅关闭占用，不把它当作新版的完成依据。 */
-function closeFrozen(db:DatabaseSync,item:Item) {
-  reportChanges(db,item,'stopped')
+/** 冻结后按原工作号核销。受控提议、补测或复核的终态不等于已经收到新要求，禁止补写模拟停止回执。 */
+function closeFrozen(db:DatabaseSync,item:Item,origin:CallOrigin) {
+  if (origin==='sample') reportChanges(db,item,'stopped')
   // 同一补充还可能牵涉其他运行项。按每个实际终态更新工作卡，避免已结束项仍在等待他人回执。
   db.prepare(`UPDATE org_work SET state='paused',reason='原回合已结束，需重新核对分工。'
     WHERE scope=? AND id=? AND state='unknown' AND queueHold=0`).run(item.scope,item.step)
 }
 
-/** 模拟按钮只指定下一条测试事实。线程和回合均从服务已登记的活动尝试查出，不能由页面注入。 */
+/** 普通演练按钮只指定下一条模拟事实。按已登记的原尝试核实，不接收专用包的启动、终态或补充接收。 */
 export function sample(db:DatabaseSync,item:Item,signal:QueueSignal) {
+  // 模拟接收分支不会调用启动或结算方法。入口另查一次，避免拿专用补充的旧工作直接补写接收。
+  requireCallOrigin(db,'sample')
   if (signal==='started'||signal==='notStarted') {
     applyStart(db,attemptOf(db,item),signal)
     // 多条同时冻结时，最后到达的未启动证明也可能补齐其他已终结回合所需的证据。

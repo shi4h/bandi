@@ -28,20 +28,25 @@ const report=z.strictObject({
 })
 type Report=z.infer<typeof report>
 
-/** 证据来源为服务端同一次真实接入核验。只有当前完整配置和实测配置逐项相等才可引用。 */
-function applicable(target:Target,evidence:unknown,now:number):Report|undefined {
+/** 只取当前目标的完整配置。用来说明已知限制时也必须核对引擎和范围，避免暴露另一项目的配置状态。 */
+function currentProfile(target:Target):Profile|undefined {
   const current=profile.safeParse(target.current)
+  if (!current.success || current.data.engine!==target.engine || current.data.scopeId!==target.scopeId) return
+  return current.data
+}
+
+/** 由服务端提供同一次真实接入的证据。仅在报告仍有效且与已核对目标的当前配置逐项相等时返回。 */
+function applicable(current:Profile,evidence:unknown,now:number):Report|undefined {
   const proof=report.safeParse(evidence)
-  if (!current.success || !proof.success) return
+  if (!proof.success) return
   const {verifiedAt,expiresAt,profile:tested}=proof.data
   // 验证时刻和有效期按毫秒比较，未来记录或已过期的结论必须重新核验。
   if (!Number.isSafeInteger(now) || verifiedAt>now || expiresAt<=now) return
-  if (target.engine!==tested.engine || target.scopeId!==tested.scopeId) return
   const keys=Object.keys(profile.shape) as (keyof Profile)[]
-  if (keys.every(key=>current.data[key]===tested[key])) return proof.data
+  if (keys.every(key=>current[key]===tested[key])) return proof.data
 }
 
-/** 对实测结论额外核对已生效策略。即使报告误记通过，已知越界配置和扩大权限也不能放行。 */
+/** 按当前配置判断各项硬性限制。仅返回公开原因，没有发现限制也不能替代实测证据。 */
 function restriction(id:Id,current:Profile,requireSystemIsolation?:boolean) {
   if (id==='E02' && requireSystemIsolation) return '当前个人模式未验证系统级隔离'
   if (id==='E03') {
@@ -55,9 +60,10 @@ function restriction(id:Id,current:Profile,requireSystemIsolation?:boolean) {
   }
 }
 
-/** 为指定引擎和范围生成逐项原因。由服务端传入当前配置与实测包，返回的证据摘要仅在本地核对使用。 */
+/** 为指定引擎和范围生成问答检查。当前配置用于解释限制，只有同批有效证据全部通过才返回可核对的摘要。 */
 export function assess(target:Target,evidence?:unknown,now=Date.now()) {
-  const proof=applicable(target,evidence,now)
+  const current=currentProfile(target)
+  const proof=current&&applicable(current,evidence,now)
   const missing:Record<Id,string>={
     E01:target.engine==='Antigravity'?'隔离登录、客户端版本与模型目标未核实':'当前账号、客户端版本与模型目标未核实',
     E02:'尚未验证引擎只会收到本次选中的资料',
@@ -65,12 +71,14 @@ export function assess(target:Target,evidence?:unknown,now=Date.now()) {
     E04:'尚未在同一配置下验证原生只读、审批和宿主限制'
   }
   const checks=(Object.keys(labels) as Id[]).map((id):Check=>{
-    const item=proof?.checks[id]
-    let issue=proof?restriction(id,proof.profile,target.requireSystemIsolation):missing[id]
+    // 原来只检查有效报告的策略，缺证、过期或换版时会掩盖已知串用等禁令。只采信本目标的现行限制，绝不拿旧报告补证。
+    const limit=current&&restriction(id,current,target.requireSystemIsolation)
+    if (limit || !proof) return {id,label:labels[id],passed:false,reason:limit??missing[id]}
+    const item=proof.checks[id]
     // 同一报告中混入其他轮次的单项也须拒绝，失败信息不回显账号、路径或测试正文。
-    if (!issue && item?.runId!==proof?.runId) issue='验证批次不一致，需按同一配置复核'
-    if (!issue && item?.result!=='passed') issue=item?.result==='failed'?'实测未通过':missing[id]
-    return {id,label:labels[id],passed:!issue,reason:issue??'当前配置已核实'}
+    if (item.runId!==proof.runId) return {id,label:labels[id],passed:false,reason:'验证批次不一致，需按同一配置复核'}
+    if (item.result==='passed') return {id,label:labels[id],passed:true,reason:'当前配置已核实'}
+    return {id,label:labels[id],passed:false,reason:item.result==='failed'?'实测未通过':missing[id]}
   })
   // 结论仅用于资料问答，不能据此授予命令、写文件、续接、并发或其他操作权限。
   const allowed=checks.every(check=>check.passed)

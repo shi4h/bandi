@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {matches} from '../shared/view'
+import {useExitDrafts} from './useExitDrafts'
 import type {Review} from '../desktop/question'
 import type {Action,HistoryPage,LocalBridge,Snapshot,View} from '../shared/local'
 
@@ -379,13 +380,16 @@ export function useWorkspace() {
     const timer=setTimeout(()=>void run().catch(()=>setReason('草稿尚未保存')),500)
     return ()=>clearTimeout(timer)
   },[edit,busy,error])
+  // 受理前可能已送达，不能和未保存的个人编辑合成一句。已入库的未知尝试单独由服务计数。
+  useExitDrafts('personal',()=>Number(!!edit))
+  useExitDrafts('submitting',()=>Number(!!pending.current))
   useEffect(()=>{
-    // 从明确发送到受理回执之间，快照尚未计入本次尝试，需同样提醒用户避免误以为尚未发送。
-    if (!edit && !data?.pending && !pending.current) return
+    // 单纯重载不触发应用退出清单，仍须让用户核对上次未完的回合。
+    if (!data?.pending) return
     const guard=(event:BeforeUnloadEvent)=>event.preventDefault()
     window.addEventListener('beforeunload',guard)
     return ()=>window.removeEventListener('beforeunload',guard)
-  },[edit,data?.pending,busy])
+  },[data?.pending])
   return {data,card,history,readHistory,error,incompatible:error===incompatible,busy,switching,open,run,draft,update,
     dirty:!!edit,reason,setReason,review,delivery,send,running,closeReview:()=>{setReview(undefined);setReason('')}}
 }

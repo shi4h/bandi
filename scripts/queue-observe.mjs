@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-/** 只读本次独立应用生成的版本 4 测试库。按受理次序编号，省去线程、回合、审批和本机路径。 */
+/** 只读本次独立应用生成的版本 5 测试库。按受理次序编号，省去线程、回合、审批和本机路径。 */
 export async function queueSnapshot({app,profile,folder},capacity) {
   const report=await app.evaluate(({app},{profile,folder})=>{
     const {dirname,basename,join}=process.getBuiltinModule('node:path')
@@ -18,7 +18,7 @@ export async function queueSnapshot({app,profile,folder},capacity) {
     try {
       // 先校验应用和表结构版本，拒绝按演练库字段解释来源不明的记录。
       if (db.prepare('PRAGMA application_id').get().application_id!==0x42445032||
-          db.prepare('PRAGMA user_version').get().user_version!==4) throw Error('队列观察版本不符')
+          db.prepare('PRAGMA user_version').get().user_version!==5) throw Error('队列观察版本不符')
       db.exec('BEGIN')
       // 用同一只读快照区分草案受理和分工确认，避免把其中任一时点记成实际启动。
       const tasks=db.prepare(`SELECT s.name AS scope,t.title,t.version,t.deliveryName AS delivery,

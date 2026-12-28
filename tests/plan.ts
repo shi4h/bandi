@@ -148,7 +148,8 @@ test('PLAN-01 同一草案先确认后续编辑改为原任务的待比较变更
   const saved=request(one,act(reviewed,{kind:'confirm',reviewId:reviewed.reviewId!}))
   other.form.feedback='待核对有效期'
   const conflict=two.handle({op:'plan',requestId:randomUUID(),command:act(other,{kind:'save',form:other.form})}).plan!
-  assert.match(conflict.problem!,/另一窗口/)
+  // 冲突提示只陈述服务已核实的版号，重复提交未必来自不同窗口。
+  assert.match(conflict.problem!,/此草案已确认为 v1/)
   const merged=request(two,act(conflict.model!,{kind:'rebase',form:other.form})).model!
   assert.equal(merged.taskId,saved.taskId)
   assert.equal(merged.baseVersion,1)

@@ -28,6 +28,9 @@ try {
   // 未安装工具时可用，伪造命令和文件入口在主进程被拒绝。
   assert.equal(await page.locator('aside').getByText('未检测到',{exact:true}).count(),2)
   assert.equal(await page.evaluate(async()=> (await window.bandi.request({op:'terminal'})).error),'INVALID_REQUEST')
+  // 普通应用复用同一界面构建，不能因此取得文件、终端、审批或独立复核演练的任何入口。
+  assert.ok(await page.evaluate(()=>!window.reviewDelivery&&!window.actionApproval&&!window.onActionChange&&
+    !window.fileTrial&&!window.checkout&&!window.manualTerminal&&!window.onManualTerminal))
   for(const width of [1440,1280,1024]) {
     await app.evaluate(({BrowserWindow},w)=>BrowserWindow.getAllWindows()[0].setContentSize(w,800),width)
     await page.waitForFunction(w=>innerWidth===w,width)
@@ -207,7 +210,8 @@ try {
   // 实窗断言失败时可能仍有未同步草稿，原生退出确认会遮住首个错误。仅在本次临时窗口清理时允许离开。
   await app.evaluate(({app,dialog},root)=>{
     if (app.getPath('userData')!==root) throw Error('测试窗口归属异常')
-    dialog.showMessageBoxSync=(_window,options)=>options.message.includes('待核实')?1:0
+    // 失联或仅剩草稿时标题不变，正文却可能不含“待核实”。旧判定会取消退出并遮住原断言。
+    dialog.showMessageBoxSync=(_window,options)=>options.title==='关闭工作空间'?1:0
   },root)
   await app.close()
 }

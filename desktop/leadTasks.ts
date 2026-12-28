@@ -1,6 +1,9 @@
 import type {DatabaseSync} from 'node:sqlite'
 import {taskDraft,taskTarget} from '../shared/taskTarget'
 import type {TaskCard,TaskContact,TaskDraft,TaskTarget} from '../shared/leadTasks'
+import {actionProjector} from './authProjection'
+import {initialReviewStep,reviewSummary} from './reviewSummary'
+import {isReviewStore} from './records'
 
 // 已确认版本固定提议、交付和执行署名。任期只决定项目联系人，换任不更改任何方案版本。
 export const leadTasksSchema=`
@@ -96,16 +99,26 @@ const cardsSql=`
   ORDER BY t.rowid DESC,r.rowid`
 
 const labels={waiting:'等待中',running:'执行中',done:'已完成',paused:'已暂停',unknown:'待核实',withdrawn:'已撤回'}
-type CardRow=Omit<TaskCard,'steps'|'lead'|'delivery'> & {
+type CardRow=Omit<TaskCard,'steps'|'lead'|'delivery'|'schedule'|'review'|'reviewStepId'> & {
   leadId:string|null,leadName:string|null,leadPermission:number,deliveryId:string,deliveryName:string,
   deliveryPermission:number,deliveryActive:number,id:string,stepTitle:string,state:keyof typeof labels,
   reason:string,approvalId:string|null,executor:string,refused:number,expired:number
 }
 
 /** 申请人固定为发起操作的步骤执行者，卡片仅作回查，不下发任何可操作的许可编号。 */
-function stepSummary(row:CardRow):TaskCard['steps'][number] {
+function stepSummary(row:CardRow,actions:ReturnType<typeof actionProjector>,project:boolean):TaskCard['steps'][number] {
   const {id,stepTitle:title,state,reason,executor}=row
   const step={id,title,status:labels[state],reason,executor}
+  if(actions){
+    // 专用库的临时待批号在拒绝、领取或完成时会清除。必须回查原操作，不能因此误报步骤仍在顺利执行。
+    const {scopeId,taskId,version}=row
+    const action=actions({scopeId,taskId,version,stepId:id},row.approvalId)
+    if(!action)return step
+    // 追加导致暂停或失联时保留原工作状态，操作回执不能让任务自动恢复或被标为已验收。
+    const status=state==='running'?action.status:step.status
+    const detail=state!=='running'&&reason?reason+' '+action.reason:action.reason
+    return {...step,status,reason:detail,applicant:executor,approval:action.approval,...(project?{actionLabel:'查看操作'}:{})}
+  }
   if (!row.approvalId) return step
   // 拒绝记录优先于后续撤权。已结束操作没有授权结果时不推断成功。
   let approval=state==='waiting'?'待授权':'结果待核对'
@@ -119,19 +132,28 @@ export function taskCards(db:DatabaseSync,scopeId?:string):TaskCard[] {
   if (scopeId!==undefined && !scopeId) throw Error('SCOPE_DENIED')
   const rows=db.prepare(cardsSql).all({$scope:scopeId??null}) as CardRow[]
   const cards:TaskCard[]=[]
+  const actions=actionProjector(db)
   for (const row of rows) {
     // 已排序的同一任务行相邻，不能按标题合并。撤任后保留交付署名，禁用联系入口。
-    const {scopeId,scopeName,taskId,title,version,proposer,leadRevision}=row
+    const {scopeName,taskId,title,version,proposer,leadRevision}=row
+    const summary=stepSummary(row,actions,scopeId!==undefined)
     const last=cards.at(-1)
-    if (last?.scopeId===scopeId && last.taskId===taskId) {
-      last.steps.push(stepSummary(row))
+    if (last?.scopeId===row.scopeId && last.taskId===taskId) {
+      last.steps.push(summary)
       continue
     }
     // 负责人空缺不能由交付人顶替，交付人换任与否只看已确认方案。
     const lead=row.leadId && row.leadName?
       {postId:row.leadId,name:row.leadName,permission:row.leadPermission,active:true}:null
     const delivery={postId:row.deliveryId,name:row.deliveryName,permission:row.deliveryPermission,active:!!row.deliveryActive}
-    cards.push({scopeId,scopeName,taskId,title,version,proposer,leadRevision,lead,delivery,steps:[stepSummary(row)]})
+    const card:TaskCard={scopeId:row.scopeId,scopeName,taskId,title,version,proposer,leadRevision,lead,delivery,steps:[summary]}
+    // 仅原项目提供准备入口，工作总览和简报只用当前有效的阶段定位，不能看到交接内容。
+    if (isReviewStore(db)) {
+      const target={scopeId:row.scopeId,taskId,version}
+      card.review=reviewSummary(db,target)
+      if (scopeId) card.reviewStepId=card.review?.stepId??initialReviewStep(db,target)
+    }
+    cards.push(card)
   }
   return cards
 }

@@ -1,6 +1,7 @@
 import {build} from 'esbuild'
 import {spawnSync} from 'node:child_process'
 import electron from 'electron'
+import {localGitTool} from './file-tools.mjs'
 
 // 系统 Node 可能没有 SQLite，使用已安装的 Electron 同款运行时，不启动应用或打开用户目录。
 const suites=['local','input','admission','readonly','events','history','accept','delivery','send','task','memory','dispatch','taskSources','memoryInput','memoryStop','memoryRules','cardReceipts','quick','document','taskDesk','taskProof','taskTrial','versions','feedback','revision','review','exportFile','export']
@@ -8,11 +9,49 @@ suites.push('projectIndex','orgWork','organization','lead','leadTasks')
 suites.push('planRules','planWork','planService','planRequest','plan')
 suites.push('queueMeter','queueSource','queueResources','queueRace','queueFailure','queueEdges','queueRecovery')
 suites.push('inboxPersonal','inboxProjects','inboxService')
-await build({entryPoints:suites.map(name=>'tests/'+name+'.ts'),platform:'node',target:'node24',
+const brief=['briefOrder','briefAccess','briefProjection','briefSampleTest','briefIsolation','briefService','briefStage']
+const checkout=['checkoutFiles','checkoutGit','manualTerminal','checkoutService','checkoutHost']
+const approval=['authContext','authLocal','authService','authRecovery','authProjection','authQueue']
+const reviews=['reviewSnapshot','reviewChecks','reviewSession','reviewQueue','reviewInbox','reviewLogin','reviewExport','reviewDrift',
+  'projectReview.test','projectDelivery.test','projectHandoff.test']
+const dual=['dualAdmission','dualProject','projectCodex','projectChange.test','projectSelection.test']
+const recovery=['recoveryImpact','recoveryQueue','recoveryExit','recoveryLocation']
+// 只有明确要求归档才收集脱敏场景，日常测试不改写记录。审批与只读文件演练分别统计实测项。
+const briefReport=process.argv.includes('--brief-report'),fileReport=process.argv.includes('--file-report')
+const authReport=process.argv.includes('--auth-report')
+const reviewReport=process.argv.includes('--review-report')
+const dualReport=process.argv.includes('--dual-report')
+const recoveryReport=process.argv.includes('--recovery-report')
+const report=briefReport||fileReport||authReport||reviewReport||dualReport||recoveryReport
+const fileOnly=fileReport||process.argv.includes('--file'),authOnly=authReport||process.argv.includes('--auth')
+const reviewOnly=reviewReport||process.argv.includes('--review')
+const dualOnly=dualReport||process.argv.includes('--dual')
+const recoveryOnly=recoveryReport||process.argv.includes('--recovery')
+// 研发复核用全新的双仓任务。个人文档的同名验收测试仍在原清单中，不能混入本批统计。
+const groups=[briefReport&&brief,fileOnly&&checkout,authOnly&&approval,reviewOnly&&reviews,dualOnly&&dual,recoveryOnly&&recovery].filter(Boolean)
+if(groups.length>1)throw Error('请分开运行各专项，避免混合验证范围。')
+const selected=groups[0]??[...suites,...brief,...checkout,...approval,...reviews,...dual,...recovery]
+// 文件专项与普通全量入口使用同一份本机 Git 核验结果。归档只需知道是否已找到，不传递实际安装位置。
+const git=briefReport||authOnly||dualOnly||recoveryOnly?'':localGitTool()
+await build({entryPoints:selected.map(name=>'tests/'+name+'.ts'),platform:'node',target:'node24',
   bundle:true,outdir:'dist/tests',outExtension:{'.js':'.cjs'}})
 // 文件读取和进程探针会替换内置方法。以文件为单位隔离进程，最多四个并行，不共享库或模拟状态。
-const files=suites.map(name=>'dist/tests/'+name+'.cjs')
+const files=selected.map(name=>'dist/tests/'+name+'.cjs')
+// 版本对照测试只在新建的合成目录内运行，不触碰本机真实客户端。工作线程使用原始模块向临时目录复制测试对象。
+if (selected.includes('dualProject')) files.push('scripts/test-dual-tools.mjs')
 const result=spawnSync(electron,['--test','--test-concurrency=4','--test-reporter=spec',...files],{
-  env:{...process.env,Path:'',PATH:'',ELECTRON_RUN_AS_NODE:'1'},stdio:'inherit'
+  env:{...process.env,Path:'',PATH:'',BANDI_TEST_GIT:git,ELECTRON_RUN_AS_NODE:'1'},
+  stdio:report?'pipe':'inherit',encoding:'utf8'
 })
 process.exitCode=result.status??1
+if(report){
+  process.stdout.write(result.stdout??'')
+  // 子进程失败或异常退出时仅反馈结果，不能用残缺输出覆盖上次完整记录。
+  if(result.status!==0)process.stderr.write(result.stderr??'')
+  else if(recoveryReport)(await import('./suite-report.mjs')).recordSuite(result.stdout,'p4-recovery')
+  else if(dualReport)(await import('./suite-report.mjs')).recordSuite(result.stdout,'p3-dual')
+  else if(reviewReport)(await import('./suite-report.mjs')).recordSuite(result.stdout,'p3-review')
+  else if(authReport)(await import('./suite-report.mjs')).recordSuite(result.stdout,'p3-auth')
+  else if(fileReport)(await import('./file-report.mjs')).recordChecks(result.stdout,!!git)
+  else (await import('./brief-report.mjs')).recordChecks(result.stdout)
+}

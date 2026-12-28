@@ -4,7 +4,9 @@ import type {PlanReview,PlanStep} from '../shared/planRules'
 import type {PlanHistory} from '../shared/planWork'
 import {registerLeadTask} from './leadTasks'
 import {registerWork} from './orgWork'
+import {consumeProjectDraft} from './projectPublication'
 import {registerQueue} from './queueRecords'
+import {isIsolatedProject} from './queueState'
 
 // 版本保存完整核对依据。逻辑步骤键只在任务内复用，实际等待项用独立标识，历史映射不可改写。
 export const planWorkSchema=`
@@ -199,10 +201,14 @@ export function requiredStarts(db:DatabaseSync,scope:string,taskId:string,proof:
 
 /** 已有执行尝试必须同时取得执行者明确接收和独立停止依据。未启动工作仅由用户核对新版。 */
 function requireReceipts(db:DatabaseSync,scope:string,d:Publish,change:Recorded) {
-  if (!requiredStarts(db,scope,d.taskId,change.proof).length) return
-  const checks=db.prepare(`SELECT kind FROM plan_events WHERE scope=? AND taskId=? AND draftId=?
+  const started=requiredStarts(db,scope,d.taskId,change.proof)
+  const checks=db.prepare(`SELECT kind,json_extract(proof,'$.origin') AS origin FROM plan_events WHERE scope=? AND taskId=? AND draftId=?
     AND version=? AND kind IN ('received','stopped')`).all(scope,d.taskId,d.draftId,change.version)
+  // 以前只看两条事件，断管后其他窗口仍可能配合旧草案提交。受控补充必须在原宿主实时核对期间消费同一许可。
+  const project=checks.some(row=>row.origin==='project')||isIsolatedProject(db)&&started.length>0
+  if (!started.length&&!project) return
   if (checks.length!==2) throw Error('OUTCOME_UNKNOWN')
+  if (project) consumeProjectDraft(db,{scope,taskId:d.taskId,baseVersion:d.baseVersion,draftId:d.draftId,original:change.requestId})
 }
 
 /** 发布前由服务验证本次草案、核对号、权限和差异。此处只生成本地等待工作，不启动任何客户端。 */
@@ -239,6 +245,46 @@ export function readPlanHistory(db:DatabaseSync,scope:string,taskId:string):Plan
 }
 
 type Receipt={attemptId:string,threadId:string,turnId:string,receiptId:string}
+type ProjectSignal=Decision & {
+  kind:'stopped'|'received',original:string,attemptId:string,writeReceipt:string,source:string,call:string
+}
+
+/** 由受控追加登记和新版发布共同核对原尝试，只有原队列与原工作均保持安全暂停时才返回原会话归属。 */
+export function stoppedProjectLane(db:DatabaseSync,scope:string,taskId:string,step:string,attemptId:string) {
+  const original=db.prepare(`SELECT q.lane FROM queue_live q JOIN queue_attempts a ON a.id=q.attemptId AND a.itemId=q.id
+    WHERE q.scope=? AND q.taskId=? AND q.step=? AND a.id=? AND q.state='stopped' AND q.workState='paused'
+    AND a.state='stopped' AND a.startedAt IS NOT NULL AND a.endedAt>=a.startedAt`).get(scope,taskId,step,attemptId)
+  if (!original) throw Error('OUTCOME_UNKNOWN')
+  return String(original.lane)
+}
+
+/** 仅供项目宿主把原卡的安全暂停和新线程接收分别落账。两次调用各有独立凭证，不沿用模拟执行者的回执。 */
+export function observeProjectSignal(db:DatabaseSync,scope:string,d:ProjectSignal) {
+  const current=baseline(db,scope,d)
+  const change=outstanding(db,scope,d.taskId).find(row=>row.requestId===d.original&&row.draftId===d.draftId)
+  if (!current||!change||change.version!==current.version||!/^[a-f0-9]{64}$/.test(d.source)) throw Error('REVISION_CONFLICT')
+  // 被追加冻结的实际步骤和结束的首笔尝试必须是同一个，旧任务的已停止事实不能跨版借用。
+  const started=requiredStarts(db,scope,d.taskId,change.proof)
+  const step=current.ids.get('login')
+  if (!step||started.length!==1||started[0].step!==step||started[0].attemptId!==d.attemptId||
+      started[0].attemptVersion!==current.version) throw Error('REVISION_CONFLICT')
+  // 两项事实均须有已结束调用和首笔真实写入。接收只用无目录的第二次调用，不冒充第一回合在线插入。
+  const lane=stoppedProjectLane(db,scope,d.taskId,step,d.attemptId)
+  const call=db.prepare(`SELECT paths FROM queue_calls WHERE scope=? AND taskId=? AND attemptId=? AND sessionId=? AND state='ended'`)
+    .get(scope,d.taskId,d.call,lane)
+  const written=db.prepare(`SELECT 1 FROM auth_evidence WHERE scope=? AND taskId=? AND step=? AND attemptId=?
+    AND state='succeeded' AND proved=1 AND receiptId=? AND json_extract(spec,'$.kind')='write'`)
+    .get(scope,d.taskId,step,d.attemptId,d.writeReceipt)
+  if (!call||!written) throw Error('OUTCOME_UNKNOWN')
+  // 先证明工作已安全停下，再核对同一补充的独立接收；两种事实都不等于用户确认新版。
+  const receiving=d.kind==='received'
+  const paused=db.prepare("SELECT 1 FROM plan_events WHERE scope=? AND taskId=? AND draftId=? AND kind='stopped'")
+    .get(scope,d.taskId,d.draftId)
+  if (receiving!==!!paused||receiving!==(d.call!==d.attemptId)||receiving&&call.paths!=='[]') throw Error('REVISION_CONFLICT')
+  const detail=receiving?'原任职已在新的只读回合确认接收补充，等待确认新版。':'原提议已结束，已核对写入回执，待批测试失效，工作安全暂停。'
+  const proof={origin:'project',original:d.original,attemptId:d.attemptId,writeReceipt:d.writeReceipt,source:d.source,call:d.call}
+  record(db,scope,d,{kind:d.kind,detail,proof})
+}
 type SampleSignal=Decision & {original:string,kind:'received'|'stopped',receipts:Receipt[]}
 
 /** 同一尝试可能被多份补充共同冻结。只结算第一次停止，后续各份必须核对原尝试已有的停止事实。 */

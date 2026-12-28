@@ -1,0 +1,76 @@
+{
+  "开始": "2026-12-28T02:43:31+00:00",
+  "客户端": "0.180.0-alpha.5.1",
+  "程序摘要": "354298e06c4272b6e5413bfd0554bc8f35e7862bc0dabe432909948964751beb",
+  "范围": "本轮新建持久化临时线程。只连本机环回替身，无第三方请求。禁用跨会话记忆，逐个重开后只按原线程号 thread/read 查询。",
+  "组别": [
+    {
+      "场景": "completed",
+      "原回合": {
+        "threadStatus": "idle",
+        "turnStatus": "completed"
+      },
+      "重开读取": {
+        "线程状态": "notLoaded",
+        "回合状态": "completed"
+      },
+      "业务判定": "正常结束",
+      "核对": {
+        "localInput": true,
+        "active": true,
+        "readOnly": true,
+        "memoryUnchanged": true,
+        "fullReadDeprecated": true,
+        "wrongWorkspaceDenied": true,
+        "wrongThreadDenied": true,
+        "wrongTurnDenied": true,
+        "resent": false
+      }
+    },
+    {
+      "场景": "interrupted",
+      "原回合": {
+        "threadStatus": "idle",
+        "turnStatus": "interrupted"
+      },
+      "重开读取": {
+        "线程状态": "notLoaded",
+        "回合状态": "interrupted"
+      },
+      "业务判定": "主动中断",
+      "核对": {
+        "localInput": true,
+        "active": true,
+        "readOnly": true,
+        "memoryUnchanged": true,
+        "fullReadDeprecated": true,
+        "wrongWorkspaceDenied": true,
+        "wrongThreadDenied": true,
+        "wrongTurnDenied": true,
+        "resent": false
+      }
+    },
+    {
+      "场景": "lost",
+      "原回合": null,
+      "重开读取": {
+        "线程状态": "notLoaded",
+        "回合状态": "interrupted"
+      },
+      "业务判定": "待核实",
+      "核对": {
+        "localInput": true,
+        "active": true,
+        "readOnly": true,
+        "memoryUnchanged": true,
+        "fullReadDeprecated": true,
+        "wrongWorkspaceDenied": true,
+        "wrongThreadDenied": true,
+        "wrongTurnDenied": true,
+        "resent": false
+      }
+    }
+  ],
+  "结束": "2026-12-28T02:43:36+00:00",
+  "限制": "仅验证此运行方式的中断、停止和定向查询。未恢复执行。正常提议和追加仍使用新临时线程。"
+}

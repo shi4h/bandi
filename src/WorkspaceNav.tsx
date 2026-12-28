@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
-import {Bell,ChevronRight,Ellipsis,Folder,LayoutList,MessageSquare,PanelsTopLeft,UserRound,Users} from 'lucide-react'
+import {Bell,ChevronRight,Folder,LayoutList,LogOut,MessageSquare,UserRound,Users} from 'lucide-react'
 import type {OrgView} from '../shared/org'
 import type {InboxDesk} from './useInbox'
 import avatar from './bot.svg'
@@ -14,6 +14,7 @@ type Props={
 type Menu=Props&{
   chats:{chatId:string,title:string}[],chatId?:string,lockedChat?:string,openChat:(id:string)=>void,home?:InboxDesk,
   showHome:()=>void,overview:boolean,unread:number,reminders:()=>void,returning:boolean
+  briefing:boolean,returnBrief?:()=>void
 }
 
 /** 仅读取侧栏名称和稳定编号。组织页已有当前清单，返回个人页时重读，绝不通过打开所有项目来填导航。 */
@@ -22,7 +23,7 @@ export function useScopes(enabled:boolean,inside:boolean) {
   useEffect(()=>{
     if (!enabled||inside) return
     let active=''
-    /** 用户切换页面或另一个窗口新建项目时只接受最后一份目录，不能借旧响应重新选中项目。 */
+    /** 用户切换页面或项目清单失效时只接受最后一份目录，不能借旧响应重新选中项目。 */
     function refresh(){
       const requestId=crypto.randomUUID()
       active=requestId
@@ -38,7 +39,7 @@ export function useScopes(enabled:boolean,inside:boolean) {
 }
 
 /** 组织管理和同窗切换使用相同范围。显示重名时补稳定编号，点击只传该行的编号，不能改投同名负责人。 */
-export function ScopeLinks({scopes,select,busy,active}:Props) {
+function ScopeLinks({scopes,select,busy,active}:Props) {
   return <>{(['project','team'] as const).map(kind=>{
     const list=scopes.filter(row=>row.kind===kind)
     if (!list.length&&kind==='team') return null
@@ -53,25 +54,6 @@ export function ScopeLinks({scopes,select,busy,active}:Props) {
   })}</>
 }
 
-/** 只有用户在窗口选项里明确要求才打开副窗。项目列表不再并列展示新窗口操作，避免把它当成必经入口。 */
-function WindowOptions({busy}:{busy:boolean}) {
-  const [shown,show]=useState(false)
-  const trigger=useRef<HTMLButtonElement>(null)
-  if (!window.openOrgWindow) return null
-  return <div className="windowOptions" onBlur={event=>{
-    if (!event.currentTarget.contains(event.relatedTarget)) show(false)
-  }} onKeyDown={event=>{
-    if (event.key==='Escape') {show(false);trigger.current?.focus()}
-  }}>
-    <button ref={trigger} className="nav" aria-expanded={shown} disabled={busy} onClick={()=>show(!shown)}>
-      <Ellipsis/>窗口选项</button>
-    {shown&&<button className="nav windowExtra" disabled={busy} onClick={()=>{
-      show(false)
-      void window.openOrgWindow?.()
-    }}><PanelsTopLeft/>另开组织窗口</button>}
-  </div>
-}
-
 // 位置只属于当前窗口的导航。切换中栏时保留左侧滚动位置，不将其他项目的表单或输入留在页面上。
 let lastTop=0
 
@@ -80,7 +62,7 @@ export function WorkspaceNav(props:Menu) {
   const {busy,chats,chatId,openChat,scopes,active,select,home,showHome,overview,returning}=props
   const root=useRef<HTMLElement>(null)
   const personal=scopes.find(scope=>scope.kind==='personal')
-  const pending=home?.view?.pending
+  const pending=props.briefing?undefined:home?.view?.pending
   useLayoutEffect(()=>{
     const nav=root.current!
     nav.scrollTop=lastTop
@@ -101,9 +83,10 @@ export function WorkspaceNav(props:Menu) {
           <button aria-label="工作总览" className={'nav flex'+(overview?' active':'')} disabled={busy}
             onClick={showHome}><LayoutList/>工作总览
             {pending!==undefined&&pending>0&&<span className="pill">{pending}</span>}</button>
-          <button className="navBell center" title="通知记录" aria-label="通知记录" disabled={busy}
-            data-unread={props.unread>0} onClick={props.reminders}><Bell/></button>
+          {!props.briefing&&<button className="navBell center" title="通知记录" aria-label="通知记录" disabled={busy}
+            data-unread={props.unread>0} onClick={props.reminders}><Bell/></button>}
         </div>
+        {props.returnBrief&&<button className="link row navNext" disabled={busy} onClick={props.returnBrief}>返回简报<ChevronRight/></button>}
         {returning?<button disabled={busy} className="link row navNext" onClick={showHome}>返回总览<ChevronRight/></button>:
           !overview&&!!pending&&<button className="link row navNext" disabled={busy||home.busy}
             onClick={home.next}>查看下一项<ChevronRight/></button>}
@@ -114,6 +97,9 @@ export function WorkspaceNav(props:Menu) {
     <button className={'nav'+(personal&&active===personal.id?' active':'')} disabled={busy||!personal}
       onClick={()=>personal&&select(personal.id)}><Users/>AI 组织</button>
     <ScopeLinks scopes={scopes} select={select} busy={busy} active={active}/>
-    <WindowOptions busy={busy}/>
+    {/* 单窗退出沿用标题栏的未保存检查，避免只剩一项的菜单遮住操作。 */}
+    <div className="workspaceExit">
+      <button className="nav" disabled={busy} onClick={()=>void window.bandi.control('quit')}><LogOut/>退出应用</button>
+    </div>
   </nav>
 }

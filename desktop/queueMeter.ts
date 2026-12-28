@@ -99,12 +99,14 @@ function normalized(target:MeterTarget):MeterTarget {
 
 /** 先核对串行会话及跨项目共用的物理目录，再核对并发名额与任务额度。不披露其他项目路径。 */
 function reason(db:DatabaseSync,target:MeterTarget,view:Meter):Reason {
-  const active=db.prepare("SELECT sessionId,paths FROM queue_calls WHERE state IN ('held','started')").all()
-  if (active.some(row=>row.sessionId===target.sessionId)) return 'session'
-  if (target.paths.length) for (const row of active) {
-    // 父目录与子目录任一方先取得占位都冲突。未启动、已结束的历史项不再参与比较。
-    const held:string[]=JSON.parse(String(row.paths))
-    if (held.some(path=>target.paths.some(next=>next.startsWith(path)||path.startsWith(next)))) return 'directory'
+  if (view.occupied) {
+    // 按项目读等待状态时，原查询会把全局占用者的会话和路径带出数据库。仅取当前会话冲突与否。
+    const busy=db.prepare("SELECT 1 FROM queue_calls WHERE sessionId=? AND state IN ('held','started')").get(target.sessionId)
+    if (busy) return 'session'
+    // 目录互斥仍须覆盖跨项目共用目录。只在库内按规范化分隔符比较前缀，避免把 % 与 _ 当成通配符。
+    if (target.paths.length&&db.prepare(`SELECT 1 FROM queue_calls q, json_each(q.paths) held, json_each(?) next
+      WHERE q.state IN ('held','started') AND (instr(next.value,held.value)=1 OR instr(held.value,next.value)=1)
+      LIMIT 1`).get(JSON.stringify(target.paths))) return 'directory'
   }
   if (view.occupied>=view.capacity) return 'capacity'
   if (target.taskId!==null&&view.used+view.held>=view.limit) return 'budget'

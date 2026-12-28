@@ -173,7 +173,7 @@ function Summary({view,close}:{view?:InboxView,close?:()=>void}) {
 }
 
 /** 导航由工作空间提供。宽屏沿用三栏，窄屏只在用户要求时展开摘要，查看下一项交给原待办服务核对。 */
-export function InboxPage({nav,desk}:{nav:ReactNode,desk:InboxDesk}) {
+export function InboxPage({nav,desk,compare}:{nav:ReactNode,desk:InboxDesk,compare:()=>void}) {
   const {view,filter,busy,error,notice,refresh,next}=desk
   const drawer=useRef<HTMLDialogElement>(null)
   const [collapsed,collapse]=useState(false)
@@ -196,6 +196,7 @@ export function InboxPage({nav,desk}:{nav:ReactNode,desk:InboxDesk}) {
       <div className="top spread">
         <h2>工作总览</h2>
         <div className="row headActions">
+          <button className="link row" disabled={busy} onClick={compare}>项目简报<ChevronRight/></button>
           <button className="link row" disabled={busy} onClick={refresh}><RefreshCw/>刷新</button>
           <button className="row" aria-label="切换摘要" onClick={toggle}><PanelRight/>摘要</button>
           {pending&&<button className="btn primary" disabled={busy||!!error||!view?.total} onClick={next}>查看下一项</button>}

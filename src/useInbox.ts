@@ -48,7 +48,7 @@ function shown(item:InboxItem) {
   return false
 }
 
-/** 记录用户已看到的提醒。仅确认当前印记，不删除待办。跨窗事件和滚动合并在一次绘制后检查。 */
+/** 记录用户已看到的提醒。仅确认当前印记，不删除待办。待办变更和滚动合并在一次绘制后检查。 */
 function useVisibleNotices(view:InboxView|undefined) {
   const [seen,remember]=useState<Set<string>>(new Set())
   useEffect(()=>{
@@ -85,7 +85,7 @@ function useVisibleNotices(view:InboxView|undefined) {
   return view?.notices.filter(n=>!seen.has(n.stamp))??[]
 }
 
-/** 主窗保持筛选与页数。普通聊天和副窗没有总览能力，用户主动点击才定位，异步通知只请求新快照。 */
+/** 主窗保持筛选与页数。普通聊天没有总览能力，用户主动点击才定位，异步通知只请求新快照。 */
 export function useInbox({enabled,overview,open}:Options) {
   const [filter,choose]=useState<InboxFilter>(initial)
   const [view,display]=useState<InboxView>()

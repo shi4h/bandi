@@ -1,0 +1,33 @@
+/* 复用原生核对弹窗的关闭、按钮和滚动行为。上下固定任务与本次决定，中栏独立容纳证据和历史。 */
+.picker.decision:has(.deliveryReview){width:min(820px,calc(100vw - 64px));max-height:90dvh}
+.deliveryReview{gap:14px;min-height:0;font-size:14px;color:var(--ink);line-height:1.6}
+.deliveryReview header,.deliveryReview footer{flex:none}
+.deliveryReview header .spread,.deliveryReview footer{flex-wrap:wrap}
+.deliveryReview header h3{margin:6px 0}
+.deliveryReview .deliveryNotice{font-size:13px;color:var(--amber)}
+.deliveryReview footer{justify-content:flex-end;padding-top:14px;border-top:1px solid var(--line)}
+.deliveryReview .deliveryBody{padding:1px 9px 1px 2px}
+.deliveryBody .warm,.deliveryBody .mute,.deliveryReview .opinions{font-size:13px}
+.deliveryBody .deliveryHint{margin-top:10px;padding:8px 12px;background:var(--pale);color:#514587;border-radius:9px;font-size:13px}
+.deliverySection{border-top:1px solid var(--line);margin-top:12px;padding-top:12px;font-size:13px}
+.deliverySection.small{font-size:12px}
+.deliverySection .spread{flex-wrap:wrap}
+.deliverySection b,.deliveryHistory>details>summary{font-size:14px}
+.deliveryReview details{margin-top:5px;color:var(--ink)}
+.deliveryReview summary{width:fit-content;max-width:100%;cursor:pointer}
+.deliveryReview details[open]>summary{margin-bottom:5px}
+.deliveryHistory>details{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.deliveryHistory>details>summary{font-weight:600}
+/* 新旧时长与交接清单成对对照。长文件名和原文允许折行，窄窗口不截断测试观察值。 */
+.deliveryPair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.deliveryPair>div,.deliveryFile pre{padding:10px 12px;background:#f7f8fb;border-radius:8px}
+.deliveryFiles{margin-top:10px}
+.deliveryFile pre{margin:6px 0;white-space:pre-wrap;font:13px/1.65 Consolas,"Microsoft YaHei UI",monospace;overflow-wrap:anywhere}
+.deliveryChecks>p{margin:2px 0 6px}
+.deliveryCheck{display:grid;grid-template-columns:42px minmax(0,1fr);gap:5px;margin-top:3px}
+.deliveryGood{color:var(--green)}
+.deliveryChecks summary{color:var(--purple)}
+.deliveryReturn label{display:block;margin:14px 0 6px}
+.deliveryReturn textarea{min-height:86px}
+@media(max-width:760px){.deliveryPair{grid-template-columns:minmax(0,1fr)}}
+@media(max-height:720px){.deliveryReview{gap:9px}.deliveryReview footer{padding-top:9px}}

@@ -1,0 +1,61 @@
+{
+  "时间": "2026-12-28T04:38:49.977Z",
+  "范围": "Windows x64 独立实窗测试包，仅静态核验，未安装、升级、卸载或签名",
+  "构建": {
+    "version": "0.1.0",
+    "engine": "45.8.2",
+    "dependencies": {
+      "react": {
+        "version": "19.3.1",
+        "license": "MIT"
+      },
+      "react-dom": {
+        "version": "19.3.1",
+        "license": "MIT"
+      },
+      "scheduler": {
+        "version": "0.28.0",
+        "license": "MIT"
+      },
+      "lucide-react": {
+        "version": "0.577.0",
+        "license": "ISC"
+      },
+      "@xterm/xterm": {
+        "version": "6.0.0",
+        "license": "MIT"
+      },
+      "@xterm/addon-fit": {
+        "version": "0.11.0",
+        "license": "MIT"
+      },
+      "zod": {
+        "version": "4.6.7",
+        "license": "MIT"
+      },
+      "node-pty": {
+        "version": "1.1.0",
+        "license": "MIT"
+      }
+    },
+    "sha256": "29a703ef0874978d6f3bf565c658ee3e71ec6637c48cdd214493a1b3a25d0f96"
+  },
+  "清单摘要": "5d3c877777d149bbf91e9cc2766f46512856863de231fdf42851cc06024eeded",
+  "校验": {
+    "ok": true,
+    "version": "0.1.0",
+    "arch": "x64",
+    "scope": "per-user",
+    "root": "LocalAppDataFolder/BandiW19Trial",
+    "files": 104,
+    "bytes": 379831347,
+    "verified": 104,
+    "cabinetBytes": 159607208,
+    "cabinetSha256": "c3513fc96710f06ded7148c3a8e0c8f29cf578a5686b88f8311f25cc036a685c",
+    "msiBytes": 159805440,
+    "msiSha256": "106e925058c91b4031a81ab67c748b14628cb430216098d91a99e823cbf779ca",
+    "tables": 11,
+    "actions": 16,
+    "customActions": 0
+  }
+}

@@ -92,6 +92,7 @@ export type Answer={
 }
 export type Notice={type:'offline'}
 export interface LocalBridge {
+  inspectDrafts:(read:()=>import('./exit').ExitDrafts)=>void
   request:(intent:Action)=>Promise<Answer>
   listen:(listener:(notice:Notice)=>void)=>()=>void
   control:(action:'min'|'max'|'quit')=>Promise<void>

@@ -4,6 +4,7 @@ import type {DocumentVersion} from '../desktop/document'
 import type {Workspace} from './DecisionPanel'
 import type {Change} from './DocumentReview'
 import {VersionConflict} from './useWorkspace'
+import {useExitDrafts} from './useExitDrafts'
 
 export type PreviewProps={
   workspace:Workspace;work:NonNullable<TaskStatus['work']>;document:DocumentVersion
@@ -27,6 +28,9 @@ export function useRevision({workspace:w,work,document:doc,update,close}:Preview
   // 独立验证只核对首版成功和来源。不开放编辑、退回或验收，服务端也单独检查试验身份。
   const editable=current&&!work.trial&&!history.returned&&work.state==='submitted'&&!stale&&!work.review?.accepted
   const diverged=!!change&&change.base.version!==doc.version
+  // 原关闭保护仅覆盖弹窗内部，直接关桌面窗口会丢掉正文和退回意见。比较编辑开始时的基准，避免空编辑误报。
+  useExitDrafts('document',()=>Number(change?.kind==='edit'?change.body!==change.base.body:
+    !!change?.items.some(item=>item.text||item.required)))
 
   /** 所有版本决定串行发送一次。始终按原任务及确认标识接收，不能用旧页的回执覆盖别的任务。 */
   async function apply(operation:Operation) {

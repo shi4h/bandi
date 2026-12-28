@@ -15,8 +15,8 @@ async function verify(context) {
   assert.equal(folder,join(root,'app'))
   assert.equal(profile,join(root,'profile'))
   const page=await app.firstWindow()
-  // 正式构建、组织副窗以及没有明确开启演练的临时包，均不能使用这个夹具。
-  assert.ok(await page.evaluate(()=>window.queueTrial===true&&window.orgSecondary===false))
+  // 正式构建以及没有明确开启演练的临时包，均不能使用这个夹具。
+  assert.ok(await page.evaluate(()=>window.queueTrial===true&&!('orgSecondary' in window)))
   await app.evaluate(({app},{root,folder,profile})=>{
     const {join,basename}=process.getBuiltinModule('node:path')
     const {lstatSync}=process.getBuiltinModule('node:fs')
@@ -31,7 +31,7 @@ async function verify(context) {
     try {
       // 只读探针核实已初始化的本轮版本。拒绝旧库或普通应用库，不尝试建表和修订。
       if (db.prepare('PRAGMA application_id').get().application_id!==0x42445032||
-        db.prepare('PRAGMA user_version').get().user_version!==4) throw Error('需要已打开的版本 4 演练库')
+        db.prepare('PRAGMA user_version').get().user_version!==5) throw Error('需要已打开的版本 5 演练库')
     } finally {db.close()}
   },{root,folder,profile})
 }

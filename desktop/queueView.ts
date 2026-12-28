@@ -4,7 +4,7 @@ import {canReceive} from './queueFacts'
 import {meterView} from './queueMeter'
 import {checkSource} from './queueSource'
 import {fingerprint,items,type Item} from './queueRecords'
-import {describe,options,stepWithdrawn} from './queueState'
+import {describe,isIsolatedProject,options,stepWithdrawn} from './queueState'
 import {impacts,type Preview} from './queueImpact'
 
 /** 项目负责人随任期更新，交付人取最后确认版。普通提问在主会话独立成组，不形成任务卡。 */
@@ -38,7 +38,8 @@ function preview(db:DatabaseSync,item:Item) {
 /** 计算核对时的具体影响，包括同会话后续和依赖工作。不给窗口下发可复用的尝试凭证。 */
 function rowOf(db:DatabaseSync,item:Item,version:number,summary:Preview):QueueRow {
   const controls=options(db,item)
-  if (canReceive(db,item)) controls.signals.push('received')
+  // 追加后原生接收必须有单独的真实证据。普通演练才允许从队列手动补充模拟结果。
+  if (!isIsolatedProject(db)&&canReceive(db,item)) controls.signals.push('received')
   const {position,title,withdrawImpact}=summary
   const actionable=controls.actions.some(action=>action==='stop'||action==='pause'||action==='withdraw')
   const impact=actionable?summary.impact:[]

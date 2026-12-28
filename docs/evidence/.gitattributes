@@ -1,0 +1,5 @@
+# W19 的安装清单、静态回执及实窗报告按完整字节核对。检出后更换行尾会使原始摘要失效。
+p4-win-msi*/*.json -text
+p4-win-trial*/*.json -text
+p4-win-installed*/*.json -text
+p4-win-single*/*.json -text

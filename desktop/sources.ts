@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto'
-import {closeSync,fstatSync,lstatSync,openSync,readSync,realpathSync} from 'node:fs'
+import {closeSync,fstatSync,lstatSync,openSync,readSync,realpathSync,type BigIntStats} from 'node:fs'
 import {basename,extname,resolve} from 'node:path'
 import {workbook,type Part} from './xlsx'
 import type {Address} from './records'
@@ -10,17 +10,22 @@ type Resource={id:string;path:string;version:string;location:string}
 export type Reference=Omit<Resource,'path'>&{name:string;error?:string}
 const limit=1024*1024
 
-/** 仅读取选择器返回的本地常规文件，拒绝符号链接、重定向、设备及无限增长的输入。 */
-function readFile(path:string) {
+/** 有界读取宿主选定的常规文件并返回原字节和来源版本。项目文件还须在读前读后核对句柄与原清单，个人资料沿用原版本算法。 */
+export function readLocalFile(path:string,verify?:(info:BigIntStats)=>void) {
   if (!/^[a-z]:[\\/][^:]+$/i.test(path) || lstatSync(path).isSymbolicLink() ||
       realpathSync.native(path).toLowerCase()!==resolve(path).toLowerCase()) throw Error()
   const fd=openSync(path,'r')
   try {
     const info=fstatSync(fd,{bigint:true})
+    // 文件展示与打开之间若发生替换，必须在读取任何正文前比对对象身份，不能只凭同名路径放行。
+    verify?.(info)
     if (!info.isFile() || info.size>limit) throw Error()
     const bytes=Buffer.alloc(Number(info.size))
     // 读取前后核对句柄状态，替换为同内容新文件也视作需要重选。
-    if (readSync(fd,bytes)!==bytes.length || fstatSync(fd,{bigint:true}).mtimeNs!==info.mtimeNs) throw Error()
+    if (readSync(fd,bytes)!==bytes.length) throw Error()
+    const after=fstatSync(fd,{bigint:true})
+    verify?.(after)
+    if (after.mtimeNs!==info.mtimeNs) throw Error()
     const version=createHash('sha256').update([info.dev,info.ino,info.birthtimeNs,info.mtimeNs].join('/')).update(bytes).digest('hex')
     return {bytes,version}
   } finally {closeSync(fd)}
@@ -32,7 +37,7 @@ export function preview(path:string,id:string=randomUUID(),expected=''):Preview 
   try {
     const format=extname(path).toLowerCase()
     if (!['.md','.txt','.xlsx'].includes(format)) return {...base,error:'不支持此格式'}
-    const {bytes,version}=readFile(path)
+    const {bytes,version}=readLocalFile(path)
     if (expected && expected!==version) return {...base,error:'资料已变化，请重新选择'}
     // UTF-8 文本以空行分段。拒绝无法解码的资料，不静默截断。
     const parts:Part[]=format==='.xlsx'?workbook(bytes):paragraphs(bytes)

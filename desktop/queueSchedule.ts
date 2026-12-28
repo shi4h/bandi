@@ -2,10 +2,24 @@ import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {reserveCall,settleCall} from './queueMeter'
 import {atomic,attemptOf,itemOf,items,logEvent,meterTarget,move,type Attempt,type Item} from './queueRecords'
-import {barrier,frozen,pauseLater,pauseOne,syncStep} from './queueState'
+import {barrier,frozen,isIsolatedProject,pauseLater,pauseOne,syncStep} from './queueState'
 import {checkSource} from './queueSource'
 
 export type Ticket=Pick<Attempt,'id'|'itemId'|'threadId'|'turnId'>
+export type CallOrigin='sample'|'proposal'|'recheck'|'handoff'
+
+/** 仅拒绝专用连接中的演练来源。内部直接调用可能绕过窗口禁令，故在写入原尝试、额度或接收事实前再次分流。 */
+export function requireCallOrigin(db:DatabaseSync,origin:CallOrigin) {
+  if (isIsolatedProject(db)&&origin==='sample') throw Error('SCOPE_DENIED')
+}
+
+// 消费同一套额度时也要说明实际端点，避免把本机补测写成外发或把独立引擎写成模拟会话。
+const starts:Record<CallOrigin,[string,string]>={
+  sample:['模拟已启动','隔离模拟端已启动。'],
+  proposal:['提议回合已启动','已核实只读提议回合，操作另行核对。'],
+  recheck:['本机补测已启动','已开始核对本版列顺序与空房间号用例。'],
+  handoff:['独立复核已启动','已核实 Antigravity 的本次独立会话和回合。']
+}
 
 /** 不凭标题、活动窗口或同一会话猜回合。已替换的尝试、重复终态及错配回执都无权推进队列。 */
 export function original(db:DatabaseSync,ticket:Ticket) {
@@ -16,8 +30,8 @@ export function original(db:DatabaseSync,ticket:Ticket) {
   return {item,attempt}
 }
 
-/** 在写事务中只预留一次，保存唯一尝试与回合。后续普通问题、任务重试均不借用个人聊天线程。 */
-function allocate(db:DatabaseSync,item:Item) {
+/** 普通调度和专用复核各自核对准入后，在同一写事务按原条目预留。返回唯一尝试凭证，不代表已启动。 */
+export function allocate(db:DatabaseSync,item:Item) {
   const id=randomUUID(),turnId=randomUUID()
   if (!reserveCall(db,meterTarget(item),id)) throw Error('REVISION_CONFLICT')
   // 同会话按原配置顺序继续。用户明确重试已中断的工作时，用独立的新线程避免带入已失败回合。
@@ -27,7 +41,7 @@ function allocate(db:DatabaseSync,item:Item) {
   const threadId=item.attemptId||prior?.state!=='done'?randomUUID():String(prior.threadId)
   db.prepare(`INSERT INTO queue_attempts(id,itemId,threadId,turnId,state) VALUES(?,?,?,?,'claimed')`)
     .run(id,item.id,threadId,turnId)
-  // PLAN-01 只接收本机模拟端核实过的原尝试，后续追加必须能回指冻结时的版本和工作号。
+  // 追加与交接均需回指领取时的工作号和分工版。共用登记只证明队列归属，真实端点还须另查原生回执。
   if (item.taskId) db.prepare('INSERT INTO plan_sample_attempts VALUES(?,?,?,?,?,?,?)')
     .run(item.scope,item.taskId,item.source.version,item.step,id,threadId,turnId)
   const next=move(db,item,'claimed','已预留，尚未核实启动。',id)
@@ -85,21 +99,30 @@ function unresolved(db:DatabaseSync,item:Item,why:string) {
 /** 仅独立队列演练服务重开时调用一次。新窗口、只读观察者和并发连接不宣告原服务失联。 */
 export function recoverQueue(db:DatabaseSync) {
   atomic(db,()=>{
+    // 仅实际重开服务才撤下旧尝试的调度标记。保留名额、预留和已用次数，补到终态也不能连带派发。
+    const disarm=db.prepare('UPDATE queue_items SET armed=0 WHERE id=? AND attemptId=? AND armed>0')
     for (const item of items(db)) {
-      if (!['claimed','running','stopping'].includes(item.state)) continue
-      // 关闭应用不代表回合结束。按原尝试是否已启动区分补证入口，不能提前释放任一占用。
+      if (!['claimed','running','stopping','unknown'].includes(item.state)) continue
       const attempt=attemptOf(db,item)
-      if (!attempt.endedAt) unresolved(db,item,attempt.startedAt?
+      if (attempt.endedAt) continue
+      // 重开前已经待核实的回合也属于旧服务。沿用其原事件和核对号，不再写一次失联或重复暂停下游。
+      disarm.run(item.id,attempt.id)
+      if (item.state==='unknown') continue
+      unresolved(db,item,attempt.startedAt?
         '服务已重开，原回合是否结束待核实，继续占用名额。':'启动回执缺失，保留预留，请核实原尝试。')
     }
   })
 }
 
-/** 原尝试明确未启动才归还额度，失联后人工核实到已启动则保留原尝试，绝不再次发起。 */
-export function applyStart(db:DatabaseSync,ticket:Ticket,fact:'started'|'notStarted'|'unknown') {
+/** 按原凭证登记启动。专用连接只接纳宿主核验的来源，只有明确未启动才退款，来源本身不提供额外授权。 */
+export function applyStart(db:DatabaseSync,ticket:Ticket,fact:'started'|'notStarted'|'unknown',origin:CallOrigin='sample') {
   if (!db.isTransaction) throw Error('INVALID_REQUEST')
+  // 只在调度器拦截会漏掉直接传入原预留号的模拟启动或退款，必须先核对来源再接触预留。
+  requireCallOrigin(db,origin)
   const {item,attempt}=original(db,ticket)
   if (!['claimed','unknown'].includes(item.state)||attempt.startedAt) throw Error('REVISION_CONFLICT')
+  // 重开后再收到同一次启动失联会重复写事件、使核实按钮无故过期。仅接受新证据，保留原预留和修订。
+  if (fact==='unknown'&&item.state==='unknown') throw Error('REVISION_CONFLICT')
   if (fact==='unknown') return unresolved(db,item,'启动结果未知，保留占用，禁止重新投递。')
   // 只有确定事实可结算。确证未启动仍要留一条失败记录，避免再调度时悄悄重发。
   settleCall(db,ticket.id,fact)
@@ -114,13 +137,14 @@ export function applyStart(db:DatabaseSync,ticket:Ticket,fact:'started'|'notStar
     else syncStep(db,next)
     return pauseLater(db,next)
   }
-  // 启动时间在此表示收到模拟端确认的本机时点。与预留分开，不按确认耗时推算客户端实际用量。
+  // 启动时间指宿主核实本次调用的本机时点，不推算远端实际开始时间、费用或副作用。
   db.prepare(`UPDATE queue_attempts SET state='running',startedAt=strftime('%Y-%m-%dT%H:%M:%fZ','now')
     WHERE id=?`).run(ticket.id)
   db.prepare('UPDATE org_work SET hasAttempt=1 WHERE scope=? AND id=?').run(item.scope,item.step)
-  const next=move(db,item,'running','隔离模拟端已启动。')
+  const [title,reason]=starts[origin]
+  const next=move(db,item,'running',reason)
   // 事件和工作卡必须同时承认本次启动，避免已有调用被组织页当成待发工作撤回。
-  logEvent(db,next,'模拟已启动',item.source.engine+' · '+item.source.executor)
+  logEvent(db,next,title,item.source.engine+' · '+item.source.executor)
   syncStep(db,next)
 }
 
@@ -132,6 +156,8 @@ export function startFact(db:DatabaseSync,ticket:Ticket,fact:'started'|'notStart
 /** 在隔离包中按可选范围调度，返回实际变动的范围。投递期间不持有写锁，等待项不阻挡其他会话。 */
 export function schedule(db:DatabaseSync,scope?:string) {
   const changed=new Set<string>()
+  // 新项目中的原生回执与模拟调度严格互斥。即使后续补足复核额度，也不能由模拟器替真实引擎领取。
+  if (isIsolatedProject(db)) return changed
   for (const item of items(db,scope)) {
     if (item.state!=='queued'||!item.armed) continue
     const ticket=claim(db,item,changed)

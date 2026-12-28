@@ -1,13 +1,15 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {useLayoutEffect,useRef,useState} from 'react'
+import {useExitDrafts} from './useExitDrafts'
 import type {PlanEdit,PlanModel} from '../shared/plan'
 import type {PlanForm} from '../shared/planRules'
 import {DecisionPanel} from './DecisionPanel'
 import {PlanFields,PlanSteps,planProblem} from './PlanSteps'
+import {PlanLocalText} from './planLocalText'
 import {Summary,Snapshot,Supplement} from './PlanSummary'
 import './planEditor.css'
 
 type Props={model:PlanModel,send:(command:PlanEdit)=>Promise<boolean>,close:()=>void,busy:boolean,
-  onSupplement?:(text:string)=>void}
+  revoked?:boolean,countedReply?:()=>boolean,onSupplement?:(text:string)=>void}
 type Version=PlanModel['history']['versions'][number]
 
 /** 浏览已确认的版本时保留本地草稿。选项是只读版号，历史回执始终不能触发确认。 */
@@ -18,20 +20,6 @@ function Versions({versions,value,set}:{versions:Version[],value:Version,set:(ve
     </select></label>
     <small title={value.requestId}>{new Date(value.confirmedAt).toLocaleString('zh-CN')} · 只读</small>
   </div>
-}
-
-/** 阻止窗口退出静默丢失编辑。只在存在未提交内容时注册，已保存草案可以直接离开。 */
-function usePendingChanges(dirty:boolean){
-  useEffect(()=>{
-    if(!dirty)return
-    /** 交由桌面窗口处理离开申请，不在卸载过程中写库或隐式提交。 */
-    function guard(event:BeforeUnloadEvent){
-      event.preventDefault()
-      event.returnValue=true
-    }
-    window.addEventListener('beforeunload',guard)
-    return ()=>window.removeEventListener('beforeunload',guard)
-  },[dirty])
 }
 
 /** 连按 Esc 时原生对话框可能跳过第二次取消保护。只接管本卡的退出键，交由同一关闭判断保护未保存内容。 */
@@ -54,8 +42,9 @@ function useEditorEscape(dismiss:()=>void){
 }
 
 /** 同一个窗口会话里的草案、补充与确认共用一个决定框。失败只更新提示，成功才用服务回传的草案替换编辑。 */
-export function PlanEditor({model,send,close,busy,onSupplement}:Props){
+export function PlanEditor({model,send,close,busy,onSupplement,revoked,countedReply}:Props){
   const [edits,setEdits]=useState<PlanForm>()
+  const [typed]=useState(()=>new PlanLocalText())
   const [body,setBody]=useState<string>()
   const [affected,setAffected]=useState<string[]>([])
   const [reason,setReason]=useState('')
@@ -77,14 +66,24 @@ export function PlanEditor({model,send,close,busy,onSupplement}:Props){
   const supplement=!!taskId&&!!model.body&&!model.recorded&&!readOnly
   // 首次进入时暂存的正文也属于用户内容。留存后则只提示相对服务最后一次保存的改动。
   const dirty=!!edits&&JSON.stringify(edits)!==JSON.stringify(model.form)
-  const pending=dirty||rebased||!!affected.length||body!==undefined&&body!==model.body||!!reason.trim()||
+  const remaining=revoked?typed.remaining(form,body!==model.body?body:undefined,reason):''
+  const pending=revoked?!!remaining:dirty||rebased||!!affected.length||body!==undefined&&body!==model.body||!!reason.trim()||
     (!readOnly&&!model.revision&&!!(supplement||!taskId&&form.goal))
-  usePendingChanges(pending)
+  // 原入口已按同一份待发回复计数，打开影响核对不能重复报一份分工编辑。独立变更和联系草稿不共用该键。
+  useExitDrafts('plan',()=>Number(pending&&!(supplement&&countedReply?.())))
+  // 无本人文字时无需用户确认放弃，立即退出只读详情和已撤销的决定，不能等刷新后才隐藏。
+  useLayoutEffect(()=>{if(revoked&&!remaining)close()},[revoked,remaining,close])
   // 发生冲突时隐藏过期核对，不自动用最新版本的步骤覆盖本地选择。
   const approved=readOnly||history
   const review=approved?current?.review:preview&&!warning?model.review:undefined
   const base=versions.find(row=>row.version===(approved&&current?current.version-1:baseVersion))
   const problem=planProblem(form,context)
+
+  /** 仅在本人输入时登记变化。对照当前服务原稿剔除已还原字段，重比前后由原步骤键保留本人文字。 */
+  function change(next:PlanForm){
+    typed.change(model.form,form,next)
+    setEdits(next)
+  }
 
   /** 同一按钮在父层忙碌状态生效前也只能提交一次。重新比较若遇到半填表单，保留输入并重选提议人。 */
   async function act(command:PlanEdit){
@@ -96,7 +95,10 @@ export function PlanEditor({model,send,close,busy,onSupplement}:Props){
       setEdits(command.kind==='rebase'&&dirty&&!command.form?
         {...form,proposer:{role:'user',postId:'',leadRevision:0}}:undefined)
       // 记录前若另一窗口更新了版本，重比要清除旧步骤勾选，但不能连用户改写的补充正文一起丢弃。
-      if(command.kind!=='rebase')setBody(undefined)
+      if(command.kind!=='rebase'){
+        typed.clear()
+        setBody(undefined)
+      }
       setRebased(command.kind==='rebase'&&!readOnly&&!supplement)
       setAffected([])
       setPreview(command.kind==='review')
@@ -160,9 +162,22 @@ export function PlanEditor({model,send,close,busy,onSupplement}:Props){
     if(supplement&&!base)return <p className="warm">无法核实原版步骤，请关闭并重新打开任务。</p>
     if(supplement&&base)return <Supplement review={base.review} body={body??model.body}
       setBody={text=>{setBody(text);onSupplement?.(text)}} affected={affected} setAffected={setAffected}/>
-    const controls={context,form,change:setEdits}
+    const controls={context,form,change}
     return <><PlanFields {...controls}/><PlanSteps {...controls}/></>
   }
+
+  // 失权现场不渲染历史、表单、原错误或任何提交按钮。仅供复制尚未保存的本人改写，不转交给新任。
+  if(revoked)return remaining?<DecisionPanel title="本窗文字" close={dismiss} busy={false}>
+    <div className="choices">
+      <p className="warm" role="alert">项目权限或资料已变化，原分工已关闭。请先复制需要保留的文字，再重新打开任务核对。</p>
+      <textarea aria-label="本窗未保存文字" readOnly rows={6} value={remaining}/>
+    </div>
+    <div className="footer row planActions" ref={footer}>
+      {abandon?<><button className="btn" onClick={()=>setAbandon(false)}>返回文字</button>
+        <button className="btn primary" onClick={close}>放弃编辑并关闭</button></>:
+        <button className="btn" onClick={dismiss}>关闭</button>}
+    </div>
+  </DecisionPanel>:null
 
   const phase=cancel?'取消草案':approved?'已确认 · 第 '+current?.version+' 版':supplement?'追加要求':
     review?'等待你确认':taskId?'变更草案 · 基于第 '+baseVersion+' 版':'首次分工'

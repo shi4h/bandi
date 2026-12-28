@@ -1,0 +1,33 @@
+{
+  "时间": "2026-12-28T03:21:49+00:00",
+  "程序摘要": "a96005a611213c9136a0d54c3b842076c2ee93ee7fd40455e24bd84da1203018",
+  "客户端": "Antigravity 1.6.4",
+  "范围": "全新单次计划会话，只发本次配置核验挑战，不传业务。失联保留未知，不核销费用或推断服务端已停止。",
+  "重新发送": 0,
+  "历史查询": 0,
+  "恢复执行": 0,
+  "组别": [
+    {
+      "scenario": "cancel",
+      "status": "cancelled",
+      "phase": "done",
+      "firstUpdate": "session_info_update",
+      "action": "cancel_sent",
+      "terminal": "cancelled",
+      "cleanup": "verified",
+      "usage": null,
+      "elapsedMs": 8594
+    },
+    {
+      "scenario": "lost",
+      "status": "unknown",
+      "phase": "close",
+      "firstUpdate": "session_info_update",
+      "action": "pipe_closed",
+      "terminal": "none",
+      "cleanup": "unknown",
+      "usage": null,
+      "elapsedMs": 8414
+    }
+  ]
+}

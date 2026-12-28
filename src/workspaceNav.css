@@ -1,4 +1,4 @@
-/* 三类页面沿用相同侧栏和断点。长项目名自然换行，窗口选项与项目切换分开。 */
+/* 三类页面沿用相同侧栏和断点。长项目名自然换行，退出应用与项目切换分开。 */
 .workspaceNav>*{flex:none}
 .workspaceNav .nav{text-align:left;overflow-wrap:anywhere}
 .workspaceNav .avatar,.organization .workspaceNav .avatar{width:24px;height:24px}
@@ -9,9 +9,8 @@
 .workspaceNav .navBell:hover{background:var(--pale)}
 .workspaceNav .navBell[data-unread=true]::after{content:"";position:absolute;top:5px;right:5px;background:var(--purple);width:6px;height:6px;border-radius:50%}
 .workspaceNav .navNext{padding:3px 11px 4px 40px}
-.windowOptions{margin-top:auto;padding:14px 0 10px}
-.windowOptions .nav{color:var(--dim);font-size:13px}
-.windowOptions .windowExtra{color:var(--purple)}
+.workspaceExit{margin-top:auto;padding:14px 0 10px}
+.workspaceExit .nav{color:var(--dim);font-size:13px}
 .page .bar .trail{min-width:0;white-space:nowrap;overflow:hidden}
 .page .bar .trail span{overflow:hidden;text-overflow:ellipsis}
 .inboxRecords .inboxRecord{padding:9px 0;gap:12px}

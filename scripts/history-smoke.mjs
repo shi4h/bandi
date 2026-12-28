@@ -369,6 +369,15 @@ async function exercise(app,page) {
   assert.equal(await verify(page,'资料 Bot'),other)
 }
 
+/** 只在本次虚构窗口清理时放行退出。核对启动目录后再替换提示，避免测试异常时替其他窗口作决定。 */
+async function closeFixture(instance,profile) {
+  await instance.evaluate(({app,dialog},expected)=>{
+    if(app.getPath('userData')!==expected) throw Error('退出窗口归属错误')
+    dialog.showMessageBoxSync=(_owner,options)=>options.title==='关闭工作空间'?1:0
+  },profile)
+  await instance.close()
+}
+
 await seed()
 const before=attempts()
 const originalHistory=historyDigest()
@@ -386,9 +395,8 @@ try {
   await exercise(app,page)
   assert.deepEqual(errors,[])
 } finally {
-  // 测试失败时也只结束这次隔离窗口，防止未知状态的原生退出警示阻塞后续复跑。
-  await app.evaluate(({dialog})=>{dialog.showMessageBoxSync=()=>1})
-  await app.close()
+  // 历史样本含待核实回合。退出核对独立于前面的重载确认，不能放行其他原生决定。
+  await closeFixture(app,root)
 }
 assert.deepEqual(attempts(),before)
 assert.deepEqual(historyDigest(),originalHistory)
@@ -414,7 +422,10 @@ async function rejectOldVersion() {
     assert.equal(await page.getByRole('textbox').count(),0)
     assert.equal(await page.getByRole('button',{name:'重新连接'}).count(),0)
     assert.ok(!(await page.locator('body').innerText()).includes('模拟旧草稿'))
-  } finally {await old.close()}
+  } finally {
+    // 拒绝旧库后服务无法统计未完成工作，会再次弹出退出核对。仅放行本次虚构库，退出后仍逐字节比对。
+    await closeFixture(old,dir)
+  }
   assert.deepEqual(readFileSync(path),original)
   console.log('虚构旧 P1 库已拒绝打开，退出后文件逐字节一致。')
 }

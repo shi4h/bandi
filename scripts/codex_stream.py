@@ -109,13 +109,24 @@ def _content(part, expected):
 _MESSAGE_METADATA = {"metadata", "internal_chat_message_metadata_passthrough"}
 
 
-def _item(item, completed, text):
-    """消息只能有一份纯文本。推理元信息只核对类型和归属，不参与最终正文。"""
+def _metadata(item):
+    """对已递归排除动作的条目复用相同字典约束，只做检查，不向调用者返回元信息。"""
+    for key in _MESSAGE_METADATA.intersection(item):
+        _require(isinstance(item[key], dict), "INVALID_METADATA")
+
+
+def _item(item, completed, text, *, project=False):
+    """按原阶段和已拼正文核实输出身份。仅项目联调可识别附带已知中转字典的推理项。"""
     identity = item.get("id")
     _require(isinstance(identity, str) and identity.strip(), "INVALID_ITEM_ID")
     status = "completed" if completed else "in_progress"
     if item["type"] == "reasoning":
-        _require(item.keys() <= {"id", "type", "status", "summary", "content", "encrypted_content"}, "INVALID_REASONING")
+        fields = {"id", "type", "status", "summary", "content", "encrypted_content"}
+        # W17 问答第 3 帧在推理项附带了原消息的两份字典。只在项目完整流接受，P1 与中断片段不变。
+        if project:
+            fields.update(_MESSAGE_METADATA)
+            _metadata(item)
+        _require(item.keys() <= fields, "INVALID_REASONING")
         _require(item.get("status") in {None, status}, "INVALID_REASONING")
         # 推理摘要和推理正文均不能伪装成第二条助手答复。
         for key, kind in (("summary", "summary_text"), ("content", "reasoning_text")):
@@ -128,8 +139,7 @@ def _item(item, completed, text):
         # 真实问答的第 3 帧因附加元数据被拒。仅允许已见的字典，嵌套动作已由 _no_actions 拦截。
         _require(item.keys() <= {"id", "role", "type", "status", "content", "phase"} | _MESSAGE_METADATA,
                  "INVALID_ITEM_FIELDS")
-        for key in _MESSAGE_METADATA.intersection(item):
-            _require(isinstance(item[key], dict), "INVALID_METADATA")
+        _metadata(item)
         _require(item["status"] == status and item.get("phase") in {None, "final_answer"}, "INVALID_STATUS")
         # 消息开始时只有空容器，结束时必须恰好包含同一份正文。
         if completed:
@@ -163,6 +173,7 @@ class _Stream:
     text: str = ""
     usage: dict | None = None
     sequence: int | None = None
+    project: bool = False
 
     def lifecycle(self, kind, response):
         """同一响应的终态须与每条已结束输出的原始位置、标识、正文和用量一致。"""
@@ -177,7 +188,7 @@ class _Stream:
             return
         # 不能信任仅在最后一帧出现的文本或动作，所有输出都必须有对应的流式记录。
         _require(response["status"] == "completed" and self.phase == "closed" and not self.active, "TRUNCATED")
-        output = [_item(item, True, self.text) for item in response["output"]]
+        output = [_item(item, True, self.text, project=self.project) for item in response["output"]]
         _require(output == self.items, "OUTPUT_MISMATCH")
         self.usage = _usage(response.get("usage"))
 
@@ -185,7 +196,7 @@ class _Stream:
         """按输出位置串行验证每项开始和结束，仅允许一个最终助手消息。"""
         _require(_number(event["output_index"]) == len(self.items), "ITEM_MISMATCH")
         finished = kind == "response.output_item.done"
-        identity = _item(event["item"], finished, self.text)
+        identity = _item(event["item"], finished, self.text, project=self.project)
         if finished:
             _require(identity == self.active, "ITEM_MISMATCH")
             if identity[1] == "message":
@@ -279,9 +290,9 @@ def item_shape(event):
     return result
 
 
-def parse_stream(data: bytes) -> dict:
-    """核对一次完整 SSE 字节流，失败只给固定安全码，业务层不得记录或重放原始事件。"""
-    stream = _Stream()
+def parse_stream(data: bytes, *, project=False) -> dict:
+    """核对完整 SSE 字节流，项目模式只调整已知推理元信息的识别，失败绝不交付部分答案。"""
+    stream = _Stream(project=project is True)
     ended = False
     current = None
     event = None

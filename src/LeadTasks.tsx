@@ -4,9 +4,13 @@ import type {OrgAnswer} from '../shared/org'
 import {taskRecipient,type TaskCard,type TaskContact,type TaskDraft,type TaskTarget} from '../shared/leadTasks'
 import {DecisionPanel} from './DecisionPanel'
 import {ContactPlan,PlanLinks} from './PlanSpace'
+import {TaskDeadline,type DeadlineIntent} from './TaskDeadline'
+import {ActionPanel} from './ActionPanel'
+import {ReviewPanel} from './DeliveryReviewPanel'
+import {stages} from './ReviewPanelEvidence'
 import './leadTasks.css'
 
-type Intent={op:'taskContact',target:TaskTarget}|{op:'taskDraft',draft:TaskDraft}
+type Intent={op:'taskContact',target:TaskTarget}|{op:'taskDraft',draft:TaskDraft}|DeadlineIntent
 type LocalEdits=MutableRefObject<Map<string,TaskDraft>>
 type Props={
   cards:TaskCard[],busy:boolean,focusId?:string,initialStepId?:string,initialTarget?:TaskTarget,edits?:LocalEdits
@@ -28,19 +32,42 @@ function draftKey(scopeId:string,target:TaskTarget) {
 
 /** 首屏按当前仍需处理的步骤展示状态，详情逐项列出，避免把单项暂停误报为整项停工。 */
 function currentStep(card:TaskCard) {
+  // 队列中的“已完成”只证明执行已结束。交付阶段在工作卡上须另以用户对具体成果版的决定为准。
+  if (card.review) return {title:'交付 v'+card.review.version,status:stages[card.review.stage]}
   return card.steps.find(step=>!['已完成','已撤回'].includes(step.status))??card.steps.at(-1)!
 }
 
-/** 署名从已确认版本读取。即便申请已拒绝或许可失效也能核对原请求人，不能在此重新批准。 */
-function Steps({card}:{card:TaskCard}) {
+/** 从原项目复核步骤在当前窗口查看，不让主会话摘要或已换版的卡片携带可操作的交付核对号。 */
+function Delivery({card,busy}:{card:TaskCard,busy:boolean}) {
+  const [open,setOpen]=useState(false)
+  const {scopeId,taskId,version,review}=card
+  if (!window.reviewDelivery) return null
+  return <div className="spread">
+    <span className={review?'pill':undefined}>{review?'交付 v'+review.version+' · '+stages[review.stage]:'交付前需核对本版测试'}</span>
+    <button type="button" className="btn" disabled={busy} onClick={()=>setOpen(true)}>查看交付</button>
+    {open&&<ReviewPanel target={{scopeId,taskId,version}} onClose={()=>setOpen(false)}/>}
+  </div>
+}
+
+/** 已确认分工及原申请人只读。只有原项目步骤可核对操作，工作卡忙时阻止冲突的决定。
+ * 进行中的操作曾因不再待批丢失定位版本，保留原步骤和分工版供总览复核，不让旧待办沿用新申请。
+ */
+function Steps({card,busy}:{card:TaskCard,busy:boolean}) {
   return <div className="taskSteps">
     <div className="small">原提议人　{card.proposer}　·　已确认分工 v{card.version} · 只读</div>
     {card.steps.map(step=><div key={step.id} className="source" data-work-id={step.id}
-      data-inbox-scope={card.scopeId} data-inbox-revision={step.approval==='待授权'?card.version:undefined}>
-      <div className="spread"><b className="flex">{step.title}</b><span className="pill">{step.status}</span></div>
+      data-inbox-scope={card.scopeId} data-inbox-revision={step.approval==='待授权'||step.actionLabel||
+        card.review?.stepId===step.id?card.version:undefined}>
+      {/* 退回后旧复核回合仍是已完成，不能与新版待测试并列。仅原复核步骤改由下方交付入口显示本版进度。 */}
+      <div className="spread"><b className="flex">{step.title}</b>
+        {card.review?.stepId!==step.id&&<span className="pill">{step.status}</span>}</div>
       <p>执行者　{step.executor}</p>
       {step.applicant&&<p className="warm">操作申请人　{step.applicant} · {step.approval}</p>}
       {step.reason&&<p className="small">{step.reason}</p>}
+      {/* 队列刷新会替换卡片对象，不能按摘要或状态重建弹窗。换项目、任务、步骤或分工版本才撤下原申请。 */}
+      {card.leadRevision>0&&step.actionLabel&&<ActionPanel key={JSON.stringify([card.scopeId,card.taskId,step.id,card.version])}
+        target={{scopeId:card.scopeId,taskId:card.taskId,stepId:step.id,version:card.version}} label={step.actionLabel} busy={busy}/>}
+      {card.reviewStepId===step.id&&<Delivery key={card.version} card={card} busy={busy}/>}
     </div>)}
   </div>
 }
@@ -53,7 +80,7 @@ function Contact({card,contact,busy,edits,request,close}:{
   const {target,name}=contact
   const key=draftKey(scopeId,target)
   const [original,setOriginal]=useState(contact)
-  // 保存遇到另一窗口先写时，保留本文供复制和比较，不能套用对方最新修订直接覆盖。
+  // 保存时若已有更新，保留本文供复制和比较，不能套用对方最新修订直接覆盖。
   const [draft,setDraft]=useState<TaskDraft>(()=>edits.current.get(key)??{
     target,body:contact.body,revision:contact.revision,mode:contact.mode})
   const [error,setError]=useState('')
@@ -99,7 +126,7 @@ function Contact({card,contact,busy,edits,request,close}:{
       </div>
       <textarea aria-label="任务联系草稿" placeholder="写下想和这位成员核对的内容…" rows={4} maxLength={8000}
         disabled={busy} value={draft.body} onChange={event=>edit({body:event.target.value})}/>
-      {conflict&&<div className="warm">另一窗口已保存新版，你的输入仍在上方。
+      {conflict&&<div className="warm">已有更新的版本，你的输入仍在上方。
         <p className="excerpt">{modes[original.mode]} · {original.body}</p>
         <button className="link" onClick={reset}>放弃本地编辑，使用已保存版</button></div>}
       <p className="explain">仅保存本地草稿，不会发送、派发或恢复步骤。</p>
@@ -188,7 +215,10 @@ export function LeadTasks({cards,enter,request,focusId,initialStepId,initialTarg
         {enter&&<button className="link row" disabled={busy} onClick={()=>enter(card)}>查看任务<ChevronRight/></button>}
       </div>
       <Roles card={card} busy={busy} open={target=>open(card,target)}/>
-      {enter?<p className="small">当前步骤　{currentStep(card).title} · {currentStep(card).status}</p>:<Steps card={card}/>}
+      {/* 只有原项目工作卡可编辑当版期限。个人任务与主会话即使误收时间字段，也不能展示或提交。 */}
+      {!enter&&request&&card.leadRevision>0&&card.schedule&&
+        <TaskDeadline card={card} schedule={card.schedule} busy={busy} request={request}/>}
+      {enter?<p className="small">当前步骤　{currentStep(card).title} · {currentStep(card).status}</p>:<Steps card={card} busy={busy}/>}
       {/* 分工和追加都从这张卡的精确任务及版本进入，旧版只能通过历史回看。 */}
       <PlanLinks card={card}/>
     </article>)}

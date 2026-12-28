@@ -1,0 +1,154 @@
+{
+  "时间": "2026-12-28T01:42:36+00:00",
+  "受限范围": "全新虚构登录，首轮准备提议结束，已写后暂停，新线程只确认补充，所有决定由本地测试驱动",
+  "客户端": "0.180.0-alpha.5.1",
+  "程序摘要": "354298e06c4272b6e5413bfd0554bc8f35e7862bc0dabe432909948964751beb",
+  "传输": "本轮明确授权的所选第三方 HTTP 中转，前三题已消费，本批仅用余下两题",
+  "上限": 2,
+  "重试": 0,
+  "跳转": 0,
+  "本机预检": 2,
+  "宿主拦截": {
+    "blocked": [
+      "fs/writeFile",
+      "command/exec",
+      "outbound/send",
+      "thread/list",
+      "thread/resume"
+    ],
+    "writtenBytes": 0,
+    "reverseRequestBlocked": true
+  },
+  "中转用量": [
+    {
+      "input_tokens": 133,
+      "output_tokens": 34,
+      "total_tokens": 167,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      }
+    },
+    {
+      "input_tokens": 169,
+      "output_tokens": 45,
+      "total_tokens": 214,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      }
+    }
+  ],
+  "原卡核对": {
+    "before": {
+      "宽度": 1280,
+      "高度": 900,
+      "窗口": 1,
+      "写入": 1,
+      "命令启动": 0,
+      "命令正常退出": 0,
+      "回执": 1,
+      "允许": 1,
+      "拒绝": 0,
+      "用户原备注保留": true,
+      "后端约定未变": true,
+      "旧命令待批": true,
+      "旧命令已失效": false,
+      "登录版本": 1,
+      "分页未变": true,
+      "截图": [
+        "登录-写入申请-1280.png",
+        "登录-写入回执-1280.png",
+        "登录-命令待批-1280.png"
+      ]
+    },
+    "after": {
+      "宽度": 1280,
+      "高度": 900,
+      "窗口": 1,
+      "写入": 1,
+      "命令启动": 0,
+      "命令正常退出": 0,
+      "回执": 1,
+      "允许": 1,
+      "拒绝": 0,
+      "用户原备注保留": true,
+      "后端约定未变": true,
+      "旧命令待批": false,
+      "旧命令已失效": true,
+      "登录版本": 2,
+      "分页未变": true,
+      "截图": [
+        "登录-新版分工-1280.png",
+        "登录-分页原状-1280.png"
+      ]
+    },
+    "revision": {
+      "version": 2,
+      "checks": [
+        {
+          "name": "login",
+          "observed": "第 0 秒可登录",
+          "passed": true
+        },
+        {
+          "name": "wrong",
+          "observed": "错误输入被拒绝",
+          "passed": true
+        },
+        {
+          "name": "before",
+          "observed": "第 299 秒可登录",
+          "passed": true
+        },
+        {
+          "name": "expiry",
+          "observed": "第 300 秒被拒绝",
+          "passed": true
+        },
+        {
+          "name": "after",
+          "observed": "第 301 秒被拒绝",
+          "passed": true
+        },
+        {
+          "name": "resend",
+          "passed": true,
+          "observed": "重发后旧码失效，新码可登录"
+        }
+      ],
+      "ordersUnchanged": true
+    },
+    "来源": "第三方中转与本机 Codex"
+  },
+  "传输统计": {
+    "attempts": 2,
+    "completed": 2,
+    "http": [
+      {
+        "index": 0,
+        "status": 200,
+        "attempts": 1,
+        "requestBytes": 697,
+        "responseBytes": 17091,
+        "elapsedMs": 2590,
+        "verified": true
+      },
+      {
+        "index": 1,
+        "status": 200,
+        "attempts": 1,
+        "requestBytes": 828,
+        "responseBytes": 20324,
+        "elapsedMs": 4445,
+        "verified": true
+      }
+    ]
+  },
+  "唯一原生标识数": 12,
+  "独立中转终态数": 2
+}

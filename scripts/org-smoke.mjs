@@ -111,7 +111,7 @@ async function anotherProject(context){
   writeFileSync(join(parent,'前端','tsconfig.json'),'{}')
   // 脚本只替代系统选择器。本次选择仍需实际勾选、预览并授权，不能复用旧项目的目录编号。
   await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]})},parent)
-  // 主窗从统一导航回到组织管理，个人空间入口仅在独立副窗保留。
+  // 主窗从统一导航回到组织管理。
   await click('AI 组织')
   await click('新建项目')
   await field('项目名称').fill('商城乙')
@@ -299,20 +299,15 @@ async function preview(){
     const page=await app.firstWindow()
     await page.getByRole('button',{name:'AI 组织'}).click()
     await page.getByRole('button',{name:'新建项目'}).waitFor()
-    // 有副窗时主窗先关闭仍可能有未保存编辑。等应用退出，避免脚本提前结束另一窗口。
+    // 预览只等待当前工作台退出。创建表单和取消操作均须留在原生主窗。
     const closed=app.waitForEvent('close',{timeout:0})
     if(process.argv.includes('--check-preview')){
-      const opened=app.waitForEvent('window')
-      // 普通导航在原窗切页，只有明确展开窗口选项才可进入副窗演练。
-      await page.getByRole('button',{name:'窗口选项',exact:true}).click()
-      await page.getByRole('button',{name:'另开组织窗口'}).click()
-      const side=await opened
-      // 自动核对主窗退出后副窗仍能独立操作，且只能访问本次虚构目录。
-      await side.getByRole('button',{name:'新建项目'}).waitFor()
-      await page.close()
-      await side.getByRole('button',{name:'新建项目'}).click()
-      await side.getByRole('button',{name:'取消',exact:true}).click()
-      await side.getByRole('button',{name:'关闭组织窗口'}).click()
+      await page.getByRole('button',{name:'新建项目'}).click()
+      await page.getByRole('button',{name:'取消',exact:true}).click()
+      assert.equal(app.windows().length,1)
+      // 同时检查页面和预载层，避免只是隐藏开窗入口。
+      assert.ok(await page.evaluate(()=>!('openOrgWindow' in window)&&!('orgSecondary' in window)))
+      await page.getByRole('button',{name:'退出应用',exact:true}).click()
     }
     await closed
   }finally{if(app.windows().length) await app.close()}

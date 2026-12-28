@@ -7,6 +7,11 @@ type Ticket={requestId:string,command:QueueCommand,lane?:string}
 type Options={scopeId?:string,initial?:QueueView,onChanged:()=>void,receive:(answer:QueueAnswer,ticket:Ticket)=>void}
 // 每个窗口按入口保留未核实的原请求，关闭面板后仍可同号核对，不把正文写到共享存储。
 const waiting=new Map<string,Ticket>()
+/** 撤回回执可能在关窗调查后才带回正文。按所有面板的原请求计数，退出时先提示在途请求，不能重发撤回。 */
+export function unconfirmedQueue(){
+  return waiting.size
+}
+
 const refusal:Record<string,string>={
   INVALID_REQUEST:'请核对所选操作、输入内容和次数。',
   SCOPE_DENIED:'请核对原任务、任职及文字指向的范围。未发内容仍在本窗口。',
@@ -109,7 +114,7 @@ export function useQueue({scopeId,initial,onChanged,receive}:Options){
 
   /** 用户主动刷新和订阅读取都不改变任何队列状态，不覆盖正在编辑的草稿。 */
   function refresh(background=false){
-    // 另一窗口已核停时，旧“仍在占用”的提示会与最新状态相冲突。后台刷新只清提示，保留输入和焦点。
+    // 服务已核停时，旧“仍在占用”的提示会与最新状态相冲突。后台刷新只清提示，保留输入和焦点。
     if(background)report('')
     display(withoutPreview)
     if(active.current){refreshLater.current=true;return}

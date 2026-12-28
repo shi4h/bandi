@@ -14,8 +14,8 @@ function controls(root){
   return {button,field}
 }
 
-/** 仅在新隔离库通过组织页面建立两个空项目。默认负责人各自独立，不选择父目录或添加共享资料。 */
-async function projects(page){
+/** 通过 page 的可见组织入口建立两个独立空项目，最后回到主会话供同窗切换或拆单复用。不选目录，不创建任务。 */
+export async function seedEmptyProjects(page){
   const {button,field}=controls(page)
   await button('AI 组织').click()
   // 个人空间已有默认总管，只为两个项目分别建立专属任职。
@@ -35,7 +35,7 @@ async function projects(page){
 }
 
 /** 每次只提交一条目标到本机拆单入口。观察时间只描述界面操作和回执出现，不推断引擎启动。 */
-async function submit(page,{scope,title}){
+export async function openTaskDraft(page,{scope,title}){
   const {button,field}=controls(page)
   await field('草稿').fill(title)
   await button('拆分任务').click()
@@ -93,9 +93,9 @@ async function confirm(page,item,shot){
   return {marker,confirmClickedAt,cardObservedAt,taskId:await card.getAttribute('data-task-id')}
 }
 
-/** 调用方提供已打开的全新隔离主会话。预览只预填三段示例，验证则按顺序逐项确认并返回实窗观察。 */
+/** 在新隔离窗口建项目。预览只预填三段示例，projectsOnly 仅确认登录与分页供外层补充独立任务，均不主动调度。 */
 export async function seedQueue(page,options={}){
-  await projects(page)
+  await seedEmptyProjects(page)
   const {field}=controls(page)
   assert.equal(await field('草稿').inputValue(),'')
   assert.equal(await page.locator('[data-plan-draft],[data-task-id]').count(),0)
@@ -105,14 +105,15 @@ export async function seedQueue(page,options={}){
     return []
   }
   const observations=[]
-  for(const item of items){
+  const selected=options.projectsOnly?items.slice(0,2):items
+  for(const item of selected){
     // 前一项的确认必须已出现在独立任务卡上，才允许提交下一项。普通问答由上层脚本单独办理。
-    const draft=await submit(page,item)
+    const draft=await openTaskDraft(page,item)
     assert.equal(await page.locator('[data-task-id]').count(),observations.length)
     const result=await confirm(page,item,observations.length?undefined:options.shot)
     observations.push({...item,...draft,...result})
   }
-  assert.equal(new Set(observations.map(row=>row.taskId)).size,items.length)
+  assert.equal(new Set(observations.map(row=>row.taskId)).size,selected.length)
   if(options.shot){
     // 主会话上方还有草案工具。在窄窗只截页首会漏掉第一份商城任务，先把工作卡列表滚到可见区。
     await page.locator('[data-task-id]').first().evaluate(node=>node.scrollIntoView({block:'start'}))

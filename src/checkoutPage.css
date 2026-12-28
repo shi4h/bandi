@@ -1,0 +1,58 @@
+/* 沿用项目页的三栏、紫色操作、浅色底和窄屏详情。仅文件文本与差异使用等宽字体。 */
+.checkoutPage .top .row{flex-wrap:nowrap}
+.checkoutPage .top>.link{margin-right:10px}
+.checkoutPage .top h2,.checkoutPage .top button{white-space:nowrap}
+.fileToolbar{padding:14px 22px 4px;flex:none}
+.fileToolbar select{max-width:60%;padding:6px 10px;color:var(--ink);background:#fff}
+.checkoutPath{display:block;overflow-wrap:anywhere;line-height:1.55}
+.checkoutLocation>span:first-child{color:var(--dim)}
+.checkoutLocation>span:last-child{color:var(--ink);font-weight:500}
+.fileRoot .checkoutLocation>span{display:block}
+.manualOrigin .checkoutLocation{display:inline-flex;max-width:calc(100% - 76px);vertical-align:bottom}
+.manualOrigin .checkoutLocation>span{overflow:hidden;text-overflow:ellipsis}
+.manualOrigin .checkoutLocation>span:last-child{flex-shrink:0;max-width:65%}
+.fileToolbar .checkoutPath{margin-top:6px;max-height:52px;overflow:auto}
+.fileChooser{padding:16px 24px;overflow:auto;min-height:0;flex:1}
+.fileRoots{width:100%;min-width:0}
+.fileRoot{width:100%;align-items:flex-start;padding:12px 10px;border-radius:8px;text-align:left;overflow-wrap:anywhere}
+.fileRoot svg{margin-top:2px;color:var(--dim)}
+.fileRoot small{display:block;margin-top:3px}
+.fileRoot:disabled{color:var(--dim)}
+.fileRoot[aria-pressed=true],.fileRoot:not(:disabled):hover{background:var(--pale)}
+.fileRoot[aria-pressed=true] b,.fileRoot[aria-pressed=true] svg{color:var(--purple)}
+.fileChooser .fileRoot{border-bottom:1px solid var(--line);padding:16px 12px}
+.checkoutDetails .details{padding-inline:19px}
+.checkoutDetails .details h3{margin-bottom:7px}
+.checkoutBrowser{flex:1;min-height:0}
+.fileStatus{padding:7px 22px 13px;flex:none;font-size:13px;overflow-wrap:anywhere;color:var(--dim)}
+.fileStatus .row{gap:7px}
+.fileStatus span span{max-height:60px;overflow:auto}
+.fileStatus .link{white-space:nowrap}
+.fileStatus svg{width:16px;height:16px}
+.fileSplit{flex:1;min-height:0;display:grid;grid-template-columns:clamp(176px,26%,270px) minmax(0,1fr);border-top:1px solid var(--line)}
+.fileTree{min-height:0;min-width:0;border-right:1px solid var(--line)}
+.fileTree .tabs,.fileName{height:45px;flex:none;padding-inline:17px;border-bottom:1px solid var(--line);gap:19px;font-size:13px}
+.fileTree .tabs button{white-space:nowrap}
+.fileRows,.fileDocument{overflow:auto;scrollbar-width:thin;min-height:0;flex:1;overflow-wrap:anywhere}
+.fileRows{padding:10px 8px;font-size:13px}
+.fileRows p,.fileCrumb{padding:6px 9px}
+.fileRows .upFolder{padding:4px 9px}
+.fileRow{width:100%;padding:8px 9px;text-align:left;gap:8px;border-radius:7px;align-items:flex-start}
+.fileRow svg{margin-top:2px;width:16px;height:16px}
+.fileRow span{min-width:0}
+.fileRow small{display:block;font-size:12px}
+.fileRow:disabled{color:var(--dim)}
+.fileRow[aria-current=true],.fileRow:not(:disabled):hover{color:var(--purple);background:var(--pale)}
+.fileEmpty{flex:1;min-height:0;text-align:center;gap:6px;padding:16px;overflow:auto}
+.fileEmpty svg{color:var(--purple);width:30px;height:30px;margin-bottom:6px}
+.fileEmpty p{margin:0;max-width:30em}
+.fileDetail{min-width:0;min-height:0}
+.fileName b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fileDocument{padding:15px 18px 24px}
+.fileDocument pre{font:13px/1.75 Consolas,"Microsoft YaHei UI",monospace;tab-size:4;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.filePatch h4{margin:14px 0 7px}
+.filePatch .header{color:var(--dim)}
+.filePatch .add{color:var(--green);background:#edf9f4}
+.filePatch .remove{color:#a33542;background:#fff0f1}
+@media(max-width:1280px){.fileToolbar,.fileStatus{padding-inline:16px}.fileName{gap:10px}}
+@media(max-height:740px){.fileToolbar{padding-block:6px 0}.fileStatus{padding-block:5px 7px}.fileTree .tabs,.fileName{height:36px}}

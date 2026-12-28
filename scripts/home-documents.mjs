@@ -48,7 +48,7 @@ async function counts({app,profile,folder}){
     const db=new (load('node:sqlite').DatabaseSync)(file,{readOnly:true})
     try{
       if(db.prepare('PRAGMA application_id').get().application_id!==0x42445032||
-        db.prepare('PRAGMA user_version').get().user_version!==4)throw Error('非本轮版本 4 演练库')
+        db.prepare('PRAGMA user_version').get().user_version!==5)throw Error('非本轮版本 5 演练库')
       db.exec('BEGIN')
       // 区分模拟任务启动、验收决定和两个独立答复。查看历史不会生成新版本或导出。
       const count=table=>db.prepare('SELECT count(*) n FROM '+table).get().n

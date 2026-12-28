@@ -2,15 +2,19 @@ import {useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowUp,ChevronRight,Folder,Files,MessageSquare,Minus,PanelRight,RefreshCw,ShieldCheck,Square,UserRound,X} from 'lucide-react'
 import {useWorkspace} from './useWorkspace'
+import {protectDrafts} from './useExitDrafts'
 import {ReviewPanel} from './ReviewPanel'
 import {MemoryList} from './MemoryPanel'
 import {History} from './History'
 import {Materials} from './Materials'
-import {Companion,Organization} from './Organization'
+import {Organization} from './Organization'
 import {useWorkbench} from './useWorkbench'
 import {InboxPage} from './InboxPage'
+import {BriefPage} from './BriefPage'
 import {LeadTasks} from './LeadTasks'
-import {PlanSpace,PlanTools} from './PlanSpace'
+import {PlanSpace,PlanTools,unsavedReplies} from './PlanSpace'
+import {unsavedQueue} from './QueueDetails'
+import {unconfirmedQueue} from './useQueue'
 import type {TaskCard} from '../shared/leadTasks'
 import logo from './logo.svg'
 import avatar from './bot.svg'
@@ -30,7 +34,7 @@ function Bar({scope}:{scope:string}) {
     <span className="vline"/><div className="row trail flex">工作空间 <ChevronRight/><span>{scope}</span></div>
     <button aria-label="最小化" onClick={()=>window.bandi.control('min')}><Minus/></button>
     <button aria-label="切换最大化" onClick={()=>window.bandi.control('max')}><Square/></button>
-    <button aria-label="退出" onClick={()=>window.bandi.control('quit')}><X/></button></header>
+    <button aria-label="退出" title="关闭当前窗口" onClick={()=>window.bandi.control('quit')}><X/></button></header>
 }
 
 /** 详情区分工具探测和本题已核实的权限。重新检测本身不启动客户端，也不沿用上次准入。 */
@@ -61,7 +65,7 @@ function Details({workspace:w,close}:{workspace:Workspace;close?:()=>void}) {
     </div></>
 }
 
-/** 只在个人主会话显示本机任务摘要。窗口切出、任务版号或他窗任职变化后重查，不进入模型输入。 */
+/** 只在个人主会话显示本机任务摘要。窗口切出、任务版号或任职变化后重查，不进入模型输入。 */
 function useTaskCards(visible:boolean,epoch:number) {
   const [cards,setCards]=useState<TaskCard[]>([])
   useEffect(()=>{
@@ -98,7 +102,7 @@ function App() {
   const disabled=!!w.error||w.busy
   // 分工只在隔离入口开放，个人问题仍走原聊天。新方案落库后才刷新任务卡。
   const [epoch,advance]=useState(0)
-  const hub=!!window.organization&&!org&&!overview&&!w.error&&!w.review&&d?.title==='主会话'
+  const hub=!!window.organization&&!org&&!overview&&!shell.briefing&&!w.error&&!w.review&&d?.title==='主会话'
   const cards=useTaskCards(hub,epoch)
   // 本地待办数含运行中的回答。失联后无法继续确认进度，才把这些尝试一并提示为待核实。
   const unknown=(d?.pending??0)-(w.running&&!w.error?1:0)
@@ -117,10 +121,12 @@ function App() {
     </main></div>
   // 切换时移除原范围的全部详情，保留个人聊天的保存状态，避免跨范围复用草稿或附件。
   if (org&&window.organization) return <div className="page"><Bar scope={shell.orgTitle}/>
-    <Organization key={shell.visit} entry={org.entry} initialScope={org.scopeId}
-      jump={org.jump} drafts={shell.drafts} nav={nav} back={shell.back} onScope={shell.setOrgTitle}/>{overlay}</div>
+    <Organization key={shell.visit} entry={org.entry} initialScope={org.scopeId} restore={org.restore}
+      jump={org.jump} proof={org.proof} drafts={shell.drafts} nav={nav} back={shell.back} onScope={shell.setOrgTitle}/>{overlay}</div>
+  if (shell.briefing&&window.onInboxChange) return <div className="page"><Bar scope="项目简报"/>
+    <BriefPage nav={nav()} desk={shell.brief} back={shell.showHome}/></div>
   if (overview&&window.onInboxChange) return <div className="page"><Bar scope="工作总览"/>
-    <InboxPage nav={nav()} desk={shell.desk}/>{overlay}</div>
+    <InboxPage nav={nav()} desk={shell.desk} compare={shell.showBrief}/>{overlay}</div>
   return <div className={'page'+(collapsed?' collapsed':'')}><Bar scope={scope}/>
     <div className="frame">{window.organization?nav():<nav className="side col">
       <div className="scope row"><span className="scopeicon center"><UserRound/></span><b>{scope}</b></div>
@@ -139,6 +145,10 @@ function App() {
       {w.error&&<div className="warning spread" role="alert">{w.error}<button className="link" disabled={w.busy} onClick={()=>w.open(d)}>重新连接</button></div>}
       {unknown>0&&<div className="warning">有 {unknown} 项尝试待核实，未重新执行。</div>}
       <section className="feed col">
+        {hub&&window.onInboxChange&&<div className="spread briefGuide">
+          <span className="small">AI 总管 · 项目简报尚未授权</span>
+          <button className="link row" onClick={shell.showHome}>去总览选择项目和字段<ChevronRight/></button>
+        </div>}
         {hub&&<PlanSpace entry="hub" changed={()=>advance(n=>n+1)} disabled={disabled}>
           <PlanTools body={w.draft?.body}/>
           {!!cards.length&&<LeadTasks cards={cards} busy={disabled||w.dirty}
@@ -194,6 +204,6 @@ function Composer({workspace:w}:{workspace:Workspace}) {
   </>
 }
 
-// 副窗没有个人聊天订阅或跨窗草稿，退出只关闭自身，主会话仍在原处。
-createRoot(document.getElementById('root')!).render(window.orgSecondary?
-  <div className="page"><Bar scope="AI 组织"/><Companion back={()=>window.bandi.control('quit')}/></div>:<App/>)
+// 标题栏与侧栏共用主页面的草稿统计，退出前统一核对。
+protectDrafts({queue:unsavedQueue,reply:unsavedReplies,submitting:unconfirmedQueue})
+createRoot(document.getElementById('root')!).render(<App/>)

@@ -205,8 +205,8 @@ test('模拟端权限独立于分工试验，副窗不得借主会话发送或�
   assert.equal(db.prepare('SELECT count(*) AS n FROM queue_attempts').get()?.n,0)
 })
 
-test('本轮合成的试验库版本 1 至 3 都只读拒绝，不补建队列和预留',t=>{
-  for (const version of [1,2,3]) {
+test('本轮合成的试验库版本 1 至 4 都只读拒绝，不补建队列、预留和任务事实',t=>{
+  for (const version of [1,2,3,4]) {
     const {dir,file}=isolated(t)
     const db=new DatabaseSync(file)
     db.exec(`PRAGMA application_id=0x42445032;PRAGMA user_version=${version};CREATE TABLE marker(id TEXT)`)

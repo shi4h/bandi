@@ -4,6 +4,7 @@ import math
 import re
 import shutil
 from contextlib import contextmanager
+from dataclasses import dataclass
 import sqlite3
 import json
 import os
@@ -106,9 +107,35 @@ stream_max_retries = 0
     return marker
 
 
+@dataclass(frozen=True)
+class NativeClient:
+    """由受控试验代码固定版本与程序摘要，每次运行仅传入本机程序和独立工作区。"""
+
+    version: str
+    digest: str
+
+    def matches(self, agent):
+        """核对初始化回执中独立的版本字段，防止带预发布后缀的客户端误认成旧版。"""
+        return isinstance(agent, str) and re.match(r'^bandi_local_check/' + re.escape(self.version) + r'(?=\s|$)', agent) is not None
+
+    def launch(self, binary, root):
+        """在建进程前核对指定程序摘要，拒绝替换程序或跟随链接，返回只接收标准输入的服务。"""
+        require(binary.is_absolute() and binary.is_file() and not binary.is_symlink() and binary.resolve() == binary,
+                'BINARY_CHANGED')
+        require(hashlib.sha256(binary.read_bytes()).hexdigest() == self.digest, 'BINARY_CHANGED')
+        return _isolated_process(binary, root)
+
+
+QUESTION_CLIENT = NativeClient(AGENT, BINARY)
+
+
 def launch(binary, root):
-    """固定真实客户端摘要，白名单环境禁用继承密钥，工作目录及账户状态均为本次临时数据。"""
-    require(hashlib.sha256(binary.read_bytes()).hexdigest() == BINARY, 'BINARY_CHANGED')
+    """旧问答入口只承认原有摘要，不能从任务参数选择客户端配置。"""
+    return QUESTION_CLIENT.launch(binary, root)
+
+
+def _isolated_process(binary, root):
+    """以已核对的程序和临时根目录创建服务，仅传递系统启动所需环境，阻止继承个人密钥。"""
     env = {'SystemRoot': os.environ['SystemRoot'], 'PATH': str(root / 'work'),
            'CODEX_HOME': str(root / 'codex'), 'USERPROFILE': str(root), 'HOME': str(root),
            'APPDATA': str(root / 'app'), 'LOCALAPPDATA': str(root / 'app'),
@@ -159,11 +186,17 @@ def receive(incoming, target, events):
 
 
 def open_thread(proc, root, model, incoming, events):
-    """新建短期线程，检查返回的客户端版本、模型、只读策略、审批和工作目录。"""
+    """旧问答只使用原版客户端的独立线程，返回经策略核实的线程号。"""
+    return _open_thread(QUESTION_CLIENT, (proc, incoming, events), root, model)
+
+
+def _open_thread(client, channel, root, model):
+    """在本次进程通道新建短期线程，核实版本、目录及审批策略后返回原生线程号。"""
+    proc, incoming, events = channel
     send(proc, dict(id=1, method='initialize', params={'clientInfo':{
         'name':'bandi_local_check','version':'1.0.0'},'capabilities':{'experimentalApi':True}}))
     init = receive(incoming, 1, events)
-    require(AGENT in init['userAgent'] and Path(init['codexHome']).resolve()==root/'codex', 'VERSION')
+    require(client.matches(init['userAgent']) and Path(init['codexHome']).resolve()==root/'codex', 'VERSION')
     send(proc, dict(method='initialized'))
     # 只让 Codex 访问环回端，模型侧固定指令由输入校验器独立核对。
     params = dict(model=model, modelProvider='localcheck', cwd=str(root / 'work'),
@@ -227,6 +260,143 @@ def _completed_result(end, events, rejected):
     return output[0]["item"]["text"]
 
 
+@dataclass(frozen=True)
+class ProjectClient(NativeClient):
+    """仅 W17 显式选用新版客户端。旧问答允许空摘要，不能用该规则核准项目候选。"""
+
+    def verify(self, end, events, prompt, text):
+        """将原生终态、两份用户消息、助手增量及完成副本绑定同一次提议，任何冲突都阻止进入审批。"""
+        require(type(text) is str and text and set(end) == {"threadId", "turn"}, "PROJECT_END")
+        owner = dict(threadId=end["threadId"], turnId=end["turn"]["id"])
+        rows = _project_events(events, owner)
+        # 只看唯一助手完成帧会漏掉错投的增量与第二份终态正文。按本版真实通知顺序逐段核对。
+        require(len(rows) >= 5 and [kind for kind, _ in rows[:3]] == ["item/started", "item/completed",
+                "item/started"] and rows[-1][0] == "item/completed", "PROJECT_ORDER")
+        user = _project_message(rows[0][1]["item"], rows[1][1]["item"], "userMessage", prompt)
+        agent = _project_message(rows[2][1]["item"], rows[-1][1]["item"], "agentMessage", text)
+        # 用户和助手不能共用消息号；摘要仅是本次助手完成消息的原样副本，不能附加动作。
+        require(user["id"] != agent["id"], "PROJECT_ITEM")
+        _project_deltas(rows[3:-1], agent)
+        _project_summary(end["turn"], agent)
+
+
+def _project_events(events, owner):
+    """只收本版核实过的通知，逐条核对线程和回合。返回按原顺序排列的业务消息，不重排错序事件。"""
+    rows = []
+    lifecycle = []
+    for kind, data in events:
+        require(type(data) is dict, "PROJECT_EVENT")
+        # 即便通知原本只带一层身份，额外出现的另一层也不能指向不同回合。
+        require(all(data.get(key, value) == value for key, value in owner.items()), "PROJECT_SCOPE")
+        # 账户与远程控制状态没有业务身份，不得夹带另一条线程或回合的状态。
+        if kind in ("account/rateLimits/updated", "remoteControl/status/changed"):
+            require("threadId" not in data and "turnId" not in data, "PROJECT_SCOPE")
+            continue
+        # 线程启动通知在嵌套对象内提供身份，不能只检查平铺字段。
+        if kind == "thread/started":
+            require(type(data.get("thread")) is dict and data["thread"].get("id") == owner["threadId"],
+                    "PROJECT_SCOPE")
+            lifecycle.append(kind)
+            continue
+        # 线程状态没有回合号，其余业务通知必须绑定当前回合。未核实的新增通知不能静默跳过。
+        require(data.get("threadId") == owner["threadId"], "PROJECT_SCOPE")
+        if kind == "thread/status/changed":
+            continue
+        # 开始和完成通知中的回合号必须与启动应答及本次实际投递绑定。
+        if kind in ("turn/started", "turn/completed"):
+            require(type(data.get("turn")) is dict and data["turn"].get("id") == owner["turnId"], "PROJECT_SCOPE")
+            lifecycle.append(kind)
+            continue
+        # 只有已开启的线程和回合能产生助手消息，不能用启动前积压的同号消息充当前次输入。
+        require(data.get("turnId") == owner["turnId"], "PROJECT_SCOPE")
+        if kind == "thread/tokenUsage/updated":
+            continue
+        require(lifecycle == ["thread/started", "turn/started"], "PROJECT_ORDER")
+        require(kind in ("item/started", "item/completed", "item/agentMessage/delta"), "PROJECT_EVENT")
+        _project_envelope(kind, data, owner)
+        rows.append((kind, data))
+    require(lifecycle == ["thread/started", "turn/started", "turn/completed"], "PROJECT_ORDER")
+    return rows
+
+
+def _project_envelope(kind, data, owner):
+    """匹配本版三类业务通知的外层字段，开始和完成的双份时间必须分别与原消息相符。"""
+    if kind == "item/agentMessage/delta":
+        require(set(data) == set(owner) | {"itemId", "delta"}, "PROJECT_EVENT")
+        return
+    # 最初按纯消息形状会误拒本版真实通知。只接纳实测的重复时点与空计数，不放宽为任意元数据。
+    started = kind == "item/started"
+    timestamp = "startedAtMs" if started else "completedAtMs"
+    fields = {"item", timestamp} if started else {"item", timestamp, "contentTokenCount"}
+    require(set(data) == set(owner) | fields and type(data["item"]) is dict, "PROJECT_EVENT")
+    # 不能以外层时间替换真实消息的时间，也不能混用回合级用量和单项的空计数。
+    require(type(data[timestamp]) is int and data[timestamp] == data["item"].get(timestamp), "PROJECT_TIME")
+    require(data.get("contentTokenCount") is None, "PROJECT_EVENT")
+
+
+def _project_message(start, final, kind, text):
+    """按实际角色校验同一条消息的开始与完成。用户题目逐字相同，助手开始时不允许已有正文。"""
+    require(type(start) is dict and type(final) is dict, "PROJECT_ITEM")
+    identity = start.get("id")
+    require(type(identity) is str and identity and start.get("type") == kind, "PROJECT_ITEM")
+    initial = dict(id=identity, type=kind, startedAtMs=start.get("startedAtMs"), completedAtMs=None)
+    # 只核对当前消息的时点，不要求不同消息使用相同精度的系统时钟。
+    finished = final.get("completedAtMs")
+    require(type(initial["startedAtMs"]) is int and type(finished) is int
+            and 0 <= initial["startedAtMs"] <= finished, "PROJECT_TIME")
+    # 用户消息的开始和完成都必须完整复现原题，不接受自动填入的第二段输入或文件。
+    if kind == "userMessage":
+        initial.update(clientId=None, content=[dict(type="text", text=text, text_elements=[])])
+    else:
+        # 禁用记忆与文件引用的只读项目不能出现额外交付、问题、阶段或其他未授权的助手字段。
+        initial.update(text="", delivery=None, fileEnvironment=None, memoryCitation=None, moderation=None,
+                       phase=None, questions=None)
+    expected = dict(initial, completedAtMs=finished)
+    if kind == "agentMessage":
+        expected["text"] = text
+    # 时间戳按类型核对，避免布尔值与 0、1 在字典比较时被视为相同。
+    require(type(final.get("startedAtMs")) is int and start == initial and final == expected, "PROJECT_ITEM")
+    return final
+
+
+def _project_deltas(rows, agent):
+    """仅拼接原助手消息的有序非空文本片段，校验全部增量的正文与唯一完成消息逐字一致。"""
+    chunks = []
+    for kind, data in rows:
+        require(kind == "item/agentMessage/delta" and data["itemId"] == agent["id"], "PROJECT_DELTA")
+        require(type(data["delta"]) is str and data["delta"], "PROJECT_DELTA")
+        chunks.append(data["delta"])
+    # 原生完成正文与收到的增量是两份独立证据，缺帧或异序不允许交付。
+    require("".join(chunks) == agent["text"], "PROJECT_DELTA")
+
+
+def _project_summary(turn, agent):
+    """核实项目终态只包含当前助手消息。空摘要、额外工具或同号不同时间均不能作为真实回执。"""
+    require(set(turn) == {"id", "rootTurnId", "clientTurnId", "itemsView", "items", "status", "error",
+                          "startedAt", "completedAt", "durationMs"}, "PROJECT_END")
+    require(turn["rootTurnId"] == turn["id"] and turn["clientTurnId"] is None and turn["itemsView"] == "summary",
+            "PROJECT_END")
+    # 动作或其他正文可能只在终态副本中出现。逐字段保留布尔与整数的差异，不能只查首条消息。
+    require(turn["error"] is None and all(type(turn[k]) is int for k in ("startedAt", "completedAt", "durationMs")),
+            "PROJECT_TIME")
+    require(0 <= turn["startedAt"] <= turn["completedAt"] and turn["durationMs"] >= 0, "PROJECT_TIME")
+    require(json.dumps(turn["items"], sort_keys=True) == json.dumps([agent], sort_keys=True), "PROJECT_SUMMARY")
+
+
+def _native_result(client, end, events, prompt, rejected):
+    """先沿用问答的通用终态判断；只有显式选定 W17 客户端才要求完整的项目消息链和实际摘要。"""
+    if not isinstance(client, ProjectClient):
+        return _completed_result(end, events, rejected)
+    try:
+        result = _completed_result(end, events, rejected)
+        client.verify(end, events, prompt, result)
+        return result
+    except (KeyError, TypeError, AttributeError, IndexError, RecursionError):
+        # 通用解析遇到损坏的嵌套项可能抛出结构异常，项目控制器只获得固定码，不附带原通知。
+        pass
+    raise ValueError("PROJECT_EVENT")
+
+
 class Receiver(BaseHTTPRequestHandler):
     """环回端只接收一个已匹配随机路径的 POST，不读取或转发任何外部认证。"""
 
@@ -286,7 +456,13 @@ def _finished_pipe(reader, incoming):
 
 
 def probe(binary, model, prompt, evaluate, memory=None):
-    """每次独立进程、空环境与一次性收件端，无自动重试。结束后验证只有本次问答的完成消息。"""
+    """仅为原问答版本打开一次收件端，沿用原来的虚构记忆对照选项和回执校验。"""
+    return native_probe((QUESTION_CLIENT, binary), model, prompt, evaluate, memory)
+
+
+def native_probe(program, model, prompt, evaluate, memory=None):
+    """按宿主固定的版本与路径运行独立进程，只允许核实后的回调处理一次投递，返回已核实的终态。"""
+    client, binary = program
     # 曾用 mkdtemp 留下虚构摘要及客户端日志。本轮即使协议校验失败也只清理自己创建的目录。
     with tempfile.TemporaryDirectory(prefix='bandi-cdx-') as folder, HTTPServer(('127.0.0.1',0), Receiver) as server:
         root = Path(folder).resolve()
@@ -294,12 +470,12 @@ def probe(binary, model, prompt, evaluate, memory=None):
         marker = initialize(root, f'http://127.0.0.1:{server.server_port}'+server.route, model, memory or {})
         server.failure = None
         # 只在当前客户端存活期间允许一次请求。超时或异常后不继续执行。
-        proc = launch(binary, root)
+        proc = client.launch(binary, root)
         events, incoming = [], queue.Queue()
         reader = threading.Thread(target=listen, args=(proc,incoming),daemon=True)
         reader.start()
         try:
-            identity = open_thread(proc, root, model, incoming, events)
+            identity = _open_thread(client, (proc, incoming, events), root, model)
             turn = start_turn(proc, identity, prompt, incoming, events)
 
             def inspect_request(data):
@@ -316,7 +492,7 @@ def probe(binary, model, prompt, evaluate, memory=None):
                 raise server.failure
             end = receive(incoming, 'turn/completed', events)
             require(end['threadId']==identity and end['turn']['id']==turn, 'TURN_SCOPE')
-            result = _completed_result(end, events, server.rejected)
+            result = _native_result(client, end, events, prompt, server.rejected)
         finally:
             proc.stdin.close()
             try:

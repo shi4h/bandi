@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict'
 import {mkdirSync,writeFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {fixture} from './org-fixture.mjs'
 import {seedQueue} from './queue-setup.mjs'
 
 const evidence=resolve('docs/evidence/p2-queue')
-mkdirSync(evidence,{recursive:true})
 
 /** 按任务或弹窗定位操作，避免把另一个项目同名的模拟回执当成本次核实。 */
-function button(root,name){
+export function button(root,name){
   return root.getByRole('button',{name,exact:true})
 }
 
 /** 两次启动均绑定本档新建的演练包，禁止目录选择。退出时只确认该进程的离开提示。 */
-async function windowOf(app,trial){
+export async function windowOf(app,trial){
   const page=await app.firstWindow()
   page.setDefaultTimeout(8000)
   page.on('pageerror',error=>trial.errors.push(error.message))
@@ -32,7 +32,7 @@ async function windowOf(app,trial){
 }
 
 /** 两次打开都以首轮确认的正式任务编号查找。每张卡只允许一个原回合，重开不得重新拆单。 */
-async function openQueue(page,trial){
+export async function openQueue(page,trial){
   await button(page,'执行队列').click()
   const panel=page.getByRole('dialog',{name:'执行队列',exact:true})
   const tasks=[]
@@ -60,10 +60,10 @@ async function addCalls(ui,used){
   }
 }
 
-/** 保留整个实窗及滚动条。将订单标题置于中部，让两项原回合的状态同时可见。 */
-async function capture(ui,label){
+/** 保留整个实窗及滚动条。默认对齐订单标题；恢复试验可另选本次关注卡片和证据目录，避免覆盖原档。 */
+export async function capture(ui,label,{output=evidence,prefix='重开-',focus=1}={}){
   const {width}=ui.trial
-  await ui.tasks[1].card.locator('h3').evaluate(node=>node.scrollIntoView({block:'center'}))
+  await ui.tasks[focus].card.locator('h3').evaluate(node=>node.scrollIntoView({block:'center'}))
   const errors=await ui.page.evaluate(width=>{
     if(innerWidth!==width||innerHeight!==900)return ['尺寸不符',innerWidth,innerHeight]
     const selectors='.feed,.side,dialog[open],dialog[open] .choices,.queueBoard,.queueCard,.queueItem,.queueToolbar'
@@ -72,13 +72,13 @@ async function capture(ui,label){
   },width)
   // 只保留通过整窗尺寸和横向溢出检查的截图，避免缩放掩盖窄窗问题。
   assert.deepEqual(errors,[],label)
-  const file='重开-'+label+'-'+width+'.png'
-  await ui.page.screenshot({scale:'css',path:join(evidence,file)})
+  const file=prefix+label+'-'+width+'.png'
+  await ui.page.screenshot({scale:'css',path:join(output,file)})
   return file
 }
 
 /** 逐原回合比对尝试、已用、预留和本机事件。即使重发后占用恰好相同，也不能把重复启动当作恢复成功。 */
-async function itemFact(task,expected,events){
+export async function itemFact(task,expected,events){
   const {row,card,scope,title}=task
   const state=await row.locator('.pill').textContent()
   const budget=await card.locator('.queueAllowance>span').textContent()
@@ -195,10 +195,14 @@ async function run(width){
   }
 }
 
-const results=[]
-// 每档两次启动必须使用同一个新库，各档之间不能共用数据库或继承事件。
-for(const width of [1440,1280,1024]){
-  results.push(await run(width))
-  console.log('QUEUE-01 同库重开通过',width)
+// 恢复试验只复用原步骤与计量的实窗核对。被导入时禁止另外开窗或改动队列阶段的存档。
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+  const results=[]
+  mkdirSync(evidence,{recursive:true})
+  // 每档两次启动必须使用同一个新库，各档之间不能共用数据库或继承事件。
+  for(const width of [1440,1280,1024]){
+    results.push(await run(width))
+    console.log('QUEUE-01 同库重开通过',width)
+  }
+  writeFileSync(join(evidence,'重开记录.json'),JSON.stringify(results,null,2)+'\n')
 }
-writeFileSync(join(evidence,'重开记录.json'),JSON.stringify(results,null,2)+'\n')

@@ -4,6 +4,7 @@ import type {TaskDraft,TaskInput} from '../desktop/task'
 import type {Snapshot,TaskStatus} from '../shared/local'
 import {DecisionPanel,useDecision,type CardProps} from './DecisionPanel'
 import {WorkPanel} from './WorkPanel'
+import {useExitDrafts} from './useExitDrafts'
 
 type Props=CardProps & {initial:TaskStatus}
 type Source=TaskDraft['sources'][number]
@@ -62,6 +63,10 @@ export function TaskPanel({workspace:w,item,initial,close}:Props) {
   const [indices,setIndices]=useState(shown?.indices??item.sources.map((_,index)=>index))
   const attemptId=item.attemptId
   const revision=saved?.revision??initial.revision
+  // 展开快捷草案没有改变内容。仅相对原草案的实际改动需要离开提醒，保存成功后不再计入。
+  useExitDrafts('plan',()=>Number(editing&&(goal!==(shown?.goal??'')||criteria!==(shown?.criteria??'')||
+    owner!==(shown?.owner??d.botId)||engine!==(shown?.engine??item.engine)||
+    JSON.stringify(indices)!==JSON.stringify(shown?.indices??item.sources.map((_,index)=>index)))))
 
   /** 主动退回编辑即撤下旧核对。即使最后没有修改文字，也不复用之前的原件校验。 */
   function edit() {

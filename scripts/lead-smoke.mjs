@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import {mkdirSync,statSync,writeFileSync} from 'node:fs'
+import {mkdirSync,writeFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {fixture} from './org-fixture.mjs'
 
-const output=resolve('docs/evidence/p2-lead')
+const output=resolve('docs/evidence/p2-lead/single')
 const preview=process.argv.includes('--preview')
 mkdirSync(output,{recursive:true})
 
@@ -47,7 +47,7 @@ async function observe({app,profile,folder},seed=false){
   },{profile,folder,seed})
 }
 
-/** 通过可访问名称操作真实界面。双窗分别校验内容尺寸，避免对着另一个窗口截取证据。 */
+/** 通过可访问名称操作真实界面。每次截图核对原窗口尺寸，避免缩放后误记宽度。 */
 function controls(page,width,capture=true){
   page.setDefaultTimeout(6000)
   const button=name=>page.getByRole('button',{name,exact:true})
@@ -109,53 +109,20 @@ async function create(context,ui){
   return before
 }
 
-/** 两个窗口均在同一任期取得独立预览，首个确认后再递交旧决定，核对实际冲突与重新选择。 */
-async function race(context,main,width,concurrent){
-  const {app}=context
-  await main.click('AI 组织')
-  const opened=app.waitForEvent('window')
-  // 换任冲突需显式使用窗口选项，普通项目导航始终复用主窗。
-  await main.click('窗口选项')
-  await main.click('另开组织窗口')
-  const page=await opened
-  const side=controls(page,width)
-  await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows().forEach(win=>win.setContentSize(width,900)),width)
-  for(const [ui,name] of [[main,'小周'],[side,'小禾']]){
-    await ui.click('商城')
-    await ui.click('更换负责人')
-    await ui.field('候选负责人').selectOption({label:name})
-    await ui.click('预览换任')
-    await ui.button('确认换任').waitFor()
-  }
-  // 加测两窗并发点击。先后顺序不固定，只按持久化任期核对赢家与另一窗口的冲突。
-  if(concurrent){
-    await Promise.all([main.click('确认换任'),side.click('确认换任')])
-    await Promise.race([main.button('重新核对').waitFor(),side.button('重新核对').waitFor()])
-    const result=await observe(context)
-    assert.equal(result.revision,2)
-    const first=result.terms[1]==='小周'
-    const winner=first?main:side,loser=first?side:main
-    await winner.page.getByText('项目负责人 · '+result.terms[1]+' · v2',{exact:true}).waitFor()
-    await loser.button('重新核对').waitFor()
-    assert.equal(await winner.button('重新核对').count(),0)
-    await loser.shot('并发确认')
-    return result
-  }
+/** 同窗核对候选人并提交一次换任。并发和过期决定由服务层用独立身份测试。 */
+async function changeLead(context,main){
+  await main.click('商城')
+  await main.click('更换负责人')
+  await main.field('候选负责人').selectOption({label:'小周'})
+  await main.click('预览换任')
+  // 必须等真实预览完成再提交，换任不能让原任期草稿出现在新任期。
+  await main.button('确认换任').waitFor()
   await main.shot('换任核对')
   await main.click('确认换任')
   await main.page.getByText('项目负责人 · 小周 · v2',{exact:true}).waitFor()
   assert.equal(await main.field('消息草稿').inputValue(),'')
   assert.ok(!(await main.page.locator('main').innerText()).includes('小林的核对习惯'))
-  // 只允许提交原窗口的旧版本，不能自动重试或把原选择覆盖在新的现任上。
-  await page.getByText(/任职已变化。原选择/).waitFor()
-  await side.click('确认换任')
-  await side.button('重新核对').waitFor()
-  assert.match(await page.getByRole('alert').innerText(),/原选择.*小禾/)
-  await side.shot('冲突')
-  await side.click('重新核对')
-  assert.equal(await side.field('候选负责人').locator('option:checked').innerText(),'小禾')
-  await side.click('取消')
-  await Promise.all([page.waitForEvent('close'),side.click('关闭组织窗口')])
+  assert.equal(context.app.windows().length,1)
   const changed=await observe(context)
   assert.deepEqual(changed.terms,['小林','小周'])
   return changed
@@ -241,7 +208,7 @@ async function revoke(context,ui){
 }
 
 /** 每档使用独立服务和两个受限 Electron 窗口，所有样本保留在新临时目录中。 */
-async function run(width,concurrent=false){
+async function run(width){
   const context=await fixture()
   const {app,profile}=context
   const errors=[]
@@ -255,18 +222,17 @@ async function run(width,concurrent=false){
     // 详情切回主会话会卸载任务卡。同步核对两个窗口的渲染错误，防止只验证先前已出现的任务文字。
     page.on('pageerror',error=>errors.push(error.name))
     app.on('window',side=>side.on('pageerror',error=>errors.push(error.name)))
-    const before=await create(context,controls(page,width,!preview&&!concurrent))
+    const before=await create(context,controls(page,width,!preview))
     // 手动演练停在两份主会话卡片。不写验收证据，用户自行换任或关闭窗口。
     if(preview){
       if(!process.argv.includes('--check-preview')) await app.waitForEvent('close',{timeout:0})
       return
     }
-    // 并发组仅跳过重复的建项截图。副窗先成功时冲突出现在主窗，两边都须允许保存失败方证据。
+    // 换任后原任务和步骤仍需指向原交付人。
     const main=controls(page,width)
-    const changed=await race(context,main,width,concurrent)
+    const changed=await changeLead(context,main)
     assert.deepEqual(changed.names,before.names)
     assert.deepEqual(changed.steps,before.steps)
-    if(concurrent) return {width,before,changed}
     await contacts(main)
     assert.deepEqual(await observe(context),changed)
     const {revoked,final}=await revoke(context,main)
@@ -292,11 +258,7 @@ else{
   const results=[]
   for(const width of [1440,1280,1024]){
     results.push(await run(width))
-    console.log('LEAD-01 双窗口通过',width)
+    console.log('LEAD-01 单窗换任通过',width)
   }
-  // 不允许上轮遗留截图掩盖本次缺证。以并发组启动时点核对冲突图确实重新生成。
-  const started=Date.now()
-  const concurrent=await run(1280,true)
-  assert.ok(statSync(join(output,'并发确认-1280.png')).mtimeMs>=started)
-  writeFileSync(join(output,'核验结果.json'),JSON.stringify({results,concurrent},null,2)+'\n')
+  writeFileSync(join(output,'核验结果.json'),JSON.stringify({results},null,2)+'\n')
 }

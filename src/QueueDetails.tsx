@@ -8,6 +8,13 @@ type Draft={body:string,returned?:string}
 const drafts=new Map<string,Draft>()
 const recovering=new Map<string,Restored>()
 
+/** 关闭队列面板不会清空本窗草稿。退出时按会话分别统计，撤回正文与用户已有编辑冲突时两份都可能丢失。 */
+export function unsavedQueue(){
+  let count=drafts.size
+  for(const draft of drafts.values())if(draft.returned)count++
+  return count
+}
+
 /** 返回窗口内的草稿键。scopeId 缺省代表主会话入口，lane 缺省代表普通问题，二者分别隔离。 */
 function key(scopeId?:string,lane?:string){
   return JSON.stringify([scopeId??null,lane??null])

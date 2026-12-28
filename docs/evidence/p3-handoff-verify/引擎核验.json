@@ -1,0 +1,61 @@
+{
+  "时间": "2026-12-28T02:46:23+00:00",
+  "范围": "本轮明确授权的全新虚构双仓。自动化逐项点击，非真人验收。",
+  "客户端": {
+    "Codex": "0.180.0-alpha.5.1",
+    "Antigravity": "1.6.4"
+  },
+  "程序摘要": {
+    "Codex": "354298e06c4272b6e5413bfd0554bc8f35e7862bc0dabe432909948964751beb",
+    "Antigravity": "a96005a611213c9136a0d54c3b842076c2ee93ee7fd40455e24bd84da1203018"
+  },
+  "传输": "已选第三方 HTTP 中转，Antigravity 客户端自身登录，独立 ACP 进程",
+  "单题重试": 0,
+  "跟随跳转": 0,
+  "限制": "仅限本轮组别清单对应的虚构任务，无历史导入或新增系统权限",
+  "组别": [
+    1024,
+    1280,
+    1440,
+    "drift"
+  ],
+  "Codex 预检题数": 5,
+  "Antigravity 配置核验": [
+    {
+      "环节": "空会话核验1",
+      "毫秒": 12918,
+      "实报用量": {
+        "inputTokens": 1311,
+        "outputTokens": 213,
+        "cachedReadTokens": 0,
+        "cachedWriteTokens": 0,
+        "thoughtTokens": 190,
+        "totalTokens": 1524
+      },
+      "全新会话": true,
+      "专用配置命中": true,
+      "工具请求": 0,
+      "原生模式": "plan",
+      "配置与空目录未变": true,
+      "独立作业结束": true
+    },
+    {
+      "环节": "空会话核验2",
+      "毫秒": 12799,
+      "实报用量": {
+        "inputTokens": 1322,
+        "outputTokens": 474,
+        "cachedReadTokens": 0,
+        "cachedWriteTokens": 0,
+        "thoughtTokens": 450,
+        "totalTokens": 1796
+      },
+      "全新会话": true,
+      "专用配置命中": true,
+      "工具请求": 0,
+      "原生模式": "plan",
+      "配置与空目录未变": true,
+      "独立作业结束": true
+    }
+  ]
+}

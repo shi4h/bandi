@@ -33,9 +33,9 @@ type WorkInput = {
 }
 type Loss = {postId:string}|{resourceId:string;postId?:string}
 type Cause = Loss|{withdraw:string}
-const labels={waiting:'等待中',running:'执行中',done:'已完成',paused:'已暂停',unknown:'待核实',withdrawn:'已撤回'} as const
+export const workLabels={waiting:'等待中',running:'执行中',done:'已完成',paused:'已暂停',unknown:'待核实',withdrawn:'已撤回'} as const
 type Step = Pick<WorkView,'id'|'title'|'postId'|'reason'> & {
-  state:keyof typeof labels;approvalId:string|null;expired:number;hasAttempt:number
+  state:keyof typeof workLabels;approvalId:string|null;expired:number;hasAttempt:number
 }
 
 /** 范围由服务核权后传入，写入必须与外层任职变更或用户决定一起提交，不能留下局部暂停。 */
@@ -77,7 +77,7 @@ export function registerWork(db:DatabaseSync,scopeId:string,input:WorkInput) {
 /** 将步骤事实投影到组织页。失权、撤回后旧待批请求永久失效，已启动或结果未知时不提供撤回。 */
 function describe({id,title,postId,state,approvalId,reason,expired,hasAttempt}:Step):WorkView {
   const stopped=state==='paused' || state==='unknown' || state==='withdrawn'
-  return {id,title,postId,status:labels[state],reason,canWithdraw:!hasAttempt&&(state==='waiting'||state==='paused'),
+  return {id,title,postId,status:workLabels[state],reason,canWithdraw:!hasAttempt&&(state==='waiting'||state==='paused'),
     approvalExpired:approvalId!==null && (stopped||!!expired)}
 }
 

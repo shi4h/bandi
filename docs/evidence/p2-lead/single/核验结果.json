@@ -1,0 +1,340 @@
+{
+  "results": [
+    {
+      "width": 1440,
+      "before": {
+        "terms": [
+          "小林"
+        ],
+        "names": [
+          [
+            "A02",
+            "小林",
+            "小林",
+            1
+          ],
+          [
+            "A01",
+            "小林",
+            "研发",
+            1
+          ]
+        ],
+        "steps": [
+          "paused",
+          "waiting",
+          "waiting"
+        ],
+        "calls": 0,
+        "revision": 1
+      },
+      "changed": {
+        "terms": [
+          "小林",
+          "小周"
+        ],
+        "names": [
+          [
+            "A02",
+            "小林",
+            "小林",
+            1
+          ],
+          [
+            "A01",
+            "小林",
+            "研发",
+            1
+          ]
+        ],
+        "steps": [
+          "paused",
+          "waiting",
+          "waiting"
+        ],
+        "calls": 0,
+        "revision": 2
+      },
+      "revoked": {
+        "terms": [
+          "小林",
+          "小周"
+        ],
+        "names": [
+          [
+            "A02",
+            "小林",
+            "小林",
+            1
+          ],
+          [
+            "A01",
+            "小林",
+            "研发",
+            1
+          ]
+        ],
+        "steps": [
+          "paused",
+          "paused",
+          "waiting"
+        ],
+        "calls": 0,
+        "revision": 2
+      },
+      "final": {
+        "terms": [
+          "小林",
+          "小周",
+          "待指定",
+          "小禾"
+        ],
+        "names": [
+          [
+            "A02",
+            "小林",
+            "小林",
+            1
+          ],
+          [
+            "A01",
+            "小林",
+            "研发",
+            1
+          ]
+        ],
+        "steps": [
+          "paused",
+          "paused",
+          "waiting"
+        ],
+        "calls": 0,
+        "revision": 4
+      }
+    },
+    {
+      "width": 1280,
+      "before": {
+        "terms": [
+          "小林"
+        ],
+        "names": [
+          [
+            "A02",
+            "小林",
+            "小林",
+            1
+          ],
+          [
+            "A01",
+            "小林",
+            "研发",
+            1
+          ]
+        ],
+        "steps": [
+          "paused",
+          "waiting",
+          "waiting"
+        ],
+        "calls": 0,
+        "revision": 1
+      },
+      "changed": {
+        "terms": [
+          "小林",
+          "小周"
+        ],
+        "names": [
+          [
+            "A02",
+            "小林",
+            "小林",
+            1
+          ],
+          [
+            "A01",
+            "小林",
+            "研发",
+            1
+          ]
+        ],
+        "steps": [
+          "paused",
+          "waiting",
+          "waiting"
+        ],
+        "calls": 0,
+        "revision": 2
+      },
+      "revoked": {
+        "terms": [
+          "小林",
+          "小周"
+        ],
+        "names": [
+          [
+            "A02",
+            "小林",
+            "小林",
+            1
+          ],
+          [
+            "A01",
+            "小林",
+            "研发",
+            1
+          ]
+        ],
+        "steps": [
+          "paused",
+          "paused",
+          "waiting"
+        ],
+        "calls": 0,
+        "revision": 2
+      },
+      "final": {
+        "terms": [
+          "小林",
+          "小周",
+          "待指定",
+          "小禾"
+        ],
+        "names": [
+          [
+            "A02",
+            "小林",
+            "小林",
+            1
+          ],
+          [
+            "A01",
+            "小林",
+            "研发",
+            1
+          ]
+        ],
+        "steps": [
+          "paused",
+          "paused",
+          "waiting"
+        ],
+        "calls": 0,
+        "revision": 4
+      }
+    },
+    {
+      "width": 1024,
+      "before": {
+        "terms": [
+          "小林"
+        ],
+        "names": [
+          [
+            "A02",
+            "小林",
+            "小林",
+            1
+          ],
+          [
+            "A01",
+            "小林",
+            "研发",
+            1
+          ]
+        ],
+        "steps": [
+          "paused",
+          "waiting",
+          "waiting"
+        ],
+        "calls": 0,
+        "revision": 1
+      },
+      "changed": {
+        "terms": [
+          "小林",
+          "小周"
+        ],
+        "names": [
+          [
+            "A02",
+            "小林",
+            "小林",
+            1
+          ],
+          [
+            "A01",
+            "小林",
+            "研发",
+            1
+          ]
+        ],
+        "steps": [
+          "paused",
+          "waiting",
+          "waiting"
+        ],
+        "calls": 0,
+        "revision": 2
+      },
+      "revoked": {
+        "terms": [
+          "小林",
+          "小周"
+        ],
+        "names": [
+          [
+            "A02",
+            "小林",
+            "小林",
+            1
+          ],
+          [
+            "A01",
+            "小林",
+            "研发",
+            1
+          ]
+        ],
+        "steps": [
+          "paused",
+          "paused",
+          "waiting"
+        ],
+        "calls": 0,
+        "revision": 2
+      },
+      "final": {
+        "terms": [
+          "小林",
+          "小周",
+          "待指定",
+          "小禾"
+        ],
+        "names": [
+          [
+            "A02",
+            "小林",
+            "小林",
+            1
+          ],
+          [
+            "A01",
+            "小林",
+            "研发",
+            1
+          ]
+        ],
+        "steps": [
+          "paused",
+          "paused",
+          "waiting"
+        ],
+        "calls": 0,
+        "revision": 4
+      }
+    }
+  ]
+}

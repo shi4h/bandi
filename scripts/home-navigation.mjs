@@ -4,7 +4,7 @@ import {join,resolve} from 'node:path'
 import {fixture} from './org-fixture.mjs'
 import {seedQueue} from './queue-setup.mjs'
 
-const output=resolve('docs/evidence/p2-home')
+const output=resolve('docs/evidence/p2-home/single')
 const destinations=['主会话','资料 Bot','工作总览','AI 组织','A 商城','B 订单']
 const mall={project:'A 商城',owner:'小林',text:'商城草稿，登录页保留试用入口。'}
 const orders={project:'B 订单',owner:'小谭',text:'订单草稿，翻页时保留筛选。'}
@@ -43,8 +43,10 @@ function browserChecks(app,page,width){
   /** 核验当前窗口可用入口与横向布局。只记录已成功到达的页面名称，不记录用户目录。 */
   async function check(name,capture=false){
     for(const label of destinations) await button(label).waitFor()
-    // 同窗流程不展开窗口选项，副窗入口不应作为普通导航按钮直接出现。
-    assert.equal(await page.getByRole('button',{name:'另开组织窗口',exact:true}).count(),0)
+    // 入口和预载能力必须一并移除，不能只是折叠菜单让按钮暂时不可见。
+    assert.equal(await nav.getByRole('button',{name:/窗口选项|另开组织窗口/}).count(),0)
+    assert.ok(await button('退出应用').isVisible())
+    assert.ok(await page.evaluate(()=>!('openOrgWindow' in window)&&!('orgSecondary' in window)))
     assert.equal(opened,0)
     assert.equal(app.windows().length,1)
     // 原窗身份也要保持，单看最终窗口数不能识别关闭原窗再打开一扇新窗的情况。
@@ -155,6 +157,10 @@ async function run(width){
     assert.ok(initial.includes('A 商城')&&initial.includes('B 订单')&&initial.includes('个人空间'))
     const before=await counts(context)
     await ui.check('预填主会话')
+    // 复查原菜单所在的组织管理页，不能只在聊天或项目内断言开窗入口已消失。
+    await ui.go('AI 组织')
+    await page.getByRole('button',{name:'新建项目',exact:true}).waitFor()
+    await ui.check('AI 组织',true)
     // 经商城和订单两次未保存编辑返回，再经资料 Bot、总览分别重开任期。顺序刻意交错以发现上一个项目串用。
     await project(ui,mall,true)
     await project(ui,orders,true)

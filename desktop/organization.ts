@@ -9,8 +9,12 @@ import {openTaskContact,saveTaskDraft,taskCards} from './leadTasks'
 import {PlanService} from './planService'
 import {QueueService} from './queueService'
 import type {InboxService} from './inboxService'
+import {BriefService} from './briefService'
+import {localSchedules,recordMark,taskDue} from './briefRecords'
+import {atomic} from './queueRecords'
+import {projectEngineCheck} from './projectEngineCheck'
 
-type Mutation=Exclude<OrgAction,{op:'open'|'select'|'pick'|'preview'|'impact'|'input'|'cancel'|'hub'|'term'|'taskContact'|'leadReview'|'plan'|'queue'|'sync'|'work'|'inbox'|'scopes'|'visit'}>
+type Mutation=Exclude<OrgAction,{op:'open'|'select'|'pick'|'preview'|'impact'|'input'|'cancel'|'hub'|'term'|'taskContact'|'leadReview'|'plan'|'queue'|'sync'|'work'|'inbox'|'scopes'|'visit'|'brief'|'deadline'|'engineCheck'}>
 type Removal=Extract<OrgAction,{op:'remove'|'impact'}>
 type Files=ReturnType<typeof bindings>
 const knownErrors=['SCOPE_DENIED','INVALID_REQUEST','SOURCE_CHANGED','REVISION_CONFLICT','REQUEST_CONFLICT','SOURCE_LIMIT','OUTCOME_UNKNOWN']
@@ -36,13 +40,21 @@ function navigation(db:DatabaseSync) {
   return db.prepare('SELECT id,name,kind FROM org_scopes ORDER BY rowid').all() as OrgView['scopes']
 }
 
+/** 仅在原项目任务现场附上可核对的本地编号和期限。总览、主会话与任期比较继续使用原有最小摘要。 */
+function localCards(db:DatabaseSync,scope:Scope) {
+  if (scope.kind==='team') return []
+  const cards=taskCards(db,scope.id)
+  if (scope.kind==='project') localSchedules(db,scope.id,cards)
+  return cards
+}
+
 /** 这是本机用户的组织视图，只传其他范围的导航摘要。目录复核结束后再读修订，防止撤权期间返还旧档案。 */
 function viewOf(db:DatabaseSync,id:string):OrgView {
   const scope=scopeOf(db,id)
   const {resources}=inspect(bindings(db,id))
   const scopes=navigation(db)
   const view={scope,scopes,bots:publicBots(db),posts:members(db,id),resources,work:listWork(db,id),
-    terms:leadTerms(db,id),cards:scope.kind==='team'?[]:taskCards(db,id)}
+    terms:leadTerms(db,id),cards:localCards(db,scope)}
   if (scopeOf(db,id).revision!==scope.revision) throw Error('REVISION_CONFLICT')
   return view
 }
@@ -76,15 +88,40 @@ export function resolveInput(db:DatabaseSync,key:Address) {
 /** 单个本机窗口只持有当前范围、候选及最近一次撤权核对。窗口无权直接调用登记步骤或传入文件路径。 */
 export class OrganizationService {
   private current=''
+  private reviewOwner=''
   private choice=new FolderChoice()
   private review?:{id:string,digest:string}
   private plans:PlanService
   private queue?:QueueService
+  private briefs?:BriefService
 
   /** 总览只注入隔离主窗。副窗可在选定范围核对工作，不因能打开项目而获得汇总权限。 */
   constructor(private db:DatabaseSync,private secondary=false,queue=false,private inbox?:InboxService) {
     this.plans=new PlanService(db,secondary)
     if (queue) this.queue=new QueueService(db,secondary)
+    if (!secondary&&inbox) this.briefs=new BriefService(db,inbox)
+  }
+
+  /** 本机服务可以跨主窗页面重载存活。清掉按次授权，业务记录和副窗的工作均保持原样。 */
+  resetBrief() {this.briefs?.reset();this.detachReview()}
+
+  /** 原生页面已离开时立即撤销本窗按次核对资格。保留业务记录，仅重新进入项目才能获得新的窗口身份。 */
+  detachReview() {this.reviewOwner=''}
+
+  /** 每个窗口只可核对自己已进入的原项目。切换绑定即更换印记，不让旧审批页在返回项目后复用。 */
+  actionOwner(scopeId:string,leave=false) {
+    if (!this.reviewOwner||!scopeId||scopeId!==this.current||scopeOf(this.db,scopeId).kind!=='project') throw Error('SCOPE_DENIED')
+    // 离开时仅关闭当前项目的审批入口。原任务回合、其他窗口和只读历史均不受影响。
+    if (leave) this.reviewOwner=''
+    return this.reviewOwner
+  }
+
+  /** 只允许主窗已进入的项目使用本人文件工具。组织查看权与 Bot 任职完全分开，旧项目修订不能续用。 */
+  verifyCheckout(scopeId:string,revision:number) {
+    if (this.secondary||!scopeId||scopeId!==this.current) throw Error('SCOPE_DENIED')
+    const scope=scopeOf(this.db,scopeId)
+    if (scope.kind!=='project') throw Error('SCOPE_DENIED')
+    if (scope.revision!==revision) throw Error('REVISION_CONFLICT')
   }
 
   /** 两次校验隔开原生选框和数据服务，失败不把内部异常、文件名或其他范围的详情交给窗口。 */
@@ -115,6 +152,7 @@ export class OrganizationService {
     this.plans.clear()
     if (postId) checkPost(this.db,id,postId)
     const view=viewOf(this.db,id)
+    this.reviewOwner=view.scope.kind==='project'?randomUUID():''
     this.current=id
     return {view}
   }
@@ -150,13 +188,20 @@ export class OrganizationService {
   }
 
   /** 定位后再次核对原印记。读取原现场与签发只读入口在同一次服务调用内完成，不接收窗口拼装的任务号。 */
-  private visit({targetId:scopeId,origin,requestId}:Extract<OrgAction,{op:'visit'}>):Omit<OrgAnswer,'requestId'> {
-    if (!origin) return this.select(scopeId)
-    if (!this.inbox) throw Error('SCOPE_DENIED')
+  private visit({targetId:scopeId,origin,requestId,proof}:Extract<OrgAction,{op:'visit'}>):Omit<OrgAnswer,'requestId'> {
+    if (!origin&&!proof) return this.select(scopeId)
+    if (!this.inbox||proof&&!this.briefs) throw Error('SCOPE_DENIED')
     // 业务窗口共用同步服务。额外连接可能在目录复核时提交修改，记录连接视角的变更号，避免为磁盘检查持锁。
     const revision=this.db.prepare('PRAGMA data_version')
     const before=revision.get()!.data_version
-    const target=this.inbox.destination(scopeId,origin)
+    // 简报点击到打开之间可能已撤权。即使只进入项目也须核验原查看标识，不能沿用失效卡片。
+    const approved=proof?this.briefs!.checkVisit(scopeId,proof,origin):origin
+    if (!approved) {
+      const selected=this.select(scopeId)
+      if (revision.get()!.data_version!==before) throw Error('REVISION_CONFLICT')
+      return selected
+    }
+    const target=this.inbox.destination(scopeId,approved)
     const result:Omit<OrgAnswer,'requestId'>=this.select(scopeId)
     if (target.page==='plan') {
       const entry=target.taskId?'detail':'project'
@@ -177,8 +222,26 @@ export class OrganizationService {
     return result
   }
 
+  /** 只允许在用户已经进入的原项目指定期限。任务改派或他窗已改期都须先重读，不能覆盖新版本。 */
+  private deadline(a:Extract<OrgAction,{op:'deadline'}>) {
+    if (this.current!==a.scopeId) throw Error('SCOPE_DENIED')
+    atomic(this.db,()=>{
+      const scope=scopeOf(this.db,a.scopeId)
+      if (scope.kind!=='project') throw Error('SCOPE_DENIED')
+      if (scope.revision!==a.revision||taskDue(this.db,a).revision!==a.dueRevision) throw Error('REVISION_CONFLICT')
+      // 期限独立记账，不修改组织修订、方案、审批或调度。事务外重读项目，避免检查目录时持写锁。
+      recordMark(this.db,a,{field:'due',source:'user',value:a.at})
+    })
+    return {view:viewOf(this.db,a.scopeId)}
+  }
+
   /** 查询与变更共用范围约束。选框返回时若已切换范围或修订发生变化，不能再展开路径。 */
   private dispatch(a:OrgAction,paths:string[]):Omit<OrgAnswer,'requestId'> {
+    if (a.op==='deadline') return this.deadline(a)
+    if (a.op==='brief') {
+      if (!this.briefs) throw Error('SCOPE_DENIED')
+      return {brief:this.briefs.handle(a.command)}
+    }
     if (a.op==='inbox') {
       if (this.secondary||!this.inbox) throw Error('SCOPE_DENIED')
       return {inbox:this.inbox.handle(a.command)}
@@ -209,7 +272,9 @@ export class OrganizationService {
     const scope=scopeOf(this.db,a.scopeId)
     if (scope.revision!==a.revision) throw Error('REVISION_CONFLICT')
     // 队列只读更新不碰目录、不带走未发文字，也不改变当前会话或核对号。
-    if (a.op==='work') return {work:listWork(this.db,scope.id),cards:taskCards(this.db,scope.id)}
+    if (a.op==='work') return {work:listWork(this.db,scope.id),cards:localCards(this.db,scope)}
+    // 检查只在原项目、原修订内读取。不能重选联系人、清空草稿或复用其他窗口的操作决定。
+    if (a.op==='engineCheck') return {engineCheck:projectEngineCheck(this.db,scope)}
     // 项目和团队只能经个人管理入口建立。团队任职不能直接绑定项目目录。
     if (['team','project','public'].includes(a.op)&&scope.kind!=='personal') throw Error('SCOPE_DENIED')
     if (['pick','preview'].includes(a.op)&&scope.kind==='team') throw Error('SCOPE_DENIED')

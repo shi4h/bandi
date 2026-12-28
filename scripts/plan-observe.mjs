@@ -17,10 +17,10 @@ export async function observePlan({app,profile,folder},mode='read'){
     const {DatabaseSync}=load('node:sqlite')
     const {readPlanHistory}=load('./planWork.cjs')
     const {listWork}=load('./orgWork.cjs')
-    /** 只允许本轮全新版本 4 组织测试库，旧库和个人库不得作为此处的证据来源。 */
+    /** 只允许本轮全新版本 5 组织测试库，旧库和个人库不得作为此处的证据来源。 */
     function check(db){
       if(db.prepare('PRAGMA application_id').get().application_id!==0x42445032||
-          db.prepare('PRAGMA user_version').get().user_version!==4) throw Error('当前不是分工测试库')
+          db.prepare('PRAGMA user_version').get().user_version!==5) throw Error('当前不是分工测试库')
     }
     /** 虚构申请不产生许可。只按范围、首版、首个逻辑步骤和实际工作编号核对，重放不重复登记。 */
     function approval(db){

@@ -16,8 +16,25 @@ import {existsSync} from 'node:fs'
 import {join} from 'node:path'
 
 const personalFile={name:'bandi-p1.sqlite',appId:0x42445031,version:7}
-// W12 分开保存队列、尝试、占用和额度。仅创建新测试库，旧记录不补建预留或推定执行结果。
-const trialFile={name:'bandi-p2.sqlite',appId:0x42445032,version:4}
+// W13 新建演练库才有原任务期限、影响与交接凭据。旧库缺少依据，只读拒绝，不能推断旧等待段。
+const trialFile={name:'bandi-p2.sqlite',appId:0x42445032,version:5}
+// 操作许可与原任务同库提交。使用独立文件和应用号，避免把以往只读的模拟待批编号变成可执行许可。
+const approvalFile={name:'bandi-p3-auth.sqlite',appId:0x42445033,version:1}
+const approvalConnections=new WeakSet<DatabaseSync>()
+// 独立复核需要双仓和第二任职，不能用单目录审批库推断这些授权。仅新演练包同时具备两种能力。
+const deliveryFile={name:'bandi-p3-review.sqlite',appId:0x42445233,version:1}
+const deliveryConnections=new WeakSet<DatabaseSync>()
+
+/** 仅登记已经通过独立应用号和版本核验的连接，普通任务投影不探测新表或历史库。 */
+export function isReviewStore(db:DatabaseSync):boolean {
+  return deliveryConnections.has(db)
+}
+
+/** 只认本服务已按专用库名称、应用号和版本核准的连接。模拟库和外部只读连接始终不能解析操作许可。 */
+export function isApprovalStore(db:DatabaseSync):boolean {
+  return approvalConnections.has(db)
+}
+
 export type Address = {scopeId:string; chatId:string}
 export type Chat = {chatId:string; title:string; revision:number}
 type Identity = {
@@ -48,7 +65,14 @@ const schema = `
 `
 
 // 隔离试验使用独立文件和标记，只有创建新库时允许在同一事务建立组织表。
-type Extension={initialize:(db:DatabaseSync,scope:string)=>void}
+type Extension={initialize:(db:DatabaseSync,scope:string)=>void,approval?:true,delivery?:true}
+
+/** 构造与初始化共用本地服务选定的试验类别。旧入口仍查原文件，页面不能自行传入库名或路径。 */
+function storage(extension?:Extension) {
+  if (extension?.delivery) return deliveryFile
+  if (extension?.approval) return approvalFile
+  return extension?trialFile:personalFile
+}
 
 /** 只初始化全新库。历史骨架打开即改写 pending，故不复用其构造函数或猜测旧库版本。 */
 function initialize(db:DatabaseSync,extension?:Extension) {
@@ -84,7 +108,7 @@ function initialize(db:DatabaseSync,extension?:Extension) {
     db.prepare("INSERT INTO chats(scope,id,bot,title) VALUES(?,?,'research',?)").run(scope,randomUUID(),title)
   }
   extension?.initialize(db,scope)
-  const {appId,version}=extension?trialFile:personalFile
+  const {appId,version}=storage(extension)
   db.exec(`PRAGMA application_id=${appId}; PRAGMA user_version=${version}; COMMIT`)
 }
 
@@ -100,14 +124,14 @@ function checkVersion(path:string,appId:number,version:number) {
   } finally {probe.close()}
 }
 
-/** P1 与 P2 试验分别核验文件及版本，不向已有库补表或转移原有业务记录。 */
+/** 个人、组织与操作试验分别核验文件及版本，不向已有库补表或转移原有业务记录。 */
 export class Records {
   readonly db:DatabaseSync
   readonly sources:Sources
 
   /** directory 由本地服务提供，只有独立测试入口指定扩展，窗口不能选择库名或版本。 */
   constructor(directory:string,extension?:Extension) {
-    const {name,appId,version}=extension?trialFile:personalFile
+    const {name,appId,version}=storage(extension)
     const path = join(directory,name)
     const exists = existsSync(path)
     if (exists) checkVersion(path,appId,version)
@@ -118,6 +142,9 @@ export class Records {
       if (!exists) initialize(this.db,extension)
       if (this.db.prepare('PRAGMA application_id').get()?.application_id !== appId ||
           this.db.prepare('PRAGMA user_version').get()?.user_version !== version) throw Error('DATABASE_CONFLICT')
+      // 逐卡查库标识会在旧简报的受限读取中引入额外查询。只复用建连时已核实的结论，不对旧库探表。
+      if (extension?.approval||extension?.delivery) approvalConnections.add(this.db)
+      if (extension?.delivery) deliveryConnections.add(this.db)
     } catch (error) {
       // 关闭连接同时回滚未完成初始化，禁止自动重建。
       this.db.close()

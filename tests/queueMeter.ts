@@ -129,7 +129,7 @@ else {
 
   test('同会话与父子目录跨项目互斥，兄弟目录独立；缩限保留原占用，普通问题不占任务额度',t=>{
     const db=memory(t)
-    const current={...login,paths:['D:/虚构/前端/页面','D:/虚构/服务']}
+    const current={...login,paths:['D:/虚构/前端/页面','D:/虚构/服务','D:/虚构/资源%_']}
     const parallel={...question,paths:['D:/虚构/前端备份','D:/虚构/前端/页面二']}
     write(db,()=>{
       setCapacity(db,2,0)
@@ -144,6 +144,9 @@ else {
       assert.throws(()=>write(db,()=>reserveCall(db,blocked,'冲突')),/REVISION_CONFLICT/)
     }
     assert.equal(meterBlock(db,parallel),'')
+    // 目录只在数据库内精确比对，SQL 通配字符在本地路径中仍是普通字符。
+    assert.equal(meterBlock(db,{...parallel,paths:['D:/虚构/资源新/页面']}),'')
+    assert.equal(meterBlock(db,{...parallel,paths:['D:/虚构/资源%_/页面']}),'directory')
     // 预留后缩限至一个名额，现有两项都必须取得终态或明确未启动的证据才能释放。
     write(db,()=>{
       reserveCall(db,parallel,'问答')

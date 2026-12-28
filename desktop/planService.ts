@@ -16,7 +16,7 @@ function digest(value:unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
-/** 仅绑定本版对应的实际工作。另一窗口撤回、审批改变或开始后，旧核对不能把已撤回项再次登记为等待。 */
+/** 仅绑定本版对应的实际工作。工作撤回、审批改变或开始后，旧核对不能把已撤回项再次登记为等待。 */
 function workStamp(db:DatabaseSync,m:PlanModel) {
   if (!m.taskId) return ''
   // 同一运行步骤追加排队文字时，工作状态仍为执行中。带入会话修订，避免沿用未列出后续项的旧预览。
@@ -77,7 +77,7 @@ function supplement(m:PlanModel,edit:Extract<PlanEdit,{kind:'record'}>) {
   return {...m,body:edit.body,recorded:true,form:{...asUser(original),steps}}
 }
 
-/** 基线变化时保留本窗口明确调整的字段。未修改字段和未碰过的步骤采用最新值，避免静默撤销他窗改派。 */
+/** 基线变化时保留本窗口明确调整的字段。未修改字段和未碰过的步骤采用最新值，避免静默撤销已生效的改派。 */
 function mergeForm(original:PlanForm,local:PlanForm,latest:PlanForm):PlanForm {
   const result=asUser({...latest})
   for (const key of ['goal','acceptance','basis','feedback','deliveryId','deliverySkill'] as const) {
@@ -101,10 +101,10 @@ function mergeForm(original:PlanForm,local:PlanForm,latest:PlanForm):PlanForm {
   return {...result,steps:[...merged.values()]}
 }
 
-/** 重新比较只生成本窗口候选，不发布或自动重试。另一窗已经保存同一稿时另起独立副本。 */
+/** 重新比较只生成本窗口候选，不发布或自动重试。同一稿已有新修订时另起独立副本。 */
 function rebase(db:DatabaseSync,m:PlanModel,form?:PlanForm):PlanModel {
   if (form&&(m.readOnly||m.body&&!m.recorded)) throw Error('INVALID_REQUEST')
-  // 另一窗口已先确认同份草案时，旧稿已只读，不能反复尝试覆盖或再建首版任务。
+  // 同份草案已经确认时，旧稿已只读，不能反复尝试覆盖或再建首版任务。
   if (m.revision) {
     const target=db.prepare('SELECT taskId FROM plan_versions WHERE scope=? AND draftId=?').get(m.context.scope.id,m.draftId)
     if (target) {
@@ -129,7 +129,7 @@ function rebase(db:DatabaseSync,m:PlanModel,form?:PlanForm):PlanModel {
   const current=loadDraft(db,m.context.scope.id,m.draftId)
   if (current.revision===m.revision) return fresh
   // 两窗同时修改同一条已记录补充，不能复制其冻结与接收依据。须回到该条最新草案处理。
-  if (m.recorded||current.recorded) throw new PlanRuleError('该补充已被其他窗口修改，请保留输入并重开原记录。')
+  if (m.recorded||current.recorded) throw new PlanRuleError('该补充已有更新，请保留输入并重开原记录。')
   return {...fresh,draftId:randomUUID(),revision:0}
 }
 
@@ -152,7 +152,7 @@ export class PlanService {
   private active?:PlanModel
   private reviewedWork=''
 
-  /** 共用组织事务连接，不读外部配置。副窗只能按当前组织范围办理本地分工。 */
+  /** 共用组织事务连接，不读外部配置。受限调用只能按当前组织范围办理本地分工。 */
   constructor(private db:DatabaseSync,private secondary=false) {}
 
   /** 页面切换会令旧核对号失效，已存草案和已受理请求仍可以原编号复查。 */
@@ -183,7 +183,7 @@ export class PlanService {
   /** 只映射经过审核的规则提示。任何数据库错误、路径或原始输入都不直接暴露给窗口。 */
   handle(a:Action,current:string):PlanAnswer {
     try {
-      // 副窗在个人空间也不能重放主会话的拆单，先核对入口再返回任何跨项目受理摘要。
+      // 受限调用在个人空间也不能重放主会话的拆单，先核对入口再返回任何跨项目受理摘要。
       const cmd=a.command
       if (cmd.kind!=='edit') this.check(cmd,current)
       const prior=this.replay(a,current)
@@ -221,7 +221,7 @@ export class PlanService {
     const updated=this.refresh(m)
     const published=this.db.prepare('SELECT version FROM plan_versions WHERE scope=? AND draftId=?')
       .get(m.context.scope.id,m.draftId)
-    const warning=published?'此草案已由另一窗口确认为 v'+published.version+'。重新比较将基于原任务另拟变更。':
+    const warning=published?'此草案已确认为 v'+published.version+'。重新比较将基于原任务另拟变更。':
       reason??conflict(updated)??'原草案、工作状态或审批依据已变化，请重新比较。'
     this.active={...updated,reviewId:undefined,warning}
     return {model:this.active,problem:warning}

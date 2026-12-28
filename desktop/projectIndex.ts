@@ -22,8 +22,8 @@ function digest(data:unknown){
   return createHash('sha256').update(JSON.stringify(data)).digest('hex')
 }
 
-/** 仅允许原生选择器给出的本地绝对目录。拒绝设备、替代数据流及祖先路径中的重定向。 */
-function directory(path:string):Candidate{
+/** 按本地绝对路径取得目录身份，供导入、文件预览与终端重验同一位置。拒绝设备、替代数据流及祖先重定向。 */
+export function directory(path:string):Candidate{
   if(!isAbsolute(path)||resolve(path)===parse(path).root||
     (process.platform==='win32'&&!/^[a-z]:[\\/][^:]+$/i.test(path)))throw Error('SOURCE_CHANGED')
   const info=lstatSync(path,{bigint:true})
@@ -33,8 +33,8 @@ function directory(path:string):Candidate{
   return {path,name:basename(path),identity}
 }
 
-/** 对同步枚举设总量上限，超限时拒绝整份结果，避免把截断的预览当作完整授权。 */
-function entries(dir:Candidate,budget:Budget){
+/** 在剩余目录和条目预算内只枚举传入目录的一层，超限时拒绝整份结果，避免把截断预览当作完整授权。 */
+export function entries(dir:Candidate,budget:Budget){
   if(--budget.folders<0)throw Error('SOURCE_LIMIT')
   if(directory(dir.path).identity!==dir.identity)throw Error('SOURCE_CHANGED')
   const stream=opendirSync(dir.path)
@@ -50,13 +50,18 @@ function entries(dir:Candidate,budget:Budget){
   return items.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)
 }
 
-/** 链接和敏感项先按目录项排除，不对其目标求真实路径，避免读取范围外元数据。 */
+/** 同一个名称在索引、文件列表和差异里共用排除规则。先判断名称，避免直接请求隐藏路径时探测其存在性。 */
+export function excludedName(name:string){
+  if(dependencies.test(name))return '依赖或构建产物'
+  if(sensitive.test(name))return '敏感项'
+  if(name.startsWith('.'))return '隐藏项'
+}
+
+/** 链接和敏感项先按目录项排除。只有索引能识别 .git 标记的类型，不能据此枚举它的内容。 */
 function exclusion(item:Dirent){
   if(item.isSymbolicLink())return '链接'
-  if(dependencies.test(item.name))return '依赖或构建产物'
-  if(sensitive.test(item.name))return '敏感项'
-  // .git 是唯一例外，限识别类型，禁止枚举其内容。
-  if(item.name.startsWith('.')&&item.name!=='.git')return '隐藏项'
+  const reason=excludedName(item.name)
+  if(reason&&item.name!=='.git')return reason
   if(!item.isFile()&&!item.isDirectory())return '特殊文件'
 }
 
@@ -82,7 +87,7 @@ function resolveLocal(path:string){
   if(!isAbsolute(path)||(process.platform==='win32'&&!/^[a-z]:[\\/][^:]+$/i.test(path)))throw Error('SOURCE_CHANGED')
   const local=resolve(path)
   const names=local.slice(parse(local).root.length).split(sep)
-  if(names.some(name=>name.startsWith('.')||dependencies.test(name)||sensitive.test(name)))throw Error('SOURCE_CHANGED')
+  if(names.some(excludedName))throw Error('SOURCE_CHANGED')
   return local
 }
 

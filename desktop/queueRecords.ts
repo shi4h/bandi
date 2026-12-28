@@ -94,8 +94,10 @@ export function logEvent(db:DatabaseSync,item:Item,label:string,detail='') {
     .run(item.id,item.attemptId,label,detail)
 }
 
-/** 每项变化带原修订条件。旧窗口、双击和迟到结果不能把已经启动的工作改回排队。 */
+/** 仅按原条目修订转换一次状态，返回新快照。旧窗口、双击和迟到结果不能把已经启动的工作改回排队。 */
 export function move(db:DatabaseSync,item:Item,state:QueueState,reason:string,attemptId=item.attemptId) {
+  // 待核实也可能只是同一服务内的打断尚未确认。这里清除原调度标记会阻断核停后的正常接续，
+  // 由服务重开入口单独处理旧尝试，普通状态流转只更新本回合事实。
   const changed=db.prepare(`UPDATE queue_items SET state=?,reason=?,attemptId=?,revision=revision+1,
     at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND revision=? AND state=?`)
     .run(state,reason,attemptId,item.id,item.revision,item.state)

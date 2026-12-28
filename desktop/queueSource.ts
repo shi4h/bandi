@@ -22,6 +22,22 @@ function digest(facts:unknown){
   return createHash('sha256').update(JSON.stringify(facts)).digest('hex')
 }
 
+/** 解析同一确认版的快照和工作映射。项目诊断与入队共用逻辑步骤键，不按姓名、展示顺序或当前引擎重新配对。 */
+export function confirmedPlan(row:{review:unknown,mapping:unknown}) {
+  const review:PlanReview=JSON.parse(String(row.review))
+  const ids=new Map<string,string>(JSON.parse(String(row.mapping)))
+  const steps=new Map(review.snapshot.form.steps.map(step=>[step.key,step]))
+  return {review,ids,steps}
+}
+
+/** 从原方案解析逻辑键对应的任职与这一步的实际选择。单步覆盖仅绑定该步，不改成员默认引擎或其他任务。 */
+export function assignedStep(plan:ReturnType<typeof confirmedPlan>,key:string) {
+  const step=plan.steps.get(key)
+  const actor=plan.review.snapshot.posts.find(post=>post.id===step?.postId)
+  if (!step||!actor) throw Error('REVISION_CONFLICT')
+  return {step,actor,engine:step.override||actor.engine}
+}
+
 /** 只从指定任务的最新确认版定位工作组。历史版本和同名任务均不能为一项新执行提供来源。 */
 function currentPlan(db:DatabaseSync,scope:string,taskId:string):Plan{
   const row=db.prepare(`SELECT version,review,mapping,workGroup FROM plan_versions
@@ -30,12 +46,10 @@ function currentPlan(db:DatabaseSync,scope:string,taskId:string):Plan{
   // 只取持久化的活动工作身份；等待、执行、撤回等状态由队列领取事务单独核对。
   const rows=db.prepare(`SELECT id,postId,deliveryPostId FROM org_work WHERE scope=? AND plan=? AND active=1`)
     .all(scope,row.workGroup) as Work[]
-  const review:PlanReview=JSON.parse(String(row.review))
-  const ids=new Map<string,string>(JSON.parse(String(row.mapping)))
+  const confirmed=confirmedPlan({review:row.review,mapping:row.mapping})
   // 读取权限时关闭目录扫描，发布和领取事务不能为验证一个步骤而扫描整个项目。
   const context=planContext(db,scope,false)
-  const steps=new Map(review.snapshot.form.steps.map(step=>[step.key,step]))
-  return {taskId,version:Number(row.version),context,review,steps,ids,work:new Map(rows.map(w=>[w.id,w])),granted:new Map()}
+  return {taskId,version:Number(row.version),context,...confirmed,work:new Map(rows.map(w=>[w.id,w])),granted:new Map()}
 }
 
 /** 同一提议人或项目联系人不能代替执行者。按原任职编号、权限版、默认引擎和本次能力共同复查。 */
@@ -70,12 +84,12 @@ function folders(db:DatabaseSync,plan:Plan,step:PlanStep,actor:Post,owner?:Post)
 function resolveStep(db:DatabaseSync,plan:Plan,key:string){
   const {review:{snapshot},context,ids,taskId,version}=plan
   const {form}=snapshot
-  const step=plan.steps.get(key),work=plan.work.get(ids.get(key)??'')
-  if(!step||!work||step.postId!==work.postId)throw Error('REVISION_CONFLICT')
+  const {step,actor,engine}=assignedStep(plan,key)
+  const work=plan.work.get(ids.get(key)??'')
+  if(!work||step.postId!==work.postId)throw Error('REVISION_CONFLICT')
   // 只有明确依赖交付权限的工作才要求原交付人在任，换项目负责人不影响这里的执行身份。
-  const actor=snapshot.posts.find(post=>post.id===step.postId)
   const owner=step.requiresDelivery?snapshot.posts.find(post=>post.id===form.deliveryId):undefined
-  if(!actor||step.requiresDelivery&&!owner||work.deliveryPostId!==(owner?.id??null))throw Error('REVISION_CONFLICT')
+  if(step.requiresDelivery&&!owner||work.deliveryPostId!==(owner?.id??null))throw Error('REVISION_CONFLICT')
   const {rows,error}=folders(db,plan,step,actor,owner)
   // 摘要依赖原目标、验收条件和已确认的局部输入，不能拼入其他步骤正文或前任聊天。
   const sources=rows.map(row=>[row.id,row.index.version])
@@ -87,7 +101,7 @@ function resolveStep(db:DatabaseSync,plan:Plan,key:string){
     step.independent,step.override,actor,delivery,parents,sources])
   // 单步覆盖仅用于本次实际执行，不使用联系人草稿或其他步骤的临时引擎。
   const source:QueueSource={scope,taskId,step:work.id,version,postId:actor.id,permission:actor.permission,
-    engine:step.override||actor.engine,title:step.title,executor:actor.name,input:step.input,
+    engine,title:step.title,executor:actor.name,input:step.input,
     paths:rows.map(row=>row.index.candidate.path),stamp}
   return {source,rows,error}
 }

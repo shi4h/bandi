@@ -1,0 +1,39 @@
+/* 简报只在工作总览所在的主窗展开，保留统一导航和总览的三栏、收合与窄屏详情抽屉。 */
+.briefPage[data-folded=true]{--right:0px}
+.briefPage[data-folded=true]>.right{display:none}
+.briefPage .top .avatar{width:34px;height:34px;background:#e9e5ff}
+.briefPage .top .avatar img{filter:hue-rotate(-85deg)}
+.briefPage .details ol{padding-left:20px;font-size:13px}
+.briefPage .details li{margin-bottom:10px}
+.briefPage .details li::marker{color:var(--purple)}
+.briefBody{padding:22px 0;overflow-wrap:anywhere}
+.briefBody>p{margin-top:4px}
+.briefPage .btn:disabled{background:#f7f8fb;color:var(--dim)}
+.briefPage .btn.primary:disabled{background:#ded9f8;border-color:#ded9f8;color:#514587}
+
+/* 项目沿用评审稿的双列复选；清单过长时只滚动项目区，保留比较字段与显式生成入口。 */
+.briefHeading{color:var(--purple);gap:8px}
+.briefSelection label{cursor:pointer;gap:7px;font-size:13px;min-width:0;padding-block:7px}
+.briefSelection input{accent-color:var(--purple);margin:0;flex:none}
+.briefProjects{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:15px;margin:9px 0;
+  max-height:170px;overflow:auto;scrollbar-width:thin;padding-inline:4px}
+.briefSelection h4{border-top:1px solid var(--line);padding-top:12px}
+.briefFields{gap:2px 18px;flex-wrap:wrap;padding:4px}
+.briefActions{margin-top:11px;flex-wrap:wrap}
+.briefActions>.row{margin-left:auto}
+
+/* 项目合计与同一代表事项分行。移动按钮固定在右侧，长项目名、时区和影响来源在栏内折行。 */
+.briefBody>section:last-child{scroll-margin-top:16px}
+.briefOrder{border-bottom:1px solid var(--line);padding-block:8px;margin-bottom:8px}
+.briefOrder .btn,.briefTools .btn{font-size:12px;padding:4px 10px}
+.briefRow{border-bottom:1px solid var(--line);padding-block:14px;scroll-margin-block:16px}
+.briefRow:focus{outline:2px solid var(--purple);outline-offset:4px;border-radius:6px}
+.briefRow .spread small{flex:none}
+.briefRow p{margin-top:6px;font-size:13px}
+.briefRow p.small{font-size:12px}
+.briefTools{flex-wrap:wrap;margin-top:10px}
+.briefTools>.row{flex-wrap:wrap;gap:7px 14px}
+.briefTools>.row:last-child{margin-left:auto;gap:8px}
+.briefTools .link{gap:3px}
+.briefImpact+.footer{justify-content:flex-end}
+.feed>.briefGuide{flex:none;margin:10px auto 0;gap:10px;flex-wrap:wrap}
