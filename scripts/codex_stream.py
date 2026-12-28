@@ -116,13 +116,13 @@ def _metadata(item):
 
 
 def _item(item, completed, text, *, project=False):
-    """按原阶段和已拼正文核实输出身份。仅项目联调可识别附带已知中转字典的推理项。"""
+    """按原阶段和已拼正文核实输出身份。项目与单窗问答的完整流可识别已知推理项字典。"""
     identity = item.get("id")
     _require(isinstance(identity, str) and identity.strip(), "INVALID_ITEM_ID")
     status = "completed" if completed else "in_progress"
     if item["type"] == "reasoning":
         fields = {"id", "type", "status", "summary", "content", "encrypted_content"}
-        # W17 问答第 3 帧在推理项附带了原消息的两份字典。只在项目完整流接受，P1 与中断片段不变。
+        # W17 和单窗问答仅在完整流检查这两种字典。中断片段和默认 P1 校验仍拒绝它们。
         if project:
             fields.update(_MESSAGE_METADATA)
             _metadata(item)

@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {appendFileSync,statSync} from 'node:fs'
-import {join} from 'node:path'
+import {delimiter,join} from 'node:path'
 import {z} from 'zod'
 
 // 只接受当前宿主的短期观察，旧报告、本机合成题和项目策略没有通用导入入口。
@@ -77,7 +77,9 @@ export function openPipe(disconnected:()=>void):Pipe {
   // 同窗虚构仓库的祖先含 AGENTS.md，若在此启动个人线程会被指令检查拒绝。仅问答子进程改用独立空根。
   const TEMP=scratch??process.env.TEMP,TMP=scratch??process.env.TMP
   const child=spawn(python,['-B','-X','utf8','-m','scripts.codex_host'],{cwd:repo,windowsHide:true,
-    env:{SystemRoot,WINDIR,TEMP,TMP,USERPROFILE:home,PATH:[node,cli].join(';'),PYTHONNOUSERSITE:'1'},
+    env:{SystemRoot,WINDIR,TEMP,TMP,USERPROFILE:home,PATH:[node,cli].join(delimiter),PYTHONNOUSERSITE:'1',
+      // 只有 Python 宿主需要定位所选配置；客户端由宿主另建独立目录和最小环境。
+      ...(process.platform==='darwin'?{HOME:home,TMPDIR:TEMP}:{})},
     stdio:['pipe','pipe','ignore']})
   const input=createInterface({input:child.stdout,crlfDelay:Infinity})[Symbol.asyncIterator]()
   let closed=false
@@ -106,6 +108,8 @@ export function openPipe(disconnected:()=>void):Pipe {
       // 完整流拒绝时 HTTP 仍可能是 200。验收只留受信拒绝码，不将原始异常或响应送进页面和文件。
       if (value?.op==='blocked'&&process.env.BANDI_CODEX_MEASURE==='1') {
         const codes=['INVALID_REASONING','RELAY_RESPONSE','RELAY_TIMEOUT','INVALID_STREAM','ANSWER_FORMAT',
+          'SEQUENCE_GAP','TRUNCATED','RESPONSE_MODEL','RESPONSE_REUSE','ANSWER_TEXT','ANSWER_FACTS','ANSWER_SCOPE',
+          'DATE_CONFLICT','NO_CONFLICT','FIELD_ORDER',
           'RELAY_TEXT','CITATIONS','CONFIG','EXPIRED','PROFILE','UNSELECTED','REVOKED','RELAY_TRANSPORT','INSTRUCTIONS']
         const reason=codes.includes(value.reason)?value.reason:'UNVERIFIED'
         appendFileSync(join(process.argv[2],'blocked.log'),reason+'\n')

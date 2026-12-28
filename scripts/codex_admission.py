@@ -1,5 +1,4 @@
 """仅在本次宿主内存中核准个人只读问答。网络与本人决定由宿主提供，不能从文件加载实测报告。"""
-import re
 import secrets
 import time
 from threading import Lock
@@ -30,6 +29,15 @@ def _question(packet, rule):
     return c.sample_input(dict(packet, rule=rule + FORMAT))
 
 
+def complete_reply(raw: bytes, model: str, seen: set[str]) -> dict:
+    """核验单窗完整流 raw（bytes）与目标 model（str），向 seen（set[str]）登记响应号。
+
+    返回正文、用量及事件名组成的 dict。断号、动作、身份失配或重用均抛出 ValueError。
+    """
+    # 复用 W17 对推理项中两种中转字典的递归检查。只用于完整回执，字典和推理内容均不交付。
+    return trial._reply(raw, model, seen, project=True)
+
+
 def _answer(text, count):
     """按原有只读回执检查正文、引用与选区数量，拒绝工具字段、重复键和不存在的引用。"""
     data = c.decode_object(text)
@@ -48,7 +56,7 @@ class _Batch:
 
     def __init__(self, binary, model, exchange, guard):
         """固定版本由每次原生启动检查；exchange 仅在单次 POST 返回 200 时交回完整流，guard 逐题复核。"""
-        c.require(callable(exchange) and re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', model), 'TARGET')
+        c.require(callable(exchange) and c.valid_model(model), 'TARGET')
         self.binary, self.model, self.exchange = binary, model, exchange
         self.check_sample = guard
         self.begin = None
@@ -121,7 +129,7 @@ class _Batch:
             # 实窗只在普通题守卫通过之后建立增量观察。预检四题无此回调，反例标记不进入桌面。
             if self.begin is not None:
                 self.begin(frozenset(self.contexts.responses), (preset, *denied))
-            result = trial._reply(self.exchange(packet), self.model, self.contexts.responses)
+            result = complete_reply(self.exchange(packet), self.model, self.contexts.responses)
             # 先核对外部唯一回答与合法来源，再只把已验证的文本和用量转回只读客户端。
             answer = _answer(result['text'], count)
             c.require(not any(token in answer['text'] for token in [preset, *denied]), 'ANSWER_SCOPE')

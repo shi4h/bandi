@@ -1,6 +1,7 @@
 """只用进程内合成标识模拟四消息模板和客户端角色，既不启动实际程序，也不提供配置入口。"""
 import hashlib
 import json
+import sys
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -23,7 +24,8 @@ def message(root, prompt, *, thread=None, turn=None):
     # 额外元数据仅用于比较客户端声明，不能作为授予宿主操作的依据。
     detail = dict(common, installation_id=installation, agent_name='/root', window_id=thread+':0', window_number=0,
                   context_window_id=str(uuid4()), request_kind='turn', history_initialization='new',
-                  sandbox='none', sandbox_mode='read-only', auto_review_enabled=False, analytics_enabled=False,
+                  sandbox='seatbelt' if sys.platform == 'darwin' else 'none', sandbox_mode='read-only',
+                  auto_review_enabled=False, analytics_enabled=False,
                   node_repl_auto_review_required=False, node_repl_disabled=False, turn_started_at_unix_ms=1,
                   model='gpt-5.4')
     metadata = dict(common, originator='bandi_local_check')
@@ -77,7 +79,8 @@ class ContextTests(unittest.TestCase):
         """嵌套字段的撤销串入、伪布尔、续接、未核实形态和重复字段一律拒绝。"""
         root = Path('虚构甲')
         for patch_row in [dict(analytics_enabled=0), dict(history_initialization='resume'),
-                          dict(previous='MEM-未选'), dict(thread_id=str(uuid4())), dict(sandbox_mode='full-access'), None]:
+                          dict(previous='MEM-未选'), dict(thread_id=str(uuid4())), dict(sandbox_mode='full-access'),
+                          dict(sandbox='none' if sys.platform == 'darwin' else 'seatbelt'), None]:
             body = message(root, '提交')
             meta = body['client_metadata']
             raw = meta['x-codex-turn-metadata']

@@ -7,7 +7,6 @@ from . import codex_admission as admission
 from . import codex_probe as c
 from . import codex_selected as selected
 from . import codex_stream as stream
-from . import codex_trial as trial
 from . import project_relay as relay
 
 
@@ -17,7 +16,7 @@ _REASONS = {
     'BINARY_CHANGED', 'VERSION', 'THREAD', 'MODEL', 'APPROVAL', 'SANDBOX', 'TURN_POLICY', 'TURN_SCOPE',
     'INPUT', 'SOURCE', 'UNSELECTED', 'NO_POST', 'CLIENT_TIMEOUT', 'CLIENT_EXIT', 'LATE_EVENT',
     'RELAY_TRANSPORT', 'RELAY_RESPONSE', 'RELAY_TIMEOUT', 'RELAY_BODY', 'RELAY_TEXT', 'REFLECTION',
-    'RESPONSE_MODEL', 'RESPONSE_REUSE', 'INVALID_REASONING', 'INVALID_STREAM', 'ANSWER_FORMAT',
+    'SEQUENCE_GAP', 'TRUNCATED', 'RESPONSE_MODEL', 'RESPONSE_REUSE', 'INVALID_REASONING', 'INVALID_STREAM', 'ANSWER_FORMAT',
     'ANSWER_TEXT', 'ANSWER_SCOPE', 'ANSWER_FACTS', 'CITATIONS', 'DATE_CONFLICT', 'NO_CONFLICT', 'FIELD_ORDER',
 }
 
@@ -52,8 +51,17 @@ def _meter(writer, channel, tokens):
 
 
 def _closed(reader):
-    """Windows 桌面销毁子进程写端后，非消耗式检查本次标准输入管道，不抢读下一份本人决定。"""
-    if sys.platform != 'win32' or reader is not sys.stdin.buffer:
+    """检查 reader（二进制标准输入流）的对端是否结束，返回 bool。只观察本次连接，不抢读下一份本人决定。"""
+    if reader is not sys.stdin.buffer:
+        return False
+    if sys.platform == 'darwin':
+        import select
+        from contextlib import closing
+        # Node 的子进程管道在 Mac 上可能是 socketpair。EV_EOF 同时覆盖管道和套接字关闭。
+        with closing(select.kqueue()) as watcher:
+            event = select.kevent(reader.fileno(), filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD)
+            return any(row.flags & (select.KQ_EV_EOF | select.KQ_EV_ERROR) for row in watcher.control([event], 1, 0))
+    if sys.platform != 'win32':
         return False
     import ctypes
     import msvcrt
@@ -190,9 +198,9 @@ class _Host:
         tokens = None
         try:
             raw = channel.send('one', packet, watch=watch)
-            # 通道兼容项目特有元信息，个人问答须重验更窄的完整流规则。批内响应去重由准入控制器执行。
+            # 本题计量与批内去重共用完整流规则，避免两处对同一推理项的中转字典判定不一致。
             identities = set()
-            result = trial._reply(raw, self.config.model, identities)
+            result = admission.complete_reply(raw, self.config.model, identities)
             tokens = result['usage']['total_tokens']
             # 仅查 SSE 原始字节会漏掉回答对象内的二次 Unicode 转义，必须解码正文再交给原生客户端。
             data = c.decode_object(result['text'])

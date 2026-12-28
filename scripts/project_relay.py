@@ -71,7 +71,7 @@ def _check_config(config):
     """只允许宿主指定 P1 同格式模型与单个非空 Bearer 值，限额按已批准题数最多五次。"""
     c.require(type(config) is RelayConfig, "RELAY_CONFIG")
     c.require(type(config.limit) is int and 1 <= config.limit <= 5, "RELAY_LIMIT")
-    c.require(type(config.model) is str and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", config.model), "RELAY_MODEL")
+    c.require(c.valid_model(config.model), "RELAY_MODEL")
     # 密钥不允许换行、空白或自带头名称，以免为当前目的地附加未经授权的头。
     token = config.token
     c.require(type(token) is str and 0 < len(token) <= 4096, "RELAY_AUTH")
@@ -230,6 +230,10 @@ def _exchange(target, token, body, row, transfer):
             threading.Thread(target=_monitor, args=(client.sock, done, watch), daemon=True).start()
         headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json",
                    "Accept": "text/event-stream", "Connection": "close"}
+        # 本机 Magpie 会为通用客户端滤掉带序号的 response.metadata，导致正文结束前断号。
+        # 固定标明班底的 Codex 适配器，让原始事件进入完整性检查，不透传客户端自定义头。
+        if target.hostname in ("127.0.0.1", "::1", "localhost"):
+            headers["User-Agent"] = "Codex-Bandi"
         client.request("POST", target.path, body=body, headers=headers)
         # 请求成功写完才计正文长度，响应头、认证和原始回包均不写入统计。
         row["requestBytes"] = len(body)
@@ -341,6 +345,12 @@ class Relay:
                 error = "RELAY_DISCONNECTED"
         except TimeoutError:
             error = "RELAY_TIMEOUT"
+        except ValueError as exc:
+            # HTTP 200 也可能是缺帧回执。只向宿主返回固定协议码，不传递异常原文、模型名称或帧内容。
+            if error == "RELAY_RESPONSE" and type(exc) is ValueError and exc.args in (
+                ("SEQUENCE_GAP",), ("RESPONSE_MODEL",), ("RESPONSE_REUSE",), ("TRUNCATED",),
+            ):
+                error = exc.args[0]
         except Exception:
             # HTTP 或解析异常可携带目标、认证、对端任意文本；退出处理块再抛，避免保留异常链。
             pass

@@ -1,31 +1,39 @@
 import {execFileSync,spawn} from 'node:child_process'
 import {once} from 'node:events'
-import {cpSync,existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,writeFileSync} from 'node:fs'
-import {tmpdir} from 'node:os'
+import {cpSync,existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs'
+import {homedir,tmpdir} from 'node:os'
 import {dirname,join,relative,resolve} from 'node:path'
 import {build} from 'esbuild'
 import electron from 'electron'
 
-/** 只定位当前 Python、Node 和固定问答客户端。启动及查看草稿不读取凭据，不把位置打印到终端。 */
+const mac=process.platform==='darwin'
+
+/** 返回当前 Python、Node 和问答客户端位置的 JSON 字符串，依赖缺失返回空串。启动时只定位程序。 */
 function runtime() {
   const locate=String.raw`
-import json,sys,shutil
+import json,sys
 from pathlib import Path
-from scripts.codex_selected import question_binary
-print(json.dumps(dict(home=str(Path.home()),python=sys.executable,cli=str(Path(shutil.which('codex.cmd')).parent),
+from scripts.codex_selected import question_binary, question_entry
+print(json.dumps(dict(home=str(Path.home()),python=sys.executable,cli=str(question_entry().parent),
                       binary=str(question_binary()))))
 `
-  // 依赖缺失仍保留本地预览。只有验证按钮可以尝试启动外部问答控制器。
-  try {
-    const body=execFileSync('python.exe',['-B','-X','utf8','-c',locate],{encoding:'utf8',
-      stdio:['ignore','pipe','ignore'],timeout:10000,windowsHide:true})
-    return JSON.stringify({...JSON.parse(body),node:dirname(process.execPath),repo:resolve('.')})
-  } catch {return ''}
+  // Mac 系统 python3 可能早于 3.11，按 PATH 查找已安装且具备 tomllib 的解释器。
+  const candidates=mac?['python3','python3.14','python3.13','python3.12','python3.11']:['python.exe']
+  for (const python of candidates) {
+    try {
+      const body=execFileSync(python,['-B','-X','utf8','-c',locate],{encoding:'utf8',
+        stdio:['ignore','pipe','ignore'],timeout:10000,windowsHide:true})
+      return JSON.stringify({...JSON.parse(body),node:dirname(process.execPath),repo:resolve('.')})
+    } catch { /* 只在本机寻找可用解释器，全部缺失时仍可查看草稿。 */ }
+  }
+  return ''
 }
 
-/** 用户启动只持有此入口新建的独立资料库，重开核实专用标志。验收始终绕开该位置另建空库。 */
+/** 返回手动问答专用目录（string）。首次创建标志，重开核实标志、数据库及辅助文件，路径异常时拒绝启动。 */
 function userProfile() {
-  const profile=join(process.env.LOCALAPPDATA,'Bandi-Codex-Fiction-v1')
+  const base=mac?join(homedir(),'Library','Application Support'):process.env.LOCALAPPDATA
+  if (mac&&relative(base,realpathSync.native(base))) throw Error('PROFILE')
+  const profile=join(base,'Bandi-Codex-Fiction-v1')
   const marker=join(profile,'fiction.scope')
   if (!existsSync(profile)) {
     mkdirSync(profile)
@@ -88,22 +96,33 @@ async function measure(options,mode) {
   }
 }
 
-/** 用户主动拉起个人单窗。专用库可重新打开，外部授权每次重新取得，任何故障不自动重启。 */
+/** 根据 args（string[]）启动手动单窗或指定验收，返回 Promise<void>。手动窗口关闭后保留专用库，验证资格仅本次有效。 */
 async function launch(args) {
   const verify=args.length===1&&['--verify','--stop','--long'].includes(args[0])
-  if (process.platform!=='win32'||args.length&&!verify) throw Error('UNSUPPORTED')
+  const supported=process.platform==='win32'||(mac&&process.arch==='arm64')
+  if (!supported||(args.length&&!verify)) throw Error('UNSUPPORTED')
   const root=realpathSync.native(mkdtempSync(join(tmpdir(),'bandi-live-')))
-  const folder=join(root,'app'),profile=verify?join(root,'profile'):userProfile()
-  if (verify) mkdirSync(profile)
-  await application(folder,profile)
-  // Electron 只得到程序位置和独立环境。运行目录与原生客户端的配置、历史和安装包分开。
-  const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:root,TEMP:root,TMP:root,
-    USERPROFILE:root,HOME:root,APPDATA:root,LOCALAPPDATA:root,BANDI_CODEX_RUNTIME:runtime()}
-  if (verify) return measure({root,folder,profile,env:{...env,BANDI_CODEX_MEASURE:'1'}},args[0])
-  console.log('仅限虚构资料。点击“验证第三方 Codex”会外发四题，可能计费。')
-  const child=spawn(electron,['--user-data-dir='+profile,folder],{cwd:root,env,stdio:'ignore'})
-  const [code]=await once(child,'exit')
-  if (code!==0) throw Error('EXIT')
+  const created=lstatSync(root,{bigint:true})
+  try {
+    const folder=join(root,'app'),profile=verify?join(root,'profile'):userProfile()
+    if (verify) mkdirSync(profile)
+    await application(folder,profile)
+    // Electron 只得到程序位置和独立环境。运行目录与原生客户端的配置、历史和安装包分开。
+    const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:root,TEMP:root,TMP:root,TMPDIR:root,
+      USERPROFILE:root,HOME:root,APPDATA:root,LOCALAPPDATA:root,BANDI_CODEX_RUNTIME:runtime()}
+    if (verify) return await measure({root,folder,profile,env:{...env,BANDI_CODEX_MEASURE:'1'}},args[0])
+    console.log('仅限虚构资料。点击“验证第三方 Codex”会外发四题，可能计费。')
+    const child=spawn(electron,['--user-data-dir='+profile,folder],{cwd:root,env,stdio:'ignore'})
+    const [code]=await once(child,'exit')
+    if (code!==0) throw Error('EXIT')
+  } finally {
+    // Mac 手动模式的临时包与资料库分离。验收模式保留各批独立截图和计量文件。
+    if (mac&&!verify) {
+      const current=lstatSync(root,{bigint:true})
+      if (current.dev!==created.dev||current.ino!==created.ino||realpathSync.native(root)!==root) throw Error('PROFILE')
+      rmSync(root,{recursive:true,maxRetries:3})
+    }
+  }
 }
 
 try {await launch(process.argv.slice(2))}
