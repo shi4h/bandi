@@ -1,6 +1,7 @@
 import type {DatabaseSync} from 'node:sqlite'
 import {projectReturn,reviewCommand} from '../shared/review'
 import type {AuthKey} from './authContext'
+import {trialEngines} from './providers/policy'
 import {fingerprint,items} from './queueRecords'
 import {isIsolatedProject} from './queueState'
 import {isReviewStore} from './records'
@@ -36,8 +37,8 @@ export function deliverySource(db:DatabaseSync,key:AuthKey):ReviewBinding|undefi
   const group=items(db,scopeId).filter(item=>item.taskId===taskId)
   const developer=group.find(item=>item.step===source.developer)
   const reviewer=group.find(item=>item.step===source.reviewer)
-  if (group.length!==2||source.developer!==key.stepId||developer?.source.engine!=='Codex'||
-      reviewer?.source.engine!=='Antigravity'||reviewer.state!=='queued'||reviewer.attemptId||
+  if (group.length!==2||source.developer!==key.stepId||developer?.source.engine!==trialEngines.proposal||
+      reviewer?.source.engine!==trialEngines.review||reviewer.state!=='queued'||reviewer.attemptId||
       fingerprint([developer.source,reviewer.source])!==source.source) throw Error('SCOPE_DENIED')
   return {...source,kind:'export',origin:'project'}
 }

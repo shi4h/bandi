@@ -3,14 +3,14 @@ import {acceptQuestion,previousQuestion} from './accept'
 import type {Delivery,Transport} from './delivery'
 import type {Action,Answer} from '../shared/local'
 import type {Records} from './records'
-import {assess,type Profile} from './admission'
+import {assess,engineName,type Profile} from './admission'
 import {textInput} from './readonly'
 import {prepareInput} from './input'
 
 type Check=Extract<Action,{op:'chat.check'}>
 type Input=ReturnType<typeof prepareInput>
 type Send=Extract<Action,{op:'chat.send'}>
-type Route={current:Profile;evidence:unknown;recipient:string;notice:string;transport:Transport}
+export type Route={generation?:string;current:Profile;evidence:unknown;recipient:string;notice:string;transport:Transport}
 // 仅由服务进程提供。检查阶段不启动模型，不把原生身份、命令或认证交给窗口。
 export type Provider=(input:Input)=>Route|undefined
 type Destination={id:string;recipient:string;model:string;version:string;expiresAt:number;notice:string}
@@ -33,7 +33,7 @@ function characters(text:string) {
 /** 仅把来源位置、版本及字数送回当前视图。资料原文不进入检查日志或历史。 */
 function summarize(input:Input,checks:ReturnType<typeof assess>['checks'],delivery?:Destination) {
   const {engine,scopeId,chatId,revision}=input
-  if (engine!=='Codex' && engine!=='Antigravity') throw Error('SCOPE_DENIED')
+  if (!engineName.safeParse(engine).success) throw Error('SCOPE_DENIED')
   // 使用与本地适配层一致的编号和正文口径。多段整份引用显示连续编号，不把文件元数据计入正文。
   const packet=textInput(input)
   let next=0
@@ -59,9 +59,9 @@ function inspect(input:Input,viewId:string,provider?:Provider) {
   const target={engine,scopeId,current:ready?route.current:undefined}
   const {checks,proofKey,expiresAt}=assess(target,route?.evidence)
   if (!route || !proofKey || !expiresAt) return {checks}
-  // 同批次的单项实测也可能被替换。核对号绑定完整配置及四项依据，页面仅拿公开期限与随机编号。
+  // 同名实例重装或先切走再切回时配置摘要可能相同。绑定本次选择代次，旧核对不能指向新通道。
   const {recipient,notice}=route
-  const digest=createHash('sha256').update(JSON.stringify({input,viewId,recipient,notice,proofKey})).digest('hex')
+  const digest=createHash('sha256').update(JSON.stringify({input,viewId,recipient,notice,proofKey,generation:route.generation})).digest('hex')
   return {checks,verified:{route,target,digest,expiresAt}}
 }
 

@@ -2,9 +2,24 @@ import assert from 'node:assert/strict'
 import {writeFileSync} from 'node:fs'
 import type {TestContext} from 'node:test'
 import {projectReturn as deliveryReason} from '../shared/review'
+import {reviewRoute} from '../desktop/providers/project'
+import {ProviderInstances,type ReviewPort} from '../desktop/providers/registry'
+import type {DatabaseSync} from 'node:sqlite'
+import type {ReviewTarget} from '../shared/review'
 import {observeProjectHandoff} from '../desktop/projectDelivery'
 import {exportExample} from '../desktop/reviewChecks'
 import {exportHarness} from './reviewExportHarness'
+
+/** 只为本次确认分工挂载内存回包。经过与专用服务相同的实例选择，不用模拟审批替代独立意见。 */
+export function reviewInstance(db:DatabaseSync,target:ReviewTarget,review:ReviewPort) {
+  const providers=new ProviderInstances(),{scopeId}=target
+  providers.register({scopeId,engine:'Antigravity',driverKind:'fixture',instanceId:'review',
+    ports:{review},available:()=>true})
+  providers.select(scopeId,'review','review')
+  const route=reviewRoute(db,providers,target)
+  assert.ok(route)
+  return {providers,route}
+}
 
 /** 只在本轮离线单测中构造允许的首行候选，供两次独立审批核对。无外部客户端，不证明任何真实引擎能力。 */
 export function deliveryProposal(t:TestContext) {

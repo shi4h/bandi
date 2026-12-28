@@ -1,3 +1,4 @@
+import {engineName} from './admission'
 import type {Address,Records} from './records'
 import {resolveSelection} from './sources'
 
@@ -13,9 +14,9 @@ function validate(state:State,target:Target):Exclude<State['draft']['engine'],''
   // 只接受资料整理的现有输入边界，不能因配置失效自动换一个目标。
   if (!state.draft.body.trim()) throw Error('EMPTY_INPUT')
   if (state.skill!=='organize') throw Error('CAPABILITY_UNVERIFIED')
-  const engine=state.draft.engine||state.defaultEngine
-  if (engine!=='Codex' && engine!=='Antigravity') throw Error('CAPABILITY_UNVERIFIED')
-  return engine
+  const engine=engineName.safeParse(state.draft.engine||state.defaultEngine)
+  if (!engine.success) throw Error('CAPABILITY_UNVERIFIED')
+  return engine.data
 }
 
 /** 按个人范围和聊天重新装配本地输入。返回值含选区正文，仅供服务使用，不等同于已获发送许可。 */

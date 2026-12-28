@@ -3,17 +3,19 @@ import {isDeepStrictEqual} from 'node:util'
 import type {AuthService} from '../desktop/authService'
 import {observeProjectHandoff} from '../desktop/projectDelivery'
 import {projectHandoff} from '../desktop/projectHandoff'
+import {reviewRoute,trialEngines} from '../desktop/providers/project'
+import type {ProviderInstances,ReviewPort} from '../desktop/providers/registry'
 import type {ProjectReviewGrant,ProjectReviewHost} from '../desktop/projectReview'
 import type {ReviewService} from '../desktop/reviewService'
 import {reviewCommand,type ReviewAnswer,type ReviewCommand,type ReviewTarget} from '../shared/review'
 
 type Delivery={git:string,owner:(id:string)=>string,reviews:ReviewService}
-type Binding={db:ProjectReviewHost['db'],home:string,auth:AuthService,delivery?:Delivery}
+type Binding={providers:ProviderInstances,db:ProjectReviewHost['db'],home:string,auth:AuthService,delivery?:Delivery}
 type Read=()=>Promise<Record<string,unknown>>
 type Signal={run:(cmd:ReviewCommand)=>Promise<ReviewAnswer>,enable:(target:ReviewTarget)=>Promise<void>}
 
 /** 控制端等待期间只可请求本预留的新鲜核权。收件本体只出现在本机管道一次，后续核权不返回任何资料。 */
-function transmitter(socket:Socket,read:Read):ProjectReviewGrant['send'] {
+function transmitter(socket:Socket,read:Read):ReviewPort {
   return async(packet,current)=>{
     if (!current(packet)) throw Error('SCOPE_DENIED')
     const {attemptId}=packet
@@ -38,16 +40,24 @@ function transmitter(socket:Socket,read:Read):ProjectReviewGrant['send'] {
 /** 仅供一次性新建的双仓包使用。原页只查询本通道能否交接，发送仍须开发已结算、宿主核准和主窗本人确认。 */
 export function projectReviewWire(session:Binding,socket:Socket,read:Read):Signal {
   let target:ReviewTarget|undefined,spent=false,release:(()=>void)|undefined
+  let route:ReturnType<typeof reviewRoute>
   const expires=performance.now()+240_000
   const live=()=>!!target&&!socket.destroyed&&session.db.isOpen&&performance.now()<expires
   // 交接按钮和实际入口只读同一份实时条件，不另存“有资格”状态，也不因重开或更换窗口补发机会。
-  const available=(key:ReviewTarget)=>!spent&&live()&&isDeepStrictEqual(target,key)
+  const available=(key:ReviewTarget)=>!spent&&live()&&route?.current()===true&&isDeepStrictEqual(target,key)
   if (session.delivery) observeProjectHandoff(session.db,available)
 
   /** 固定原任务与分工，返回等待本次关闭的承诺。控制端失联须唤醒原页，不能让旧按钮一直留到下一次点击。 */
   function enable(key:ReviewTarget) {
     if (!session.delivery||target||spent||socket.destroyed) throw Error('SCOPE_DENIED')
     target={scopeId:key.scopeId,taskId:key.taskId,version:key.version}
+    const {providers,db}=session,instanceId='review-'+key.taskId
+    providers.register({scopeId:key.scopeId,instanceId,engine:trialEngines.review,driverKind:'antigravity-acp',
+      available:live,ports:{review:transmitter(socket,read)}})
+    // 只在原开发完成后绑定一次，交接等待期间不会随宿主后来的选择换人。
+    providers.select(key.scopeId,instanceId,'review')
+    route=reviewRoute(db,providers,target)
+    if (!route) throw Error('CAPABILITY_UNVERIFIED')
     return new Promise<void>(resolve=>{
       release=resolve
       // 连接空闲超时与单次授权总期限并不相同。仅撤掉尚未开始的交接，在途回执仍由原核权与计量处理。
@@ -67,12 +77,12 @@ export function projectReviewWire(session:Binding,socket:Socket,read:Read):Signa
   async function run(raw:ReviewCommand):Promise<ReviewAnswer> {
     const parsed=reviewCommand.safeParse(raw),requestId=parsed.success?parsed.data.requestId:''
     const {db,home,delivery,auth}=session
-    if (!parsed.success||parsed.data.op!=='handoff'||!delivery||!available(parsed.data.target))
+    if (!parsed.success||parsed.data.op!=='handoff'||!delivery||!route||!available(parsed.data.target))
       return {requestId,error:'SCOPE_DENIED'}
     spent=true
     const command=parsed.data
     // 原绑定在该控制器收到两项实测资格后才建立。使用一次就销毁，切换窗口或换版不会重新发放。
-    const grant:ProjectReviewGrant={requestId,stamp:command.stamp,eligible:live,send:transmitter(socket,read)}
+    const grant:ProjectReviewGrant={requestId,stamp:command.stamp,eligible:live,route}
     const host={db,home,git:delivery.git,owner:delivery.owner,authorization:(id:string)=>id===requestId?grant:undefined}
     try {
       const result=await projectHandoff(host,command)

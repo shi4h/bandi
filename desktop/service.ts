@@ -1,3 +1,5 @@
+import {ProviderInstances} from './providers/registry'
+import {questionProvider} from './providers/questions'
 import {Channel} from './channel'
 import {Records} from './records'
 import {initializeOrg} from './orgRecords'
@@ -12,10 +14,13 @@ import {initializeReview} from './reviewRecords'
 import {ReviewService} from './reviewService'
 import {atomic} from './queueRecords'
 import {exitImpact} from './exitImpact'
+import type {TaskHarness} from './taskDesk'
 import type {AuthTarget} from '../shared/auth'
 import type {ReviewAnswer,ReviewCommand} from '../shared/review'
 
 // 试验目录在独立打包时固定，不接受环境变量、页面或已有用户目录指定的库。
+declare const __QUESTION_PROFILE__:string
+declare const __QUESTION_SETUP__:(instances:ProviderInstances,scopeId:string)=>TaskHarness|undefined
 declare const __ORG_PROFILE__:string
 declare const __QUEUE_TRIAL__:boolean
 declare const __FILE_ROOT__:string
@@ -26,11 +31,14 @@ declare const __AUTH_SEED__:(db:Records['db'],home:string)=>AuthTarget
 declare const __PROJECT_TRIAL__:boolean
 type NativeHandoff=(command:ReviewCommand)=>Promise<ReviewAnswer>
 declare const __PROJECT_SEED__:(session:{
-  db:Records['db'],home:string,auth:AuthService,
+  db:Records['db'],home:string,auth:AuthService,providers:ProviderInstances,
   delivery?:{git:string,owner:(scope:string)=>string,reviews:ReviewService}
 })=>NativeHandoff
 const trial=typeof __ORG_PROFILE__==='string'
 if (trial && process.argv[2]!==__ORG_PROFILE__) throw Error('测试目录不匹配')
+// 问答专用包与项目演练包互斥。编译时指定本次临时目录，运行时不查找或装载第三方脚本。
+const personal=typeof __QUESTION_PROFILE__==='string'
+if (personal&&(trial||process.argv[2]!==__QUESTION_PROFILE__)) throw Error('问答试验目录不匹配')
 
 // 独立服务只接收父进程传入的数据目录，不读取其他客户端的历史。
 /** 只把可解释的数据库版本冲突传给窗口，不暴露路径或误触发无限重连。 */
@@ -73,13 +81,18 @@ function start() {
     const reviews=delivery&&auth&&organization?new ReviewService({db:records.db,home:__FILE_ROOT__,git:__FILE_GIT__,
       owner:scope=>organization.actionOwner(scope),notify:scope=>auth.changed(scope)}):undefined
     // 只给全新项目包的独立通道提供主窗身份。重开不恢复发送资格，也不能沿用模拟审批造样。
+    // 普通进程没有实测授权，注册表保持空。只有独立编译的宿主可以在本服务内登记受控实例。
+    const providers=new ProviderInstances()
     let handoff:NativeHandoff|undefined
     if (auth&&created) {
-      if (project) handoff=__PROJECT_SEED__({db:records.db,home:__FILE_ROOT__,auth,
+      if (project) handoff=__PROJECT_SEED__({db:records.db,home:__FILE_ROOT__,auth,providers,
         delivery:reviews&&organization?{git:__FILE_GIT__,owner:id=>organization.actionOwner(id),reviews}:undefined})
       else auth.seed(__AUTH_SEED__(records.db,__FILE_ROOT__))
     } else auth?.changed('')
-    return {records,channel:new Channel(records),organization,checkout,auth,reviews,handoff}
+    // 仅宿主可登记该范围的问答实例。选中它不授予任务执行器或任何项目端口。
+    const harness=personal?__QUESTION_SETUP__(providers,records.identity().scopeId):undefined
+    const channel=new Channel(records,questionProvider(providers,records),harness)
+    return {records,providers,channel,organization,checkout,auth,reviews,handoff}
   } catch (error) {
     if (error instanceof Error && error.message==='DATABASE_CONFLICT') return
     throw error
@@ -102,6 +115,7 @@ process.parentPort.on('message',async({data:{seq,cmd}})=>{
     service?.reviews?.close()
     service?.auth?.close()
     service?.channel.close()
+    service?.providers.close()
     service?.records.db.close()
     process.parentPort.postMessage({seq})
     return

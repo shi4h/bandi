@@ -5,10 +5,9 @@ import {isDeepStrictEqual} from 'node:util'
 import {Channel} from '../desktop/channel'
 import type {Simulator} from '../desktop/step'
 import {createTaskTrial} from '../desktop/taskTrial'
-import {provider as original} from './task-fixture'
+export {questionDriver,instanceId,driverKind} from './task-fixture'
 
 // 只编入本次独立窗口。原聊天用固定模拟定稿，任务另取独立证明。此进程不读取用户配置、认证和中转地址。
-export const provider=original
 const context=JSON.parse(process.env.BANDI_TRIAL_CASE!)
 const pipe=process.env.BANDI_TRIAL_PIPE!
 const {runId,model,verifiedAt,checks,profile,policy,version,goal,criteria,mode}=context

@@ -2,7 +2,7 @@ import {appendFileSync,existsSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import type {Profile} from '../desktop/admission'
-import type {Provider} from '../desktop/question'
+import type {QuestionDriver} from '../desktop/providers/questions'
 
 // 合成结果只在隔离测试服务内生效，不是实测记录，也不写入产品引擎配置。
 const runId='独立窗口模拟批次'
@@ -21,8 +21,15 @@ async function waitForSwitch() {
 }
 
 /** 只匹配本脚本的虚构问题，固定目标、权限和批次，供核对与受理逐项比对。 */
-export const provider:Provider=input=>{
-  if (input.engine!=='Codex'||!input.question.startsWith('【模拟】')) return
+export const instanceId='模拟配置'
+export const driverKind='fixture'
+export const questionDriver:QuestionDriver={
+  maxBytes:256000,excerpts:true,accepts:packet=>packet.question.startsWith('【模拟】'),probe
+}
+
+/** 仅为独立模拟目录返回合成报告，预检不接触真实客户端或资料正文。 */
+function probe(input:Parameters<QuestionDriver['probe']>[0]):ReturnType<QuestionDriver['probe']> {
+  if (input.engine!=='Codex') return
   const current:Profile={
     engine:input.engine,scopeId:input.scopeId,clientVersion:'模拟版本',profileRef:'模拟配置',
     accountRef:'模拟身份',model:'模拟模型',policyRevision:'1',permissionRevision:String(input.permission),

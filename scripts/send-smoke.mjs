@@ -28,18 +28,17 @@ async function makeApp({folder,profile,providerPath,withTask}) {
   for (const file of ['main.cjs','preload.cjs','ui'])
     cpSync(resolve('dist',file),join(folder,file),{recursive:true})
   if (withTask&&providerPath==='scripts/task-trial-provider.ts') await trialMain(folder)
-  // 若入口已变，显式停止，防止静默退回正式服务或访问其他路径的已有库。
-  const source=readFileSync('desktop/service.ts','utf8')
-  const site='new Channel(records)'
-  assert.equal(source.split(site).length,2,'请复核独立服务构造位置')
-  const contents=[
-    // 仅隔离任务验收包会显式注入独立模拟器。普通问答测试不具备该能力。
-    'import '+(withTask?'{provider,harness}':'{provider}')+' from '+JSON.stringify(resolve(providerPath).replaceAll('\\','/')),
-    "if (process.argv[2]!=="+JSON.stringify(profile)+") throw Error('测试仅允许本次应用目录')",
-    source.replace(site,withTask?'new Channel(records,provider,harness)':'new Channel(records,provider)')
-  ].join('\n')
-  // 保持与正式服务一致的打包目标和相对模块解析，只有注入的接收方由测试脚本选择。
-  await build({stdin:{contents,loader:'ts',sourcefile:'send-service.ts',resolveDir:resolve('desktop')},
+  // 宿主仅在本次空目录编译固定的问答入口，不再用文本替换修改服务构造函数。
+  const setup=join(folder,'question-setup.ts')
+  const source=JSON.stringify(resolve(providerPath).replaceAll('\\','/'))
+  writeFileSync(setup,`import {questionDriver,instanceId,driverKind${withTask?',harness':''}} from ${source}
+    /** 本次样本只登记 Codex。仅任务验收包另有单独验证的任务执行器。 */
+    export function __QUESTION_SETUP__(providers,scopeId) {
+      providers.register({scopeId,engine:'Codex',instanceId,driverKind,available:()=>true,ports:{question:questionDriver}})
+      providers.select(scopeId,instanceId,'question')
+      return ${withTask?'harness':'undefined'}
+    }`,{flag:'wx'})
+  await build({entryPoints:['desktop/service.ts'],inject:[setup],define:{__QUESTION_PROFILE__:JSON.stringify(profile)},
     bundle:true,platform:'node',target:'node24',outfile:join(folder,'service.cjs'),external:['electron','node-pty']})
 }
 

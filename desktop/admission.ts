@@ -1,11 +1,13 @@
 import {createHash} from 'node:crypto'
 import {z} from 'zod'
 
-export type Engine='Codex'|'Antigravity'
+// 这是已落入班底分工与草稿契约的目标名称。驱动、实例和授权独立核实，不能由名称推断能力。
+export const engineName=z.enum(['Codex','Antigravity'])
+export type Engine=z.infer<typeof engineName>
 
 const ref=z.string().min(1).refine(value=>value.trim()===value)
 const profile=z.strictObject({
-  engine:z.enum(['Codex','Antigravity']),scopeId:ref,clientVersion:ref,profileRef:ref,
+  engine:engineName,scopeId:ref,clientVersion:ref,profileRef:ref,
   accountRef:ref,model:ref,policyRevision:ref,permissionRevision:ref,toolsRevision:ref,
   // 运行目录、线程和缓存归属应由适配器核对，禁止传入凭据和本地路径。
   isolatedContext:z.boolean(),nativeMemory:z.boolean(),threadReadOnly:z.boolean(),

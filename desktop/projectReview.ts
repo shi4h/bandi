@@ -13,6 +13,7 @@ import {reviewPage} from './reviewProjection'
 import {reviewBlock,verifyReviewHold,type ReviewHold} from './reviewQueue'
 import {binding,editions,type Evidence,type ReviewBinding,type ReviewDecision} from './reviewRecords'
 import type {ReviewInput} from './reviewSession'
+import {reviewRoute,trialEngines} from './providers/project'
 import {verifySnapshot} from './reviewSnapshot'
 
 type Seen={requestId:string,stamp:string,target:ReviewTarget}
@@ -21,10 +22,10 @@ type Authorization={seen:ReviewDecision,grant:ProjectReviewGrant}
 type Opinion={status:'candidate',columns:boolean,empty:boolean}|{status:'authentication_required'|'denied'|'unknown'}
 
 // 只有宿主能提供按次授权。资格回调须重查同配置、项目、任职与两款引擎的 E01–E06，不能传入问答准入或模拟计量。
-// send 仅供受控本地传输，packet 中的标识供本机核对，进入 ACP 前还须经 project_agy 的投影。
+// 按次决定固定实例及选择代次。进入 ACP 前还须经 project_agy 的独立输入投影。
 export type ProjectReviewGrant={
   requestId:string,stamp:string,eligible:()=>boolean,
-  send:(packet:Packet,current:(candidate:unknown)=>boolean)=>Promise<unknown>
+  route:NonNullable<ReturnType<typeof reviewRoute>>
 }
 export type ProjectReviewHost=ReviewHost&{
   owner:(scopeId:string)=>string,authorization?:(requestId:string)=>ProjectReviewGrant|undefined
@@ -48,7 +49,7 @@ const observations=z.strictObject({
 function roles(host:ReviewHost,source:ReviewBinding,testAttempt:string,hold?:ReviewHold) {
   const {scopeId,taskId}=source.target,{db}=host
   const [developer,reviewer]=stepSources(db,scopeId,taskId)
-  if (developer.engine!=='Codex'||reviewer.engine!=='Antigravity') throw Error('SCOPE_DENIED')
+  if (developer.engine!==trialEngines.proposal||reviewer.engine!==trialEngines.review) throw Error('SCOPE_DENIED')
   // 复用原来源的完整结构校对工作号、任职、实际选择及输入，不从正文、人员姓名或联系人默认值补推。
   const latest=db.prepare('SELECT source,body,attemptId,state,workState FROM queue_live WHERE scope=? AND taskId=? AND step=? ORDER BY ordinal DESC LIMIT 1')
   for (const planned of [developer,reviewer]) {
@@ -103,8 +104,8 @@ export function reviewMaterial(host:ProjectReviewHost,seen:Seen,hold?:ReviewHold
 
 /** 只认宿主仍持有的同一份显式许可。失效、替换或宿主异常都不能以原有请求继续。 */
 function eligible(host:ProjectReviewHost,seen:Seen,grant:ProjectReviewGrant) {
-  return grant.requestId===seen.requestId&&grant.stamp===seen.stamp&&
-    host.authorization?.(seen.requestId)===grant&&grant.eligible()===true
+  return grant.requestId===seen.requestId&&grant.stamp===seen.stamp&&isDeepStrictEqual(grant.route.target,seen.target)&&
+    host.authorization?.(seen.requestId)===grant&&grant.eligible()===true&&grant.route.belongsTo(host.db)&&grant.route.current()
 }
 
 /** 在读取目录或占用额度前核准同一份明确许可。仅接受原交接请求，不能拿其他命令或旧决定改作外发。 */
@@ -112,7 +113,7 @@ export function reviewAuthorization(host:ProjectReviewHost,raw:unknown):Authoriz
   const seen=reviewCommand.parse(raw)
   if (seen.op!=='handoff'||host.db.isTransaction) throw Error('SCOPE_DENIED')
   const grant=host.authorization?.(seen.requestId)
-  if (!grant||consumed.has(grant)||!eligible(host,seen,grant)) throw Error('SCOPE_DENIED')
+  if (!grant||consumed.has(grant)||!eligible(host,seen,grant)||!grant.route.ready()) throw Error('SCOPE_DENIED')
   return {seen,grant}
 }
 
@@ -136,7 +137,8 @@ export async function sendReview(host:ProjectReviewHost,auth:Authorization,packe
     const sent=structuredClone(packet)
     consumed.add(grant)
     if (!current(sent)) return {attemptId,status:'denied'}
-    const raw=await grant.send(sent,current)
+    // 占用与撤销按原实例归属，另一账号即使返回相同尝试号也不能接替。
+    const raw=await grant.route.run(()=>grant.route.port(sent,current))
     // 仅复查原对象曾漏过对端改写收件后回填原尝试号的情况。用实际交出的副本比对原件，发现串换即作废。
     return current(sent)?raw:{attemptId,status:'denied'}
   } catch {return {attemptId,status:'unknown'}}

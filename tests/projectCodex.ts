@@ -4,6 +4,8 @@ import {writeFileSync} from 'node:fs'
 import {test,type TestContext} from 'node:test'
 import {history} from '../desktop/authRecords'
 import {exitImpact} from '../desktop/exitImpact'
+import {ProviderInstances} from '../desktop/providers/registry'
+import {propose} from '../desktop/providers/project'
 import {reserveProject} from '../desktop/projectCodex'
 import {finish,sample} from '../desktop/queueFacts'
 import {meterView} from '../desktop/queueMeter'
@@ -25,6 +27,35 @@ function example(t:TestContext) {
   const start={attemptId:run.attemptId,case:caseId,links}
   return {h,run,start,receipt:{...start,answer},state:()=>items(h.db).find(item=>item.step===h.key.stepId)!.state}
 }
+
+test('原分工无实例、无能力、换范围均不领取，原生启动后撤销则保留占用且不外发',async t=>{
+  const h=harness(t,seedProposal),providers=new ProviderInstances()
+  const {db,home,key}=h,{scopeId}=key,caseId='W17-1234567890abcdef'
+  const request={db,home,key,auth:h.service,providers,caseId}
+  let active=true,calls=0
+  const proposal={
+    async open(attemptId:string) {
+      active=false
+      return {attemptId,case:caseId,links:{thread:'1'.repeat(64),turn:'2'.repeat(64),installation:'3'.repeat(64)}}
+    },
+    async permitted() {calls++}
+  }
+  const config={scopeId,engine:'Codex',instanceId:'本轮',driverKind:'内存',available:()=>active,ports:{proposal}}
+  providers.register({...config,scopeId:'另一项目'})
+  providers.select('另一项目','本轮','proposal')
+  isolateProject(db)
+  await assert.rejects(propose(request),/CAPABILITY_UNVERIFIED/)
+  // 另一身份具有提议能力也不会自动选用。当前项目在明确选择之前没有任何占位。
+  providers.register(config)
+  await assert.rejects(propose(request),/CAPABILITY_UNVERIFIED/)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM queue_calls').get()?.n,0)
+  providers.select(scopeId,'本轮','proposal')
+  await assert.rejects(propose(request),/SCOPE_DENIED/)
+  assert.equal(calls,0)
+  assert.equal(history(db,key).length,0)
+  assert.equal(items(db).find(row=>row.step===key.stepId)?.state,'unknown')
+  assert.equal(db.prepare('SELECT state FROM queue_calls').get()?.state,'started')
+})
 
 test('原生受控提议只建待办，拒写明确停止，原件不变，独立复核不启动',t=>{
   const {h,run,start,receipt,state}=example(t)

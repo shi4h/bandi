@@ -1,12 +1,12 @@
 import type {DatabaseSync} from 'node:sqlite'
 import type {EngineCheck,Scope} from '../shared/org'
-import {assess,type Engine} from './admission'
+import {assess,engineName,type Engine} from './admission'
 import {checkTools} from './tools'
 import {workLabels} from './orgWork'
 import {scopeOf} from './orgRecords'
 import {assignedStep,confirmedPlan} from './queueSource'
 
-const engines:Engine[]=['Codex','Antigravity']
+const engines=engineName.options
 
 type PlanRow={taskId:string,version:number,plan:string,title:string,workGroup:string,review:string,mapping:string}
 type WorkRow={id:string,postId:string,executor:string,name:string,state:keyof typeof workLabels,engine:Engine}
@@ -61,7 +61,7 @@ export function projectEngineCheck(db:DatabaseSync,scope:Scope):EngineCheck {
   const tools=checkTools()
   // 入口探测期间另一窗口可能改了项目或任职。仅读取前核权会把旧步骤交回新修订，返回前按同一项目再核对，不自动重试。
   if (scopeOf(db,scope.id).revision!==scope.revision) throw Error('REVISION_CONFLICT')
-  // 本机服务没有项目执行适配器。E01 至 E04 复用现行未核实原因，不能从归档、模拟回合或另一客户端借用通过项。
+  // 普通预检不继承专用进程的实例与授权。E01 至 E04 复用现行未核实原因，不能从归档、模拟回合或另一客户端借用通过项。
   const clients=engines.map(engine=>{
     const {checks}=assess({engine,scopeId:scope.id})
     const reasons=checks.filter(check=>!check.passed).map(check=>check.reason)

@@ -1,7 +1,6 @@
 import {createConnection} from 'node:net'
-import type {Provider} from '../desktop/question'
+import type {QuestionDriver} from '../desktop/providers/questions'
 import type {Transport} from '../desktop/delivery'
-import {textInput} from '../desktop/readonly'
 import {isDeepStrictEqual} from 'node:util'
 
 // 只在测试窗口编译到临时副本。此进程不接触用户配置、认证值、外部 URL 或任意客户资料。
@@ -44,8 +43,15 @@ const forward:Transport=async (packet,emit)=>{
 }
 
 /** 仅匹配本轮明示的单道虚构题和两个选区。证据由独立验收驱动传入，正式应用不读取此模块。 */
-export const provider:Provider=input=>{
-  if (consumed||input.engine!=='Codex'||!isDeepStrictEqual(textInput(input),expected)) return
+export const instanceId=profile
+export const driverKind='codex-app-server'
+export const questionDriver:QuestionDriver={
+  maxBytes:256000,excerpts:true,accepts:packet=>isDeepStrictEqual(packet,expected),probe
+}
+
+/** 核对宿主预先验证的本轮配置，只有受理后才通过本次管道投递。 */
+function probe(input:Parameters<QuestionDriver['probe']>[0]):ReturnType<QuestionDriver['probe']> {
+  if (consumed||input.engine!=='Codex') return
   const current={engine:input.engine,scopeId:input.scopeId,profileRef:profile,clientVersion:version,model,
     accountRef:'temporary-'+runId,policyRevision:policy,permissionRevision:String(input.permission),
     toolsRevision:'projection-1',isolatedContext:true,nativeMemory:false,threadReadOnly:true,
@@ -54,6 +60,9 @@ export const provider:Provider=input=>{
   const evidence={kind:'observed',runId,profile:current,verifiedAt,expiresAt:verifiedAt+120000,
     checks:Object.fromEntries(Object.entries(checks).map(([id,ok])=>
       [id,{runId,evidenceRef:runId+'/'+id,result:ok===true?'passed':'unknown'}]))}
-  return {current,evidence,recipient:'指定第三方 HTTP 中转 · '+profile,
-    notice:'明文传输可能暴露密钥和内容。仅限本次虚构题。原生只读，操作须本人审批。',transport:forward}
+  const local=profile==='仅本机环回'&&policy==='P1-CDX-LOCAL-01'
+  const recipient=local?'Codex · '+profile:'指定第三方 HTTP 中转 · '+profile
+  const notice=local?'仅虚构题，明文传输限本机环回，合成答复。':
+    '明文传输可能暴露密钥和内容。仅限本次虚构题。原生只读，操作须本人审批。'
+  return {current,evidence,recipient,notice,transport:forward}
 }

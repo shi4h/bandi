@@ -3,8 +3,9 @@ import fs,{existsSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {Channel} from '../desktop/channel'
 import type {TaskHarness} from '../desktop/taskDesk'
-import type {Provider} from '../desktop/question'
-import {provider as question} from './send-fixture'
+import type {QuestionDriver} from '../desktop/providers/questions'
+import {questionDriver as question} from './send-fixture'
+export {instanceId,driverKind} from './send-fixture'
 import {verifyTaskProof} from './task-proof'
 
 const parts=['计划 6 月 18 日上线，周三再核对准备情况。','建议改到 6 月 20 日，等产品负责人确认。',
@@ -62,10 +63,14 @@ type Packet=Parameters<TaskHarness['simulate']>[0]
 type Receipt=Awaited<ReturnType<TaskHarness['simulate']>>
 
 /** 独立窗口只允许三处固定样本。问答使用本机替身，任务环回另启控制组核对同一答复。 */
-export const provider:Provider=input=>{
-  const route=question(input)
-  const prompt=weekly?'【模拟】两份记录对上线日期的说法一致吗？':'【模拟】何时上线？'
-  if (!route || input.question!==prompt) return
+export const questionDriver:QuestionDriver={
+  ...question,probe,accepts:packet=>packet.question===(weekly?'【模拟】两份记录对上线日期的说法一致吗？':'【模拟】何时上线？')
+}
+
+/** 复用问答的合成身份，任务授权仍由独立的任务服务验证。 */
+function probe(input:Parameters<QuestionDriver['probe']>[0]):ReturnType<QuestionDriver['probe']> {
+  const route=question.probe(input)
+  if (!route) return
   return {...route,async transport(packet) {
     if (JSON.stringify(packet.excerpts)!==JSON.stringify(excerpts)) throw Error('MODEL_FAILED')
     return {text:message,citations:[1,2,3]}

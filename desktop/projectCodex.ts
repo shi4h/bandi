@@ -7,6 +7,7 @@ import type {AuthService} from './authService'
 import {loginProposalInput} from './projectChange'
 import {pauseLogin} from './projectContinuation'
 import {deliverySource} from './projectDelivery'
+import {trialEngines} from './providers/policy'
 import {verifyLinks,type ProjectProof} from './projectProof'
 import {finish} from './queueFacts'
 import {atomic,itemOf,items,logEvent} from './queueRecords'
@@ -28,13 +29,13 @@ function selection({db,key}:Request) {
   const group=items(db,key.scopeId).filter(item=>item.taskId===key.taskId)
   const work=group.find(item=>item.step===key.stepId),other=group.find(item=>item!==work)
   if (group.length!==2||group.some(row=>row.attemptId)||!work||!other||work.source.version!==key.version||
-    work.source.engine!=='Codex'||work.source.paths.length!==1) throw Error('SCOPE_DENIED')
+    work.source.engine!==trialEngines.proposal||work.source.paths.length!==1) throw Error('SCOPE_DENIED')
   // 无论标题是否相同，只有实际依赖本次原工作的下游才是已确认的分工。
   const edge=db.prepare('SELECT 1 FROM org_work_edges WHERE scope=? AND child=? AND parent=?').get(key.scopeId,other.step,work.step)
   const same=other.source.postId===work.source.postId
   const login=work.source.input===loginProposalInput&&work.source.title==='开发登录表单'&&same&&
-    other.source.engine==='Codex'&&other.source.title==='核对测试结果'
-  const template=work.source.input===proposalInput&&work.source.title==='调整导出模板'&&!same&&other.source.engine==='Antigravity'
+    other.source.engine===trialEngines.supplement&&other.source.title==='核对测试结果'
+  const template=work.source.input===proposalInput&&work.source.title==='调整导出模板'&&!same&&other.source.engine===trialEngines.review
   if (!edge||!login&&!template) throw Error('SCOPE_DENIED')
   return work
 }
@@ -121,7 +122,7 @@ class Proposal {
     const context=readAuthContext(db,home,key,true)
     const spec=prepareLocal(local(home,context),'write')
     // 原件由原审批逻辑读取。本端仅比对精确补丁，不把文件正文或用户备注传给控制器。
-    if (context.attemptId!==proof.attemptId||context.engine!=='Codex'||
+    if (context.attemptId!==proof.attemptId||context.engine!==trialEngines.proposal||
       spec.patch!=='@@ -1 +1 @@\n-姓名,电话,房间\n+'+exportHeader) throw Error('SOURCE_CHANGED')
     this.binding={proof,context:context.stamp,spec:spec.stamp}
   }

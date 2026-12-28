@@ -1,6 +1,7 @@
 import {createConnection,type Socket} from 'node:net'
 import {isDeepStrictEqual} from 'node:util'
-import {reserveProject} from '../desktop/projectCodex'
+import {propose,trialEngines} from '../desktop/providers/project'
+import type {ProposalPort} from '../desktop/providers/registry'
 import {seedDelivery,seedProposal} from './reviewFixture'
 import {projectReviewWire} from './projectReviewWire'
 import {selection,selectionQuestion} from './projectSelection'
@@ -8,7 +9,7 @@ import {seedLoginProposal} from './projectLoginFixture'
 
 declare const __PROJECT_CHANNEL__:string
 type Session=Parameters<typeof projectReviewWire>[0]
-type Active=ReturnType<typeof reserveProject>
+type Active=Awaited<ReturnType<typeof propose>>
 
 /** 一条控制消息只接受一行规范 JSON，不能把重复键、分包尾料或正文中的名字解释成第二次指令。 */
 async function* messages(socket:Socket) {
@@ -37,13 +38,9 @@ async function read(input:ReturnType<typeof messages>) {
 async function changeLogin(input:ReturnType<typeof messages>,socket:Socket,run:Active) {
   const request=await read(input)
   if (Object.keys(request).length!==1||typeof request.next!=='string') throw Error('INVALID_REQUEST')
-  const next=run.supplement(request.next)
+  const next=await run.supplement(request.next)
   try {
-    socket.write(JSON.stringify({reserved:next.attemptId})+'\n')
-    next.start(await read(input))
-    socket.write('{"permitted":true}\n')
     // 上级已匹配另一独立线程的投递、最终正文和终态。还须等待方案决定，不能凭模型的肯定答复自动改变业务。
-    next.receive(await read(input))
     socket.write('{"received":true}\n')
     if (!isDeepStrictEqual(await read(input),{confirm:true})) throw Error('INVALID_REQUEST')
     socket.end(JSON.stringify({revision:next.confirm()})+'\n')
@@ -76,6 +73,20 @@ async function selected(session:Session,socket:Socket,input:ReturnType<typeof me
   return key
 }
 
+/** 只实现原控制管道的两段握手。每次独立尝试均须经业务服务校验才能发送许可。 */
+function proposalPort(socket:Socket,input:ReturnType<typeof messages>):ProposalPort {
+  return {
+    open(attemptId) {
+      socket.write(JSON.stringify({reserved:attemptId})+'\n')
+      return read(input)
+    },
+    permitted() {
+      socket.write('{"permitted":true}\n')
+      return read(input)
+    }
+  }
+}
+
 /** 在本次空库建立分工，逐步验证投递、候选和本地操作。内部异常不把原始请求或路径带入控制端。 */
 async function serve(session:Session,socket:Socket,nonce:string,channel:{
   input:ReturnType<typeof messages>,wire:ReturnType<typeof projectReviewWire>
@@ -93,12 +104,14 @@ async function serve(session:Session,socket:Socket,nonce:string,channel:{
     // 仅在控制器建立单次通道后准备样本。不走自动模拟派发，也不在重开时创建新工作。
     const seed=session.delivery?seedDelivery:login?seedLoginProposal:seedProposal
     const key=question?await selected(session,socket,input,question):seed(session.db,session.home)
-    run=reserveProject({...session,key,caseId:data.case})
-    socket.write(JSON.stringify({reserved:run.attemptId})+'\n')
-    // 直到原步骤确认当前资格，外层不得发送给中转。提议也只会生成待核对的写入申请。
-    run.start(await read(input))
-    socket.write('{"permitted":true}\n')
-    run.publish(await read(input))
+    const {providers}=session,{scopeId}=key
+    const instanceId='proposal-'+data.case,port=proposalPort(socket,input)
+    providers.register({scopeId,instanceId,engine:trialEngines.proposal,driverKind:'codex-app-server',
+      available:()=>!socket.destroyed&&session.db.isOpen,ports:{proposal:port,...(login?{supplement:port}:{})}})
+    // 只有登录试验包含一次安全暂停后的接收资格。不能从提议端推导复核、任意操作或补充权限。
+    providers.select(scopeId,instanceId,'proposal')
+    if (login) providers.select(scopeId,instanceId,'supplement')
+    run=await propose({...session,key,caseId:data.case})
     socket.write('{"offered":true}\n')
     if (login) return await changeLogin(input,socket,run)
     // 最终状态来自本机回执，不接受页面或调试脚本提供的完成状态。

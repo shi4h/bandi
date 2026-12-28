@@ -4,6 +4,8 @@ import {randomUUID} from 'node:crypto'
 import {appendFileSync,mkdtempSync,writeFileSync} from 'node:fs'
 import {isAbsolute,join} from 'node:path'
 import {test} from 'node:test'
+import type {ReviewPort} from '../desktop/providers/registry'
+import {reviewInstance} from './projectDeliveryHarness'
 import {projectReview,type ProjectReviewGrant,type ProjectReviewHost} from '../desktop/projectReview'
 import {meterView} from '../desktop/queueMeter'
 import {exportExample} from '../desktop/reviewChecks'
@@ -15,10 +17,11 @@ import {command,exportHarness,options} from './reviewExportHarness'
 type Harness=ReturnType<typeof exportHarness>
 
 /** 只在新建虚构双仓中代入受控的内存回调，实际引擎、授权签发和客户端身份均不在测试范围。 */
-function isolated(h:Harness,cmd:ReviewCommand,send:ProjectReviewGrant['send']) {
+function isolated(h:Harness,cmd:ReviewCommand,send:ReviewPort) {
   if (cmd.op!=='handoff') throw Error('需要明确指定交接请求')
   let eligible=true,enabled=true
-  const grant:ProjectReviewGrant={stamp:cmd.stamp,requestId:cmd.requestId,eligible:()=>eligible,send}
+  const grant:ProjectReviewGrant={stamp:cmd.stamp,requestId:cmd.requestId,eligible:()=>eligible,
+    route:reviewInstance(h.db,cmd.target,send).route}
   const host:ProjectReviewHost={db:h.db,git:h.input.git,home:h.home,owner:id=>h.windows[0].actionOwner(id,false),
     authorization:id=>enabled&&id===cmd.requestId?grant:undefined}
   return {host,grant,qualify:(value:boolean)=>{eligible=value},authorize:(value:boolean)=>{enabled=value}}

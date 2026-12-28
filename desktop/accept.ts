@@ -1,7 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {z} from 'zod'
-import {assess,type Engine} from './admission'
+import {assess,engineName,type Engine} from './admission'
 import {beginHistory,type Configuration} from './history'
 import {prepareInput,type PreparedInput} from './input'
 import type {Address,Records} from './records'
@@ -13,7 +13,7 @@ type Target=Parameters<typeof assess>[0]
 
 const submission=z.strictObject({
   requestId:z.uuid(),reviewId:z.uuid().optional(),scopeId:z.uuid(),chatId:z.uuid(),revision:z.int().nonnegative(),
-  permission:z.int().positive(),skillRevision:z.int().positive(),engine:z.enum(['Codex','Antigravity'])
+  permission:z.int().positive(),skillRevision:z.int().positive(),engine:engineName
 })
 
 /** 按原意图查回执，先复验访问权。新草稿或已替换文件不影响旧记录查询，缺失映射也不能再启动一次。 */

@@ -1,3 +1,4 @@
+import {ProviderInstances} from '../desktop/providers/registry'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {readFileSync,writeFileSync} from 'node:fs'
@@ -139,7 +140,7 @@ test('W17 待交接时断管，原页和总览同步受阻，副窗和旧核对�
   let wire:ReturnType<typeof projectReviewWire>,closed:Promise<void>,reads=0
   const h=await readyDelivery(t,current=>{
     const {db,home,auth,git,owner,review:reviews,target}=current
-    wire=projectReviewWire({db,home,auth,delivery:{git,owner,reviews}},socket,async()=>{
+    wire=projectReviewWire({db,home,auth,providers:new ProviderInstances(),delivery:{git,owner,reviews}},socket,async()=>{
       reads++
       throw Error('本例禁止实际投递')
     })

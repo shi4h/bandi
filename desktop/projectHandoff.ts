@@ -86,7 +86,7 @@ export async function projectHandoff(host:ProjectReviewHost,raw:unknown):Promise
     if (!parsed.success||parsed.data.attemptId!==attemptId) return unresolved(job,'unknown')
     const {grant,seen}=auth
     if (host.authorization?.(seen.requestId)!==grant||grant.requestId!==seen.requestId||
-        grant.stamp!==seen.stamp||grant.eligible()!==true) return unresolved(job,'denied')
+        grant.stamp!==seen.stamp||grant.eligible()!==true||!grant.route.current()) return unresolved(job,'denied')
     return settle(job,parsed.data)
   } catch {return unresolved(job,'unknown')}
 }

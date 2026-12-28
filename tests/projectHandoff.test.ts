@@ -2,27 +2,29 @@ import assert from 'node:assert/strict'
 import {appendFileSync} from 'node:fs'
 import {test} from 'node:test'
 import {projectHandoff} from '../desktop/projectHandoff'
-import {projectReview,type ProjectReviewGrant,type ProjectReviewHost} from '../desktop/projectReview'
+import type {ReviewPort} from '../desktop/providers/registry'
+import {projectReview,type ProjectReviewHost} from '../desktop/projectReview'
 import {meterView} from '../desktop/queueMeter'
 import {atomic,fingerprint,items} from '../desktop/queueRecords'
 import {handoff,verifyEvidence} from '../desktop/reviewEvidence'
 import {editions} from '../desktop/reviewRecords'
 import {reviewSummary} from '../desktop/reviewSummary'
 import {runReviewSession} from '../desktop/reviewSession'
-import {readyDelivery} from './projectDeliveryHarness'
+import {readyDelivery,reviewInstance} from './projectDeliveryHarness'
 import {command,options} from './reviewExportHarness'
 
 type Harness=Awaited<ReturnType<typeof readyDelivery>>
 
 /** 由本例新窗口取实际核对号，发放一份可撤销的内存许可。传输由测试提供，始终不启动外部引擎。 */
-async function request(h:Harness,send:ProjectReviewGrant['send'],secondary=false) {
+async function request(h:Harness,send:ReviewPort,secondary=false) {
   const cmd=command(await h.read(secondary),'handoff')
   assert.ok(cmd.op==='handoff')
   let active=true
-  const grant={requestId:cmd.requestId,stamp:cmd.stamp,eligible:()=>active,send}
+  const {providers,route}=reviewInstance(h.db,cmd.target,send)
+  const grant={requestId:cmd.requestId,stamp:cmd.stamp,eligible:()=>active,route}
   const host:ProjectReviewHost={db:h.db,git:h.git,home:h.home,owner:id=>h.owner(id,false),
     authorization:id=>id===cmd.requestId?grant:undefined}
-  return {host,cmd,revoke:()=>{active=false},run:()=>projectHandoff(host,cmd)}
+  return {host,cmd,providers,revoke:()=>{active=false},run:()=>projectHandoff(host,cmd)}
 }
 
 /** 三个不同的合成摘要只代表内存对端回包的形状。真实标识、配置及磁盘会话都不在本例范围。 */
@@ -44,7 +46,7 @@ function ledger(h:Harness) {
 test('受控二版只允许原窗口交接一次，逐项核对后本人可以提交和验收，重开不重发',options,async t=>{
   const h=await readyDelivery(t),before=ledger(h)
   let calls=0,valid=false,late:(()=>boolean)|undefined
-  const transport:ProjectReviewGrant['send']=async(packet,current)=>{
+  const transport:ReviewPort=async(packet,current)=>{
     calls++
     const active=ledger(h)
     // 预留和实际发送不能共用长事务。对端只拿到三份指定材料与本版观察，不能得到用户行或原生会话。
@@ -81,6 +83,23 @@ test('受控二版只允许原窗口交接一次，逐项核对后本人可以�
   h.reopen()
   assert.equal((await h.read()).versions.at(-1)?.stage,'accepted')
   assert.deepEqual([ledger(h).count,ledger(h).used,calls],[1,3,1])
+})
+
+test('交接实例被替换时不能借同引擎另一个账号领取预算或取得原件',options,async t=>{
+  const h=await readyDelivery(t),before=ledger(h)
+  let calls=0
+  const send:ReviewPort=async packet=>{calls++;return candidate(packet.attemptId)}
+  const {providers,run}=await request(h,send)
+  const {scopeId}=h.target
+  providers.register({scopeId,engine:'Antigravity',driverKind:'fixture',instanceId:'另一个账号',
+    available:()=>true,ports:{review:send}})
+  // 同一个按钮仍指向原收件。来回切换也不能使已失效的代次恢复资格。
+  providers.select(scopeId,'另一个账号','review')
+  assert.equal((await run()).status,'denied')
+  providers.select(scopeId,'review','review')
+  assert.equal((await run()).status,'denied')
+  assert.deepEqual(ledger(h),before)
+  assert.equal(calls,0)
 })
 
 test('无许可、已撤回、旧印记、首版退回登记丢失时不领取也不发送',options,async t=>{
