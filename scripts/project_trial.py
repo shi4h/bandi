@@ -102,6 +102,9 @@ def _controller(root, *, manual=False, workbench=None, windows=None):
         if windows == 'installed':
             for key in ('LOCALAPPDATA', 'ProgramFiles'):
                 env[key] = os.environ[key]
+            # Node 启动系统查询时会补传控制器的临时 USERPROFILE，导致已装产品查成另一位置。
+            # 仅以独立字段交给查验子进程，不更换驱动自身、应用或客户端的隔离主目录。
+            env['BANDI_REGISTRATION_HOME'] = os.environ['USERPROFILE']
     if workbench is not None:
         c.require(set(workbench) == {"home", "python", "cli", "node", "repo", "binary", "scratch"}, "WINDOW_PLATFORM")
         env["BANDI_CODEX_RUNTIME"] = c.encode(workbench).decode()
@@ -135,7 +138,8 @@ def _controller(root, *, manual=False, workbench=None, windows=None):
             # Windows 专项只接收前端预先限定的模块名和短码，防止误用调用方行号定位实窗问题。
             point, reason = reply.get('point'), reply.get('reason')
             if windows and point in ('win-accept-parallel', 'win-accept-ime', 'win-accept-metrics', 'win-accept-window',
-                                     'win-accept-basic', 'workbench-window', 'live-window', 'project-window-trial',
+                                     'win-accept-basic', 'win-accept-drift', 'win-accept-checkout', 'win-accept-panel',
+                                     'win-accept-expiry', 'workbench-window', 'live-window', 'project-window-trial',
                                      'win-input', 'win-window', 'win-terminal', 'win-trial-navigation'):
                 label = point.split('-')[-1].upper()
                 if type(reason) is str and re.fullmatch('IME_[A-Z]+|TimeoutError|ERR_ASSERTION|CHECK', reason):

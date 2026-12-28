@@ -26,6 +26,8 @@ export function validateAcceptanceRegistration(registration,{report,manifest}) {
 /** 用系统自带的 64 位 PowerShell 只读原包产品登记。用途固定，不继承开发工具或任何引擎配置。 */
 function readRegistration() {
   const env=Object.fromEntries(['SystemRoot','WINDIR','ProgramFiles','LOCALAPPDATA','TEMP','TMP'].map(key=>[key,process.env[key]]))
+  // 实装驱动的用户目录另行隔离。系统目录核对仅在本次只读查询中恢复当前用户位置，防止误判登记丢失。
+  env.USERPROFILE=process.env.BANDI_REGISTRATION_HOME??process.env.USERPROFILE
   env.PATH=join(env.SystemRoot,'System32')
   const executable=join(env.PATH,'WindowsPowerShell','v1.0','powershell.exe')
   const script=join(here,'win-installed-state.ps1')

@@ -22,13 +22,15 @@ let phase='prepare'
 function channel(input,output) {
   const lines=createInterface({input,crlfDelay:Infinity,terminal:false})
   const iterator=lines[Symbol.asyncIterator]()
-  /** 每轮等待有独立上限。中转或界面失联时结束当前样本，不向服务发送第二次指令。 */
-  async function read(limit=2048,wait=105000) {
+  /** 核对单帧长度与等待时间。仅手动工作台尚未发起项目时允许管道先到末尾，所有已受理步骤均须有回执。 */
+  async function read(limit=2048,wait=105000,allowEnd=false) {
     let timer
     try {
       // 仅手动入口等待首次点击允许无期限，关闭管道仍立即结束。投递后的阶段继续限时。
       const timeout=new Promise((_,reject)=>{if(wait)timer=setTimeout(()=>reject(Error('OUTCOME_UNKNOWN')),wait)})
       const {done,value}=await Promise.race([iterator.next(),timeout])
+      // 本人只用问答就退出时，项目没有首帧。区分正常结束和非法帧，避免用退出耗时猜测是否受理。
+      if(done&&allowEnd===true)return null
       assert.ok(!done&&typeof value==='string'&&Buffer.byteLength(value)<=limit)
       const row=JSON.parse(value)
       assert.ok(row&&typeof row==='object'&&!Array.isArray(row)&&JSON.stringify(row)===value)
@@ -129,7 +131,7 @@ async function review(control,host) {
   throw Error('OUTCOME_UNKNOWN')
 }
 
-/** 双仓包只做一次明确的全允许流程，单步拒绝和登录追加保留原独立范围。最后验收另由主窗逐项操作。 */
+/** 双仓包只做一次明确的全允许流程。drift 为布尔时走完整交付，目录包 command 只验打包后审批命令。 */
 async function delivery(control,host,ui,output,drift) {
   const {deliverProject,deliverDrift}=await import('./project-delivery-window.mjs')
   phase='decision'
@@ -138,6 +140,9 @@ async function delivery(control,host,ui,output,drift) {
   host.write({verify:true})
   const settled=await host.read()
   assert.deepEqual(settled,{settled:'done'})
+  // 本机合成提议只能核对打包后真实写入与命令，不接收独立复核意见、不产生已验收回执。
+  if(drift==='command'&&process.env.BANDI_WIN_ACCEPTANCE==='stage')return {evidence,...settled}
+  assert.equal(typeof drift,'boolean')
   // 不能在开发完成后直接发送二版。窗口还须先明确退回、补足虚构用例、重新测试、决定本次交接。
   phase='edition'
   const deliver=drift?deliverDrift:deliverProject
@@ -246,7 +251,7 @@ try {
   const win=Number(/win-accept-[\w-]+\.mjs:(\d+)/.exec(error?.stack??'')?.[1]??0)
   // 只记录白名单脚本的首个失败位置和固定错误枚举，不输出断言或底层诊断中的路径与资料。
   const source=error?.cause?.stack??error?.stack??''
-  const point=/(win-accept-(?:parallel|ime|metrics|window|basic)|win-(?:input|window|terminal|trial-navigation)|workbench-window|live-window|project-window-trial)\.mjs:(\d+)/.exec(source)
+  const point=/(win-accept-(?:parallel|panel|ime|metrics|window|basic|drift|checkout|expiry)|win-(?:input|window|terminal|trial-navigation)|workbench-window|live-window|project-window-trial)\.mjs:(\d+)/.exec(source)
   const token=/^(IME_[A-Z]+|ERR_ASSERTION|TimeoutError)$/
   const reason=token.test(error?.message)?error.message:token.test(error?.name)?error.name:'CHECK'
   if(process.env.BANDI_WIN_ACCEPTANCE&&point)control.write({failed:phase,line:Number(point[2]),point:point[1],reason})

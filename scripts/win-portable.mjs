@@ -84,8 +84,10 @@ function builtFile(path) {
 export function pageAssets(ui) {
   const entries=loadJson(builtFile(join(ui,'build-map.json')))
   const names=readdirSync(join(ui,'assets')).sort().map(name=>'assets/'+name)
+  // 额外文件和硬链接同时存在时，提前探测会掩盖清单错误。先确认引用闭包，再只核验获准文件的身份。
+  const assets=checkedAssets(entries,names)
   for(const name of names)builtFile(join(ui,name))
-  return checkedAssets(entries,names)
+  return assets
 }
 
 /** 同版内存构建与旧目录构建共用入口和资源闭包规则。所有静态引用必须在本次唯一输出集合内。 */

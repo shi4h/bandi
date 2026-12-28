@@ -66,8 +66,9 @@ async function transfer({control,tasks,hosts,now,timing},packet) {
     // 只能根据服务确认后的回报判断到达时间。不刷新页面或切换会话，防止错把手动重读当作实时更新。
     assert.deepEqual(response,{settled:'done'})
     await task.card.getByText('当前步骤　核对列顺序 · 已完成',{exact:true}).waitFor()
+    const shownMs=now()
     timing.push({index,queueMs:task.queueMs,reservedMs:task.reservedMs,startedMs:task.startedMs,
-      answerMs:at,shownMs:now(),visibleMs:now()-at})
+      answerMs:at,shownMs,visibleMs:shownMs-at})
   }
   task.stage++
   return {index,...response}
@@ -81,15 +82,20 @@ async function exercise(context,action) {
   if(!length) {
     running=await checkQueue(ui,tasks,false)
     keyboard=typing(ui,now)
+    keyboard.catch(()=>{})
     await delay(3600)
   }
   for(let i=0;i<length*3;i++) {
     const response=await transfer(context,await control.read())
+    // 任务原卡已显示并与服务回执一致时才观察候选；两份回执分别取样后才应答，禁止抓两个最终快照替代。
+    if(response.settled==='done')await action?.reported?.()
     if(!running&&tasks.every(task=>task.stage===2)){
       // 在最后一份许可返回前，实窗和队列都应同时持有全部名额。该等待与 HTTP 计时分开。
       await Promise.all(tasks.map(task=>task.card.getByText('当前步骤　核对列顺序 · 执行中',{exact:true}).waitFor()))
       running=await checkQueue(ui,tasks,false)
-      if(!action) {
+      // 预检期间提前选词或切窗会使候选观察失效。放行最后一路前复核，失败时其余路仍在本机等齐。
+      if(action)await action.assertComposing()
+      else {
         keyboard=delay(250).then(()=>typing(ui,now))
         keyboard.catch(()=>{})
       }
@@ -106,7 +112,9 @@ async function exercise(context,action) {
 export async function parallelWindow({control,input,listen,launch}) {
   const {count,mode}=input
   assert.deepEqual(input,{scenario:'parallel',count,mode})
-  assert.ok([0,1,2,4].includes(count)&&(['load','probe'].includes(mode)||count===2&&['ime','compose'].includes(mode)))
+  // 合成预编辑可以单独对照真实两路。只有 ime 接受本人操作，不能从是否实传倒推输入来源。
+  const composition=count===2&&['ime','compose','compose-live','native','native-offline'].includes(mode)
+  assert.ok([0,1,2,4].includes(count)&&(['load','probe'].includes(mode)||composition))
   const name=randomBytes(24).toString('hex'),nonce=randomBytes(24).toString('hex'),pipes=[]
   let ui,monitor,action,stop
   try {
@@ -123,11 +131,17 @@ export async function parallelWindow({control,input,listen,launch}) {
     const tasks=await cards(page,count)
     const hosts=await Promise.all(pipes.map(pipe=>pipe.connected))
     for(const host of hosts)assert.deepEqual(await host.read(),{hello:nonce})
-    if(['ime','compose'].includes(mode)){
-      action=await observeInput(ui,mode==='compose')
+    if(composition){
+      action=await observeInput(ui,mode)
       control.write({waiting:true})
       assert.deepEqual(await control.read(),{observe:true})
       await action.ready()
+    }
+    // 冷启动后立刻缩放的首个间隔曾出现负 CPU 读数。三档均沿用实窗预热一秒，随后另取基线。
+    // 启动至草稿可见仍按原起点计时。预热不占用名额，不提前触发任何客户端或外部投递。
+    if(mode==='load'){
+      await ui.app.evaluate(({app})=>app.getAppMetrics().length)
+      await delay(1000)
     }
     control.write({ready:true,count})
     assert.deepEqual(await control.read(),{measure:true})

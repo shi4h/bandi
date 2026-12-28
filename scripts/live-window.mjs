@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import {verifiedFolder} from './win-accept-window.mjs'
 import {randomBytes,randomInt} from 'node:crypto'
 import {lstatSync,mkdirSync,readdirSync,realpathSync,writeFileSync} from 'node:fs'
-import {join,relative} from 'node:path'
+import {basename,dirname,join,relative} from 'node:path'
+import {tmpdir} from 'node:os'
 import electron from 'electron'
 import {_electron} from 'playwright'
 import {button,recorder} from './home-check.mjs'
@@ -37,6 +38,24 @@ function questions(root,long) {
       files:[],locations:[],excerpt:'',code,excluded:[skip,station,lot]})
   }
   return items
+}
+
+/** 手动实装仅在本轮独占空根准备两段灯会资料。返回原件复核器供可选重开使用，不把答案或选择传给窗口。 */
+export function preparePersonalFixture(root) {
+  // 旧手动窗口沿用了验收选框，却没有生成它唯一允许的资料。限定临时根、目录名与新建语义，绝不借用个人文件。
+  assert.ok(dirname(root)===realpathSync.native(tmpdir())&&/^bandi-org-[a-zA-Z0-9]{6}$/.test(basename(root)))
+  assert.ok(lstatSync(root).isDirectory()&&root===realpathSync.native(root))
+  const folder=join(root,'personal-question'),path=join(folder,source)
+  mkdirSync(folder)
+  questions(folder)
+  /** 同名重建或原地改写后，下一次启动不能重新把这份材料认作当批夹具。只查元数据，不读取替换件正文。 */
+  function stamp() {
+    const parent=lstatSync(folder,{bigint:true}),item=lstatSync(path,{bigint:true})
+    assert.ok(parent.isDirectory()&&item.isFile()&&item.nlink===1n&&path===realpathSync.native(path))
+    return [parent.dev,parent.ino,parent.birthtimeNs,item.dev,item.ino,item.birthtimeNs,item.ctimeNs,item.mtimeNs,item.size]
+  }
+  const fixed=stamp()
+  return ()=>assert.ok(stamp().every((value,i)=>value===fixed[i]),'虚构选段原件变化')
 }
 
 const projectDb='bandi-p3-review.sqlite'
@@ -213,8 +232,8 @@ async function checkSource(article,item) {
   await modal.waitFor({state:'hidden'})
 }
 
-/** 重载后回查所有已完成回合和所选原件，确认没有串题、重新调用、额外任务或未清资料。 */
-async function restore(ui,items,answers) {
+/** 以 answers 回查重载后的全部回合和选段。prior 是同窗交付后个人问答前的计数，返回本批增量，不能把原项目算进问答。 */
+async function restore(ui,items,answers,prior) {
   const {page}=ui
   const item=items[answers.length-1]
   await page.reload()
@@ -223,7 +242,8 @@ async function restore(ui,items,answers) {
   // 同窗重载不会重发。批次的实际转发计数由宿主独立提供。
   assert.equal(await page.locator('.history article').count(),answers.length)
   assert.equal(await ui.draft.inputValue(),'')
-  assert.equal(await page.locator('.chip').count(),0)
+  // 同窗完成项目后，个人资料和原任务分开核实。其他卡片的标签不代表仍有选中的问答资料。
+  assert.equal(await page.locator(prior?'.compose .chip':'.chip').count(),0)
   for(const width of widths) {
     await resize(ui,width)
     await layout(page)
@@ -232,7 +252,7 @@ async function restore(ui,items,answers) {
   // 历史出处仍由原选框选择首次新建的文件，段落位置相同而内容不同也不能通过。
   await checkSource(page.locator('.history article').first(),items[0])
   assert.equal(await ui.count(),answers.length)
-  return ledger(ui,answers)
+  return ledger(ui,answers,prior)
 }
 
 /** 先在缺证状态验证长草稿不会被投递，再确认用户能看见费用和传输风险，整批只点一次验证。 */
@@ -411,8 +431,8 @@ async function personalReceipt(ui,run,item) {
   }
 }
 
-/** 在已完成双仓工作的同窗同库主动验证四题，再发一题虚构选区。count 只计普通问答，返回本段增量，不重载或退出。 */
-export async function checkPersonalQuestion({app,page,root,profile,count,width=1280,dbName=projectDb}) {
+/** 同库主动验证四题，再发一题虚构选区。count 只计普通问答，reload 供实装重读，返回同窗计数与增量。 */
+export async function checkPersonalQuestion({app,page,root,profile,count,width=1280,dbName=projectDb,reload=false}) {
   const run={stage:'同窗隔离核对'}
   let monitor
   try {
@@ -438,10 +458,15 @@ export async function checkPersonalQuestion({app,page,root,profile,count,width=1
     run.stage='同库回执'
     const deltas=await ledger(ui,[saved],prior)
     assert.equal(await ui.count(),1)
+    // 仅实装同窗补查重载、三档和原件。前后账本须相同，不换程序、不再点验证或发送。
+    if(reload){
+      run.stage='同窗答复重载'
+      assert.deepEqual(await restore(ui,[item],[saved],prior),deltas)
+    }
     return {width,extraWindows:monitor.check(),attempts:1,calls:1,deltas,unverifiedDraftKept:true,
-      sourceChecked:true,cleared:true,matches:true,tasksUnchanged:true,reloads:0}
-  } catch {
-    throw Error('实窗未通过（'+run.stage+'）')
+      sourceChecked:true,cleared:true,matches:true,tasksUnchanged:true,reloads:Number(reload)}
+  } catch(error) {
+    throw Error('实窗未通过（'+run.stage+'）',{cause:error})
   } finally {monitor?.end()}
 }
 

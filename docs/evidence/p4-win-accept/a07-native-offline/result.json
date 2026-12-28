@@ -1,0 +1,4817 @@
+{
+  "时间": "2026-12-28T11:39:42.623521+00:00",
+  "场景": "native-offline",
+  "实际外发模式": false,
+  "原件": {
+    "来源": "当前用户实装",
+    "安装": {
+      "产品": "Bandi W19 Acceptance",
+      "版本": "0.1.0",
+      "当前用户": true,
+      "产品状态": 5,
+      "本地功能状态": 3,
+      "组件标记": 104,
+      "文件数": 104,
+      "总字节": 379975118,
+      "安装位置": "LocalAppDataFolder/BandiW19Acceptance"
+    },
+    "构建": "37d3da931e421d93c042637b6ef1a01499f24b7eaecea344122bd7976112b81b",
+    "包": "7ebc3feacc285891d86b755d48ca4c2efa3dfd7665fc66872fde806ca58ea1f3",
+    "清单": "0fbc44d5b596805d9a4b2f9e9dfa0377da337ed5e46810683e24f4d0eb53975d",
+    "profiles": 1,
+    "starts": 1,
+    "原件复核": true
+  },
+  "结果": {
+    "window": {
+      "launchMs": 741,
+      "extraWindows": 0,
+      "running": {
+        "tasks": 2,
+        "capacity": 2,
+        "occupied": 2,
+        "matching": true,
+        "started": 2,
+        "done": 0,
+        "simulated": 0
+      },
+      "complete": {
+        "tasks": 2,
+        "capacity": 2,
+        "occupied": 0,
+        "matching": true,
+        "started": 2,
+        "done": 2,
+        "simulated": 0
+      },
+      "input": {
+        "预编辑开始": 1,
+        "预编辑更新": 7,
+        "预编辑结束": 1,
+        "独立回报": 2,
+        "结束事件可信": false,
+        "最终输入可信": true,
+        "宽度": 1280,
+        "高度": 902,
+        "Windows按键代输": true,
+        "系统候选": {
+          "输入法": "WeType",
+          "初始隐藏": true,
+          "原面板可见": true,
+          "简体中文前台": true,
+          "选词后隐藏": true,
+          "可见采样": 12,
+          "上屏采样序号": [
+            9,
+            12
+          ],
+          "最大采样间隔毫秒": 29
+        },
+        "persisted": true,
+        "Chromium合成": false,
+        "本人输入模式": false,
+        "同一原窗": true,
+        "原生焦点": true,
+        "原收件对象": true,
+        "预编辑保持": true,
+        "光标保持": true,
+        "双卡同屏": true,
+        "已同步": true,
+        "未发送": true
+      },
+      "timing": [
+        {
+          "index": 1,
+          "queueMs": 16,
+          "reservedMs": 38,
+          "startedMs": 67,
+          "answerMs": 82,
+          "shownMs": 124,
+          "visibleMs": 42
+        },
+        {
+          "index": 0,
+          "queueMs": 3,
+          "reservedMs": 15,
+          "startedMs": 49,
+          "answerMs": 124,
+          "shownMs": 170,
+          "visibleMs": 46
+        }
+      ],
+      "samples": [
+        {
+          "atMs": 107,
+          "intervalMs": 104,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.38476415139388964,
+              "workingSetKiB": 120964,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 1.2319530780028074,
+              "workingSetKiB": 193020,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 1.7985542721640022,
+              "workingSetKiB": 126700,
+              "peakKiB": 126700
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 1.9449472078499632,
+              "workingSetKiB": 108748,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 215,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.22260923464054103,
+              "workingSetKiB": 121060,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.7141651326926101,
+              "workingSetKiB": 193180,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.5783564002659083,
+              "workingSetKiB": 127028,
+              "peakKiB": 127028
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0.33039291715135066,
+              "workingSetKiB": 107736,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 324,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05600986739254382,
+              "workingSetKiB": 121076,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.2308178267861245,
+              "workingSetKiB": 192620,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.17670686422294937,
+              "workingSetKiB": 127036,
+              "peakKiB": 127036
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 107736,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 433,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04937708025147929,
+              "workingSetKiB": 121148,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.012172470901722765,
+              "workingSetKiB": 192624,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0.0010413195601466179,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.03146603981379508,
+              "workingSetKiB": 127036,
+              "peakKiB": 127036
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 107736,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 540,
+          "intervalMs": 107,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04276367740916565,
+              "workingSetKiB": 121148,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192624,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.007621312680933454,
+              "workingSetKiB": 127036,
+              "peakKiB": 127036
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 107736,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 650,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04658325072077562,
+              "workingSetKiB": 120604,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.013342811460964044,
+              "workingSetKiB": 192624,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.02374865263901595,
+              "workingSetKiB": 127036,
+              "peakKiB": 127036
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0.019886080761815104,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 759,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.054171492123016966,
+              "workingSetKiB": 120620,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.04759028951429201,
+              "workingSetKiB": 192636,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.027956741831569258,
+              "workingSetKiB": 127040,
+              "peakKiB": 127040
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 867,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04532405403663219,
+              "workingSetKiB": 120684,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0024500986957404027,
+              "workingSetKiB": 192636,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010086501839777936,
+              "workingSetKiB": 127040,
+              "peakKiB": 127040
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 977,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.043041795382674976,
+              "workingSetKiB": 120684,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192636,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.011738135058810627,
+              "workingSetKiB": 127040,
+              "peakKiB": 127040
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 1087,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.06717467574372166,
+              "workingSetKiB": 120776,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192636,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.012433574056410955,
+              "workingSetKiB": 127040,
+              "peakKiB": 127040
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 1197,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.045429465197723624,
+              "workingSetKiB": 120776,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.01904809701526585,
+              "workingSetKiB": 192636,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.03581653739713058,
+              "workingSetKiB": 127044,
+              "peakKiB": 127044
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 1304,
+          "intervalMs": 107,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05259665975026863,
+              "workingSetKiB": 120840,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.023668762326274757,
+              "workingSetKiB": 192636,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0.000666138389960889,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01974563218497453,
+              "workingSetKiB": 127044,
+              "peakKiB": 127044
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 1414,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.043356273523997915,
+              "workingSetKiB": 120840,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0004578796509125541,
+              "workingSetKiB": 192636,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.005292876303478078,
+              "workingSetKiB": 127044,
+              "peakKiB": 127044
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 1524,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.050135354138939436,
+              "workingSetKiB": 120840,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192636,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010980502250436956,
+              "workingSetKiB": 127044,
+              "peakKiB": 127044
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0.002209521564930474,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 1633,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04033993115318416,
+              "workingSetKiB": 120840,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.05055912443492743,
+              "workingSetKiB": 192252,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.03403267136450993,
+              "workingSetKiB": 126964,
+              "peakKiB": 127044
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 1743,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05254984436397956,
+              "workingSetKiB": 120852,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.04358445850850351,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.04188109179517021,
+              "workingSetKiB": 126964,
+              "peakKiB": 127044
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 1852,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.0405313665025084,
+              "workingSetKiB": 120868,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.005289837073018151,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.00769697359593416,
+              "workingSetKiB": 126964,
+              "peakKiB": 127044
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 1962,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04272566428032129,
+              "workingSetKiB": 120884,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.000739194119199032,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010316908133475211,
+              "workingSetKiB": 126964,
+              "peakKiB": 127044
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 2070,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.054282114706588155,
+              "workingSetKiB": 120900,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.07941564857652067,
+              "workingSetKiB": 127144,
+              "peakKiB": 127144
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 2179,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.06636985547648742,
+              "workingSetKiB": 121016,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.019821690838993943,
+              "workingSetKiB": 127144,
+              "peakKiB": 127144
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 2288,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.045299007900055116,
+              "workingSetKiB": 121016,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.03976980570756969,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.029607948344018562,
+              "workingSetKiB": 127156,
+              "peakKiB": 127156
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 2397,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.045150886892421103,
+              "workingSetKiB": 121016,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.002044026605741239,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.011551881487490551,
+              "workingSetKiB": 127156,
+              "peakKiB": 127156
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 2506,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.043209481394774624,
+              "workingSetKiB": 121016,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.005205425540677827,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01212548273148233,
+              "workingSetKiB": 127156,
+              "peakKiB": 127156
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 2616,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04244066282630888,
+              "workingSetKiB": 121080,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.011086903126620393,
+              "workingSetKiB": 127156,
+              "peakKiB": 127156
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 2723,
+          "intervalMs": 107,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.049754678970626465,
+              "workingSetKiB": 121080,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.005115898351750568,
+              "workingSetKiB": 127156,
+              "peakKiB": 127156
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 2831,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04179014632339322,
+              "workingSetKiB": 121080,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.04502356503300956,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.03428669803211107,
+              "workingSetKiB": 127160,
+              "peakKiB": 127160
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 2940,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04500226455554631,
+              "workingSetKiB": 121080,
+              "peakKiB": 122296
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0036084783652957915,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010461169986498733,
+              "workingSetKiB": 127160,
+              "peakKiB": 127160
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 3048,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.11501452936875908,
+              "workingSetKiB": 122336,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.00046314307415846903,
+              "workingSetKiB": 192256,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.0061311369210124474,
+              "workingSetKiB": 127160,
+              "peakKiB": 127160
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 3155,
+          "intervalMs": 107,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05346251115739363,
+              "workingSetKiB": 121820,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192252,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01330406632819414,
+              "workingSetKiB": 127160,
+              "peakKiB": 127160
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 3264,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04128148832909637,
+              "workingSetKiB": 121820,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192252,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.014732542369753946,
+              "workingSetKiB": 127160,
+              "peakKiB": 127160
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 3373,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.048430319840354445,
+              "workingSetKiB": 121820,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.04746205324447048,
+              "workingSetKiB": 192252,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.03458353182601048,
+              "workingSetKiB": 127164,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 3480,
+          "intervalMs": 107,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04872887255311447,
+              "workingSetKiB": 121840,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0004637057508787224,
+              "workingSetKiB": 192252,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.005012563279989616,
+              "workingSetKiB": 127164,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 3591,
+          "intervalMs": 111,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04555641072075335,
+              "workingSetKiB": 121856,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192252,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.015912673963467672,
+              "workingSetKiB": 127164,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 3700,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05153016846731368,
+              "workingSetKiB": 121872,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192252,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.013553266051184452,
+              "workingSetKiB": 127164,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 3809,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05843561238915306,
+              "workingSetKiB": 121952,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192252,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.011233876083738634,
+              "workingSetKiB": 127164,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 3917,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04122995589836326,
+              "workingSetKiB": 121968,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.043088540465759745,
+              "workingSetKiB": 192252,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.05209245719659601,
+              "workingSetKiB": 124948,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 4027,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.044258057469485836,
+              "workingSetKiB": 121980,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.001023834875911213,
+              "workingSetKiB": 192252,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01300056440087027,
+              "workingSetKiB": 124948,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 4137,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.047483272158097556,
+              "workingSetKiB": 121996,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.00042925824175824175,
+              "workingSetKiB": 192252,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010132628667210127,
+              "workingSetKiB": 124948,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 4244,
+          "intervalMs": 107,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.042091266440627446,
+              "workingSetKiB": 122068,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 192252,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010458306219206098,
+              "workingSetKiB": 124948,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 4353,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04196546841456173,
+              "workingSetKiB": 122068,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.015873523419727933,
+              "workingSetKiB": 191916,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.005547320358322582,
+              "workingSetKiB": 124948,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 4462,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.045719504228047735,
+              "workingSetKiB": 122068,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.04023703901410914,
+              "workingSetKiB": 191928,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0.0010641381976144897,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.04511056692014509,
+              "workingSetKiB": 124948,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 4572,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.03924418604651163,
+              "workingSetKiB": 122068,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0024782596805950556,
+              "workingSetKiB": 191928,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01602739289260565,
+              "workingSetKiB": 124948,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 4681,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.060857364482569815,
+              "workingSetKiB": 121352,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 191928,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010787966793610784,
+              "workingSetKiB": 124948,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0.00907434801665571,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 4789,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.052150415581768146,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 191928,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.005064923638316987,
+              "workingSetKiB": 124948,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 4900,
+          "intervalMs": 111,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.045051312681562726,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.036183912728589535,
+              "workingSetKiB": 191928,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.0300173370632916,
+              "workingSetKiB": 124948,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 5007,
+          "intervalMs": 107,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04535995995810431,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.01862429326165539,
+              "workingSetKiB": 191928,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.014806993305268624,
+              "workingSetKiB": 124948,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 5116,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04666770051198489,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0021102169187364136,
+              "workingSetKiB": 191928,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.012109378612583118,
+              "workingSetKiB": 124948,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 5224,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05203647946538398,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.001176873122743848,
+              "workingSetKiB": 191912,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.015071793411358333,
+              "workingSetKiB": 125036,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 5332,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04713759896291495,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.008218201348248019,
+              "workingSetKiB": 191912,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.017589172475722312,
+              "workingSetKiB": 125036,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 5440,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.048904085487813914,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.05137374850654342,
+              "workingSetKiB": 191908,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.03489242130817913,
+              "workingSetKiB": 125036,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 5550,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04405303928903812,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0052114659084695715,
+              "workingSetKiB": 191908,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.006429865530458216,
+              "workingSetKiB": 125036,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 5659,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04754439765653607,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0013176951563817695,
+              "workingSetKiB": 191908,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.017787254129163536,
+              "workingSetKiB": 125036,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 5767,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04272624675072386,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 191908,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.013926463639480047,
+              "workingSetKiB": 125036,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 5875,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04024955881401816,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 191908,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.012090705104528329,
+              "workingSetKiB": 125036,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 5988,
+          "intervalMs": 113,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.03959979596037336,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.044591767398612404,
+              "workingSetKiB": 191904,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.025732467277018813,
+              "workingSetKiB": 125040,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 6098,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.051361140662471376,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0016354760701653072,
+              "workingSetKiB": 191904,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.015562973655719957,
+              "workingSetKiB": 125040,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 6206,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04359180160059557,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0004069464597983406,
+              "workingSetKiB": 191904,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010861181324808565,
+              "workingSetKiB": 125040,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 6314,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.049982454196217496,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 191904,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01140521486847333,
+              "workingSetKiB": 125040,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 6424,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04401568848964122,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 191904,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.0049271802630259836,
+              "workingSetKiB": 125040,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 6533,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04603151744568795,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.03575102880658436,
+              "workingSetKiB": 191904,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.03439146794772269,
+              "workingSetKiB": 125040,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 6642,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.044674028885377234,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.001350202243059386,
+              "workingSetKiB": 191248,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.013214988324845097,
+              "workingSetKiB": 125040,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 6752,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.047327368871333264,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.00042625649046549484,
+              "workingSetKiB": 191248,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.011749403710649454,
+              "workingSetKiB": 125040,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 6859,
+          "intervalMs": 107,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.046019354959125014,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 191248,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.004583995141549098,
+              "workingSetKiB": 125040,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 6967,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04721408031363557,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 191248,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010978090043450125,
+              "workingSetKiB": 125040,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 7074,
+          "intervalMs": 107,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.0421183452429945,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.03930909516015899,
+              "workingSetKiB": 191248,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.030747287691732135,
+              "workingSetKiB": 125044,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 7184,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04278868096759471,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0005136611023852139,
+              "workingSetKiB": 191248,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.0103835761492679,
+              "workingSetKiB": 125044,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 7293,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.045910451449912126,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0007444157367196232,
+              "workingSetKiB": 191248,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.005351811488021101,
+              "workingSetKiB": 125044,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 7401,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.040961664497429225,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 191248,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01030963461272635,
+              "workingSetKiB": 125044,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 7509,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04566630527447274,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 191248,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.012268664612414612,
+              "workingSetKiB": 125044,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 7617,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04112414907547573,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.04608717025934033,
+              "workingSetKiB": 175764,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.03375700059342779,
+              "workingSetKiB": 125044,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 7726,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.0489030553641167,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.00043083243720186393,
+              "workingSetKiB": 175764,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.004542819814514942,
+              "workingSetKiB": 125044,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 7835,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.040656146936098106,
+              "workingSetKiB": 121368,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 175764,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.009984025559105431,
+              "workingSetKiB": 125044,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 7945,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.0466579564214117,
+              "workingSetKiB": 121372,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 175764,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.012530072173215718,
+              "workingSetKiB": 125044,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 8056,
+          "intervalMs": 111,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04355420379977946,
+              "workingSetKiB": 121372,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 175764,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.011476084518253193,
+              "workingSetKiB": 125044,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 106888,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 8164,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05275256802032326,
+              "workingSetKiB": 121372,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.039188473233207406,
+              "workingSetKiB": 175764,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.04343440166013373,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0.0031696342126859133,
+              "workingSetKiB": 105992,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 8274,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.03910403206019465,
+              "workingSetKiB": 121372,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0005394245532429068,
+              "workingSetKiB": 175764,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010838871940146728,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105992,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 8382,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04410751526888128,
+              "workingSetKiB": 121372,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.00962782493763729,
+              "workingSetKiB": 175704,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01775634229810661,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105992,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 8491,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.042775708887282576,
+              "workingSetKiB": 121372,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 175704,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0.0009139514691769867,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.009201177750752096,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105992,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 8601,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04811419710858759,
+              "workingSetKiB": 121372,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 175704,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.007875489650008675,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105992,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 8709,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04933709410863162,
+              "workingSetKiB": 121356,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.04356093803334041,
+              "workingSetKiB": 175716,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.028444984460450233,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0.007662420264739501,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 8817,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.0553960047764952,
+              "workingSetKiB": 121372,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0011290785792369977,
+              "workingSetKiB": 175716,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.013270314278048645,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 8925,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.062295044108817144,
+              "workingSetKiB": 121460,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 175716,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01591214183215294,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 9036,
+          "intervalMs": 111,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.03965858004757899,
+              "workingSetKiB": 121476,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 175716,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.005906944984579765,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 9145,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.0490756699273004,
+              "workingSetKiB": 121488,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.012885653285440701,
+              "workingSetKiB": 175716,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.029552924051559983,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 9253,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04779757081292128,
+              "workingSetKiB": 121504,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.08680395660262669,
+              "workingSetKiB": 175324,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.024866533276780938,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 9364,
+          "intervalMs": 111,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04365272483124701,
+              "workingSetKiB": 121580,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.02802551645816058,
+              "workingSetKiB": 175220,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.015317109210988675,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 9471,
+          "intervalMs": 107,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04458430913348946,
+              "workingSetKiB": 121580,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.03370258798395862,
+              "workingSetKiB": 173240,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.007056026607954279,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 9581,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04338618197046667,
+              "workingSetKiB": 121580,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 173240,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.016597656854974628,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 9689,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.041714614499424624,
+              "workingSetKiB": 121580,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.041582255168285835,
+              "workingSetKiB": 173240,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.041629815930573216,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 9800,
+          "intervalMs": 111,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04350183213464144,
+              "workingSetKiB": 121644,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0027273719044328885,
+              "workingSetKiB": 173240,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01200809396631602,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 9909,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04185394791913089,
+              "workingSetKiB": 121648,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0004835788017258643,
+              "workingSetKiB": 173240,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.005438744361929928,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 10020,
+          "intervalMs": 111,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.034276018099547514,
+              "workingSetKiB": 121648,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 173240,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.011950340824850381,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 10129,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04410646039354419,
+              "workingSetKiB": 121648,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.03310860308593929,
+              "workingSetKiB": 173116,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010200932656700041,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 10238,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05307097926893287,
+              "workingSetKiB": 121648,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.04592835752130846,
+              "workingSetKiB": 173116,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.032962127294371694,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 10347,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.038708649649759785,
+              "workingSetKiB": 121664,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0011175553619733162,
+              "workingSetKiB": 173116,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.004872869696024656,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 10457,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04225891671668394,
+              "workingSetKiB": 121676,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0006253297193065435,
+              "workingSetKiB": 173116,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.009499171808733322,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 10567,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.037339674011360756,
+              "workingSetKiB": 121684,
+              "peakKiB": 122336
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 173116,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.013443654143356801,
+              "workingSetKiB": 124904,
+              "peakKiB": 127164
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 10675,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.5746098375022142,
+              "workingSetKiB": 122840,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.35232386427160584,
+              "workingSetKiB": 184412,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.4984113774744282,
+              "workingSetKiB": 126884,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 10783,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05168301238785274,
+              "workingSetKiB": 122884,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.19257678945627,
+              "workingSetKiB": 184412,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.17160802866066507,
+              "workingSetKiB": 126948,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 10892,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04216171693094912,
+              "workingSetKiB": 122884,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0010630815343312125,
+              "workingSetKiB": 184412,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.012123538280503053,
+              "workingSetKiB": 126948,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 11002,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.041464318518720615,
+              "workingSetKiB": 122884,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.018365629548762738,
+              "workingSetKiB": 184412,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.03235766038490559,
+              "workingSetKiB": 126948,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 11112,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04826353306066185,
+              "workingSetKiB": 122884,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 184412,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01070001362335952,
+              "workingSetKiB": 126948,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 11222,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.053698180256883415,
+              "workingSetKiB": 122988,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 184412,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.007464625651872652,
+              "workingSetKiB": 126948,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 11331,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04638738903633202,
+              "workingSetKiB": 122988,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.05517417516469219,
+              "workingSetKiB": 184412,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.04421939707813375,
+              "workingSetKiB": 126948,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 11439,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.03276612244139827,
+              "workingSetKiB": 122988,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0011024053323926142,
+              "workingSetKiB": 184372,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.014476171064334421,
+              "workingSetKiB": 126948,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 11548,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04156373067386231,
+              "workingSetKiB": 122988,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0005126172184706236,
+              "workingSetKiB": 184372,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010376566747550674,
+              "workingSetKiB": 126948,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 11658,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04079954564531139,
+              "workingSetKiB": 122988,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0028223010819390976,
+              "workingSetKiB": 184372,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.005639817338279662,
+              "workingSetKiB": 126948,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 11768,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04484766498059052,
+              "workingSetKiB": 122988,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 184372,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.013384085332174323,
+              "workingSetKiB": 126948,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 11876,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04159501789282893,
+              "workingSetKiB": 122988,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.037457092494665556,
+              "workingSetKiB": 184372,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.031192311616990882,
+              "workingSetKiB": 126956,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 11986,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05585574749684553,
+              "workingSetKiB": 123008,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0005390719337588408,
+              "workingSetKiB": 184372,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.009574037709776542,
+              "workingSetKiB": 126956,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 12095,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.06372014849565041,
+              "workingSetKiB": 122440,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 184372,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.004662976199248397,
+              "workingSetKiB": 126956,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 12201,
+          "intervalMs": 106,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05350365476525162,
+              "workingSetKiB": 122440,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 184372,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01379328155668041,
+              "workingSetKiB": 126956,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 12311,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04441858662849536,
+              "workingSetKiB": 122440,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 184372,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.013337406752147665,
+              "workingSetKiB": 126956,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 12421,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.041883863202381924,
+              "workingSetKiB": 122440,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.05008012820512821,
+              "workingSetKiB": 184108,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.057775011317338164,
+              "workingSetKiB": 124300,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 12531,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.040171275711898914,
+              "workingSetKiB": 122444,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0013697754481448675,
+              "workingSetKiB": 184108,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0.003396180752159857,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.004765328950372095,
+              "workingSetKiB": 124300,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 12640,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.0435577962159093,
+              "workingSetKiB": 122444,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.034504326905485015,
+              "workingSetKiB": 184016,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.018248633779906057,
+              "workingSetKiB": 124208,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105964,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 12749,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.05794310852592273,
+              "workingSetKiB": 121632,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.0014632836314223806,
+              "workingSetKiB": 184016,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.010681699148220637,
+              "workingSetKiB": 124208,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0.0118078475356936,
+              "workingSetKiB": 105840,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 12859,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04887111413660086,
+              "workingSetKiB": 121648,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.03863483813618511,
+              "workingSetKiB": 184016,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.03362590991088992,
+              "workingSetKiB": 124212,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105840,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 12968,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.045326419023678684,
+              "workingSetKiB": 121648,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.004476008593936501,
+              "workingSetKiB": 184016,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.005168421632945587,
+              "workingSetKiB": 124212,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105840,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 13078,
+          "intervalMs": 110,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04032588318803123,
+              "workingSetKiB": 121648,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.000540337625699595,
+              "workingSetKiB": 184016,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.011085390478615998,
+              "workingSetKiB": 124212,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105840,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 13187,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.044776067697026245,
+              "workingSetKiB": 121648,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 184016,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01368347636511441,
+              "workingSetKiB": 124212,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105840,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 13295,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.15264507647298448,
+              "workingSetKiB": 121764,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.3684509195349053,
+              "workingSetKiB": 189676,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.2995369555347596,
+              "workingSetKiB": 123960,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105840,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 13406,
+          "intervalMs": 111,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.0453397766784959,
+              "workingSetKiB": 121764,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.3538448961674222,
+              "workingSetKiB": 189676,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.19053272996101975,
+              "workingSetKiB": 124100,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105840,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 13514,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.04379632471240317,
+              "workingSetKiB": 121764,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.006017833719404985,
+              "workingSetKiB": 189584,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.015143235827558945,
+              "workingSetKiB": 124100,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105840,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 13622,
+          "intervalMs": 108,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.0423728813559322,
+              "workingSetKiB": 121764,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0.001093784540564439,
+              "workingSetKiB": 189584,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.013306819543397514,
+              "workingSetKiB": 124100,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105840,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        },
+        {
+          "atMs": 13731,
+          "intervalMs": 109,
+          "processes": [
+            {
+              "role": "Browser",
+              "cpuPercent": 0.040859578011199355,
+              "workingSetKiB": 121764,
+              "peakKiB": 124592
+            },
+            {
+              "role": "GPU",
+              "cpuPercent": 0,
+              "workingSetKiB": 189584,
+              "peakKiB": 206448
+            },
+            {
+              "role": "网络服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 54864,
+              "peakKiB": 55664
+            },
+            {
+              "role": "Tab",
+              "cpuPercent": 0.01606911259681426,
+              "workingSetKiB": 124100,
+              "peakKiB": 127724
+            },
+            {
+              "role": "本地服务",
+              "cpuPercent": 0,
+              "workingSetKiB": 105840,
+              "peakKiB": 110736
+            }
+          ],
+          "valid": true
+        }
+      ]
+    },
+    "transmission": {
+      "source": "offline",
+      "count": 2,
+      "requests": 0,
+      "overlapMs": 0,
+      "inFlightMs": 0,
+      "peak": 0,
+      "lanes": [
+        {
+          "index": 0,
+          "startedMs": 16,
+          "requestMs": 16,
+          "permittedMs": 50,
+          "releasedMs": 82,
+          "barrierMs": 32,
+          "sentMs": null,
+          "firstByteMs": null,
+          "receivedMs": null,
+          "endedMs": 170,
+          "tokens": null,
+          "requestBytes": 0,
+          "responseBytes": 0
+        },
+        {
+          "index": 1,
+          "startedMs": 39,
+          "requestMs": 39,
+          "permittedMs": 81,
+          "releasedMs": 81,
+          "barrierMs": 0,
+          "sentMs": null,
+          "firstByteMs": null,
+          "receivedMs": null,
+          "endedMs": 124,
+          "tokens": null,
+          "requestBytes": 0,
+          "responseBytes": 0
+        }
+      ]
+    },
+    "clients": {
+      "source": "offline",
+      "intervalMs": 100,
+      "cores": 32,
+      "samples": [],
+      "coverage": [],
+      "complete": null
+    },
+    "clockBoundMs": 1
+  }
+}

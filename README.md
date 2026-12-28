@@ -3,11 +3,13 @@
 
 ## 在单窗主会话使用第三方 Codex
 
-**试用同窗工作台**　双击[启动班底同窗.cmd](启动班底同窗.cmd)，或运行 `npm run live:workbench`。左侧“核对虚构项目”只发一次导出表头提议。收到申请后从工作总览查看原项，写入、测试分别决定。主会话仍需单独验证第三方 Codex。这个入口每次创建临时库，正常退出不保留，仅用于虚构材料。参见[同窗使用及实测](docs/56-P4-Mira同窗真实调度与停止恢复.md)。
+**本机 Windows 安装版**　双击[启动班底实装验收.cmd](启动班底实装验收.cmd)。在主会话用新造虚构问题，按需选本批灯会资料，再主动验证、核对接收方与权限、确认发送。验证会发出最多四道独立虚构题，回答和项目提议另计，均可能计费。当前第三方连接为 HTTP 明文。只限虚构联调，默认退出回收样本。[使用方法与同版实测](docs/57-P4-Windows同版实装验收.md)列出重开方法和限制。
+
+**开发版同窗工作台**　双击[启动班底同窗.cmd](启动班底同窗.cmd)，或运行 `npm run live:workbench`。左侧“核对虚构项目”只发一次导出表头提议。收到申请后从工作总览查看原项，写入、测试分别决定。主会话仍需单独验证第三方 Codex。这个入口每次创建临时库，正常退出不保留，仅用于虚构材料。参见[同窗使用及实测](docs/56-P4-Mira同窗真实调度与停止恢复.md)。
 
 在本机 Windows 仓库根目录双击[启动班底问答.cmd](启动班底问答.cmd)，或运行 `npm run live:codex`。输入虚构问题，可选虚构资料，点击“验证第三方 Codex”。每次验证会发出最多四道独立虚构题，可能计费。验证通过后点“核对发送内容”，检查接收方、正文、引用和权限，再点“确认发送”。重开同一入口可读历史，验证资格不随重开保留。
 
-仅供虚构联调。HTTP 明文可能暴露密钥及内容。普通启动和已装试用版仍沿用各自范围。另有虚构项目入口 `npm run live:project`。详见[启动、实测和未验范围](docs/55-P4-第三方Codex单窗问答与实测.md)。
+仅供虚构联调。HTTP 明文可能暴露密钥及内容。普通启动和实装验收入口各有独立的使用范围。另有虚构项目入口 `npm run live:project`。详见[启动、实测和未验范围](docs/55-P4-第三方Codex单窗问答与实测.md)。
 
 从[主会话](docs/06-交互评审稿.html#hub)连续交代工作。总管帮你找对项目，项目负责人跟进整体进度，每项工作有一位交付负责人。[查看分工与验收决定](docs/adr/0010-统一主会话与交付复核.md) · [P0 验证记录](docs/14-P0首轮验证记录.md)
 
@@ -71,28 +73,20 @@ P2 演练每次新建版本 5 隔离库，使用本机模拟，P1 原样保留�
 
 ## Windows 测试包
 
-这台 Windows 电脑已为当前用户换装 **Bandi W19 Trial 0.1.0 单窗版**（`c0580c103a9f`）。通过侧栏切换组织、项目与任务，左下角为“退出应用”。从开始菜单搜索 **班底 W19 实窗试用**，或在仓库根目录运行下方命令。每次独立打开都从新库开始。要验证草稿恢复，可在命令后加 `-- --reopen`，正常退出整个应用后会重开一次。
+这台电脑当前安装 **Bandi W19 Acceptance 0.1.0**（`7ebc3feacc28`）。在开始菜单搜索 **班底 W19 实窗试用**，或双击[启动班底实装验收.cmd](启动班底实装验收.cmd)。两者进入同一新版，需保留本机仓库依赖及本轮原包。需要核对一次关窗重开时，从仓库根运行 `python -B -X utf8 -m scripts.win_accept manual --reopen`。仅第一次正常退出后重开当前虚构库，重开不续接提议或验证资格。只读查验本机原件可运行 `node scripts/win-accept-state.mjs`。
 
-```powershell
-npm.cmd run preview:win:installed
-```
+[旧版移除记录](docs/57-P4-Windows同版实装验收.md#归档后移除旧试用版)对应 `Bandi W19 Trial`（`c0580c103a9f`）。原安装文件已卸载。旧版的 `preview:win:installed`、`verify:win:installed` 和 `smoke:win:installed*` 只适用于当时的安装，不能用来检查当前产品。新版每次启动会核对当前用户登记、104 件原件及本轮新库。直接运行安装目录中的 `Bandi.exe` 缺少隔离许可。
 
-[实装入口与版本核对](docs/54-P4-Windows单窗版换装与验收.md)需要保留本机仓库、Node.js、Playwright 依赖和 `release/Bandi-W19-Trial-0.1.0-c0580c103a9f/` 原包。系统自带 Windows PowerShell 负责只读核对当前用户登记。控制器逐件检查 104 个文件后才允许启动。直接运行 `Bandi.exe` 缺少隔离许可，会退出。菜单快捷方式单独添加，卸载 MSI 不会移除它。
-
-**仅用虚构资料。** 目录选择限本轮样本，手动终端按本机用户权限执行。只开放本地模拟回报，未开放真实发送。
-
-首次进入是空主会话。在“AI 组织”点击“新建项目”，填入项目名称和专属 Bot 名称。点击“选择父目录”，只勾选“前端”和“服务”，点“预览目录”再“创建并进入”。进入“文件与终端”，选择“前端”后点“打开终端”。通过侧栏进入其他项目会留在当前主窗，回到原项目可展开原终端。
-
-[普通预览](docs/51-P4-Windows目录包核对.md#普通预览测试包静态核验)只完成静态核验，未在本机安装。测试 MSI 均未签名，仓库不分发二进制文件。另可用 `npm.cmd run preview:win:trial -- --reopen` 体验未安装副本，当前构建须与单窗版清单逐件相符。组包、静态复验和副本需要已有构建依赖、Windows x64、`PATH` 中 `Program Files` 下的 PowerShell 7.4 或更高版本及[单窗版交付文件](docs/54-P4-Windows单窗版换装与验收.md#换装记录)。性能阈值与发布结论待定。
+[普通预览](docs/51-P4-Windows目录包核对.md#普通预览测试包静态核验)只完成静态核验，未在本机安装。测试 MSI 均未签名，仓库不分发二进制文件。另可用 `npm.cmd run preview:win:trial -- --reopen` 体验未安装副本，当前构建须与单窗版清单逐件相符。组包、静态复验和副本需要已有构建依赖、Windows x64、`PATH` 中 `Program Files` 下的 PowerShell 7.4 或更高版本及[单窗版交付文件](docs/54-P4-Windows单窗版换装与验收.md#换装记录)。[本机性能上限](docs/57-P4-Windows同版实装验收.md#a10--本人确认与预算评估)只对本轮新验收包的指定三档生效。发布结论待评审。
 
 | 命令 | 作用 |
 | --- | --- |
 | `npm run smoke:win`、`npm run smoke:win:input` | 构建后分别复测目录包、手动终端和两项模拟回报期间的中文预编辑 |
 | `npm run test:win`、`npm run test:win:load`、`npm run test:msi` | 核对目录隔离、预览及两代实装各三轮负载和安装包静态反例 |
 | `npm run test:win:trial` | 复测一次性启动许可、新库、原库重开、选框锁定和异常退出 |
-| `npm run verify:win:installed`、`npm run test:win:installed` | 前者只读核对本机登记和 104 件原件，后者只用脱敏记录和合成样本检查拒绝条件 |
-| `npm run smoke:win:installed`、`npm run smoke:win:installed:input`、`npm run smoke:win:installed:nav` | 依次复测已安装版的手动终端和双回报、键盘和草稿、同窗项目切换和取消退出 |
-| `npm run smoke:win:installed:queue` | 在单窗版复测未决占用、迟到回报、刷新及主动调度 |
+| `node scripts/win-accept-state.mjs` | 只读核对当前实装验收版登记与安装原件 |
+| `node scripts/win-accept-archive.mjs --full` | 复查本轮 26 份场景报告、58 张截图及相关原件索引 |
+| `python -B -X utf8 -m scripts.win_accept_budget --check` | 用实装版的九份原始记录复算已确认的本机上限 |
 | `npm run verify:win:trial` | 离线校对普通预览及两代实窗包的清单、安装记录、单窗构建输入与各批实窗报告和原图，可在没有 MSI 的机器执行 |
 | `npm run smoke:win:trial:nav` | 用同一清单的未安装副本复测三个宽度的侧栏切换、同名文件、取消关闭及重开后的终端状态 |
 | `npm run smoke:win:trial`、`npm run smoke:win:trial:input` | 本机有原包时，构建后分批复测终端与模拟双回报、个人键盘与草稿。无原包时先运行 `npm run build`，再用 `npm run smoke:win:trial -- --dry` 自测终端和模拟回报，不归档 |

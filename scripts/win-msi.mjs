@@ -8,6 +8,7 @@ import {isDeepStrictEqual} from 'node:util'
 import {installerTree} from './win-portable.mjs'
 import {checkDelivery,complete,fileDigest,manifestBytes,manifestOf,msiFolder,receiptBytes,verifyAcceptanceApp,verifySummary} from './win-msi-files.mjs'
 import {safeJson} from './win-report.mjs'
+import {acceptanceInputs} from './win-accept-inputs.mjs'
 
 const source=dirname(fileURLToPath(import.meta.url)),repo=dirname(source)
 const list='manifest.json',record='静态核验.json'
@@ -131,7 +132,7 @@ export function checkEvidence(folder,expected) {
 }
 
 /** 只写出通过独立验证的离线测试包。复制后按原证明和本次冻结的清单核对，未核实前不落档。 */
-function deliver(pack,manifest,proof,{archive,trial}) {
+function deliver(pack,manifest,proof,{archive,trial,inputs}) {
   const {product,archived,prefix}=productOf(trial)
   if(!lstatSync(published,{throwIfNoEntry:false}))mkdirSync(published)
   if(!lstatSync(published).isDirectory()||relative(published,realpathSync.native(published)))throw Error('交付路径变化')
@@ -154,6 +155,8 @@ function deliver(pack,manifest,proof,{archive,trial}) {
     // 从内存原件独立写出两份记录，归档不能受交付后发生的文件替换影响。
     writeFileSync(join(archived,list),manifestBytes(manifest),{flag:'wx'})
     writeFileSync(join(archived,record),text,{flag:'wx'})
+    // 本轮单独保存可复查的输入摘要，不改变其他产品的静态回执或现有文件布局。
+    if(trial==='accept')writeFileSync(join(archived,'构建输入.json'),safeJson(inputs),{flag:'wx'})
     checkEvidence(archived,report)
   }
   console.log('已生成并逐件核对',proof.verified,'个文件，未安装。位置',relative(repo,join(out,product)))
@@ -214,6 +217,7 @@ export function recheck(trial=false) {
 /** 按唯一目标装配测试版本。验收版先等计数插件完成，再核对整套自身标识及清单，旧同步入口保持不变。 */
 async function build({archive,trial}) {
   const {product}=productOf(trial)
+  const inputs=trial==='accept'?acceptanceInputs():undefined
   const pack=await installerTree(trial),finish=finalizer(pack.root,product)
   try {
     const manifest=complete(manifestOf(dirname(pack.executablePath),trial),trial)
@@ -222,7 +226,10 @@ async function build({archive,trial}) {
     writeFileSync(join(pack.root,list),manifestBytes(manifest),{flag:'wx'})
     // 生成期间仅操作临时目录。不会将测试库、真实用户目录、驱动脚本或安装副作用放入构建。
     invoke(pack.root,false,trial)
-    deliver(pack,manifest,inspect(pack.root,manifest,trial),{archive,trial})
+    const proof=inspect(pack.root,manifest,trial)
+    // 并行开发时旧页面可能在打包中途被新文件替换。安装包发布前再次比对来源，变化时中止归档。
+    if(inputs&&!isDeepStrictEqual(inputs,acceptanceInputs()))throw Error('同版验收构建期间发生源码变更')
+    deliver(pack,manifest,proof,{archive,trial,inputs})
   } finally {
     pack.release()
     finish()

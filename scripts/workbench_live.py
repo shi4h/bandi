@@ -41,28 +41,32 @@ def _offline(exchange):
     return _stopped(exchange, True)
 
 
-def _review(exchange, reviewer, ready, reservation):
-    """只允许原二版的独立交接。持续检查版本和权限，开发身份、预置意见和离线答复都不能通过。"""
+def _review(exchange, reviewer, ready, reservation, *, installed=False):
+    """按原预约核准独立二版与同窗问答。installed 要求额外的整页重载并返回脱敏明细，开发轮保留原摘要。"""
     require(set(ready) == {'review'} and ready['review']['attemptId'] != reservation['reserved'], 'HANDOFF')
     packet = ready['review']
     conclusion = reviewer.review(packet, delivery._check(packet, exchange))
     result = exchange(dict(opinion=conclusion))
     require(conclusion['columns'] is True and conclusion['empty'] is True and len(reviewer.reports) == 3, 'REVIEW')
     # 复用原受控双仓全部审批与验收核对，再独立检查同窗个人询问及重开前的业务计数。
-    delivery._proof(result['report'], 1280)
+    approved, delivered = delivery._proof(result['report'], 1280)
     question = result['question']
     deltas, tokens = question['deltas'], question['tokens']
     require(len(deltas) == 1 and type(deltas[0]) is int and 0 <= deltas[0] <= 128, 'QUESTION')
     require(len(tokens) == 5 and all(type(n) is int and n > 0 for n in tokens), 'METER')
     require(_strict(question, dict(width=1280, extraWindows=0, attempts=1, calls=1, deltas=deltas,
                                     unverifiedDraftKept=True, sourceChecked=True, cleared=True, matches=True,
-                                    tasksUnchanged=True, reloads=0, tokens=tokens)), 'QUESTION')
-    return result, dict(二版='已验收', 复核用量=[v['实报用量']['totalTokens'] for v in reviewer.reports],
-                        个人增量=deltas[0], 个人验证及实答用量=tokens)
+                                    tasksUnchanged=True, reloads=int(installed), tokens=tokens)), 'QUESTION')
+    summary = dict(二版='已验收', 复核用量=[v['实报用量']['totalTokens'] for v in reviewer.reports],
+                   个人增量=deltas[0], 个人验证及实答用量=tokens)
+    # 仅同版实装端要求重载并归档已逐字段核准的内容。既有开发入口仍保留原来的范围与返回格式。
+    if installed:
+        summary.update(审批=approved, 交付=delivered, 同窗个人问答=question)
+    return result, summary
 
 
-def _run(mode, exchange, target, reviewer):
-    """窗口先独立核对和确认，再生成一次原生提议。验证端和手动端使用相同的审批、管道与原任务。"""
+def _run(mode, exchange, target, reviewer, *, installed=False):
+    """按 mode 等待原窗逐次确认，再生成一次原生提议。installed 只决定完整复核的回执范围，未发起项目则直接返回。"""
     accepted = exchange(dict(scenario='workbench', mode=mode))
     if mode == 'manual' and _strict(accepted, dict(unused=True)):
         return dict(项目='未发起')
@@ -82,7 +86,7 @@ def _run(mode, exchange, target, reviewer):
         raise
     require(mode != 'stop', 'MISSED_STOP')
     if mode == 'verify':
-        result, more = _review(exchange, reviewer, ready, reservation)
+        result, more = _review(exchange, reviewer, ready, reservation, installed=installed)
     else:
         require(ready.get('settled') in ('stopped', 'done'), 'SETTLEMENT')
         result, more = ready, dict(本人决定=ready['settled'])
