@@ -5,6 +5,7 @@ import {localDecision} from '../desktop/dispatch'
 import {appendDocument,readDocument,submitDocument} from '../desktop/document'
 import {decideFeedback,feedbackStatus,respondToFeedback,returnDocument} from '../desktop/feedback'
 import {Records} from '../desktop/records'
+import {reviewStatus} from '../desktop/review'
 import {simulateStep} from '../desktop/step'
 import {setup,finish,pending,report} from './documentFixture'
 
@@ -96,6 +97,28 @@ test('DOC-02 退回两项只处理一项，隐式未处理、明确保留与逐�
     assert.deepEqual(feedbackStatus(reopened,address,confirmationId,1),before)
     assert.deepEqual(feedbackStatus(reopened,address,confirmationId,2),checked)
   } finally {reopened.db.close()}
+})
+
+test('T10 另存后沿用日期依据，缺乏出处的拍板人须在新版再次明确保留',async t=>{
+  const data=await first(t)
+  const {records,address,confirmationId}=data
+  sendBack(data,1)
+  const attemptId=await attempt(data,1)
+  append(data,{parentVersion:1,body:revised,attemptId},[answer])
+  decide(data,2,1,'resolved')
+  decide(data,2,2,'pending')
+  assert.ok(reviewStatus(records,address,confirmationId,2).canAccept)
+  // 第二条没有可定位的回应。仅添加说明也不能把上版的保留意见当成本版的确认。
+  append(data,{parentVersion:2,body:revised+'\n人工补充：上线前再次核对。'})
+  const [date,owner]=view(data,3).items
+  assert.deepEqual([date.decision,date.decisionVersion,date.evidenceVersion],['resolved',2,3])
+  assert.ok(owner.needsReview&&owner.decision===undefined)
+  assert.equal(reviewStatus(records,address,confirmationId,3).canAccept,false)
+  assert.throws(()=>decide(data,3,2,'resolved'),/SOURCE_CHANGED/)
+  decide(data,3,2,'pending')
+  assert.deepEqual(reviewStatus(records,address,confirmationId,3),{accepted:false,canAccept:true})
+  assert.equal(view(data,2).items[1].decisionVersion,2)
+  assert.equal(view(data,3).items[1].decisionVersion,3)
 })
 
 test('DOC-02 人工另存仅沿用未变的依据，修改或移除原段落需要重新核对',async t=>{

@@ -46,6 +46,23 @@ test('MEM-01 项目默认 10 分钟与本版 5 分钟并列，切换任务、方
   }
 })
 
+test('T11 任务例外不带入下一任务，回原任务后撤销例外再重放也只显示项目规则',()=>{
+  const target=view(),rule={...ten,kind:'projectRule' as const}
+  const defaults=reviewMemoryRules(target,[rule])
+  assert.deepEqual(defaults.groups[0].alternatives.map(item=>item.body),['10 分钟'])
+  const items=[five,rule]
+  const original=reviewMemoryRules(target,items)
+  assert.ok(original.groups[0].conflict)
+  assert.deepEqual(original.groups[0].alternatives.map(item=>item.body),['5 分钟','10 分钟'])
+  // 在两个任务间切换只改变可见性。撤销本人决定后再收到原候选，也不能恢复本次例外。
+  const next={...target,confirmedPlan:{...plan,taskId:'另一登录任务'}}
+  assert.deepEqual(reviewMemoryRules(next,items).groups,defaults.groups)
+  assert.deepEqual(reviewMemoryRules(target,items),original)
+  target.decisions[1].state='revoked'
+  assert.deepEqual(reviewMemoryRules(target,[...items,five]),defaults)
+  assert.deepEqual(reviewMemoryRules(next,items).groups,defaults.groups)
+})
+
 test('MEM-01 同文不同类别独立列示，个人偏好、通用经验不默认为项目规则',()=>{
   const items:RuleCandidate[]=[
     ten,{...ten,kind:'projectRule',id:five.id},

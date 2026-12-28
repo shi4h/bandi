@@ -86,6 +86,39 @@ test('改派冻结等待与下游，保留无关工作编号、状态和原版�
   assert.equal(impactWork(db,scope,{postId:next},false).length,2)
 })
 
+test('T04/T05 同名改派后只重连下游依赖，保留无关执行及已换新的上游工作',t=>{
+  const {db,scope,taskId,form,change,first}=setup(t)
+  const replacement=appoint(db,scopeOf(db,scope),{botName:'原交付',skills:['项目跟进'],engine:'Codex'})
+  const context=planContext(db,scope,false)
+  const [a,b,c]=listWork(db,scope)
+  db.prepare("UPDATE org_work SET state='running' WHERE id=?").run(c.id)
+  const base=readPlanHistory(db,scope,taskId).versions[0].review.snapshot
+  const reassigned={...form,deliveryId:replacement}
+  const review=reviewPlan(context,reassigned,base)
+  assert.deepEqual(review.affected,['A','B'])
+  assert.equal(taskCards(db,scope)[0].delivery.postId,first)
+  publishPlan(db,scope,{...change,review})
+  assert.equal(taskCards(db,scope)[0].delivery.postId,replacement)
+  const current=listWork(db,scope)
+  assert.ok(current.every(row=>row.id!==a.id&&row.id!==b.id))
+  const upstream=current.find(row=>row.title===a.title)
+  const downstream=current.find(row=>row.title===b.title)
+  assert.ok(upstream&&downstream)
+  // 第二次仅将 B 的前序从 A 切至 C，两个前序自身都不应因连边发生变化而重建。
+  const steps=form.steps.map(step=>step.key==='B'?{...step,dependsOn:['C']}:step)
+  const rewire=reviewPlan(context,{...reassigned,steps},review.snapshot)
+  assert.deepEqual(rewire.affected,['B'])
+  publishPlan(db,scope,{taskId,baseVersion:2,draftId:randomUUID(),requestId:randomUUID(),review:rewire})
+  const final=listWork(db,scope)
+  assert.equal(final.length,3)
+  assert.equal(final.find(row=>row.id===c.id)?.status,'执行中')
+  assert.ok(final.some(row=>row.id===upstream.id))
+  const replacementStep=final.find(row=>row.title===b.title)
+  assert.ok(replacementStep&&replacementStep.id!==downstream.id)
+  const parents=db.prepare('SELECT parent FROM org_work_edges WHERE scope=? AND child=?').all(scope,replacementStep.id)
+  assert.deepEqual(parents.map(edge=>edge.parent),[c.id])
+})
+
 test('三入口提交到原任务，基线冲突后保留其他草案冻结，拒绝不复活旧许可',t=>{
   const {db,scope,taskId,change,publish,context,form}=setup(t)
   const project={...change,draftId:randomUUID(),requestId:randomUUID(),entry:'project' as const,body:'补充意见'}
