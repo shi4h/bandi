@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto'
 import {closeSync,fstatSync,lstatSync,openSync,readSync,realpathSync,type BigIntStats} from 'node:fs'
-import {basename,extname,resolve} from 'node:path'
+import {basename,extname,relative,resolve} from 'node:path'
 import {workbook,type Part} from './xlsx'
 import type {Address} from './records'
 import type {DatabaseSync} from 'node:sqlite'
@@ -10,13 +10,25 @@ type Resource={id:string;path:string;version:string;location:string}
 export type Reference=Omit<Resource,'path'>&{name:string;error?:string}
 const limit=1024*1024
 
-/** 有界读取宿主选定的常规文件并返回原字节和来源版本。项目文件还须在读前读后核对句柄与原清单，个人资料沿用原版本算法。 */
+/** 核实宿主选择的绝对路径 path（string），返回原件元数据（BigIntStats）。拒绝链接、特殊文件和路径重定向。 */
+export function sourceStat(path:string):BigIntStats {
+  // Mac 的选框给出 POSIX 路径。先拒绝双斜线、点段及相对路径，再按本机规则比较真实位置。
+  const local=process.platform==='darwin'
+    ? path.startsWith('/')&&!path.startsWith('//')&&resolve(path)===path
+    : process.platform==='win32'&&/^[a-z]:[\\/][^:]+$/i.test(path)
+  if (!local) throw Error('SOURCE_CHANGED')
+  const info=lstatSync(path,{bigint:true})
+  if (!info.isFile() || relative(path,realpathSync.native(path))!=='') throw Error('SOURCE_CHANGED')
+  return info
+}
+
+/** 读取 path（string）指定的原件，返回字节与来源版本。可选 verify（元数据核验函数）在读取前后检查同一文件句柄。 */
 export function readLocalFile(path:string,verify?:(info:BigIntStats)=>void) {
-  if (!/^[a-z]:[\\/][^:]+$/i.test(path) || lstatSync(path).isSymbolicLink() ||
-      realpathSync.native(path).toLowerCase()!==resolve(path).toLowerCase()) throw Error()
+  const selected=sourceStat(path)
   const fd=openSync(path,'r')
   try {
     const info=fstatSync(fd,{bigint:true})
+    if (info.dev!==selected.dev || info.ino!==selected.ino) throw Error('SOURCE_CHANGED')
     // 文件展示与打开之间若发生替换，必须在读取任何正文前比对对象身份，不能只凭同名路径放行。
     verify?.(info)
     if (!info.isFile() || info.size>limit) throw Error()
@@ -25,7 +37,10 @@ export function readLocalFile(path:string,verify?:(info:BigIntStats)=>void) {
     if (readSync(fd,bytes)!==bytes.length) throw Error()
     const after=fstatSync(fd,{bigint:true})
     verify?.(after)
-    if (after.mtimeNs!==info.mtimeNs) throw Error()
+    // 原件移走后旧句柄依然可读，必须复查当前路径，避免把旧正文展示为同名新文件的内容。
+    const current=sourceStat(path)
+    if (current.dev!==info.dev || current.ino!==info.ino || after.mtimeNs!==info.mtimeNs ||
+        current.mtimeNs!==info.mtimeNs || current.size!==info.size) throw Error('SOURCE_CHANGED')
     const version=createHash('sha256').update([info.dev,info.ino,info.birthtimeNs,info.mtimeNs].join('/')).update(bytes).digest('hex')
     return {bytes,version}
   } finally {closeSync(fd)}

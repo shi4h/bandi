@@ -1,8 +1,7 @@
-import {lstatSync,realpathSync} from 'node:fs'
-import {basename,resolve} from 'node:path'
+import {basename} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
 import type {Address,Records} from './records'
-import {preview} from './sources'
+import {preview,sourceStat} from './sources'
 import {checkTask,type TaskDraft} from './task'
 
 type Version={attemptId:string;revision:number}
@@ -24,10 +23,8 @@ function groupSources(sources:TaskDraft['sources']) {
 
 /** 核实本机常规文件且无链接。版本由共用解析器按原字节计算，这里的状态用于发现多份重选期间的替换。 */
 function fileStamp(path:string) {
-  if (!/^[a-z]:[\\/][^:]+$/i.test(path)) throw Error('SOURCE_CHANGED')
-  const stat=lstatSync(path,{bigint:true})
-  if (!stat.isFile() || stat.nlink!==1n || realpathSync.native(path).toLowerCase()!==resolve(path).toLowerCase())
-    throw Error('SOURCE_CHANGED')
+  const stat=sourceStat(path)
+  if (stat.nlink!==1n) throw Error('SOURCE_CHANGED')
   // 后一份资料读取期间，先前已读的文件也可能被修改、替换或删除。
   return [stat.dev,stat.ino,stat.birthtimeNs,stat.mtimeNs,stat.ctimeNs,stat.size].join('/')
 }

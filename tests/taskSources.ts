@@ -16,7 +16,7 @@ const sheet='工作表 1 · 第 6 行'
 
 /** 只用临时库登记一条零调用定稿。保留原件准确版本，位置可故意指向无效行，验证派发前不信任旧出处。 */
 function fixture(t:TestContext,location=sheet) {
-  const root=fs.mkdtempSync(join(tmpdir(),'bandi-task-sources-'))
+  const root=fs.mkdtempSync(join(fs.realpathSync.native(tmpdir()),'bandi-task-sources-'))
   const records=new Records(root)
   t.after(()=>records.db.close())
   const [monday,wednesday,book]=samples(root)
@@ -96,6 +96,48 @@ test('TASK-01 原件重选 · 缺失、额外、重复、改名、同内容新�
   reject(paths)
   fs.unlinkSync(same)
   reject(paths)
+})
+
+test('资料预览拒绝非规范的 Mac 路径及检查后被替换的同名文件',t=>{
+  const {root,monday,wednesday}=fixture(t)
+  assert.ok(preview(monday).parts.length)
+  if (process.platform==='darwin') {
+    for (const path of ['/'+monday,root+'/乙/../周一例会.md',root+'/./周一例会.md']) {
+      assert.ok(preview(path).error)
+    }
+  }
+  // 选定位置校验通过后，在获得句柄之前换入另一份可读正文，连首次无版本预览也必须拒绝。
+  const open=fs.openSync
+  const probe=t.mock.method(fs,'openSync',(...args:Parameters<typeof open>)=>{
+    if (args[0]===monday) {
+      fs.renameSync(monday,join(root,'原稿.md'))
+      fs.renameSync(wednesday,monday)
+    }
+    return open(...args)
+  })
+  const result=preview(monday)
+  assert.equal(probe.mock.callCount(),1)
+  assert.ok(result.error)
+  assert.deepEqual(result.parts,[])
+})
+
+test('资料预览读取期间同名替换，旧句柄的正文不能作为当前位置的新预览',t=>{
+  const {root,monday,wednesday}=fixture(t)
+  const changed=preview(wednesday)
+  assert.ok(changed.parts.length)
+  const read=fs.readSync
+  // 在首次读取后替换目录项，原句柄的内容和修改时间均不变。
+  const probe=t.mock.method(fs,'readSync',(...args:Parameters<typeof read>)=>{
+    const size=read(...args)
+    fs.renameSync(monday,join(root,'已移走.md'))
+    fs.renameSync(wednesday,monday)
+    return size
+  },{times:1})
+  const result=preview(monday)
+  assert.equal(probe.mock.callCount(),1)
+  assert.deepEqual(result.parts,[])
+  assert.ok(result.error)
+  assert.deepEqual(preview(monday).parts,changed.parts)
 })
 
 test('TASK-02 执行重验 · 仅按确认方案保留的唯一引用取值，不能以不同编号重复同一位置',t=>{

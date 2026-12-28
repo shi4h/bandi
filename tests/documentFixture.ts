@@ -20,7 +20,8 @@ export const report=[...facts.map((text,i)=>text+' ['+(i+1)+']'),pending].join('
 
 /** 每例在全新临时库准备三条带真实位置的虚构资料。仅登记模拟问答，随后走实际确认与本地模拟领取。 */
 export function setup(t:TestContext,options:{multiline?:boolean;indices?:number[];allowance?:number}={}) {
-  const root=fs.mkdtempSync(join(tmpdir(),'bandi-document-'))
+  // macOS 的系统临时目录常经 /var 链接进入；创建样本前固定真实父目录，沿用原件的严格校验。
+  const root=fs.mkdtempSync(join(fs.realpathSync.native(tmpdir()),'bandi-document-'))
   const records=new Records(root)
   t.after(()=>{if (records.db.isOpen) records.db.close()})
   const {scopeId,chatId,chats,botId,skill,permission,skillRevision}=records.locate()
