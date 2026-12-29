@@ -6,19 +6,20 @@ import {barrier,frozen,isIsolatedProject,pauseLater,pauseOne,syncStep} from './q
 import {checkSource} from './queueSource'
 
 export type Ticket=Pick<Attempt,'id'|'itemId'|'threadId'|'turnId'>
-export type CallOrigin='sample'|'proposal'|'recheck'|'handoff'|'readonly'
+export type CallOrigin='sample'|'proposal'|'recheck'|'handoff'|'readonly'|'readStep'
 
 /** 仅拒绝专用连接中的演练来源。内部直接调用可能绕过窗口禁令，故在写入原尝试、额度或接收事实前再次分流。 */
 export function requireCallOrigin(db:DatabaseSync,origin:CallOrigin) {
   if (isIsolatedProject(db)&&origin==='sample') throw Error('SCOPE_DENIED')
   // 并发核对只属于受控项目。普通模拟库不能持有此来源，防止把演练写成只读核对。
-  if (origin==='readonly'&&!isIsolatedProject(db)) throw Error('SCOPE_DENIED')
+  if ((origin==='readonly'||origin==='readStep')&&!isIsolatedProject(db)) throw Error('SCOPE_DENIED')
 }
 
 // 消费同一套额度时也要说明实际端点，避免把本机补测写成外发或把独立引擎写成模拟会话。
 const starts:Record<CallOrigin,[string,string]>={
   sample:['模拟已启动','隔离模拟端已启动。'],
   readonly:['只读核对已启动','本回合仅核对虚构表头，不授予写入或执行命令的权限。'],
+  readStep:['文字核对已启动','仅核对本人选择的虚构文字，不传项目资料、不执行操作。'],
   proposal:['提议回合已启动','已核实只读提议回合，操作另行核对。'],
   recheck:['本机补测已启动','已开始核对本版列顺序与空房间号用例。'],
   handoff:['独立复核已启动','已核实 Antigravity 的本次独立会话和回合。']

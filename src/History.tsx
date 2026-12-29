@@ -1,19 +1,23 @@
 import {useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import type {HistoryItem} from '../desktop/history'
+import {MessageBody} from './MessageBody'
 import type {TaskStatus} from '../shared/local'
+import {DocumentVerification} from './CodexVerification'
 import {TaskPanel} from './TaskPanel'
 import {MemoryPanel} from './MemoryPanel'
 import {FileText,X} from 'lucide-react'
 import type {Preview} from '../desktop/sources'
-import type {useWorkspace} from './useWorkspace'
+import {nativeDocumentReady,nativeDocumentSource,type useWorkspace} from './useWorkspace'
 
 type Workspace=ReturnType<typeof useWorkspace>
-const states={running:'回答中',unknown:'待核实',completed:'已完成',failed:'失败',stopped:'已停止'}
+const states={running:'回答中',unknown:'待核实',completed:window.bandi.tools?'已回答':'已完成',failed:'失败',stopped:'已停止'}
 
-/** 原聊天只显示已核实内容，采用 Mira 统一左对齐协作流布局。停止跟踪只处理该条在途消息。 */
+/** 展示 workspace 当前聊天的原始回执和出处。avatar 用于助手头像，原生客户端与旧工作台按桥能力分别提供操作。 */
 export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNode}) {
   const {items,before}=w.history
   const last=items.at(-1)
+  // 旧验证入口只显示一处独立核验。本机工作台逐条查实际问答来源，不以最新一条带引用的答复代替授权。
+  const cited=[...items].reverse().find(item=>item.state==='completed'&&item.sources.length&&item.engine==='Codex')
   const region=useRef<HTMLElement>(null)
   const follow=useRef(true)
   const anchor=useRef<{node:Element;top:number}|undefined>(undefined)
@@ -78,33 +82,49 @@ export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNo
     {before&&<div className="center"><button className="link" disabled={disabled}
       onClick={earlier}>加载更早记录</button></div>}
     {items.map(item=><article key={item.attemptId}>
-      <div className="row userRow">
-        <span className="userBadge" aria-hidden="true">我</span>
+      <div className={'row userRow'+(window.bandi.tools?' outgoing':'')}>
+        <span className="userBadge">我</span>
         <div className="flex">
-          <div className="msgAuthor"><b>你</b></div>
+          {!window.bandi.tools&&<div className="msgAuthor"><b>你</b></div>}
           <div className="user">{item.question}</div>
         </div>
       </div>
       <div className="row agent">{avatar}<div className="flex">
-        <div className="row agentMeta"><b>{w.data?.bot}</b><span className="small">{item.engine}</span>
+        <div className="row agentMeta">{w.mainChat?<b>{item.engine}</b>:<><b>{w.data?.bot}</b><span className="small">{item.engine}</span></>}
+          {item.requestedModel&&<span className="small">指定模型 · {item.requestedModel}</span>}
           <span className={'pill'+(item.state==='completed'?'':' a')}>
             {states[item.state==='running'&&w.error?'unknown':item.state]}</span></div>
-        {item.text&&<p className="msg">{item.text}</p>}
-        {window.bandi.codex&&item.state==='running'&&!w.error&&<div className="row decisions">
+        {item.projectFiles?.length&&<details className="projectFiles small">
+          <summary>{window.bandi.nativeWindowControls?'OnCue':'班底'} 已读取 {item.projectFiles.length} 个文件</summary>
+          {item.projectFiles.map(path=><div key={path}>{path}</div>)}
+        </details>}
+        {/* 原生客户端支持代码和表格。旧工作台仍逐字核对答复，避免 Markdown 改写原文。 */}
+        {item.text&&(window.bandi.tools?<MessageBody text={item.text}/>:<p className="msg">{item.text}</p>)}
+        {(window.bandi.tools||window.bandi.codex)&&item.state==='running'&&!w.error&&<div className="row decisions">
           <button className="btn" disabled={disabled}
             onClick={()=>void w.readHistory({op:'chat.stopTracking',attemptId:item.attemptId})}>停止跟踪</button>
-          <small>停止后结果待核实，第三方可能继续处理和计费。</small>
+          <small>{window.bandi.tools?'停止本地接收后，客户端仍可能继续处理并产生费用。':'停止后结果待核实，第三方可能继续处理和计费。'}</small>
         </div>}
         {item.reason&&<p className="warm">{item.reason}</p>}
         {!item.reason&&(item.state==='unknown'||(item.state==='running'&&w.error))&&
           <p className="warm">结果待核实，未重新执行。</p>}
+        {/* 只按原题的本地受理和已落库增量解释未知状态。客户端续接缺证时不展示可执行的恢复动作。 */}
+        {item.state==='unknown'&&item.pendingReceipt&&!w.error&&<details className="projectFiles small">
+          <summary>查看本机回执</summary>
+          <p>已受理 1 次 · 本机领取 {item.pendingReceipt.claimed?1:0} 次 · 已保存 {item.pendingReceipt.deltas} 段回报</p>
+          <p>远端结果和费用未知。原会话续接未验证，重开只查本机记录。</p>
+        </details>}
         {!!item.sources.length&&<div className="citations">{item.sources.map((source,index)=><button className="citation link row" key={index}
           title={'选择原件核对出处 · '+source.version.slice(0,10)} disabled={disabled}
           onClick={()=>inspect(item.attemptId,index)}><FileText/>{source.name} · {source.location}</button>)}</div>}
         {item.state==='completed'&&<div className="row decisions">
           <button className="btn" disabled={disabled} onClick={()=>openTask(item)}>转为任务</button>
           <button className="link" disabled={disabled} onClick={()=>setMemory(item)}>提议记忆</button>
+          {/* 只提示原答复的成文路径，不在翻页或点击转任务时启动模型。非本机答复沿用原来的本地草案。 */}
+          {nativeDocumentSource(item,w.data)&&<small className="small">{nativeDocumentReady(w.tools,w.data)?
+            '转为任务后，可核对引用并用本机 Codex 生成文档。':'可查看文档或保存草案。生成需选用本机 Codex。'}</small>}
         </div>}
+        {!window.bandi.tools&&item===cited&&window.bandi.documentCheck&&<DocumentVerification request={window.bandi.documentCheck} disabled={disabled}/>}
       </div></div>
     </article>)}
     {task&&!w.error&&<TaskPanel workspace={w} {...task} close={()=>setTask(undefined)}/>}

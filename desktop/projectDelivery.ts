@@ -12,6 +12,19 @@ import type {Evidence,ReviewBinding,ReviewDecision} from './reviewRecords'
 // 仅持有专用控制器的当前可用性查询，不缓存可用标记，不保存通道凭据，也不把状态写进试验库。
 type Probe=(target:ReviewBinding['target'])=>boolean
 const probes=new WeakMap<DatabaseSync,Probe>()
+type Manual={available:Probe,until:number,provide:()=>Promise<void>}
+const manuals=new WeakMap<DatabaseSync,Manual>()
+
+/** 仅本批专用双仓连接可登记手动交付。提供固定用例的能力留在外层夹具，数据库和窗口都不持有写入函数。 */
+export function observeManualDelivery(db:DatabaseSync,manual:Manual) {
+  if(!probes.has(db)||manuals.has(db)||!isReviewStore(db)||!isIsolatedProject(db))throw Error('SCOPE_DENIED')
+  manuals.set(db,manual)
+}
+
+/** 用原窗口的当前期限提示本人。通道关闭或换任时仍保留手动用途，不能降级成普通自动补样。 */
+export function manualDelivery(db:DatabaseSync,source:ReviewBinding) {
+  if(source.origin==='project')return manuals.get(db)
+}
 
 /** 由本次新建的双仓服务登记唯一查询入口。重开后的同名库不继承旧连接，也不能替换已经消费的通道。 */
 export function observeProjectHandoff(db:DatabaseSync,available:Probe) {

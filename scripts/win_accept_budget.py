@@ -46,9 +46,9 @@ def _candidate(root, proof):
     report._check(install['独立产品编号'] is True and install['当前用户非提权'] is True)
 
 
-def _measure(row, count):
-    """从已交叉核对的原始窗口和传输取得本次各项峰值。资源不使用四舍五入的摘要，逐字含首字预编辑。"""
-    record = report._record(row, count)
+def _measure(row, count, *, candidate=False):
+    """按指定实装产品与档位重验原始窗口和传输，返回未舍入的本机峰值和单列观察，两个产品共用同一预算口径。"""
+    record = report._record(row, count, candidate=candidate)
     pairs, values = record['pairs'], record['values']
     memory, cpu = report.resource_series(pairs, tuple(pairs[0][1]))
     peaks = dict(工作集MiB=max(memory), CPU百分比=max(cpu), 启动至草稿可见毫秒=record['brief']['启动至草稿可见毫秒'])

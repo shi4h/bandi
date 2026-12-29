@@ -16,7 +16,7 @@ function displayTest(test:ReviewTest):ReviewRun {
   }))}
 }
 
-/** 回应、证据和用户核对分开记录。缺测试或独立复核时保留未解决，文件变化后不得沿用原核对。 */
+/** 回应、证据和用户核对分开记录。先核对列顺序也不能跳过两项测试与独立复核，文件变化后不得沿用原核对。 */
 export function opinions(source:ReviewBinding,row:Evidence):ReviewIssue[] {
   if (source.kind!=='export'||row.version===1) return []
   const checked=row.stage!=='stale'&&row.session?.passed===true
@@ -59,6 +59,8 @@ function display(source:ReviewBinding,row:Evidence):ReviewEdition {
   // 变化原因随本次取证保留。待测试页已在顶部说明，之后转为可回看的事实，避免误导用户重复测试。
   const change=row.change&&stage!=='testing'?'重新取证原因　'+row.change:''
   return {id,version,stage,stamp,createdAt,summary:summary+change,files,inputs,excluded,unverified:session?.unverified??unverified,
+    // 先核对时展示本版两份实际观察。原件变化则不再提供可用依据，保留历史决定时间。
+    ...(row.columns&&stage!=='stale'?{columnCheck:{front:row.columns.front,agreement:row.columns.agreement}}:{}),
     issues:opinions(source,row),test:test&&displayTest(test),minutes:login?5:undefined,session:receipt,submittedAt,decidedAt,reason}
 }
 
@@ -74,7 +76,8 @@ function oldLogin(legacy:NonNullable<ReviewBinding['legacy']>):ReviewEdition {
 function actions(source:ReviewBinding,row:Evidence|undefined,proof:string):ReviewAction[] {
   if (!row) return proof?['prepare']:[]
   switch (row.stage) {
-    case 'testing':return ['test']
+    // 只有本版列依据完整时先核对第一项。第二项仍只能在补测和独立复核后核对。
+    case 'testing':return row.columns&&!row.resolved['01']?['resolve']:['test']
     // 首版本人要求补测，不能把本地初测当作已获准送给外部复核的完整材料。
     case 'ready':return source.origin==='project'&&row.version===1?['return']:['handoff']
     case 'reviewed':
@@ -91,6 +94,9 @@ function actions(source:ReviewBinding,row:Evidence|undefined,proof:string):Revie
 function notice(row:Evidence|undefined,proof:string,project:boolean) {
   if (project&&!row&&proof) return '开发回合已核实。准备首版只核对本次写入与命令回执。'
   if (project&&row?.version===1&&row.stage==='ready') return '首版只测了列顺序。请退回原任务补测，首版内容不会外发。'
+  if (project&&row?.stage==='testing'&&row.columns) return row.resolved['01']?
+    '意见 01 已核对。请运行本版测试，独立复核通过后再核对意见 02。':
+    '请先按本版两仓对照核对意见 01。整版仍须另行补测和独立复核。'
   // 原滚动区的提示在查看末尾测试时消失。把目标与权限留在当前版固定头部，历史和已交付版不再提示发送。
   if (project&&row?.version===2&&row.stage==='ready')
     return '用本机已登录的 Antigravity 只读复核下列虚构内容。无工具、无目录授权，可能计费。未提供系统级隔离。'

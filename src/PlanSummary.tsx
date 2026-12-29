@@ -1,26 +1,29 @@
 import type {PlanModel} from '../shared/plan'
 import type {PlanReview,PlanStep} from '../shared/planRules'
+import {PlanRuleReview,type StepRules} from './PlanRuleReview'
 
 type Version=PlanModel['history']['versions'][number]
 
-/** 展示核对时的成员、目录版本和默认引擎。历史快照不关联当前配置，撤权或换任后仍能解释原决定。 */
-function StepSummary({review,step,index}:{review:PlanReview,step:PlanStep,index:number}){
+/** 按步骤键展示核对时的配置和输入。仅当前预览可附本步对照，历史快照不关联当前任职规则。 */
+function StepSummary({review,step,index,rules}:{review:PlanReview,step:PlanStep,index:number,rules?:StepRules}){
   const {snapshot}=review
   const executor=snapshot.posts.find(p=>p.id===step.postId)
   const sources=snapshot.resources.filter(r=>step.resourceIds.includes(r.id))
   const parents=snapshot.form.steps.flatMap((s,i)=>step.dependsOn.includes(s.key)?['步骤 '+(i+1)]:[])
+  const matching=rules?.get(step.key)
   return <section className="reviewBox">
     <div className="spread"><b>步骤 {index+1} · {step.title}</b>
       {review.affected.includes(step.key)&&<span className="pill a">受影响</span>}</div>
     <p>{executor?.name} · {step.skill} · {step.override?'本次 '+step.override:'默认 '+executor?.engine}</p>
     <p>目录　{sources.map(r=>r.name+' · '+r.version.slice(0,8)).join('、')||'无'}</p>
     <p>前序　{parents.join('、')||'无'}{step.requiresDelivery&&' · 需要交付人参与'}{step.independent&&' · 独立复核'}</p>
-    {step.input&&<p className="excerpt">输入　{step.input}</p>}
+    {matching?.length?<PlanRuleReview number={index+1} input={step.input} rules={matching}/>:
+      step.input&&<p className="excerpt">输入　{step.input}</p>}
   </section>
 }
 
-/** 变更和接手内容只采用本次服务核对结果。按原方案解析已删除的步骤，避免界面漏报受影响项。 */
-export function Snapshot({review,base}:{review:PlanReview,base?:Version}){
+/** 变更和接手内容只采用本次服务核对结果。按原方案解析已删除的步骤，本地规则独立传递，不写入快照。 */
+export function Snapshot({review,base,rules}:{review:PlanReview,base?:Version,rules?:StepRules}){
   const {snapshot,affected,changes}=review
   const {form}=snapshot
   // 历史署名以该版提议身份为准，同一人兼任时也不能按当前联系人推断。
@@ -45,7 +48,7 @@ export function Snapshot({review,base}:{review:PlanReview,base?:Version}){
       <p>影响范围　{affected.map(key=>title(key,true)).join('、')||'无受影响步骤'}</p>
       <p className="explain">依赖关系　{dependencies.join('　·　')||'无'}</p>
     </section>
-    {form.steps.map((step,index)=><StepSummary key={step.key} review={review} step={step} index={index}/>)}
+    {form.steps.map((step,index)=><StepSummary key={step.key} review={review} step={step} index={index} rules={rules}/>)}
   </>
 }
 
@@ -71,6 +74,13 @@ export function Summary({model,review,history,impact}:{model:PlanModel,review?:P
   return <aside className="choices planSummary">
     <h3>{scope.name}</h3>
     {scope.kind==='project'&&<p>现任项目负责人　{lead?.name??'待指定'}</p>}
+    {/* 来源只供本人回查。改派和接手预览不收到原问答、引用规则或原对话的任何许可。 */}
+    {model.source?.state==='available'&&<details className="planGroup" aria-label="首版答复出处">
+      <summary>查看首版原答复</summary>
+      <p className="small">{model.source.name} · {model.source.leadRevision?'负责人任期 v'+model.source.leadRevision:'成员对话'} · Codex</p>
+      <p className="excerpt" aria-label="选中的原答复">{model.source.text}</p>
+    </details>}
+    {model.source?.state==='unavailable'&&<p className="warm">原答复或任职已变化，无法核实首版出处。</p>}
     {latest&&<p>第 {latest.version} 版交付人　{latest.review.snapshot.delivery}</p>}
     {review?<section className="planGroup">
       <h3>接手预览 · {review.snapshot.delivery}</h3>

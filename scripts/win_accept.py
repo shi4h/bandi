@@ -93,12 +93,131 @@ def _command(exchange, mode):
                 首版=trial._confirmed('allow-command', report, delivery_width=1280))
 
 
-def _execute(options, exchange, target, reviewer):
-    """按单一明确场景处理，基础回归没有客户端，窗口断线与按钮停止分别取证，各组不能相互转用。"""
+# 三种拒测决定各自只允许一次已核准的虚构开发。主聊天两档不持有这个项目外发对象。
+REFUSALS = ('w20-refusal-keep', 'w20-refusal-undo', 'w20-refusal-command')
+DIRECT_CHATS = ('qchat-one', 'qchat-two')
+# 普通工作区手选目录、拆单和重开只核对本机行为。统一在获取中转配置前阻止真实运行时。
+LOCAL_DESK = ('desk-order', 'desk-inbox', 'desk-roots', 'desk-split')
+
+
+def _execute(options, exchange, target, reviewer, *, candidate=False):
+    """按 options 选择验收目标并返回原窗 exchange 的回执。显式确认模式与外发条件，防止本机简报借用真实任务。"""
     mode, count, live = options
+    if mode in ('w20-cut-before', 'w20-cut-during', 'w20-cut-after'):
+        # 三个时点各用独立新题。真实提议与本机测试分段核实，断开前后不得另领一次外发。
+        require(candidate and live, 'WINDOW_SCOPE')
+        from .w20_cut import run
+        return run(mode, exchange, target)
+    if mode == 'w20-late':
+        # 已收齐的原始答复只送到尚在等候的原管道一次。停止后的任何新目标、补发或执行许可均不属于本组。
+        require(candidate and live, 'WINDOW_SCOPE')
+        from .w20_late import run
+        return run(exchange, target)
+    if mode == 'w20-changes':
+        # 原件漂移只允许新建本批的实际单次提议。新许可取代旧许可时不允许重新询问客户端。
+        require(candidate and live, 'WINDOW_SCOPE')
+        from .w20_changes import run
+        return run(mode, exchange, target)
+    if mode in ('w20-block-write', 'w20-block-test', 'w20-block-undo'):
+        # 三类真实提议各占独立新库，只允许已安装同版的原审批卡处理，绝不在合成场景复用。
+        require(candidate and live, 'WINDOW_SCOPE')
+        from .w20_block import run
+        return run(mode, exchange, target)
+    if mode in ('w20-login', 'w20-login-offline'):
+        # 登录追加沿用原 W17-L 审批库和两项独立确认。旧写入收据不为补充授权，安装前不接触本人登录。
+        require((candidate and live) if mode == 'w20-login' else not live, 'WINDOW_SCOPE')
+        from .w20_login import run
+        return run(exchange, live=live)
+    if mode in ('w20-pair', 'w20-pair-offline'):
+        # 双路停止必须在两次真正出站期间观测。预检没有真实传输，不能借用已安装候选的证明。
+        require((candidate and live) if mode == 'w20-pair' else not live, 'WINDOW_SCOPE')
+        from .w20_delivery_pair import run
+        return run(exchange, live=live)
+    if mode in REFUSALS:
+        # 未识别的拒测分支曾落入通用操作。仅分给已装程序的单题代理，不预先构造测试许可或复核器。
+        require(candidate is True and live is True and type(count) is int and count == 0 and reviewer is None, 'WINDOW_SCOPE')
+        from .w20_desk_refusal import run
+        return run(mode, exchange, target)
+    if mode in ('w20-desk-undo', 'w20-desk-decline'):
+        # 普通工作区仅在实装后独立观察两种撤销决定，旧演练、模拟指令或预建复核器都不能代本人通道作答。
+        require(candidate is True and live is True and type(count) is int and count == 0 and reviewer is None, 'WINDOW_SCOPE')
+        from .w20_desk_undo import run
+        return run(mode, exchange, target)
+    if mode == 'w20-review-time':
+        # 计时只观察原生三次结束记录。禁止外部提供复核器、放大名额或借目录预演取得实装许可。
+        require(candidate is True and live is True and type(count) is int and count == 0 and reviewer is None, 'WINDOW_SCOPE')
+        from .w20_review_time import run
+        return run(exchange, target)
+    if mode == 'w20-review-drift':
+        # 只有独立实装组会在真实复核已经完成、原帧未转交时修改本批虚构原件。冷启只能核对，不能再取复核许可。
+        require(candidate is True and live is True and type(count) is int and count == 0 and reviewer is None, 'WINDOW_SCOPE')
+        from .w20_review_drift import run
+        return run(exchange, target)
+    if mode == 'w20-ownership':
+        # 同一交付的开发和独立复核都要有本轮在途归属。冷启仅认原件，不能以程序重新启动代替原生会话恢复。
+        require(candidate and live, 'WINDOW_SCOPE')
+        from .w20_ownership import run
+        return run(exchange, target)
+    if mode == 'w20-timeout':
+        # 同窗不退出，等待普通项目服务自行回收原交付。仅观察真实到点和拒绝结果，不改变许可或连接时限。
+        require(candidate and live, 'WINDOW_SCOPE')
+        from .w20_timeout import run
+        return run(exchange, target)
+    if mode == 'w20-pending-exit':
+        # 只允许原始已装候选的一次真实待批提议。关窗后不补发，重开不能继承上一进程未决的项目能力。
+        require(candidate and live, 'WINDOW_SCOPE')
+        from .w20_pending_exit import run
+        return run(exchange, target)
+    if mode == 'w20-visit':
+        # 在本轮普通工作区提出一份写入申请。七处核对同一申请，重入后只拒绝，绝不批准写测。
+        require(candidate and live, 'WINDOW_SCOPE')
+        from .w20_visit import run
+        return run(exchange, target)
+    if mode in ('h-cross-10', 'h-cross-100', 'h-cross-1000'):
+        # 按阶段绑定主会话历史档位。专用项目通道、真实复核和名额均不能混入个人问答的计时。
+        # 两个数值 1 或空值也可能通过同一性比较。这里只认阶段产生的布尔值，不能借相同的伪标记构造真实批次。
+        require(type(candidate) is bool and live is candidate and type(count) is int and count == 0
+                and target is None and reviewer is None, 'WINDOW_SCOPE')
+        return exchange(dict(scenario='w20', mode=mode))
+    if mode in ('export-expire', *DIRECT_CHATS):
+        # 指定已装工作区的文档过期及第四句个人问答，不传递任何项目操作资格，不得回退到队列合成答复。
+        require(candidate is True and live is True and type(count) is int and count == 0
+                and target is None and reviewer is None, 'WINDOW_SCOPE')
+        return exchange(dict(scenario='w20', mode=mode))
+    if mode == 'org-expire':
+        # 只核对当前任职两次四证，不能取得项目复核器或任务调用名额。预演必须全程使用本地控制器。
+        require(type(candidate) is bool and live is candidate and type(count) is int and count == 0
+                and target is None and reviewer is None, 'WINDOW_SCOPE')
+        return exchange(dict(scenario='w20', mode=mode))
+    if mode in LOCAL_DESK:
+        # 仅核实普通桌面上的前序恢复和待办跳转。没有已选收件方、项目执行器或复核器。
+        require(candidate is True and type(count) is int and count == 0 and live is False
+                and target is None and reviewer is None, 'WINDOW_SCOPE')
+        return exchange(dict(scenario='w20', mode=mode))
+    if mode == 'brief-desk':
+        # 本人工作区只核实三项目的本机简报。代表事项、手调和权限失效均不得触发派发、引擎或复核。
+        require(type(count) is int and count == 0 and live is False and target is None and reviewer is None, 'WINDOW_SCOPE')
+        return exchange(dict(scenario='w20', mode=mode))
+    if mode == 'w20-brief-live':
+        # 普通桌面的简报只观察本次提议产生的待批事实。拒绝后不得再进入写入、测试或复核。
+        require(candidate and live, 'WINDOW_SCOPE')
+        from .w20_brief_live import run
+        return run(exchange, target)
+    if mode in ('w20-accept', 'w20-changed', 'w20-stale', 'w20-desk-accept', 'w20-desk-fail') or candidate and mode == 'manual':
+        require(candidate and live, 'WINDOW_SCOPE')
+        return bench._run(mode, exchange, target, reviewer, installed=True)
+    if mode in ('roots', 'qexpand', 'qlead', 'h10', 'h100', 'h1000', 'org', 'memory', 'paper', 'paper-full', 'qread', 'qone', 'qtwo', 'org-roots', 'qrule', 'qchain', 'qcut', 'qhold',
+                'qgate', 'qgate-file', 'queue-expire', 'doc-expire', 'qhead', 'qtransfer', 'qproposals', 'qamend', 'qamend-next', 'qwire', 'qwire-next', 'qmemory', 'qreceive', 'qquota', 'paper-conflict', 'paper-native', 'qstop', 'brief', 'lead', 'plan', 'rules', 'exit', 'desk-check', 'desk-material', 'desk-relocate', 'queue-blocked', 'asklost', 'w20-deny-write',
+                'w20-deny-command', 'w20-drift', 'w20-undo', 'w20-recovery', 'w20-queue',
+                'w20-dependency', 'w20-schedule', 'w20-receipt', 'w20-replay', 'w20-preflight-accept', 'w20-preflight-changed', 'w20-preflight-stale', 'w20-preflight-desk', 'w20-preflight-cold', 'w20-preflight-return', 'w20-preflight-visit',
+                'w20-preflight-brief', 'w20-preflight-fail', 'qisolate', 'qisolate-local', 'qplan', 'qplan-local', 'qsuccession', 'qsuccession-local',
+                'docdesk', 'docdesk-full', 'docdesk-nogit', 'docdesk-local', 'docdesk-full-local', 'docdesk-nogit-local', 'qstop-local'):
+        return exchange(dict(scenario='w20', mode=mode))
     if mode in ('command', 'expiry'):
         return _command(exchange, mode)
-    if mode == 'drift':
+    if mode in ('drift', 'qdenied', 'qversion', 'qscope'):
+        # 反例仅由本批创建的本机收件端核对，禁止复用已选中转。
+        require(not live, 'OFFLINE_ONLY')
         return target.verify(exchange)
     if mode in ('basic', 'checkout'):
         return exchange(dict(scenario=mode))
@@ -111,30 +230,88 @@ def _execute(options, exchange, target, reviewer):
 
 
 def _session(options, stage, folder, *, reopen=False):
-    """用唯一新根运行指定场景。实装手动入口可要求正常退出后重开一次，原管道关闭，不为第二窗新建提议。"""
+    """按 options 和阶段 stage 在独占 folder 启窗。返回脱敏回执，仅手动组准许原库重开，本地简报无外发或复核。"""
     mode, _, live = options
+    if mode in ('h-cross-10', 'h-cross-100', 'h-cross-1000', 'org-expire'):
+        # 绑定原角色及安装阶段。任职过期仅允许当批重新选规则，不能借其他服务、已开库或手工提供的外发目标。
+        require(stage in ('candidate', 'candidate-stage') and live is (stage == 'candidate') and not reopen
+                and type(options[1]) is int and options[1] == 0, 'WINDOW_SCOPE')
+    if mode in ('w20-review-time', 'w20-review-drift', 'w20-desk-undo', 'w20-desk-decline', 'export-expire', *REFUSALS, *DIRECT_CHATS):
+        # 交接计时、真实交接、反向操作及覆盖到期都须先验当前安装入口与精确用途。旧包、手动重开和目录预检不得读取运行时。
+        require(stage == 'candidate' and live is True and not reopen and type(options[1]) is int
+                and options[1] == 0, 'WINDOW_SCOPE')
+    if mode in LOCAL_DESK:
+        # 原库重开须由同一批控制器验证，外部不得传已有工作区，亦不能用安装前演练充当实装。
+        require(stage == 'candidate' and live is False and reopen is False and type(options[1]) is int
+                and options[1] == 0, 'WINDOW_SCOPE')
+    if mode == 'brief-desk':
+        # 双仓实时提议和普通项目的本机事项用途不同。控制器尚未取得任何客户端或工作区，误用在此停止。
+        require(stage in ('candidate-stage', 'candidate') and options == (mode, 0, False) and not reopen, 'WINDOW_SCOPE')
     target = reviewer = None
     runtime = dict.fromkeys(('home', 'python', 'cli', 'node', 'repo', 'binary'), 'offline')
-    if live and mode in ('verify', 'stop', 'disconnect', 'manual'):
+    if live and mode in ('w20-cut-before', 'w20-cut-during', 'w20-cut-after', 'w20-late'):
+        # 仅父进程持有所选中转。断点在本机服务，窗口传入的六项均保持 offline，避免重开后补发。
+        require(stage == 'candidate', 'INSTALLED_ONLY')
+        target = selected()
+    if live and mode in ('verify', 'stop', 'disconnect', 'manual', 'w20-accept', 'w20-changed', 'w20-stale', 'w20-desk-accept',
+                         'w20-block-write', 'w20-block-test', 'w20-block-undo', 'w20-changes', 'w20-desk-fail', 'w20-brief-live', 'w20-visit', 'w20-pending-exit', 'w20-timeout', 'w20-ownership', 'w20-review-time', 'w20-review-drift',
+                         'w20-desk-undo', 'w20-desk-decline', *REFUSALS):
         runtime = bench._runtime()
         target = selected()
+    if live and mode in ('h10', 'h100', 'h1000', 'h-cross-10', 'h-cross-100', 'h-cross-1000', 'org', 'memory', 'paper', 'paper-full', 'qread', 'qone', 'qtwo', *DIRECT_CHATS, 'asklost', 'org-roots', 'qrule', 'qchain', 'qcut', 'qhold',
+                         'qgate', 'qgate-file', 'qhead', 'qtransfer', 'qproposals', 'qamend', 'qamend-next', 'qwire', 'qwire-next', 'qmemory', 'qreceive', 'qquota', 'paper-conflict', 'paper-native', 'queue-expire', 'doc-expire', 'org-expire', 'export-expire', 'qstop', 'qisolate', 'qplan', 'qsuccession', 'docdesk', 'docdesk-full', 'docdesk-nogit'):
+        runtime = bench._runtime()
     if mode == 'verify':
         # 仅二版交付拥有两次独立配置挑战，其他场景绝不启动复核。实装版本先由控制器静态核实。
         reviewer = delivery.Reviewer(Path(shutil.which('agy.exe')).resolve(strict=True), authorized=True)
     isolated = nullcontext()
+    closed = ('paper', 'paper-full', 'paper-conflict', 'paper-native', 'org', 'org-expire', 'memory', 'qread', 'qone', 'qtwo',
+              'org-roots', 'w20-preflight-fail', 'qplan-local', 'qsuccession-local', 'docdesk-local', 'docdesk-full-local', 'docdesk-nogit-local', 'qstop-local')
+    if stage == 'candidate-stage' and mode in closed:
+        # 环回仅在安装前主动选择，不能以实传失败触发回退。验证与普通题都不装载原有登录和收件配置。
+        require(not live, 'STAGE_ONLY')
+        from .w20_loop import session as closed_session
+        # 仍用普通桌面和原生选框。合成答复由独立本机监听器给出，未接入用户所选中转。
+        paper = mode in ('paper-full', 'paper-conflict', 'paper-native', 'docdesk-local', 'docdesk-full-local', 'docdesk-nogit-local')
+        isolated = closed_session('paper' if paper else mode)
+    if mode in ('qdenied', 'qversion'):
+        # 只允许临时主目录和隔离的原生程序。配置串用和版本不符必须在外发前独立拒绝。
+        require(stage in ('candidate', 'candidate-stage') and not live, 'OFFLINE_ONLY')
+        from .w20_denied import session
+        isolated = session(mode)
+    if mode == 'qscope':
+        # 仅对隔离的两份原生预检应答，第二份回带前题独有标记。禁止接入个人凭据或调用所选中转。
+        require(stage in ('candidate', 'candidate-stage') and not live, 'OFFLINE_ONLY')
+        from .w20_scope import session as scoped_session
+        isolated = scoped_session()
     if mode == 'drift':
         # 反例只构造本机监听和独占的假配置，不能借已选中转或个人目录制造变更。
         from .win_accept_drift import session
         isolated = session()
-    with TemporaryDirectory(prefix='bandi-questions-') as scratch, isolated as example:
+    # 三批实答在点击停止前结束，只有终态不能判断是传输分块还是预览策略所致。复用原提问观察守卫，
+    # 仅在实装 qstop 增加计数。普通启动、安装前环回和验证题不观察，绝不依据观察结果重新发题。
+    diagnose = mode == 'qstop' and stage == 'candidate' and live
+    measured = mode in ('qwire', 'qwire-next') or diagnose
+    require(not measured or stage == 'candidate' and live, 'INSTALLED_ONLY')
+    prefix = 'bandi-w20-t05-' if measured else 'bandi-questions-'
+    with TemporaryDirectory(prefix=prefix) as scratch, isolated as example:
         if example is not None:
-            target, runtime = example, example.runtime
+            # 任职到期预演的环回只由主进程启动，个人问答不能携带外部操作对象，否则会被误认作项目通道。
+            target, runtime = None if mode == 'org-expire' else example, example.runtime
         location = Path(scratch).resolve()
         require(trial.ROOT not in location.parents and not any(location.iterdir()), 'WINDOW_SCOPE')
+        if measured:
+            from .w20_wire import arm
+            arm(location)
+        if diagnose:
+            from .w20_wire import arm_stats, read_stats
+            arm_stats(location)
         runtime['scratch'] = str(location)
         # 只有明确指定的系统输入组才等待外部操作者；控制器自身永不产生操作系统按键。
         wait_input = mode in ('manual', 'ime', 'native', 'native-offline')
-        with trial._controller(folder, manual=wait_input, workbench=runtime, windows=stage) as exchange:
+        # 新组只让实窗控制器看到系统工具。文档实传、模拟预检和无引擎保稿仍各用原独立运行时。
+        no_git = mode in ('desk-material', 'docdesk-nogit', 'docdesk-nogit-local')
+        with trial._controller(folder, manual=wait_input, workbench=runtime, windows=stage, without_git=no_git) as exchange:
             if reopen:
                 # 使用独立控制帧，不把重开混入工作台模式。这样首次窗口始终走本人核对、审批与退出的手动路径。
                 require(mode == 'manual' and stage == 'installed' and reopen is True, 'WINDOW_SCOPE')
@@ -142,13 +319,38 @@ def _session(options, stage, folder, *, reopen=False):
             if reviewer:
                 require(_strict(exchange(dict(preflight=True)), dict(verified=True)), 'BEFORE_REVIEW')
                 reviewer.preflight()
-            return _execute(options, exchange, target, reviewer)
+            # 仅此实装组锁定本批临时目录的虚构样本。锁与正控均由父进程持有，不能由页面选择其他目录。
+            if mode == 'roots-boundary':
+                require(stage == 'candidate' and not live and not reopen and reviewer is None, 'WINDOW_SCOPE')
+                from .w20_history_boundary import run
+                result = run(exchange, folder)
+            else:
+                result = _execute(options, exchange, target, reviewer, candidate=stage == 'candidate')
+        if diagnose:
+            # 必须在原宿主退出后核实唯一完整统计。中途停止、无收尾均为未知，不能影响业务回执或替代服务终态。
+            stats = read_stats(location)
+            with (folder / 'stream-check.json').open('x', encoding='utf8') as output:
+                json.dump(dict(批次=folder.name, 流式观察=stats), output, ensure_ascii=False, allow_nan=False)
+    # 监听器完全收尾才知道是否有额外连接。合成流的占位用量一律撤下，不能冒充真实 Token 或费用。
+    if stage == 'candidate-stage' and mode in closed:
+        result = _local_only(result)
+        result['环回计数'] = example.report
+    return result
+
+
+def _local_only(value):
+    """环回输出仅保留原生行为和本机测量，递归清除所有层次的用量占位。"""
+    if isinstance(value, list):
+        return [_local_only(row) for row in value]
+    if isinstance(value, dict):
+        return {k: None if 'token' in k.lower() or '费用' in k else _local_only(v) for k, v in value.items()}
+    return value
 
 
 def _write(folder, options, stage, result):
     """成功退出后才读取同批原件复核记录。报告禁止路径、认证和回合标识，保留原始测量数字。"""
     proof = json.loads((folder / 'candidate.json').read_text(encoding='utf8'))
-    require(proof['来源'] == ('当前用户实装' if stage == 'installed' else '安装输入树') and proof['原件复核'] is True, 'BUILD')
+    require(proof['来源'] == ('当前用户实装' if stage in ('installed', 'candidate') else '安装输入树') and proof['原件复核'] is True, 'BUILD')
     report = dict(时间=datetime.now(timezone.utc).isoformat(), 场景=options[0], 实际外发模式=options[2], 原件=proof, 结果=result)
     data = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)
     require(not re.search(r'[a-z]:[\\/]|https?:|authorization|bearer |api[_-]?key|access[_-]?token|sessionId|'

@@ -79,6 +79,13 @@ export function PlanFields({form,context,change}:Controls){
           placeholder={key==='basis'||key==='feedback'?'选填，仅填写接手人可见的内容':'请填写'+name}
           onChange={e=>change({...form,[key]:e.target.value})}/></label>)}
     </div>
+    {/* 明示约定后才允许逐行比对，不把一般验收条件或程序需求自动解释成原文交付。 */}
+    {form.steps.length===1&&context.scope.kind==='project'&&<details className="source">
+      <summary>只交付规则原文时，如何核对补充？</summary>
+      <p>首版验收条件第一行写“逐行原文”，从第二行起每行一条。步骤输入先写仅逐行回复的要求，再换行列出同样的原文。</p>
+      <p>未启动前记录补充，在执行队列单独核对只读签收。将补充按行追加到验收条件，核对并确认新版后另发本步。
+        答复与全部条目逐行一致时，可在查看答复中保存核对结果。签收和本步各占一次额度。</p>
+    </details>}
   </>
 }
 

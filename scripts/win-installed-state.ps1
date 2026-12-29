@@ -1,6 +1,7 @@
 ﻿#requires -Version 5.1
-# 默认仍只查固定实窗版，显式 Accept 只查并排验收版。禁止调用方指定路径、产品编号或注册表项。
-param([switch]$Accept)
+# 只按互斥的固定产品查原件，禁止调用方指定路径、产品编号或注册表项。
+[CmdletBinding(PositionalBinding=$false)]
+param([Parameter(ValueFromRemainingArguments)][string[]]$Purpose=@())
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -31,12 +32,12 @@ function Close-TrialObject($Object) {
     if ($null -ne $Object) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($Object) }
 }
 
-# 用安装器以模式 0 打开已核摘要的数据库。只取唯一 ProductCode 供进程内查询，不能用另一批次或包号替代。
-function Read-TrialProductCode($Installer, [string]$Path) {
-    $db = $view = $row = $null
+# 在原包只读数据库中按固定分支核对产品号或升级号。只返回有效 GUID，外部参数不可拼接查询。
+function Read-TrialIdentity($Database, [bool]$Upgrade) {
+    $view = $row = $null
     try {
-        $db = $Installer.OpenDatabase($Path, 0)
-        $view = $db.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductCode''')
+        if ($Upgrade) { $view = $Database.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''UpgradeCode''') }
+        else { $view = $Database.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductCode''') }
         # 不打开安装会话。抑制 COM 的空返回，避免在最终 JSON 前产生额外输出。
         [void]$view.Execute()
         $row = $view.Fetch()
@@ -50,19 +51,69 @@ function Read-TrialProductCode($Installer, [string]$Path) {
     } finally {
         Close-TrialObject $row
         Close-TrialObject $view
-        Close-TrialObject $db
     }
 }
 
-# 按用途从仓内固定位置确定产品。验收版件数来自当次静态凭证，不能沿用既有实窗的产品号或组件数。
-function Get-TrialProduct([string]$Repo, [bool]$Acceptance) {
-    if (!$Acceptance) {
+# 以模式 0 只读已锁定原包。从第三候选起按档核对升级号，仅返回产品号用于本进程登记查询。
+function Read-TrialProductCode($Installer, [string]$Path, [string]$Upgrade='') {
+    $db = $Installer.OpenDatabase($Path, 0)
+    try {
+        $code = Read-TrialIdentity $db $false
+        # 首两包无升级号，继续按旧清单复验。后续候选缺号、混号或身份重复均不能退回旧核验。
+        if ($Upgrade -and ($Upgrade -ceq $code -or (Read-TrialIdentity $db $true) -cne $Upgrade)) {
+            throw '升级编号与候选不符'
+        }
+        return $code
+    } finally { Close-TrialObject $db }
+}
+
+# 按仓库 Repo 和唯一已绑定用途 Mode 选择固定原件。件数从本档静态凭证核对，拒绝借用同版其他安装登记。
+function Get-TrialProduct {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Mode)
+    if ($Mode -cnotin @('Trial','Accept','Candidate','Candidate2','Candidate3','Candidate4','Candidate5','Candidate6','Candidate7','Candidate8','Native')) { throw '核验用途无效' }
+    if ($Mode -ceq 'Trial') {
         return @{ Name='Bandi W19 Trial'; Feature='BandiTrial'; Registry='Software\Bandi\W19Trial\Components'
             Components=104; Digest='c0580c103a9f1dbdc8ce8879f1d95c710ac72c763a7538b005476190309acc4f'
             Original=[IO.Path]::Combine($Repo,'release','Bandi-W19-Trial-0.1.0-c0580c103a9f','Bandi-W19-trial.msi') }
     }
-    # 在完整原始回执上解析字段。共享只读句柄，直到取到本批摘要和件数才释放，脚本不接受外部传入的摘要。
-    $path = [IO.Path]::Combine($Repo,'docs','evidence','p4-win-msi-accept-checked','静态核验.json')
+    # 先按本机固定角色绑定清单与目录。第三候选起各有独立升级号，缺失时不能退至无升级号查验。
+    $spec = @{
+        # 只从原生工作台自身的静态回执定位交付原件，不回退到其他验收产品或同号安装目录。
+        Native = @{ Archive='p4-native-msi-checked'; App='BandiNativeWorkbench'; Prefix='Bandi-Native'
+            File='Bandi-Native.msi'; Name='Bandi Native Workbench'; Feature='BandiNative'
+            Registry='Software\Bandi\Native\Components'; UpgradeCode='{A59021D4-30E5-493E-BB63-72EBD6A54DDE}' }
+        Candidate8 = @{ Archive='p4-w20-r8-msi-checked'; App='BandiW20Candidate8'; Prefix='Bandi-W20-R8'
+            File='Bandi-W20-r8.msi'; Name='Bandi W20 Candidate 8'; Feature='BandiCandidate8'
+            Registry='Software\Bandi\W20Candidate8\Components'; UpgradeCode='{2F294B6B-CCE1-4AF6-BD7E-BD1D1ABD79E5}' }
+        Candidate7 = @{ Archive='p4-w20-r7-msi-checked'; App='BandiW20Candidate7'; Prefix='Bandi-W20-R7'
+            File='Bandi-W20-r7.msi'; Name='Bandi W20 Candidate 7'; Feature='BandiCandidate7'
+            Registry='Software\Bandi\W20Candidate7\Components'; UpgradeCode='{40F1C60B-A3AF-463D-9770-D8C69343B835}' }
+        Candidate6 = @{ Archive='p4-w20-r6-msi-checked'; App='BandiW20Candidate6'; Prefix='Bandi-W20-R6'
+            File='Bandi-W20-r6.msi'; Name='Bandi W20 Candidate 6'; Feature='BandiCandidate6'
+            Registry='Software\Bandi\W20Candidate6\Components'; UpgradeCode='{311AE4A6-14FD-4B43-94E0-51A909A9B804}' }
+        Candidate5 = @{ Archive='p4-w20-r5-msi-checked'; App='BandiW20Candidate5'; Prefix='Bandi-W20-R5'
+            File='Bandi-W20-r5.msi'; Name='Bandi W20 Candidate 5'; Feature='BandiCandidate5'
+            Registry='Software\Bandi\W20Candidate5\Components'; UpgradeCode='{F9AE4D3A-609B-4EF1-BC52-690AA5CA6297}' }
+        Candidate4 = @{ Archive='p4-w20-r4-msi-checked'; App='BandiW20Candidate4'; Prefix='Bandi-W20-R4'
+            File='Bandi-W20-r4.msi'; Name='Bandi W20 Candidate 4'; Feature='BandiCandidate4'
+            Registry='Software\Bandi\W20Candidate4\Components'; UpgradeCode='{1B20AD9C-0287-4B14-81EE-7F28E51E2A4A}' }
+        Candidate3 = @{ Archive='p4-w20-r3-msi-checked'; App='BandiW20Candidate3'; Prefix='Bandi-W20-R3'
+            File='Bandi-W20-r3.msi'; Name='Bandi W20 Candidate 3'; Feature='BandiCandidate3'
+            Registry='Software\Bandi\W20Candidate3\Components'; UpgradeCode='{6EBB5869-339B-44AE-B5F2-24092A88C7B2}' }
+        Candidate2 = @{ Archive='p4-w20-r2-msi-checked'; App='BandiW20Candidate2'; Prefix='Bandi-W20-R2'
+            File='Bandi-W20-r2.msi'; Name='Bandi W20 Candidate 2'; Feature='BandiCandidate2'
+            Registry='Software\Bandi\W20Candidate2\Components' }
+        Candidate = @{ Archive='p4-w20-msi-checked'; App='BandiW20Candidate'; Prefix='Bandi-W20-Candidate'
+            File='Bandi-W20-candidate.msi'; Name='Bandi W20 Candidate'; Feature='BandiCandidate'
+            Registry='Software\Bandi\W20Candidate\Components' }
+        Accept = @{ Archive='p4-win-msi-accept-checked'; App='BandiW19Acceptance'; Prefix='Bandi-W19-Acceptance'
+            File='Bandi-W19-accept.msi'; Name='Bandi W19 Acceptance'; Feature='BandiAcceptance'
+            Registry='Software\Bandi\W19Acceptance\Components' }
+    }[$Mode]
+    # 原件仅从固定归档中取得。调用者不能上传摘要、指定组件数或转向其他产品。
+    $expected = 'LocalAppDataFolder/' + $spec.App
+    $path = [IO.Path]::Combine($Repo,'docs','evidence',$spec.Archive,'静态核验.json')
     $stream = Open-TrialOriginal $path
     try {
         if ($stream.Length -gt 64KB) { throw '验收回执超限' }
@@ -74,12 +125,15 @@ function Get-TrialProduct([string]$Repo, [bool]$Acceptance) {
     $digest = $proof.msiSha256
     $count = $proof.verified
     if ($digest -isnot [string] -or $digest -cnotmatch '\A[a-f0-9]{64}\z' -or
-        $proof.root -cne 'LocalAppDataFolder/BandiW19Acceptance' -or $proof.version -cne '0.1.0' -or
+        $proof.root -cne $expected -or $proof.version -cne '0.1.0' -or
         ($count -isnot [int] -and $count -isnot [long]) -or $count -lt 1 -or $count -gt 1024 -or
         $count -ne $proof.files) { throw '验收回执不符' }
-    $folder = 'Bandi-W19-Acceptance-0.1.0-' + $digest.Substring(0,12)
-    return @{ Name='Bandi W19 Acceptance'; Feature='BandiAcceptance'; Registry='Software\Bandi\W19Acceptance\Components'
-        Components=[int]$count; Digest=$digest; Original=[IO.Path]::Combine($Repo,'release',$folder,'Bandi-W19-accept.msi') }
+    # 位置由固定规格、固定版本和已核实的十六进制摘要前缀组成。后续仍要锁住整份原件核实完整摘要。
+    $folder = $spec.Prefix + '-0.1.0-' + $digest.Substring(0,12)
+    $result = @{ Name=$spec.Name; Feature=$spec.Feature; Registry=$spec.Registry
+        Components=[int]$count; Digest=$digest; Original=[IO.Path]::Combine($Repo,'release',$folder,$spec.File) }
+    if ($spec.ContainsKey('UpgradeCode')) { $result.UpgradeCode = $spec.UpgradeCode }
+    return $result
 }
 
 # 用原件的产品编号和本次目标的功能名查登记，只返回公开名称、版本和状态，产品编号与账户信息不进入回执。
@@ -124,7 +178,7 @@ function Get-TrialComponentCount($Product) {
 # 锁定脚本所在仓库的原始交付，核对完整摘要后才读安装登记。返回固定范围的核验结果，不读取已安装应用资料。
 function Test-InstalledTrial {
     $repo = [IO.Path]::GetDirectoryName($PSScriptRoot)
-    $product = Get-TrialProduct $repo ([bool]$Accept)
+    $product = Get-TrialProduct $repo $script:registrationMode
     $path = $product.Original
     $source = Open-TrialOriginal $path
     $installer = $null
@@ -136,7 +190,8 @@ function Test-InstalledTrial {
         finally { $hasher.Dispose() }
         if ($digest -cne $product.Digest) { throw '原包不符' }
         $installer = New-Object -ComObject WindowsInstaller.Installer
-        $code = Read-TrialProductCode $installer $path
+        $upgrade = if ($product.ContainsKey('UpgradeCode')) { $product.UpgradeCode } else { '' }
+        $code = Read-TrialProductCode $installer $path $upgrade
         # 仅合并独立通过的登记和组件证据。安装树上实际运行文件另由调用端按已验清单核对。
         $result = Read-TrialRegistration $installer $code $product
         $result.msiSha256 = $digest
@@ -148,7 +203,18 @@ function Test-InstalledTrial {
 }
 
 try {
-    if ($args.Count -ne 0 -or [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
+    # 系统 PowerShell 5.1 以 -File 调用高级脚本时没有未绑定参数变量，严格模式下取其长度会误拒所有已安装版本。
+    # 保留原 -File 单开关，改用一个明确用途参数收集完整开关，拒绝缩写、混用、显式假值和通用开关。
+    $script:registrationMode = 'Trial'
+    if ($PSBoundParameters.Count) {
+        if ($PSBoundParameters.Count -ne 1 -or !$PSBoundParameters.ContainsKey('Purpose') -or $Purpose.Count -ne 1 -or
+            $Purpose[0] -cnotin @('-Accept','-Candidate','-Candidate2','-Candidate3','-Candidate4','-Candidate5','-Candidate6','-Candidate7','-Candidate8','-Native')) {
+            throw '核验用途无效'
+        }
+        $script:registrationMode = $Purpose[0].Substring(1)
+    }
+    # 仍只允许 64 位 Windows 读取当前用户安装原件和固定产品登记。
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
         ![Environment]::Is64BitProcess) { throw '不支持的核验环境' }
     # Node 将据此变量检查实体文件，必须先与系统提供的位置完全相同。禁止回退到用户传入的其它路径。
     $local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)

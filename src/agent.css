@@ -1,0 +1,79 @@
+.agentDesk .mobileJobs{display:none}
+.agentDesk .top{gap:8px}
+.agentDesk .top h2{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.agentWelcome{align-items:center;justify-content:center;gap:10px;text-align:center;padding:40px 0}
+.agentWelcome h1{font-size:23px;line-height:1.4;margin:10px auto 0;overflow-wrap:anywhere}
+.agentWelcome p{color:var(--dim);margin:0 0 16px;font-size:14px;line-height:1.6}
+.agentWelcome button{border:1px solid var(--line-strong);padding:12px 15px;background:var(--bg-input);border-radius:12px;width:min(390px,100%);font-size:13.5px;text-align:left}
+.agentWelcome button:hover{background:var(--bg-hover)}
+.agentWelcome button svg{color:var(--dim)}
+.agentTools,.agentHint{max-width:860px;margin:0 auto 10px;color:var(--ink-secondary);font-size:12px;flex-wrap:wrap}
+.agentTools summary{cursor:pointer;width:fit-content}
+.agentTools>.row{margin-top:8px;flex-wrap:wrap}
+.taskContext{display:flex;gap:10px;align-items:center;flex-wrap:nowrap}
+.taskContext:empty{display:none}
+.taskContext strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;color:var(--ink)}
+.taskContext .link,.taskContext span{white-space:nowrap;flex:none}
+.taskList select{width:48%;min-width:0;border-radius:7px;padding:6px;border:1px solid var(--line);color:var(--ink);background:var(--bg-input);font-size:12px}
+.taskList>.row{margin-bottom:8px}
+.taskList .jobLink[aria-pressed=true]{background:var(--pale);border-radius:7px;color:var(--accent-text)}
+.taskList .jobLink small{font-weight:400;font-size:11px;margin:4px 0;overflow-wrap:anywhere}
+.taskList .jobLink span{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.agentTools label,.agentOptions label{display:flex;gap:5px;align-items:center}
+.agentTools label,.agentOptions input[type=checkbox]{cursor:pointer}
+.agentTools input,.agentOptions input[type=checkbox]{accent-color:var(--accent);margin:0}
+.agentTools select,.agentOptions select,.agentDesk select{max-width:160px;border-radius:7px;border:1px solid var(--line);padding:5px;color:var(--ink-secondary);background:var(--bg-input);font-size:12px}
+.agentDesk .composeFooter>.row{gap:5px}
+.agentDesk .hint svg{width:13px;margin-right:5px}
+.agentOptions>label,.agentOptions>.row{margin:14px 0;display:flex;flex-wrap:wrap;gap:8px;font-size:13px}
+.agentOptions textarea,.permissionBox input{padding:8px;border:1px solid var(--line-strong);background:var(--bg-input);border-radius:8px}
+.agentAside .stackTags{flex-wrap:wrap;gap:4px;margin:10px 0}
+.agentAside .projectChoices button.row{display:flex;align-items:center;gap:5px}
+.projectChoices svg{width:13px;color:var(--dim)}
+.jobLink{display:block;width:100%;text-align:left;padding:9px 4px;font-size:13px;border-top:1px solid var(--line)}
+.jobLink span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:5px}
+.agentAside summary,.agentJob summary{cursor:pointer;font-size:13px;line-height:1.6}
+.agentAside .detailCard p{font-size:12px}
+.agentJob{scroll-margin-top:12px}
+.agentJob .assignment{margin:9px 0;overflow-wrap:anywhere}
+.assignment p{white-space:pre-wrap;line-height:1.5;margin:6px 0}
+.assignment small{color:var(--ink-secondary);line-height:1.5}
+.agentJob .agentMeta{margin-bottom:10px}
+.agentMeta .running{color:var(--accent-text);background:var(--pale)}
+.agentMeta .ended{color:var(--green)}
+.jobSteps{margin:7px 0;color:var(--ink-secondary);font-size:12px;text-align:left}
+.jobSteps summary{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.jobSteps details{padding-left:14px}
+.jobSteps pre,.permissionBox pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:270px;overflow:auto;padding:10px;line-height:1.6;font-size:12px;background:var(--bg-card-subtle);border-radius:8px}
+.jobFoot{margin-top:10px;gap:15px;flex-wrap:wrap}
+.jobFoot button{font-size:12px}
+.permissionBox{border:1px solid var(--accent-border);background:var(--pale);padding:14px;margin:10px 0;border-radius:12px}
+.permissionBox .row{flex-wrap:wrap;margin-top:8px}
+.agentDesk .msg{background:transparent;max-width:100%;padding:0;display:block}
+.msg.markdown{white-space:normal;overflow-wrap:anywhere;text-align:left;min-width:0}
+.markdown p,.markdown ul,.markdown ol,.markdown blockquote,.markdown h1,.markdown h2,.markdown h3{margin:.7em 0;line-height:1.75}
+.markdown h1,.markdown h2,.markdown h3{font-size:1.13em}
+.markdown ul,.markdown ol{padding-left:1.6em}
+.markdown>:first-child{margin-top:0}
+.markdown>:last-child{margin-bottom:0}
+.markdown blockquote{border-left:3px solid var(--accent-border);padding-left:12px;color:var(--ink-secondary)}
+.markdown :not(pre)>code,.inlinePath{border-radius:5px;padding:2px 4px;font:12px/1.6 ui-monospace,monospace;background:var(--bg-input-soft)}
+.inlinePath{color:var(--accent-text);overflow-wrap:anywhere;max-width:100%;text-align:left}
+.mdTable{overflow:auto;margin:12px 0}
+.mdTable table{border-collapse:collapse;width:100%;font-size:13px}
+.mdTable td,.mdTable th{border:1px solid var(--line-strong);padding:6px 10px;min-width:75px}
+.mdTable th{background:var(--bg-input-soft)}
+.codeBlock{border:1px solid var(--line-strong);border-radius:10px;overflow:hidden;margin:10px 0;background:var(--bg-card-subtle)}
+.codeBlock>.spread{padding:7px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--ink-secondary)}
+.codeBlock svg{width:14px}
+.codeBlock pre{padding:13px;margin:0;max-height:48vh;overflow:auto;white-space:pre;font:12px/1.7 ui-monospace,monospace;color:var(--ink)}
+.hljs-comment,.hljs-meta{color:var(--dim)}
+.hljs-keyword,.hljs-title,.hljs-attr,.hljs-built_in{color:var(--accent-text);font-weight:600}
+.hljs-addition,.hljs-string{color:var(--green)}
+.hljs-deletion,.hljs-number,.hljs-literal{color:#c66b35}
+dialog.codePreview{width:min(900px,90vw);height:fit-content;max-height:85vh;margin:auto;border-radius:14px;padding:18px;overflow-wrap:anywhere}
+@media(max-width:1120px){
+  .agentDesk .mobileJobs{display:flex}
+  .agentAside.open{display:block!important;position:absolute;top:55px;right:12px;bottom:10px;z-index:5;box-shadow:0 10px 35px #0003;width:300px;padding:10px;overflow:auto}
+  .agentDesk .top .tag{display:none}
+}

@@ -14,8 +14,9 @@ function activate() {
   // 防止开发脚本和重定向位置借用测试权限。没有本轮启动号时连外部指定的用户目录都不检查。
   if(!process.env.BANDI_W19_TRIAL)return false
   if([bin,folder].some(dir=>!lstatSync(dir).isDirectory()||relative(dir,realpathSync.native(dir))))return false
-  const consume=accept?consumeAcceptance:consumeTrial
-  const scope=consume(process.env,app.getPath('userData'))
+  const w20=typeof __W20_CANDIDATE__==='boolean'&&__W20_CANDIDATE__
+  const profilePath=app.getPath('userData')
+  const scope=accept?consumeAcceptance(process.env,profilePath,w20):consumeTrial(process.env,profilePath)
   // 只携带与票据共同核实的定位信息。认证、模型和外部地址不会传入应用。
   const host=accept?{BANDI_PROJECT_CHANNEL:process.env.BANDI_PROJECT_CHANNEL,
     BANDI_WORKBENCH_GIT:process.env.BANDI_WORKBENCH_GIT||'',BANDI_CODEX_RUNTIME:process.env.BANDI_CODEX_RUNTIME,

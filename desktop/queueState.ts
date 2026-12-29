@@ -5,6 +5,7 @@ import {meterBlock,meterView} from './queueMeter'
 import {descendants} from './queueImpact'
 import {isApprovalStore,isReviewStore} from './records'
 import {binding} from './reviewRecords'
+import {readingPorts} from './queueReadingBridge'
 
 // 专用服务以自己的数据库连接登记，不能用历史消息、标题或文件名猜测。窗口无开关，服务重开必须重新登记。
 const projects=new WeakSet<DatabaseSync>()
@@ -110,6 +111,13 @@ export function options(db:DatabaseSync,item:Item) {
   // 只检查审批表会漏掉启动到首份申请之间的空档，失联后还能伪造退款。专用包只接受停止意图，不提供模拟回执。
   if (isIsolatedProject(db)) {
     if (state==='running'&&!locked) actions.push('stop')
+    // 普通问题本地受理后可能一直缺证。仅没有预留的本题可取回原稿，已停止或失联不能伪装成未发。
+    const reading=readingPorts.get(db)
+    if (reading&&!item.taskId&&!step&&item.source.questionReceipt&&!item.attemptId&&(state==='queued'||state==='paused')) {
+      actions.push('withdraw')
+      // 原受控模式一律禁用恢复，导致撤回前题后未发的下一题只能再次撤回。仅本人已核实的未启动后题可重新排队。
+      if (reading.canResumeQuestion(item)) actions.push('resume')
+    }
     return {actions,signals,canFollow:false}
   }
   // 旧逻辑仅按占用中的尝试限制模拟按钮。拒绝后先停再重试会换尝试号，导致原回执失联且步骤可被模拟完成。

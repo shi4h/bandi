@@ -117,6 +117,28 @@ class ReportTests(unittest.TestCase):
             row['原件']['安装']['文件数'] += 1
         self.denied(rows)
 
+    def test_candidate_identity(self):
+        """以同一份虚构安装回执验证所有版本的身份隔离。旧开关和新对象只能证明自己的产品及对应安装根。"""
+        registrations = [
+            (False, 'Bandi W19 Acceptance', 'BandiW19Acceptance'),
+            (True, 'Bandi W20 Candidate', 'BandiW20Candidate'),
+            (report.W20_R2, 'Bandi W20 Candidate 2', 'BandiW20Candidate2'),
+            (report.W20_R3, 'Bandi W20 Candidate 3', 'BandiW20Candidate3'),
+            (report.W20_R4, 'Bandi W20 Candidate 4', 'BandiW20Candidate4'),
+            (report.W20_R5, 'Bandi W20 Candidate 5', 'BandiW20Candidate5'),
+            (report.W20_R6, 'Bandi W20 Candidate 6', 'BandiW20Candidate6'),
+            (report.W20_R7, 'Bandi W20 Candidate 7', 'BandiW20Candidate7'),
+            (report.W20_R8, 'Bandi W20 Candidate 8', 'BandiW20Candidate8'),
+        ]
+        for selected, product, folder in registrations:
+            proof = _receipt()
+            proof['安装'].update(产品=product, 安装位置='LocalAppDataFolder/' + folder)
+            report._proof(proof, candidate=selected)
+            # 整体错选、数字冒充布尔开关及字符串冒充身份对象都应拒绝，不能由安装回执反推调用方的版本。
+            others = [marker for marker, _, _ in registrations if marker is not selected]
+            for wrong in [*others, 0, 1, 6, 7, 8, product, folder, '--r6', '--r7', '--r8', None]:
+                self.assertRaises(report.Invalid, report._proof, proof, candidate=wrong)
+
     def test_order_and_copy(self):
         """时间与内容分别防重，连同顺序核对，不能只检查九个文件名互不相同。"""
         rows = _nine()

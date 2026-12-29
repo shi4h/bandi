@@ -57,13 +57,13 @@ class ApprovedRun:
         return result
 
 
-def _observations(value, states):
+def _observations(value, states, *, completed=0):
     """只认固定场景的计数及回执关系，拒绝未知字段或正文混入待归档结构。"""
     writes = int(states[0] == "成功")
     commands = int(len(states) == 2 and states[-1] == "成功")
     count = writes + commands
     target = {"写入": writes, "命令启动": commands, "命令正常退出": commands, "允许": count,
-              "拒绝": int("已拒绝" in states), "已领取": count, "回执": count, "已完成步骤": 0,
+              "拒绝": int("已拒绝" in states), "已领取": count, "回执": count, "已完成步骤": completed,
               "下游未启动": 1, "用户原备注保留": True, "后端约定未变": True, "动作": []}
     for index, state in enumerate(states):
         # 拒绝和申请阶段没有成功回执。命令成功才有退出码，且必须回指同一次写入。
@@ -86,7 +86,7 @@ def _environment(root):
 
 
 @contextmanager
-def _controller(root, *, manual=False, workbench=None, windows=None):
+def _controller(root, *, manual=False, workbench=None, windows=None, without_git=False):
     """仓内受控驱动仅接受固定场景。Windows 核验端另需核对系统登记，日常服务仍只得到本轮隔离根。"""
     c.require(type(manual) is bool, "WINDOW_PLATFORM")
     executable = shutil.which("node.exe")
@@ -95,7 +95,16 @@ def _controller(root, *, manual=False, workbench=None, windows=None):
     c.require(binary.name.lower() == "node.exe" and binary.is_file() and ROOT not in binary.parents, "WINDOW_NODE")
     # 只执行仓内固定驱动，标准错误不入报告，绝不向此进程传送模型、地址、认证或第三方回包。
     env = _environment(root)
+    c.require(type(without_git) is bool, "WINDOW_PLATFORM")
+    if without_git:
+        # 只限定本试验的子进程环境，模拟未找到可信 Git，不改变本机安装、PATH 或其他窗口的工具。
+        c.require(windows in ('candidate', 'candidate-stage') and not manual, "WINDOW_PLATFORM")
+        env['PATH'] = str(Path(env['SystemRoot']) / 'System32')
     if windows is not None:
+        # W20 独立安装产品仍用原受控驱动，候选用途不会由应用页或工作目录决定。
+        if windows in ('candidate-stage', 'candidate'):
+            env['BANDI_W20_CANDIDATE'] = '1'
+            windows = 'installed' if windows == 'candidate' else 'stage'
         c.require(windows in ('stage', 'installed') and workbench is not None, "WINDOW_PLATFORM")
         env['BANDI_WIN_ACCEPTANCE'] = windows
         # 只有实装控制器核对当前用户的固定产品。应用环境从空白重建，绝不继承这里的本机路径。
@@ -126,7 +135,10 @@ def _controller(root, *, manual=False, workbench=None, windows=None):
             raise ValueError("WINDOW_INPUT") from None
         # 实窗手动等待时不能用演练超时代替本人退出。外发、原生启动和操作管道仍有各自独立时限。
         # 进度通道只等待一次本机确认，不能因手动入口放任中转线程无限占用。个人验证另含四道题的时间。
-        timeout = 12 if workbench and "progress" in request else None if manual else 260 if workbench else 65
+        # 多个任职、文档与四句组合需分别核验，只调整控制器总等待。每个外发回合及进度通道仍有原时限。
+        separate_posts = windows and request.get("scenario") == "w20" and request.get("mode") in (
+            "org", "paper", "paper-full", "memory", "qread", "qone", "qtwo", "qchat-one", "qchat-two", "org-roots", "qrule", "qchain", "qcut", "qhold", "qgate", "qgate-file", "queue-expire", "doc-expire", "org-expire", "export-expire", "qstop", "qisolate", "qplan", "qplan-local", "qsuccession", "qsuccession-local", "docdesk", "docdesk-full", "docdesk-nogit", "docdesk-local", "docdesk-full-local", "docdesk-nogit-local", "qhead", "qtransfer", "qproposals", "qamend", "qamend-next", "qwire", "qwire-next", "qmemory", "qreceive", "qquota", "paper-conflict", "paper-native")
+        timeout = 12 if workbench and "progress" in request else None if manual else 1080 if separate_posts else 260 if workbench else 65
         reply = incoming.get(timeout=timeout)
         c.require(type(reply) is dict, "WINDOW_EOF")
         phase = reply.get("failed")
@@ -140,7 +152,11 @@ def _controller(root, *, manual=False, workbench=None, windows=None):
             if windows and point in ('win-accept-parallel', 'win-accept-ime', 'win-accept-metrics', 'win-accept-window',
                                      'win-accept-basic', 'win-accept-drift', 'win-accept-checkout', 'win-accept-panel',
                                      'win-accept-expiry', 'workbench-window', 'live-window', 'project-window-trial',
-                                     'win-input', 'win-window', 'win-terminal', 'win-trial-navigation'):
+                                     'win-input', 'win-window', 'win-terminal', 'win-trial-navigation',
+                                     'w20-ownership', 'w20-ownership-state', 'w20-brief-live', 'w20-fail-desk',
+                                     'w20-return-check', 'w20-pending-exit', 'w20-timeout', 'w20-timeout-state', 'w20-timeout-proof',
+                                     'w20-stale-view', 'w20-stale-view-frame', 'project-delivery-window',
+                                     'w20-desk-exercise', 'w20-desk-project'):
                 label = point.split('-')[-1].upper()
                 if type(reason) is str and re.fullmatch('IME_[A-Z]+|TimeoutError|ERR_ASSERTION|CHECK', reason):
                     raise ValueError('WIN_' + label + '_' + reason.upper() + source)
@@ -179,7 +195,7 @@ def _controller(root, *, manual=False, workbench=None, windows=None):
     c._finished_pipe(reader, incoming)
 
 
-def _confirmed(scenario, result, *, delivery_width=None):
+def _confirmed(scenario, result, *, delivery_width=None, desk=False):
     """按三种场景逐项查验独立计数、原件、结算和未启动的复核，返回仅含脱敏观察值的记录。"""
     width, writes, commands = SCENARIOS[scenario]
     if delivery_width is not None:
@@ -202,7 +218,10 @@ def _confirmed(scenario, result, *, delivery_width=None):
         _observations(evidence["命令待批"], ["成功", "待授权"])
     else:
         c.require(evidence["写入后"] is None and evidence["命令待批"] is None, "EFFECT")
-    _observations(evidence["结果"], (["成功"] if writes else []) + ["成功" if commands else "已拒绝"])
+    # 普通工作区自行结算后才能查最后一份快照。专用演练仍保留零完成断言，两组不得互换。
+    c.require(type(desk) is bool and (not desk or delivery_width == 1280 and writes == commands == 1), "WINDOW_SCOPE")
+    states = (["成功"] if writes else []) + ["成功" if commands else "已拒绝"]
+    _observations(evidence["结果"], states, completed=int(desk))
     return dict(evidence, 开发结算=result["settled"])
 
 

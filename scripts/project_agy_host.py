@@ -63,15 +63,17 @@ class Reviewer:
                              '全新会话': True, '专用配置命中': True, '工具请求': 0, '原生模式': 'plan',
                              '配置与空目录未变': True, '独立作业结束': True})
 
-    def preflight(self):
-        """两个空环境各自完成随机配置核验。未选资料、测试替身和旧标记在工作区之外，未获目录或扩展权限。"""
+    def preflight(self, *, current=None):
+        """两个空环境各自核验。W20 手动交接须通过 current 重查原件和本人决定，失效即停止。"""
         # 进程可能在握手前失联。若按有没有模型辨认曾否启动，就允许同一授权重复启动预检。
         with self._lock:
             require(not self._started, 'SPENT')
             self._started = True
+        # W19 在项目发起前单独完成挑战。手动交接已绑定二版，启动和每次收发也必须重验同一次资格。
+        guard = current if current is not None else lambda: None
         for index, challenge in enumerate(CHALLENGES):
             then = monotonic()
-            with launch(self.binary, lambda: None, then + 85) as (guest, peer):
+            with launch(self.binary, guard, then + 85) as (guest, peer):
                 # 预检没有业务预留。未认证只使本批失效，不能据此为后续任务生成未启动证明。
                 require(peer is not AUTHENTICATION_REQUIRED, 'IDENTITY')
                 self._claim(peer, guest, token_hex(12))
@@ -84,8 +86,9 @@ class Reviewer:
         """只返回当前进程内两轮核验仍有效的状态，不制作可由旧库或下一次运行还原的通行凭据。"""
         return self.active and len(self.reports) >= 2 and monotonic() < self.until
 
-    def review(self, packet, permit):
-        """只接收经原任务宿主绑定的二版。每次发收及静默等待期间重查资格，失联时不补发或伪造未启动。"""
+    def review(self, packet, permit, *, observed=None):
+        """只接收原任务二版 packet，按 permit 重核权。可选 observed 仅核对本次复核在途摘要，不能签发权限或重发。"""
+        require(observed is None or callable(observed), 'OBSERVER')
         require(self.eligible(), 'NOT_READY')
         frozen = deepcopy(packet)
         facts = project(frozen)
@@ -107,8 +110,18 @@ class Reviewer:
             with launch(self.binary, current, then + 85) as (guest, peer):
                 if peer is not AUTHENTICATION_REQUIRED:
                     links = self._claim(peer, guest, nonce)
+                    prompt = question(facts, nonce)
+
+                    def witness():
+                        """原业务收到带号正文后复验本轮许可，观察只拿到不可续接的摘要副本，前后都须原服务在场。"""
+                        current()
+                        require(observed(links.copy()) is True, 'OBSERVER')
+                        current()
+                        return True
+
                     # 只有重新投影的四项虚构材料可以进客户端。命令、审批与原生操作均没有应答分支。
-                    answer = result(peer.ask(question(facts, nonce)), nonce, guest.code)
+                    body = peer.ask(prompt) if observed is None else peer.ask(prompt, observed=witness)
+                    answer = result(body, nonce, guest.code)
             # 之前明确未认证也会断管、一直占用名额。只有未投递、无尾帧、作业干净退出且末次核权通过才回传原号。
             if peer is AUTHENTICATION_REQUIRED:
                 self.active = False

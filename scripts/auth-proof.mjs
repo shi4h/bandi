@@ -139,14 +139,26 @@ export async function facts({app,profile,database,projectDelivery},delivery=fals
   },{profile,database,delivery})
 }
 
-/** 对照模板、后端原件和宿主操作数。交付模式只在 W17 开发步骤结算前使用，此时独立复核尚未启动。 */
+/** 专用工作台在交还人工决定之前查账，开发步骤仍未结算。调用方不能自行指定其他完成数。 */
 export async function snapshot(ui,expected,writes,checks,delivery=false) {
+  return operationSnapshot({ui,expected,writes,checks,delivery,completed:0})
+}
+
+/** 普通工作区由服务直接结算。只在写、测都完成且原服务确认后核该一步，下游仍未启动。 */
+export async function settledSnapshot(ui) {
+  assert.ok(ui.project&&ui.projectDelivery===true)
+  await ui.project.confirmed()
+  return operationSnapshot({ui,expected:after,writes:1,checks:1,delivery:true,completed:1})
+}
+
+/** 对照两份原件、宿主计数和原库回执。原来把服务已结算的实窗强按未结算读取会误报，两个时点分别严格核对。 */
+async function operationSnapshot({ui,expected,writes,checks,delivery,completed}) {
   const actual=readFileSync(ui.paths.template,'utf8')
   assert.equal(actual,expected)
   assert.equal(readFileSync(ui.paths.agreement,'utf8'),'姓名,房间,电话\n')
   const counted=calls(ui),ledger=await facts(ui,delivery)
   assert.deepEqual(counted,{写入:writes,命令启动:checks,命令正常退出:checks})
-  assert.equal(ledger.已完成步骤,0)
+  assert.equal(ledger.已完成步骤,completed)
   if (delivery) assert.deepEqual([ledger.计量数,ledger.模拟事件],[1,0])
   else assert.equal(ledger.模拟调用,1)
   assert.equal(ledger.下游未启动,1)

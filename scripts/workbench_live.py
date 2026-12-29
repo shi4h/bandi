@@ -67,6 +67,11 @@ def _review(exchange, reviewer, ready, reservation, *, installed=False):
 
 def _run(mode, exchange, target, reviewer, *, installed=False):
     """按 mode 等待原窗逐次确认，再生成一次原生提议。installed 只决定完整复核的回执范围，未发起项目则直接返回。"""
+    # 原手动路径收到开发回执即退出控制器，导致本人不能继续独立复核。只有指定实装用途延长原管道。
+    exercises = ('w20-accept', 'w20-changed', 'w20-stale', 'w20-desk-accept', 'w20-desk-fail')
+    manual_delivery = installed and mode in ('manual', *exercises)
+    if mode in exercises or manual_delivery:
+        require(installed and mode in ('manual', *exercises) and reviewer is None, 'WINDOW_SCOPE')
     accepted = exchange(dict(scenario='workbench', mode=mode))
     if mode == 'manual' and _strict(accepted, dict(unused=True)):
         return dict(项目='未发起')
@@ -87,6 +92,14 @@ def _run(mode, exchange, target, reviewer, *, installed=False):
     require(mode != 'stop', 'MISSED_STOP')
     if mode == 'verify':
         result, more = _review(exchange, reviewer, ready, reservation, installed=installed)
+    elif manual_delivery:
+        # 仅在本人明确要求交接后才允许验证。自动化复验与本人操作使用不同的结果结构。
+        from .w20_delivery import finish_manual
+        if mode == 'manual':
+            result, more = finish_manual(exchange, ready, reservation)
+        else:
+            # 普通工作区复验与双仓专用入口共用同一完整交付判据，外层原件仍分别标出真实入口。
+            result, more = finish_manual(exchange, ready, reservation, exercise=mode)
     else:
         require(ready.get('settled') in ('stopped', 'done'), 'SETTLEMENT')
         result, more = ready, dict(本人决定=ready['settled'])

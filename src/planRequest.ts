@@ -18,6 +18,8 @@ function intentKey(command:PlanCommand){
 function complete(command:PlanCommand,answer:PlanAnswer){
   if(answer.problem||command.kind==='close')return true
   if(command.kind==='list')return !!answer.list
+  // 验证不是打开草案，必须收到给原任务的版本回执，不能借通用提示解除未决状态。
+  if(command.kind==='checkLoginForm')return answer.taskId===command.taskId&&answer.version===command.version&&!!answer.notice
   if(command.kind==='split')return !!answer.list&&Array.isArray(answer.parts)
   // 拆单与编辑可以收到精简回执。读草案和重新比较仍需可供当前窗口展示的模型。
   if(command.kind==='batch')return !!(answer.draftIds?.length||answer.notice)

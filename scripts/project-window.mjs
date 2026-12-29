@@ -5,7 +5,7 @@ import {existsSync,lstatSync,mkdirSync,realpathSync,writeFileSync} from 'node:fs
 import {tmpdir} from 'node:os'
 import {basename,dirname,isAbsolute,join,relative} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
-import {after,prior,snapshot} from './auth-proof.mjs'
+import {after,prior,snapshot,settledSnapshot} from './auth-proof.mjs'
 import {locate,panel,read,shot} from './auth-window.mjs'
 import {button,sameLocation} from './home-check.mjs'
 
@@ -92,7 +92,9 @@ export async function projectShot(ui,output,label) {
 
 /** 核实本轮调用探针、真实文件和独立账本，只返回受限统计与动作状态，丢弃正文、编号及绝对时刻。 */
 async function observe(ui,writes,checks,denied=0) {
-  const data=await snapshot(ui,writes?after:prior,writes,checks,ui.projectDelivery===true)
+  // 普通首启交付的服务完成结算才读最终回执，旧专用演练仍须在回交决定前证明尚未完成。
+  const data=ui.project&&checks===1?await settledSnapshot(ui):
+    await snapshot(ui,writes?after:prior,writes,checks,ui.projectDelivery===true)
   const count=writes+checks
   assert.deepEqual([data.允许,data.拒绝,data.已领取,data.回执],[count,denied,count,count])
   assert.ok(data.用户原备注保留&&data.后端约定未变)

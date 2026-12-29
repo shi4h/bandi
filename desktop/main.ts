@@ -1,11 +1,14 @@
 import {app,dialog,shell,BrowserWindow,ipcMain,utilityProcess,type IpcMainInvokeEvent} from 'electron'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
+import type {AgentCommand} from '../shared/agent'
+import {nativeTools,nativeWindows} from './nativeMode'
 import {pathToFileURL} from 'node:url'
-import {actions,type Action,type CodexStatus,type ProjectStatus} from '../shared/local'
+import {actions,codeExtensions,toolOperation,type ToolOperation,type ToolSettings,projectSelection,type ProjectSelection,type Action,type CodexStatus,type ProjectStatus} from '../shared/local'
 import {trusted,type HostAnswer} from './channel'
 import {orgActions,type OrgAction,type OrgAnswer} from '../shared/org'
 import {CheckoutHost,type CheckoutWire} from './checkoutHost'
+import {organizationQuestionCommand,type OrganizationQuestionCommand,type OrganizationQuestionResult} from '../shared/organizationQuestion'
 import type {CheckoutResponse} from './checkoutService'
 import {authCommand,type AuthCommand,type AuthAnswer} from '../shared/auth'
 import {reviewCommand,type ReviewCommand,type ReviewAnswer} from '../shared/review'
@@ -26,14 +29,18 @@ if (trial && app.getPath('userData')!==__ORG_PROFILE__) throw Error('测试目�
 declare const __LIVE_PROFILE__:string
 const live=typeof __LIVE_PROFILE__==='string'
 if (live&&(trial||app.getPath('userData')!==__LIVE_PROFILE__)) throw Error('问答目录不匹配')
-// 同窗专用构建沿用独立双仓新库。旧预览、个人专用库与项目演练均不能由环境变量切换模式。
-declare const __WORKBENCH__:boolean
-const workbench=typeof __WORKBENCH__==='boolean'&&__WORKBENCH__
-if(workbench&&(!delivery||live))throw Error('同窗能力不完整')
-const runtime=live||workbench?process.env.BANDI_CODEX_RUNTIME:undefined
+// 同窗能力由编译期固定。Mac 组织库仅接入个人问答，双仓包另有项目执行通道。
+declare const __WORKBENCH__:boolean|'questions'
+declare const __W20_CANDIDATE__:boolean
+// 原生客户端注册和旧控制器互斥。项目、选材和设置须经同一构建能力核准。
+const workbench=typeof __WORKBENCH__!=='undefined'&&__WORKBENCH__
+const projectWorkbench=workbench===true
+if(workbench==='questions'&&(!trial||approval||live))throw Error('问答工作台目录不符')
+if(projectWorkbench&&(!delivery||live))throw Error('同窗能力不完整')
+const runtime=!nativeTools&&(live||workbench)?process.env.BANDI_CODEX_RUNTIME:undefined
 if (live||workbench) delete process.env.BANDI_CODEX_RUNTIME
 // 服务重连只读队列状态。随机握手不应留在渲染进程、终端或用户启动的测试命令环境中。
-const projectEnv=workbench?{BANDI_PROJECT_CHANNEL:process.env.BANDI_PROJECT_CHANNEL,
+const projectEnv=projectWorkbench?{BANDI_PROJECT_CHANNEL:process.env.BANDI_PROJECT_CHANNEL,
   BANDI_WORKBENCH_GIT:process.env.BANDI_WORKBENCH_GIT}:undefined
 if(workbench){
   delete process.env.BANDI_PROJECT_CHANNEL
@@ -45,7 +52,7 @@ let win:BrowserWindow
 let worker:Electron.UtilityProcess|undefined
 let files:CheckoutHost|undefined
 let next=0, exiting=false
-type Reply=HostAnswer&Partial<CheckoutResponse>&{organization?:OrgAnswer,action?:AuthAnswer,delivery?:ReviewAnswer,impact?:ExitImpact,codex?:CodexStatus,projectRun?:ProjectStatus}
+type Reply=HostAnswer&Partial<CheckoutResponse>&{organization?:OrgAnswer,organizationQuestion?:OrganizationQuestionResult,action?:AuthAnswer,delivery?:ReviewAnswer,impact?:ExitImpact,codex?:CodexStatus,projectRun?:ProjectStatus,tools?:ToolSettings}
 const replies=new Map<number,(value:Reply)=>void>()
 
 /** 核对发件窗口、主框架和打包入口；失效框架不能重新获得权限。 */
@@ -55,16 +62,21 @@ function check(event:IpcMainInvokeEvent) {
 }
 
 /** 通信序号只关联本次应答。文件核权专用消息不含键盘输入，超时后不重发任何操作。 */
-function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organization?:unknown;command?:AuthCommand|ReviewCommand}) {
+function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organization?:unknown;query?:OrganizationQuestionCommand;selection?:ProjectSelection;choice?:ToolOperation;command?:AuthCommand|ReviewCommand|AgentCommand}) {
   const seq=++next
   return new Promise<Reply>(resolve=>{
     const fail=()=>{replies.delete(seq);resolve({requestId:cmd.requestId??'',error:'OFFLINE'})}
     if (!worker) return fail()
     // 真实复核还需启动独立客户端，原八秒常在收件后过早显示离线。仅新双仓交接按一次完整期限等待。
     const acquiring=delivery&&typeof __PROJECT_DELIVERY__==='boolean'&&__PROJECT_DELIVERY__&&
-      cmd.op==='delivery'&&'command' in cmd&&cmd.command?.op==='handoff'
+      cmd.op==='delivery'&&'command' in cmd&&cmd.command&&'op' in cmd.command&&cmd.command.op==='handoff'
     // 等待上限不代表允许重发。服务关闭或迟到仍撤销原应答，其余本地操作沿用短时限。
-    const timer=setTimeout(fail,acquiring?110_000:8000)
+    // W20 本人点击后才会进行两次独立挑战。原 110 秒只够复核，过早离线会让使用者误以为没发出。
+    const manual=acquiring&&cmd.command&&'manualReview' in cmd.command&&cmd.command.manualReview===true
+    // 真实文档需要等待独立线程完整回执。只为当前候选确认与重做延长等待，超时原尝试继续占用。
+    const generating=(nativeWindows||typeof __W20_CANDIDATE__==='boolean'&&__W20_CANDIDATE__)&&['task.confirm','task.redo'].includes(cmd.op)
+    // 本机客户端收件期限为 120 秒。提前套用本地查询的八秒时限会在正常回报前断开，另给进程收尾时间，不重新领取。
+    const timer=setTimeout(fail,manual?290_000:generating&&nativeWindows?135_000:acquiring||generating?110_000:8000)
     replies.set(seq,value=>{clearTimeout(timer);replies.delete(seq);value?resolve(value):fail()})
     try {worker.postMessage({seq,cmd})} catch {clearTimeout(timer);fail()}
   })
@@ -75,8 +87,14 @@ function startService() {
   if (worker || exiting) return
   // 重连只恢复本机执行位置，失去原观察和管道后必须重新作出验证决定。
   const env=runtime?{...process.env,...projectEnv,BANDI_CODEX_RUNTIME:runtime}:process.env
-  worker=utilityProcess.fork(join(__dirname,'service.cjs'),[app.getPath('userData')],{serviceName:'班底本地服务',env})
+  worker=utilityProcess.fork(join(__dirname,'service.cjs'),[app.getPath('userData')],{serviceName:process.platform==='darwin'?'OnCue 本地服务':'班底本地服务',env})
+  const source=worker
   worker.on('message',msg=>{
+    // 只有本轮业务服务能报告解绑成功，回执超时也不得保留可重新展开的旧终端。
+    if(nativeWindows&&typeof msg.localRemoved==='string'&&worker===source) {
+      files?.revokeLocal(msg.localRemoved)
+      return
+    }
     if (approval&&typeof msg.actionChanged==='string') {
       // 工作台只收范围和重读提示，执行回执仍须从原项目核权读取。
       if (!win.isDestroyed()) {
@@ -138,12 +156,22 @@ async function revealExport(event:IpcMainInvokeEvent,action:Extract<Action,{op:'
 
 type PickSource=Extract<Action,{op:'chat.source'|'task.source'|'task.review'|'task.redo'|'source.pick'}>
 
-/** 原件路径只由系统选择器提供。历史回查一次限一份，重选任务或聊天资料可多选，每次返回先复核原框架。 */
+/** 由 event（IpcMainInvokeEvent）所属窗口按 action（PickSource）选择原件，返回服务预览 Promise<Reply>。路径仅来自系统选框。 */
 async function chooseSources(event:IpcMainInvokeEvent,action:PickSource) {
+  if(action.op==='source.pick'&&action.project) {
+    // 非 Mac 原生项目选取不受当前产品支持。按原请求号回传拒绝，避免把明确阻断误判成服务失联。
+    if(!nativeTools)return {requestId:action.requestId,error:'INVALID_REQUEST'} as const
+    const picked=await dialog.showOpenDialog(win,{title:'选择项目目录，仅预览根目录说明和项目清单',
+      properties:['openDirectory','dontAddToRecent']})
+    check(event)
+    return ask({...action,paths:picked.canceled?[]:picked.filePaths})
+  }
   const single=action.op==='chat.source'||action.op==='task.source'
   const title=single?'选择当时引用的原件，仅核对该版本和位置':
     action.op==='source.pick'?'选择本地资料（最多 8 份）':'重选本次任务引用的全部原件'
-  const picked=await dialog.showOpenDialog(win,{title,filters:[{name:'文本和表格',extensions:['md','txt','xlsx']}],
+  const extensions=['md','txt','xlsx']
+  if(nativeTools)extensions.push(...codeExtensions)
+  const picked=await dialog.showOpenDialog(win,{title,filters:[{name:nativeTools?'文本、代码和表格':'文本和表格',extensions}],
     properties:single?['openFile','dontAddToRecent']:['openFile','multiSelections','dontAddToRecent']})
   // 取消明确传空列表，不能携带先前的选区、旧授权或失效框架的路径。
   check(event)
@@ -160,12 +188,46 @@ async function intent(event:IpcMainInvokeEvent,raw:unknown) {
     files?.reset()
     startService()
   }
+  // 切换本机聊天先切断旧页输出，再等服务回执。否则原终端可能在新项目挂载时闪回。
+  if(nativeWindows&&parsed.data.op==='view.subscribe')files?.reset()
   if (parsed.data.op==='task.exportPrepare') return chooseExport(event,parsed.data)
   if (parsed.data.op==='task.exportReveal') return revealExport(event,parsed.data)
+  if(parsed.data.op==='project.add'||parsed.data.op==='project.remove') {
+    const action=parsed.data
+    if(!nativeTools)return {requestId:action.requestId,error:'INVALID_REQUEST'}
+    if(action.op==='project.add') {
+      const picked=await dialog.showOpenDialog(win,{title:'添加本地项目',buttonLabel:'添加项目',
+        message:'项目智能体在此目录工作，可按所选权限读取文件、执行命令并向模型提供上下文。',properties:['openDirectory','dontAddToRecent']})
+      check(event)
+      if(picked.canceled)return {requestId:action.requestId,viewId:action.viewId}
+      return ask({...action,paths:picked.filePaths})
+    }
+    // 移除只撤销本地目录关联。项目行已经显示名称和路径，页面仅向服务传递编号。
+    const choice=await dialog.showMessageBox(win,{message:nativeWindows?'从班底移除此项目？':'从 OnCue 移除此项目？',
+      detail:(nativeWindows?'此项目的手动终端会结束，请先保存工作。':'定时检查会关闭。')+
+        '磁盘文件、聊天记录和草稿会保留。重新添加同一文件夹即可恢复会话。',
+      buttons:['取消','移除项目'],cancelId:0,defaultId:0})
+    check(event)
+    if(choice.response!==1)return {requestId:action.requestId,viewId:action.viewId}
+    // 解绑可能已提交但回执丢失。先阻止旧页重新取得终端，明确被拒时只收起，成功或失联按已撤权收尾。
+    if(nativeWindows){
+      const finish=files?.removingLocal(action.projectId)
+      if(!finish)return {requestId:action.requestId,error:'SCOPE_DENIED'}
+      let rejected=false
+      try{
+        const result=await ask(action)
+        rejected=result.requestId===action.requestId&&!!result.error&&
+          ['OUTCOME_UNKNOWN','INVALID_REQUEST','SCOPE_DENIED','REVISION_CONFLICT'].includes(result.error)
+        return result
+      } finally {finish(rejected)}
+    }
+  }
   switch (parsed.data.op) {
     case 'chat.source':case 'task.source':case 'task.review':case 'task.redo':case 'source.pick':
       return chooseSources(event,parsed.data)
   }
+  // 只向使用本机客户端的工作台转发，其他构建没有处理项目智能体命令的资格。
+  if(parsed.data.op==='agent'&&!nativeTools)return {requestId:parsed.data.requestId,error:'INVALID_REQUEST'}
   return ask(parsed.data)
 }
 
@@ -175,7 +237,8 @@ function refreshInbox(action:OrgAction,result:OrgAnswer) {
   const {op}=action
   // 纯读取不触发刷新，防止总览和工作卡相互拉取。提交结果仍以服务重新核对为准。
   if (op==='plan'&&!['batch','edit'].includes(action.command.kind)) return
-  if (op==='queue'&&action.command.kind==='list') return
+  // 只读轮询没有业务变化；误广播会引起重复刷新和已选步骤丢焦点。提交与收件仍由服务通知原项目。
+  if (op==='queue'&&['list','reading'].includes(action.command.kind)) return
   if (['plan','queue','leadChange','remove','appoint','configure','refresh','withdraw','project','team','bind','deadline'].includes(op))
     win.webContents.send('inbox-change')
 }
@@ -206,6 +269,19 @@ async function organization(event:IpcMainInvokeEvent,raw:unknown) {
       win.webContents.send('queue-change')
   } else if (op==='remove') files?.reset(parsed.data.scopeId)
   return reply.organization??{requestId,error:reply.error??'OFFLINE'}
+}
+
+/** 用原主框架核对一项任职问答意图。令牌限定当前地址，错号或离线时只交回待核实，不读另一轮内容。 */
+async function organizationQuestion(event:IpcMainInvokeEvent,raw:unknown):Promise<OrganizationQuestionResult> {
+  check(event)
+  const parsed=organizationQuestionCommand.safeParse(raw)
+  if(!parsed.success)return {state:'unavailable'}
+  // 页面不得自行指定引擎实例或直接传入消息。服务按原范围、版本和本人选中的引用重组输入。
+  const requestId=randomUUID()
+  const reply=await ask({op:'organization.question',requestId,query:parsed.data})
+  check(event)
+  if(reply.requestId!==requestId||!reply.organizationQuestion)return {state:'unknown'}
+  return reply.organizationQuestion
 }
 
 /** 窗口只能提交受限意图，来源由主进程判断。失联、错号与重载后均不把答复交给下一页，更不能重发。 */
@@ -265,9 +341,10 @@ function bindDeliveryOwner(owner:BrowserWindow) {
   owner.once('closed',revoke)
 }
 
-/** 组织和个人导航共用唯一工作台，渲染层不能创建其他业务窗口。 */
+/** 创建并返回单个工作台（BrowserWindow），绑定导航、权限及退出核对。Mac 原生窗口按钮与其他入口共用关闭流程。 */
 function workspaceWindow() {
-  const owner=new BrowserWindow({width:1440,height:930,minWidth:900,minHeight:640,frame:false,show:false,
+  const owner=new BrowserWindow({width:1440,height:930,minWidth:900,minHeight:640,show:false,
+    ...(process.platform==='darwin'?{titleBarStyle:'hidden',trafficLightPosition:{x:13,y:11}}:{frame:false}),
     webPreferences:{preload:join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}})
   if (delivery) bindDeliveryOwner(owner)
   // 禁止任意导航、新窗口与运行时权限请求。
@@ -280,24 +357,52 @@ function workspaceWindow() {
   return owner
 }
 
+/** 唤回唯一工作台。最小化或隐藏后点击 Dock 与再次启动共用此入口，关窗清理期间不重建窗口。 */
+function focusWorkspace() {
+  if (exiting||win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  if (!win.isVisible()) win.show()
+  win.focus()
+}
+
 if (!app.requestSingleInstanceLock()) app.quit()
 else app.whenReady().then(()=>{
+  if(nativeTools&&process.platform==='darwin'&&!app.isPackaged)app.dock?.setIcon(join(__dirname,'oncue.png'))
   win=workspaceWindow()
   ipcMain.handle('intent',intent)
   // 同窗项目只接受固定意图，题号、投递次数和进度都由宿主持有。
-  if(workbench)ipcMain.handle('project-run',async(event,op)=>{
+  if(projectWorkbench)ipcMain.handle('project-run',async(event,op)=>{
     check(event)
-    if(!['status','begin','stop'].includes(op))throw Error('INVALID_REQUEST')
-    const reply=await ask({op:'project.'+op,requestId:randomUUID()})
+    // 主框架只可选择已核准的虚构项目模板，不能提供任意根目录、任意脚本或实际执行结果。
+    const choice=typeof __W20_CANDIDATE__==='boolean'&&__W20_CANDIDATE__?projectSelection.safeParse(op):undefined
+    if(!choice?.success&&!['status','begin','stop'].includes(op))throw Error('INVALID_REQUEST')
+    const request=choice?.success?{op:'project.select',selection:choice.data}:{op:'project.'+op}
+    const reply=await ask({...request,requestId:randomUUID()})
     return reply.projectRun??{state:'unavailable',bytes:0}
   })
+  // 只允许工作台的可信主窗选择固定客户端，命令、目录和参数均由服务确定。
+  if(nativeTools)ipcMain.handle('cli-settings',async(event,op)=>{
+    check(event)
+    const parsed=toolOperation.safeParse(op)
+    if(!parsed.success)throw Error('INVALID_REQUEST')
+    const result=await ask({op:'tools',requestId:randomUUID(),choice:parsed.data})
+    if(!result.tools)throw Error('OFFLINE')
+    return result.tools
+  })
   // 状态查询不触发验证或恢复失联服务。普通预览和原项目演练没有这个入口。
-  if (live||workbench) ipcMain.handle('codex-check',async(event,op)=>{
+  if (!nativeTools&&(live||workbench)) ipcMain.handle('codex-check',async(event,op)=>{
     check(event)
     if (op!=='verify'&&op!=='status') return {state:'blocked'}
     const result=await ask({op:'codex.'+op,requestId:randomUUID()})
     return result.codex??{state:'blocked'}
   })
+  // 独立文档只接收两种显式动作。实际能力由当前服务解析，不能从前端提交配置或直接发题。
+  if(workbench&&typeof __W20_CANDIDATE__==='boolean'&&__W20_CANDIDATE__)
+    ipcMain.handle('document-check',async(event,op)=>{
+      check(event)
+      if(op!=='verify'&&op!=='status')throw Error('INVALID_REQUEST')
+      return (await ask({op:'document.'+op,requestId:randomUUID()})).codex
+    })
   // 请求号由宿主创建。只接受当前真实框架的本次计数，页面既不能主动请求退出清单或决定是否关闭。
   ipcMain.handle('exit-drafts',(event,id,counts)=>{
     check(event)
@@ -305,10 +410,12 @@ else app.whenReady().then(()=>{
   })
   if (trial) {
     ipcMain.handle('organization',organization)
+    if(workbench&&typeof __W20_CANDIDATE__==='boolean'&&__W20_CANDIDATE__)
+      ipcMain.handle('organization-question',organizationQuestion)
     if (approval) ipcMain.handle('action-approval',actionApproval)
     if (delivery) ipcMain.handle('review-delivery',reviewDelivery)
     // 旧演练包和普通应用都不能启用真实手动终端。终端与主窗同寿命。
-    if (typeof __FILE_ROOT__==='string') files=new CheckoutHost({profile:__ORG_PROFILE__,window:win,check,ask,ipc:ipcMain})
+    if (typeof __FILE_ROOT__==='string'||nativeWindows) files=new CheckoutHost({profile:__ORG_PROFILE__,window:win,check,ask,ipc:ipcMain})
   }
   // 系统退出、标题栏和侧栏都必须先核对编辑、在途工作和终端，取消不丢失当前内容。
   app.on('before-quit',event=>{
@@ -323,12 +430,8 @@ else app.whenReady().then(()=>{
     else if (value==='max') win.isMaximized()?win.unmaximize():win.maximize()
     else if (value==='quit') return closing.request(win)
   })
-  // 再次启动只唤起当前工作台，关窗后的服务清理期间不再创建窗口。
-  app.on('second-instance',()=>{
-    if (win.isDestroyed()) return
-    if (win.isMinimized()) win.restore()
-    win.focus()
-  })
+  app.on('second-instance',focusWorkspace)
+  if (process.platform==='darwin') app.on('activate',focusWorkspace)
   win.once('closed',()=>void shutdown())
   void win.loadFile(entry)
 })

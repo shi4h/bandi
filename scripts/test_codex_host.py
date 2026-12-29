@@ -11,7 +11,7 @@ from . import codex_probe as c
 from . import test_codex_admission as cases
 from .test_codex_trial import response, wire
 from .test_codex_stream import fragments
-from .test_project_relay import CONFIG
+from .test_project_relay import CONFIG, reasoning_rows
 
 
 class HostTests(cases.AdmissionFixture):
@@ -123,6 +123,19 @@ class HostTests(cases.AdmissionFixture):
         self.assertEqual(rows[-1], dict(op='blocked', reason='REFLECTION'))
         self.assertEqual(self.post.call_count, 1)
 
+    def test_gap_before_text_done(self):
+        """即使拼接正文与终态一致，结束事件前缺一个序号也必须阻断整批，仅传递固定错误码。"""
+        events = response('虚构的完整正文')
+        for index, event in enumerate(events):
+            event['sequence_number'] = index if index < 6 else index + 1
+        self.exchange.side_effect = lambda packet: wire(events)
+        rows = self.drive()
+        self.assertEqual([row['op'] for row in rows], ['guard', 'meter', 'blocked'])
+        self.assertEqual(rows[1]['status'], 200)
+        self.assertIsNone(rows[1]['tokens'])
+        self.assertEqual(rows[2], dict(op='blocked', reason='SEQUENCE_GAP'))
+        self.assertEqual(self.post.call_count, 1)
+
     def test_transport_failure(self):
         """已尝试但连接异常时只输出实际计数及固定错误码，未知用量不能显示为零或触发重发。"""
         self.post.side_effect = OSError(self.config.base_url)
@@ -149,6 +162,29 @@ class HostTests(cases.AdmissionFixture):
         self.assertEqual(rows[-3], dict(op='delta', text='虚构星球'))
         self.assertEqual(rows[-2]['op'], 'meter')
         self.assertEqual(rows[-1], dict(op='answer', answer=c.decode_object(raw)))
+
+    def test_complete_reasoning_metadata(self):
+        """四题后接收带推理字典的完整回答，禁止提前显示正文或将推理信息写入桌面管道。"""
+        answer = dict(text='虚构的完整回答', citations=[])
+        events, _ = reasoning_rows(c.encode(answer).decode())
+        for index, event in enumerate(events):
+            event['sequence_number'] = index
+        self.chunks = [wire(events[:7]), wire(events[7:])]
+        self.exchange.side_effect = lambda packet: self.reply(packet) if self.post.call_count <= 4 else wire(events)
+        rows = self.drive()
+        self.assertEqual([row['op'] for row in rows], ['guard', 'meter'] * 4 + ['ready', 'guard', 'meter', 'answer'])
+        self.assertEqual(rows[-1], dict(op='answer', answer=answer))
+        self.assertNotRegex(str(rows), '不转发|不交付|private')
+
+    def test_reasoning_action_in_final(self):
+        """终态的推理字典夹带动作时拒绝整题，不能回传正文或重发。"""
+        events, items = reasoning_rows(c.encode(dict(text='虚构回答', citations=[])).decode())
+        items[-1]['metadata']['nested'] = [{'type': 'function_call'}]
+        self.exchange.side_effect = lambda packet: self.reply(packet) if self.post.call_count <= 4 else wire(events)
+        rows = self.drive()
+        self.assertEqual(rows[-1], dict(op='blocked', reason='RELAY_RESPONSE'))
+        self.assertNotIn('虚构回答', str(rows))
+        self.assertEqual(self.post.call_count, 5)
 
     def test_wrong_final_after_delta(self):
         """模拟错误观察器给出与最终完成回执不同的前段，禁止将后来的另一份正文当作成功。"""
@@ -230,7 +266,7 @@ class PreviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'RELAY_TEXT'):
             viewer.finish({'另一回应'}, viewer.sent)
 
-    @unittest.skipUnless(sys.platform == 'win32', '仅在 Windows 核对匿名管道')
+    @unittest.skipUnless(sys.platform in ('win32', 'darwin'), '仅在 Windows 和 Mac 核对匿名管道')
     def test_close_pipe(self):
         """只启动读取匿名管道状态的子进程，确认正常检查不吞指令，父进程关闭后无需额外消息即可感知。"""
         code = ('from scripts.codex_host import _closed; import sys,time\n'

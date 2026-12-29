@@ -2,7 +2,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import type {OrgView} from '../shared/org'
 import type {PlanModel} from '../shared/plan'
 import type {ReviewTarget} from '../shared/review'
-import type {AuthKey} from '../desktop/authContext'
+import {originalOrderAcceptance,type AuthKey} from '../desktop/authContext'
 import {reviewSource} from '../desktop/reviewAccess'
 import {runLoginChecks} from '../desktop/reviewChecks'
 import {bindReview,saveEdition,type ReviewBinding} from '../desktop/reviewRecords'
@@ -38,15 +38,16 @@ function project(send:Sender,home:string,override=false) {
     engine:reviewer.engine,skills:reviewer.skills,resources:both.resources.map(row=>row.id)}).view!
 }
 
-/** 按原项目确认登录或导出分工。选中真实答复时沿用本窗口刚创建的草案和提议人，禁止再按固定标题重建任务。 */
-function plan(send:Sender,view:OrgView,key:'template'|'login',controlled=false,selected?:PlanModel) {
+/** 按本窗口草案与提议人确认分工。本机额外样例写入验收条件，开发者仍只收到原虚构表头和限定提议。 */
+function plan(send:Sender,view:OrgView,key:'template'|'login',controlled=false,choice?:{selected?:PlanModel;originalOrder?:true}) {
+  const {selected,originalOrder}=choice??{}
   const scopeId=view.scope.id,login=key==='login'
   const {submit,edit}=plans(send,scopeId)
   const body=login?'核对模拟登录有效期':'核对导出列顺序'
   const initial=selected??submit({kind:'new',scopeId,entry:'project',body}).model!
   const {form}=initial,step=form.steps[0]
   // 旧项目默认值用于对照，新要求由后续正式补充采用，不能在旧版上改数字。
-  form.acceptance=login?'本机模拟登录，项目默认验证码有效 10 分钟，拒绝错码。':
+  form.acceptance=login?'本机模拟登录，项目默认验证码有效 10 分钟，拒绝错码。':originalOrder?originalOrderAcceptance:
     '对照服务约定检查导出首行，保留其他行。允许在退回后附上虚构空房间号用例。'
   const front=view.resources.find(row=>row.name==='前端')!.id
   const template=controlled?proposalInput:'只允许调整导出模板标题，保留用户备注。'
@@ -70,11 +71,11 @@ export function controlledProject(db:DatabaseSync,home:string,amount:1|3) {
   const send=windowFor(db),view=project(send,home,true)
   let spent=false
   /** 复用原窗口确认所选草案并设置专用上限，返回原开发步骤。原提议和交付夹具仍可直接建立固定分工。 */
-  function confirm(selected?:PlanModel):AuthKey {
+  function confirm(selected?:PlanModel,originalOrder?:true):AuthKey {
     // 确认分工和设置预算各有正式决定。若后者失败也不可重新建任务，防止再次提交留下重复工作。
     if (spent) throw Error('REVISION_CONFLICT')
     spent=true
-    const target=plan(send,view,'template',true,selected)
+    const target=plan(send,view,'template',true,{selected,originalOrder})
     // 名额始终只有一个。开发、本机补测、独立复核分别确认，额度本身不授予文件操作或引擎使用权。
     send({op:'queue',command:{kind:'capacity',expected:0,capacity:1}})
     send({op:'queue',command:{kind:'budget',...target,revision:0,amount}})

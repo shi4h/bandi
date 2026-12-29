@@ -8,7 +8,7 @@ import {readLocalFile} from './sources'
 import {checker,runCheck} from './authLocalCommand'
 
 // 仅接受本轮隔离服务核准的前端目录。窗口不提供文件名、补丁内容、执行程序或参数。
-export type LocalTarget={home:string,root:string,identity:string}
+export type LocalTarget={home:string,root:string,identity:string,originalOrder?:true}
 export type LocalSpec={
   kind:'write'|'undo'|'command',path:string,version:string,before:string,after:string,
   patch:string,program:string,args:string[],cwd:string,impact:string,stamp:string,original?:string
@@ -89,7 +89,8 @@ function describe(target:LocalTarget,snapshot:Snapshot,kind:Kind,original?:strin
   const {before,version,owner}=snapshot
   const {after,patch,part}=swap(snapshot,kind)
   const write=kind==='write'?'交换首行电话和房间两列':'恢复首行电话和房间两列'
-  const tool=kind==='command'?checker():{program:'',args:[],identity:'',impact:write+'，保留其余行与换行。'}
+  // 验收条件参与命令印记，不能用普通列检查的旧许可执行附加检查。写入与撤销仍仅针对原首行。
+  const tool=kind==='command'?checker(target.originalOrder):{program:'',args:[],identity:'',impact:write+'，保留其余行与换行。'}
   // 原动作印记仅用于关联已确认的正向写入，不提供反向授权。缺少原记录无法独立构造反向补丁。
   if (kind==='undo'&&!original) changed()
   const fields={kind,path,before,after,version,patch,program:tool.program,args:tool.args,cwd:target.root,
@@ -124,6 +125,25 @@ export function prepareLocal(target:LocalTarget,kind:Kind,original?:Original):Lo
   } catch {return changed()}
 }
 
+/** 写后又撤销时，当前文件已不再是反向许可的输入。用两份独立回执及原目录重建写后快照，仅核对，不写盘。 */
+export function checkReversed(target:LocalTarget,write:Original,undo:Original) {
+  try {
+    const restored=capture(target),{spec,result}=undo
+    // 仅内容恢复不足以证明由本次动作完成。目录、完整版本、起止时间与回执中的动作都要指向这次撤销。
+    if(spec.kind!=='undo'||result.status!=='succeeded'||!result.started||result.exitCode!==undefined||
+      result.stamp!==spec.stamp||result.before!==spec.before||result.after!==spec.after||
+      restored.version!==result.version||restored.before!==result.after||result.after!==write.spec.before)changed()
+    if(!(Date.parse(write.result.finishedAt)<=Date.parse(result.startedAt)&&
+      Date.parse(result.startedAt)<=Date.parse(result.finishedAt)))changed()
+    // 后续等长编辑或同名换件也必须拒绝。只用内存还原两列，保留全部用户行，再核原写入和反向预览印记。
+    const {part,after}=swap(restored,'write'),bytes=Buffer.from(restored.bytes)
+    part.copy(bytes,restored.offset)
+    const written={...restored,bytes,line:desired,before:after,version:write.result.version}
+    const reference=originalStamp(target,written,write)
+    if(!isDeepStrictEqual(describe(target,written,'undo',reference).spec,spec))changed()
+  }catch{changed()}
+}
+
 /** 同一份检查同时服务待批复查与实际执行。只使用现场重建的数据，防止申请后串换程序、参数或拟写字节。 */
 function checked(target:LocalTarget,spec:LocalSpec) {
   const snapshot=capture(target)
@@ -136,6 +156,16 @@ function checked(target:LocalTarget,spec:LocalSpec) {
 export function checkLocal(target:LocalTarget,spec:LocalSpec):void {
   try {checked(target,spec)}
   catch {changed()}
+}
+
+/** 为本人选中的本机模拟表单取已核实的写后首行。只复用命令原件的比对，不启动程序、读取备注内容到表单或恢复旧许可。 */
+export function formHeader(target:LocalTarget,spec:LocalSpec):string {
+  if (spec.kind!=='command') return changed()
+  try {
+    const {snapshot}=checked(target,spec)
+    if (snapshot.line!==desired) return changed()
+    return snapshot.line
+  } catch {return changed()}
 }
 
 /** 用同一可写句柄核对完整前态，再定点替换一次。调用写系统接口后任何含糊结果均保留待核实，不补写或回滚。 */
@@ -167,7 +197,8 @@ export async function executeLocal(target:LocalTarget,spec:LocalSpec):Promise<Lo
     // 异步等待命令退出期间只对照本次核准的目标，防止调用方重用同一对象而复查另一项目。
     const local={...target}
     const {snapshot,part,spec:verified,programIdentity}=checked(local,spec)
-    if (verified.kind==='command') observed=await runCheck(verified,snapshot.line,programIdentity,result)
+    // 原许可只允许 prior 到 desired 的定点变更。命令只接收这两份表头，其他行始终仅由宿主核对原件。
+    if (verified.kind==='command') observed=await runCheck(verified,snapshot.line,programIdentity,result,local.originalOrder?prior:undefined)
     else apply(local,snapshot,part,result)
     // 上报的是实际执行后的版本。窗口批准、子进程已启动或字节已写出，单独任何一项都不构成完整成功证据。
     const actual=capture(local)

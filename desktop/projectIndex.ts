@@ -4,7 +4,7 @@ import {basename,isAbsolute,join,parse,relative,resolve,sep} from 'node:path'
 import type {Candidate,DirectoryIndex,IndexedModule} from '../shared/projectIndex'
 
 // 识别依据限定为清单名称，不能解析项目脚本、读取凭据、运行 Git 或跟随工作树的外部指针。
-const manifests=new Map([
+export const manifests:ReadonlyMap<string,string>=new Map([
   ['package.json','Node.js'],['tsconfig.json','TypeScript'],['vue.config.js','Vue'],
   ['pom.xml','Java · Maven'],['build.gradle','Gradle'],['build.gradle.kts','Gradle'],
   ['go.mod','Go'],['Cargo.toml','Rust'],['pyproject.toml','Python'],['requirements.txt','Python'],
@@ -31,6 +31,12 @@ export function directory(path:string):Candidate{
   if(!info.isDirectory()||relative(path,realpathSync.native(path))!=='')throw Error('SOURCE_CHANGED')
   const identity=digest([path,String(info.dev),String(info.ino),String(info.birthtimeNs)])
   return {path,name:basename(path),identity}
+}
+
+/** 只核对先前签发的本机目录身份。移动、同名替换、临时不可读都不能据路径继续使用原选择。 */
+export function sameDirectory(original:Candidate) {
+  try {return directory(original.path).identity===original.identity}
+  catch {return false}
 }
 
 /** 在剩余目录和条目预算内只枚举传入目录的一层，超限时拒绝整份结果，避免把截断预览当作完整授权。 */
@@ -65,8 +71,8 @@ function exclusion(item:Dirent){
   if(!item.isFile()&&!item.isDirectory())return '特殊文件'
 }
 
-/** 只枚举父目录下一级，候选不能授予索引权。无效路径不回显系统错误中的目录原文。 */
-export function listCandidates(parent:string):Candidate[]{
+/** 只枚举父目录下一级，连同枚举前后核实的父目录身份交给服务。候选不能授予索引权。 */
+export function directorySelection(parent:string){
   try{
     const root=directory(resolveLocal(parent))
     const candidates:Candidate[]=[]
@@ -78,12 +84,17 @@ export function listCandidates(parent:string):Candidate[]{
     }
     // 枚举时父目录若已替换，整批候选失效，不能留下部分授权。
     if(directory(root.path).identity!==root.identity)throw Error('SOURCE_CHANGED')
-    return candidates
+    return {root,candidates}
   }catch(error){throw failure(error)}
 }
 
+/** 不签发选择许可的只读清单仍只返回候选。父目录身份只在服务内使用，不进入页面、记录或模型。 */
+export function listCandidates(parent:string):Candidate[]{
+  return directorySelection(parent).candidates
+}
+
 /** 拒绝相对目录和被排除的祖先，避免直接选择目录时绕过父层过滤。 */
-function resolveLocal(path:string){
+export function resolveLocal(path:string){
   if(!isAbsolute(path)||(process.platform==='win32'&&!/^[a-z]:[\\/][^:]+$/i.test(path)))throw Error('SOURCE_CHANGED')
   const local=resolve(path)
   const names=local.slice(parse(local).root.length).split(sep)

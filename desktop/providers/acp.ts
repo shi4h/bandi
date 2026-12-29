@@ -4,12 +4,14 @@ import type {QuestionDriver} from './questions'
 import {parseSessionModeState} from './one/sessionConfig'
 
 // 连接器由本机宿主提供独立空目录和短期双向管道，负责进程隔离、逐帧限长、超时和关闭。
-// 只接受已经过 E01–E04 的配置。驱动不能指定命令、读取宿主环境或查询现有会话。
+// 既有受控驱动与 Mac 个人客户端共用连接契约，各自核对会话。连接器只允许宿主固定的命令。
 export type AcpConnection={
   cwd:string
   send:(frame:object)=>void
   receive:()=>Promise<unknown>
   close:()=>void
+  // 仅本机会话可把已核实的终态用量交给所属任务。通知中的上下文占用不代表本轮消耗。
+  reportTokens?:(count:number)=>void
 }
 type Probe=NonNullable<ReturnType<QuestionDriver['probe']>>
 type Setup={
@@ -40,6 +42,72 @@ function result(frame:unknown,request:number) {
   return z.strictObject({jsonrpc:z.literal('2.0'),id:z.literal(request),result:z.record(z.string(),z.unknown())}).parse(frame).result
 }
 
+/** 按 opened（会话声明）为 pipe（AcpConnection）上的 sessionId（string）选择 model（string）。
+ * 返回 Promise<void>，必须先获得对应配置回执，拒绝时停止发送本题。 */
+async function selectModel(pipe:AcpConnection,sessionId:string,opened:Record<string,unknown>,model:string) {
+  const options=z.array(z.object({category:z.string().optional()}).passthrough()).parse(opened.configOptions??[])
+  const setting=options.find(option=>option.category==='model')
+  const config=z.object({id,type:z.literal('select'),currentValue:id})
+  if(setting) {
+    const selected=config.parse(setting)
+    if(selected.currentValue===model)return
+    pipe.send({jsonrpc:'2.0',id:5,method:'session/set_config_option',params:{sessionId,configId:selected.id,value:model}})
+  } else {
+    if(opened.models && session.shape.models.unwrap().parse(opened.models).currentModelId===model)return
+    pipe.send({jsonrpc:'2.0',id:5,method:'session/set_model',params:{sessionId,modelId:model}})
+  }
+  for(let i=0;i<8;i++) {
+    const frame=await pipe.receive()
+    if(isLocalMetadata(frame,sessionId))continue
+    const ack=result(frame,5)
+    if(setting) {
+      const values=z.array(z.object({id}).passthrough()).parse(ack.configOptions)
+      if(config.parse(values.find(option=>option.id===setting.id)).currentValue!==model)throw Error('CLI_MODEL')
+    }
+    return
+  }
+  throw Error('CLI_MODEL')
+}
+
+/** 在 pipe（AcpConnection）建立新会话，核对 name、version（string）、计划模式和可选 model（模型 ID）。返回会话号 Promise<string>，握手不含草稿。 */
+export async function openPersonalAcp(pipe:AcpConnection,name:string,version:string,model?:string) {
+  pipe.send({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:1,clientCapabilities:{}}})
+  const {agentInfo}=init.parse(result(await pipe.receive(),1))
+  if(agentInfo.name!==name||agentInfo.version!==version)throw Error('CLIENT')
+  pipe.send({jsonrpc:'2.0',id:2,method:'session/new',params:{cwd:pipe.cwd,mcpServers:[]}})
+  const opened=result(await pipe.receive(),2)
+  const sessionId=id.parse(opened.sessionId)
+  if(name==='gemini-cli') {
+    const modes=session.shape.modes.unwrap().parse(opened.modes)
+    // Gemini 在临时目录可能回落到 default。仅在客户端声明支持时显式切到计划模式。
+    if(modes.currentModeId!=='plan') {
+      if(!modes.availableModes.some(mode=>mode.id==='plan'))throw Error('CLIENT')
+      pipe.send({jsonrpc:'2.0',id:4,method:'session/set_mode',params:{sessionId,modeId:'plan'}})
+      let frame=await pipe.receive()
+      // Gemini 0.73 会在应答前以正文通知报告模式，命令列表也可能先到。仅丢弃同会话的明确模式回执。
+      for(let i=0;i<4;i++) {
+        const ack=notification.safeParse(frame)
+        const mode=ack.success&&ack.data.params.sessionId===sessionId&&
+          ack.data.params.update.sessionUpdate==='agent_message_chunk'&&ack.data.params.update.content.text==='[MODE_UPDATE] plan'
+        if(!mode&&!isLocalMetadata(frame,sessionId))break
+        frame=await pipe.receive()
+      }
+      result(frame,4)
+    }
+  }
+  if(model) {
+    try {await selectModel(pipe,sessionId,opened,model)} catch {throw Error('CLI_MODEL')}
+  }
+  return sessionId
+}
+
+/** 判断 frame（unknown）是否为 sessionId（string）所属的非正文通知，返回 boolean。工具调用或反向请求必须拒绝。 */
+function isLocalMetadata(frame:unknown,sessionId:string) {
+  return z.strictObject({jsonrpc:z.literal('2.0'),method:z.literal('session/update'),params:z.object({
+    sessionId:z.literal(sessionId),update:z.object({sessionUpdate:z.enum(['available_commands_update','usage_update','session_info_update'])})
+  })}).safeParse(frame).success
+}
+
 /** 同时核对新旧两种原生声明。模式名只用于核对实测配置，本身不证明只读或工具已经关闭。 */
 function validateSession(frame:unknown,modeId:string,model:string) {
   const opened=session.parse(result(frame,2))
@@ -61,18 +129,27 @@ function validateSession(frame:unknown,modeId:string,model:string) {
   return opened.sessionId
 }
 
-/** 仅本会话的首个可见消息可形成答复。思考过程不对外展示，任何工具、审批或变更通知均中止本轮。 */
-async function collect(pipe:AcpConnection,sessionId:string,signal:AbortSignal) {
+/** 从 pipe（AcpConnection）收集 sessionId（string）的可见答复。signal（AbortSignal）中断收件，local（boolean）允许本机通知。
+ * preview（可选函数）只接收已核对的累计正文（string）。同号成功终态才通知 pipe 的可选用量接收方，返回终态正文 Promise<string>。 */
+export async function collectAcp(pipe:AcpConnection,sessionId:string,signal:AbortSignal,local=false,preview?:(body:string)=>void) {
   let body='',message:string|undefined,started=false
   for (let count=0;count<2048;count++) {
     const frame=await pipe.receive()
     signal.throwIfAborted()
     // 仅在收到同号终态时交给业务层，断管或主动中断均不从增量猜测费额和完成状态。
     if (frame&&typeof frame==='object'&&'id' in frame) {
-      z.strictObject({stopReason:z.literal('end_turn'),usage:z.object({totalTokens:z.int().nonnegative()}).optional()})
-        .parse(result(frame,3))
-      return answer.parse(JSON.parse(body))
+      const end=result(frame,3)
+      if(local) {
+        // 终态通常只带请求号。若客户端额外声明会话归属，不能凭同号采信另一个会话的正文和用量。
+        if('sessionId' in end&&end.sessionId!==sessionId)throw Error('OUTCOME_UNKNOWN')
+        if(end.stopReason!=='end_turn')throw Error('MODEL_FAILED')
+        // 本机审核原先只有文本回执。只认本次答复的整数总量，缺项和异常均保留未知，不能将占用当作费用。
+        const usage=z.object({totalTokens:z.int().nonnegative()}).safeParse(end.usage)
+        if(usage.success)pipe.reportTokens?.(usage.data.totalTokens)
+      } else z.strictObject({stopReason:z.literal('end_turn'),usage:z.object({totalTokens:z.int().nonnegative()}).optional()}).parse(end)
+      return body
     }
+    if(local&&isLocalMetadata(frame,sessionId))continue
     const {params}=notification.parse(frame)
     if (params.sessionId!==sessionId) throw Error('OUTCOME_UNKNOWN')
     if (params.update.sessionUpdate==='agent_thought_chunk') continue
@@ -82,6 +159,7 @@ async function collect(pipe:AcpConnection,sessionId:string,signal:AbortSignal) {
     message=params.update.messageId
     body+=params.update.content.text
     if (body.length>128000) throw Error('OUTCOME_UNKNOWN')
+    preview?.(body)
   }
   throw Error('OUTCOME_UNKNOWN')
 }
@@ -102,7 +180,7 @@ async function turn(pipe:AcpConnection,setup:Setup,input:{
   if (!current()||signal.aborted) throw Error('CAPABILITY_UNVERIFIED')
   // 会话只使用一次。请求停止不代表收到停止回执，连接器关闭后按原尝试核实。
   pipe.send({jsonrpc:'2.0',id:3,method:'session/prompt',params:{sessionId,prompt:[{type:'text',text:prompt}]}})
-  return collect(pipe,sessionId,signal)
+  return answer.parse(JSON.parse(await collectAcp(pipe,sessionId,signal)))
 }
 
 /** 通用 ACP 只提供经宿主实测的文本问答，不推断项目、审批、续跑、写文件或主动停止能力。 */

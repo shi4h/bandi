@@ -21,8 +21,18 @@ function collect(folder,list) {
 }
 
 /** 记录本批实际读入的工作区字节。输入含同目录全部源码，依赖和运行时另由安装清单核对，不把 Git 版本当作内容证明。 */
-export function acceptanceInputs() {
-  const names=[...standalone,...fixtures.map(name=>'tests/'+name+'.ts'),...drivers.map(name=>'scripts/'+name)]
+export function acceptanceInputs(trial='accept') {
+  // 本机工作台不注入试题、演练回报和历史队列。记录它实际加载的启动、终端和安装构建来源。
+  const native=['win-native-build.mjs','win-native-entry.mjs','win-native-profile.mjs','live-build.mjs','live-runtime.mjs',
+    'win-accept-inputs.mjs','win-msi.mjs','win-msi-files.mjs','win-msi-verify.ps1','win-msi-build.ps1','win-portable.mjs',
+    'terminal-runtime.mjs','file-tools.mjs','win-report.mjs','win-trial-build.mjs']
+  const names=trial==='native'?[...standalone,...native.map(name=>'scripts/'+name)]:
+    [...standalone,...fixtures.map(name=>'tests/'+name+'.ts'),...drivers.map(name=>'scripts/'+name)]
+  // 两个产品有共同的入口，只有候选额外注入出站观测，不能用 W19 的清单替代。
+  if(trial==='w20')names.push('scripts/w20-setup.ts','tests/w20ContextSeed.ts','tests/w20ContextMemory.ts','tests/w20ExitPipe.ts','tests/w20DeliveryPair.ts','tests/w20DeliveryChoice.ts','scripts/w20-roles.mjs',
+    'scripts/w20-brief-probe.mjs','scripts/w20-delivery-witness.mjs','scripts/w20-dialogs.mjs',
+    'scripts/w20-roots-native.mjs','scripts/w20-history-probe.mjs','scripts/samples.mjs')
+  else if(trial!=='accept'&&trial!=='native')throw Error('构建输入用途不明')
   for(const folder of ['desktop','shared','src'])collect(folder,names)
   const rows={}
   for(const name of names.sort()){

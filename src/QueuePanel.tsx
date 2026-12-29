@@ -3,6 +3,7 @@ import {RefreshCw} from 'lucide-react'
 import {DecisionPanel} from './DecisionPanel'
 import {Quantity,QueueCard,type Choice} from './QueueCards'
 import {QueueDetails,hasDraft,recovery,release,restore} from './QueueDetails'
+import {QueueReading} from './QueueReading'
 import {useQueue} from './useQueue'
 import type {QueueView} from '../shared/queue'
 import './queuePanel.css'
@@ -17,12 +18,12 @@ export function QueuePanel(props:Props){
 
 /** 名额属于本机，调用额度属于单项任务。关闭或切换只释放视图，不代替用户暂停、打断或撤回。 */
 function QueueDesk({scopeId,focusId,initial,onClose,onChanged}:Props){
-  // 同窗宿主禁用模拟派发。沿用原卡片与控件，仅在该能力存在时说明实际预算及外发边界。
-  const controlled=typeof window.bandi.projectRun==='function'
   const [selected,select]=useState<Choice>()
+  const [opened,open]=useState<string>()
   const [revision,advance]=useState(0)
   /** next 指定待核对的条目，留空回到记录。仅明确切换时重建右栏，避免后台更新打断正在输入的文字。 */
   function choose(next?:Choice){
+    open(undefined)
     select(next)
     advance(n=>n+1)
   }
@@ -34,6 +35,9 @@ function QueueDesk({scopeId,focusId,initial,onClose,onChanged}:Props){
     if(['follow','act','taskPause'].includes(command.kind))choose()
   }})
   const {busy,view,pending,notice,error,refresh,submit,verify}=service
+  // 同版离线队列也有工作台预载，原先会误示可能计费。按服务本次实际派发能力标注，旧投影沿用原提示。
+  // 受控项目仍提醒外发风险；页面标签不改变服务对每次派发、审批和回执的独立核权。
+  const controlled=view?.simulated===undefined?typeof window.bandi.projectRun==='function':!view.simulated
   // 回执未核实或旧稿冲突未解决前阻止新的队列操作，仍保留刷新、核对原请求和处理草稿的入口。
   const disabled=busy||!!pending||!!recovery(scopeId)
   const list=useRef<HTMLDivElement>(null)
@@ -50,6 +54,9 @@ function QueueDesk({scopeId,focusId,initial,onClose,onChanged}:Props){
     row.scrollIntoView({block:'center'})
   },[focusId,view])
   const controls={scopeId,disabled,submit}
+  // 只保留用户选过的工作编号。每次刷新按同一条目重新定位，不能把旧项目的预览交给现行分工。
+  const group=opened?view?.groups.find(g=>g.rows.some(r=>r.itemId===opened)):undefined
+  const row=group?.rows.find(r=>r.itemId===opened)
   return <DecisionPanel title="执行队列" busy={busy} close={onClose} error={error}>
     <div className="spread queueHeader">
       <div className="row"><span className="pill a">{controlled?'受控项目':'隔离演练'}</span>
@@ -67,19 +74,22 @@ function QueueDesk({scopeId,focusId,initial,onClose,onChanged}:Props){
           {!scopeId&&<Quantity label="并发名额" button="设置名额" disabled={disabled} key={view.capacity}
             apply={capacity=>submit({kind:'capacity',capacity,expected:view.capacity})}/>}
         </div>
-        <button className="btn primary" disabled={disabled}
-          onClick={()=>submit({kind:'dispatch',scopeId})}>调度就绪项</button>
+        {view.reading?<span className="small">设置名额并追加额度后，逐项核对虚构文字。</span>:
+          <button className="btn primary" disabled={disabled}
+            onClick={()=>submit({kind:'dispatch',scopeId})}>调度就绪项</button>}
       </div>
       <div className="queueBoard">
         <div className="choices queueList" ref={list}>
           {missing&&<p role="alert" className="warm">原队列项已失效，请返回总览核对。</p>}
           {!view.groups.length&&<p className="explain">暂无排队工作。请先确认任务分工。</p>}
           {view.groups.map(group=><QueueCard {...controls} key={JSON.stringify([group.scopeId,group.taskId??group.rows[0]?.itemId])}
-            group={group} selected={selected} choose={choose} hasDraft={hasDraft}/>)}
+            group={group} selected={selected} choose={choose} hasDraft={hasDraft} opened={opened}
+            read={view.reading?id=>{choose();open(id)}:undefined}/>)}
         </div>
         <aside className="choices queueDetails" key={revision}>
-          <QueueDetails {...controls} disabled={busy||!!pending} view={view} choice={selected}
-            back={()=>choose()} finish={choose}/>
+          {view.reading&&row&&group?<QueueReading key={row.token} scopeId={scopeId} row={row} group={group}
+            disabled={disabled} back={()=>choose()}/>:<QueueDetails {...controls} disabled={busy||!!pending}
+            view={view} choice={selected} back={()=>choose()} finish={choose}/>}
         </aside>
       </div>
       <div className="footer queueFooter">

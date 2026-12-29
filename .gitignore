@@ -5,3 +5,9 @@ release/
 .smoke/
 Mira.cany/
 Mira-evidence/
+
+# W20 首包至第八候选的原始证据已放在仓库外，临时解包也不随普通提交进入仓库。
+/docs/evidence/p4-w20/
+/docs/evidence/p4-w20-msi-checked/
+/docs/evidence/p4-w20-r[2-8]/
+/docs/evidence/p4-w20-r[2-8]-msi-checked/

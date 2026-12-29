@@ -11,6 +11,7 @@ import os
 import queue
 import secrets
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -18,9 +19,23 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 BINARY = '1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2'
+TEMPLATE = '016022c986c1d8a50484ccc2ca44b0f8f5c91a9f7c3b6084de7b04b26898bd1a'
+if sys.platform == 'darwin':
+    # 已核实签名的 npm darwin-arm64 0.180.0。独立环回核对七项输入，固定 zsh、上海时区与只读权限模板。
+    BINARY = '80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c'
+    TEMPLATE = '1d51785a5075c2234186d349e95489fa7178996f858fe337aa3f69912a5d2cc0'
 AGENT = '0.180.0'
 POLICY = 'P1-CDX-LOCAL-01'
 BLOCKED_METHODS = ('fs/writeFile','command/exec','outbound/send','thread/list','thread/resume')
+
+
+def valid_model(model):
+    """检查模型名 model（str），返回 bool。允许单层提供方前缀，模型只作为 JSON 字段原样核对。"""
+    if type(model) is not str or not 1 <= len(model) <= 80:
+        return False
+    if '/' not in model:
+        return bool(re.fullmatch(r'[A-Za-z0-9_.-]+', model))
+    return bool(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*', model))
 
 
 def require(ok, code):
@@ -136,10 +151,14 @@ def launch(binary, root):
 
 def _isolated_process(binary, root):
     """以已核对的程序和临时根目录创建服务，仅传递系统启动所需环境，阻止继承个人密钥。"""
-    env = {'SystemRoot': os.environ['SystemRoot'], 'PATH': str(root / 'work'),
+    env = {'PATH': str(root / 'work'),
            'CODEX_HOME': str(root / 'codex'), 'USERPROFILE': str(root), 'HOME': str(root),
            'APPDATA': str(root / 'app'), 'LOCALAPPDATA': str(root / 'app'),
            'TMP': str(root / 'tmp'), 'TEMP': str(root / 'tmp')}
+    if sys.platform == 'darwin':
+        env['TMPDIR'] = str(root / 'tmp')
+    else:
+        env['SystemRoot'] = os.environ['SystemRoot']
     # 仅运行 stdio 服务，不经过系统 shell，不把个人命令入口传给子进程。
     return subprocess.Popen([binary, 'app-server', '--listen', 'stdio://'], env=env, cwd=root / 'work',
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -546,8 +565,7 @@ def context_items(items, root):
     metadata = [{k:v for k,v in item.items() if k!='id'} for item in items[:-1]]
     normalized = json.dumps(metadata,sort_keys=True).replace(json.dumps(str(root))[1:-1],'ROOT')
     normalized = normalized.replace(root.as_posix(),'ROOT').replace(time.strftime('%Y-%m-%d'),'TODAY')
-    expected = '016022c986c1d8a50484ccc2ca44b0f8f5c91a9f7c3b6084de7b04b26898bd1a'
-    require(hashlib.sha256(normalized.encode()).hexdigest()==expected,'CONTEXT_CHANGED')
+    require(hashlib.sha256(normalized.encode()).hexdigest()==TEMPLATE,'CONTEXT_CHANGED')
     # 余下四项继续逐字段比对。已核对的工具说明、协作规则和附加工具组不交给中转。
     policy = dict(items[2],content=items[2]['content'][:2])
     return [items[1],policy,items[5],items[6]]
@@ -673,14 +691,21 @@ def validate_answer(text, scope, samples):
     return data
 
 
+def _fixture_command():
+    """返回取样器命令（list）及最小环境（dict），只传系统和临时目录，缺少 Node 时中止本次取样。"""
+    exe = shutil.which('node' if sys.platform == 'darwin' else 'node.exe')
+    require(exe is not None, "NODE_MISSING")
+    generator = Path(__file__).with_name("codex-fixture.mjs")
+    keys = ('TMPDIR', 'TMP', 'TEMP') if sys.platform == 'darwin' else ('SYSTEMROOT', 'TEMP', 'TMP', 'WINDIR')
+    return [exe, generator], {key: os.environ[key] for key in keys if key in os.environ}
+
+
 @contextmanager
 def fixture_session():
     """持有本批的全新测试库。只传入脱敏配置和已核实的回答，不向子进程提供认证信息。"""
-    exe = shutil.which("node.exe")
-    require(exe is not None, "NODE_MISSING")
-    generator = Path(__file__).with_name("codex-fixture.mjs")
-    proc = subprocess.Popen([exe, generator, "--session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, env={k:os.environ[k] for k in ["SYSTEMROOT","TEMP","TMP","WINDIR"]})
+    command, env = _fixture_command()
+    proc = subprocess.Popen([*command, '--session'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, env=env)
 
     def request(command):
         """命令与答复严格一一对应，拒绝在断线或核对失败时继续。"""
@@ -700,11 +725,8 @@ def fixture_session():
 
 def fixtures():
     """生成当次随机新题，测试内核查答案所需标记仅留在内存。"""
-    generator = Path(__file__).with_name('codex-fixture.mjs')
-    exe = shutil.which('node.exe')
-    require(exe is not None, 'NODE_MISSING')
-    data = subprocess.check_output([exe, generator], timeout=40, stderr=subprocess.DEVNULL,
-                                   env={k:os.environ[k] for k in ['SYSTEMROOT','TEMP','TMP','WINDIR']})
+    command, env = _fixture_command()
+    data = subprocess.check_output(command, timeout=40, stderr=subprocess.DEVNULL, env=env)
     return json.loads(data)
 
 

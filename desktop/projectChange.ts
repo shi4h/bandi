@@ -1,7 +1,8 @@
 import type {DatabaseSync} from 'node:sqlite'
 import {isDeepStrictEqual} from 'node:util'
 import {readAuthContext,verifyAuthHistory,type AuthKey} from './authContext'
-import {checkLocal} from './authLocal'
+import {checkLocal,formHeader} from './authLocal'
+import {offerLoginForm} from './loginForm'
 import {local,type Trial} from './authPolicy'
 import {basis,history} from './authRecords'
 import type {AuthService} from './authService'
@@ -159,13 +160,29 @@ export function recordProjectChange(input:Request) {
   function confirm(verify:()=>boolean) {
     check()
     receipts(request,facts)
+    // 旧版本资格在发布后失效。仅保存发布前已经核实且命令已过期的原件摘要，不能拿上一版资格申请执行。
+    const originalActions=fingerprint(history(db,key))
     const next=sample.commands.confirm(draftId,()=>{
       if (verify()!==true) throw Error('SCOPE_DENIED')
       // 宿主核实期间可能撤任或改变原件，重新比对同一份证据后才提交用户决定。
       check()
       receipts(request,facts)
     })
-    return testVersion(sample,db,next,facts,before.postId)
+    const preliminary=testVersion(sample,db,next,facts,before.postId)
+    // 仅 W20 新建的受控审批库开放后续检查。发布本身不记验证，旧命令继续失效且永远不在此处执行。
+    offerLoginForm(db,{key:next,draftId,original:facts.original,receipt:facts.writeReceipt,header(){
+      receipts(request,facts)
+      const original=history(db,key)
+      if(fingerprint(original)!==originalActions||ordersStamp(db,sample.other)!==sample.orders)throw Error('REVISION_CONFLICT')
+      // 依据二版实际任职、已授权目录和原写后状态重新核对，不能从失效命令反推出当前目录权限。
+      const [,expired]=original,[current]=stepSources(db,key.scopeId,key.taskId)
+      const {permission,postId,root}=expired.context
+      if(current.permission!==permission||current.postId!==postId||current.step!==next.stepId||
+        !isDeepStrictEqual(current.paths,[root]))throw Error('SCOPE_DENIED')
+      checkSource(db,current,true)
+      return formHeader(local(home,expired.context),expired.spec)
+    }})
+    return preliminary
   }
   check()
   return {...facts,check,confirm}

@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {appendFileSync} from 'node:fs'
+import {appendFileSync,writeFileSync} from 'node:fs'
 import {test,type TestContext} from 'node:test'
 import {history} from '../desktop/authRecords'
 import {exitImpact} from '../desktop/exitImpact'
+import {enableLoginForm} from '../desktop/loginForm'
+import {planList} from '../desktop/planDesk'
+import {PlanService} from '../desktop/planService'
 import {recordProjectChange} from '../desktop/projectChange'
 import {loginProposalInput,reserveProject} from '../desktop/projectCodex'
 import {meterView} from '../desktop/queueMeter'
@@ -101,6 +104,62 @@ test('W17 登录补充只在已写后安全暂停，新线程单独确认接收�
   assert.equal(h.starts.length,0)
   assert.equal(h.contents(),after)
   assert.throws(()=>follow.confirm())
+})
+
+/** 只有 W20 明确登记的原审批库能补这份模拟验证，先测同一原卡的四个独立事实和重复受理。 */
+async function loginFormCase(t:TestContext) {
+  const {h,follow,start,receipt,actions}=await paused(t)
+  const {db,key}=h
+  const {scopeId,taskId}=key
+  enableLoginForm(db)
+  follow.start(start)
+  follow.receive(receipt)
+  const progress=()=>planList(db,scopeId).tasks[0].progress
+  assert.equal(progress()?.loginTrial,undefined)
+  follow.confirm()
+  assert.deepEqual(actions(),['initial','recorded','stopped','received','included'])
+  const ticket=progress()?.loginTrial?.ticket
+  assert.ok(ticket)
+  assert.equal(progress()?.verified,undefined)
+  const service=new PlanService(db,false)
+  const command={kind:'checkLoginForm',scopeId,taskId,version:2,ticket,entry:'project'} as const
+  const request={command,requestId:randomUUID()}
+  const run=()=>service.handle(request,scopeId)
+  return {h,actions,progress,service,run,command}
+}
+
+test('W20 同一登录补充须另行检查新版表单，旧命令仍失效，重查不重复，等长原件变化撤下当前结论',async t=>{
+  const {h,actions,progress,service,run,command}=await loginFormCase(t)
+  const {db,key}=h
+  // 旧版任务、换号、另一入口无权查看时不能登记，失败也不消费已核对的意图。
+  for(const patch of [{version:1},{taskId:randomUUID()},{ticket:randomUUID()}])
+    assert.throws(()=>service.handle({requestId:randomUUID(),command:{...command,...patch}},key.scopeId))
+  assert.throws(()=>service.handle({requestId:randomUUID(),command},randomUUID()))
+  const result=run()
+  assert.equal(result.version,2)
+  assert.deepEqual(run(),result)
+  assert.throws(()=>service.handle({requestId:randomUUID(),command},key.scopeId))
+  assert.deepEqual(actions(),['initial','recorded','stopped','received','included','verified'])
+  assert.deepEqual(progress()?.loginTrial,{passed:11})
+  assert.equal(progress()?.verified,'sample')
+  assert.deepEqual(history(db,key).map(row=>row.state),['succeeded','expired'])
+  assert.equal(h.starts.length,0)
+  assert.equal(meterView(db,key.scopeId,key.taskId).used,2)
+  // 只修改原件中的虚构备注，表头与大小不变。原始事件供回查，现行页面不得保留核验通过。
+  writeFileSync(h.file,h.contents().replace('用户备注','本次备注'))
+  assert.equal(progress()?.verified,undefined)
+  assert.equal(progress()?.loginTrial,undefined)
+  assert.equal(actions().at(-1),'verified')
+})
+
+test('W20 领取模拟检查前原件已变，不能补一张历史成绩或再次执行旧命令',async t=>{
+  const {h,actions,run,progress}=await loginFormCase(t)
+  appendFileSync(h.file,'虚构新增\\n')
+  assert.throws(run)
+  assert.equal(progress()?.loginTrial,undefined)
+  assert.equal(actions().at(-1),'included')
+  assert.equal(h.db.prepare('SELECT count(*) n FROM plan_sample_artifacts').get()?.n,0)
+  assert.equal(h.starts.length,0)
 })
 
 test('补充已投递后原件变化，保留本次占用与未核实状态，不补接收、不准确认',async t=>{

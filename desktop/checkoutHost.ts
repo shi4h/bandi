@@ -22,6 +22,7 @@ export class CheckoutHost {
   private terminals:ManualTerminals
   private closing=false
   private closeEpoch=0
+  private readonly removing=new Set<string>()
 
   /** 在独立演练主窗安装宿主提供的固定通道。重载时撤下查看资格，保持终端进程可由原项目再次明确展开。 */
   constructor(private host:Host) {
@@ -38,6 +39,24 @@ export class CheckoutHost {
     this.pending=undefined
     this.active=undefined
     return prior
+  }
+
+  /** 确认移除后暂停 projectId 的查看和输入，返回收尾函数。重复申请不启动第二次解除，确定拒绝才允许恢复原终端。 */
+  removingLocal(projectId:string) {
+    if(this.removing.has(projectId))return
+    this.removing.add(projectId)
+    this.reset(projectId)
+    // 原来只等服务发解绑通知。提交后立即断线会丢通知，重加时旧终端仍可见。失联时必须按已撤销处理。
+    return (rejected:boolean)=>{
+      if(!rejected)this.revokeLocal(projectId)
+      this.removing.delete(projectId)
+    }
+  }
+
+  /** 本机项目解绑时按原 projectId 撤销查看及手动终端，即使已切到其他项目也不得恢复旧进程。 */
+  revokeLocal(projectId:string) {
+    this.reset(projectId)
+    this.terminals.revoke(projectId,projectId)
   }
 
   /** 只在主窗口仍查看原项目时发送该项目的事件。其他项目仍可运行，回到原处再用会话快照补齐。 */
@@ -67,6 +86,7 @@ export class CheckoutHost {
     const cmd=parsed.data,{viewId,scopeId,revision}=cmd
     // 原先先登记 active，服务拒绝前的一小段时间内可能向错误项目推送已有输出。待验证页既不能接收事件，也不能输入。
     if (cmd.kind==='begin') {
+      if(this.removing.has(scopeId))return {viewId,error:'SCOPE_DENIED'}
       this.reset()
       this.pending={viewId,scopeId,revision}
     }

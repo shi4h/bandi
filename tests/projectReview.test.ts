@@ -153,27 +153,48 @@ test('DUAL-01 在途撤权、文件漂移及迟到结果均不进入复核记录
 const python=process.env.BANDI_TEST_PYTHON
 const bridgeOptions={skip:options.skip||(!python&&'未指定隔离联测的本机 Python 绝对路径。')}
 
-/** 只用明确指定的解释器和仓内虚构对端，输入走标准管道，空工作区与临时状态均由本例独占。 */
-function offlinePeer(home:string,packet:unknown) {
+// 宿主刻意把复核回调异常折为 unknown。通过测试子进程的封闭退出码区分原件、启动、管道和收尾，
+// 不打印异常、原始帧或路径。达到五秒仅说明观察到耗时，不能反推出是对端、调度还是回收导致。
+const bridgeCode=[
+  'import sys,json,time',
+  'sys.path.insert(0,sys.argv[1])',
+  'try: from scripts.test_project_agy import ReviewTests,COMPLETE',
+  'except Exception: sys.exit(31)',
+  'try: case=json.loads(sys.stdin.buffer.read())',
+  'except Exception: sys.exit(32)',
+  // 只走原来的单次虚构对端。沿用五秒共同时限和原适配器的半秒关闭检查，不再连接另一轮。
+  'peer=ReviewTests()',
+  'start=time.monotonic()',
+  'try: reply,status=peer.run_peer(COMPLETE,case=case)',
+  'except Exception: sys.exit(34 if hasattr(peer,"cwd") else 33)',
+  'if status!=0: sys.exit(36 if time.monotonic()-start>=5 else 35)',
+  'print(json.dumps(reply))'
+].join('\n')
+
+const failure=new Map([[31,'ACP_IMPORT'],[32,'ACP_INPUT'],[33,'ACP_NO_CHILD'],[34,'ACP_PEER_ASSERT'],
+  [35,'ACP_CHILD_EXIT'],[36,'ACP_CHILD_EXIT_AFTER_LIMIT']])
+
+/** 只用明确指定的解释器和仓内虚构对端。trace 归本次测试独占，只写固定阶段，不改变协议回执或服务状态。 */
+function offlinePeer(home:string,packet:unknown,trace:{phase:string}) {
+  trace.phase='ACP_RUNTIME'
   if (!python||!isAbsolute(python)||python.startsWith('\\\\')) throw Error('需要本机解释器绝对路径')
+  trace.phase='ACP_NEW_ROOT'
   const cwd=mkdtempSync(join(home,'acp-'))
-  const code=[
-    'import sys,json',
-    'sys.path.insert(0,sys.argv[1])',
-    'from scripts.test_project_agy import ReviewTests,COMPLETE',
-    'case=json.loads(sys.stdin.buffer.read())',
-    'reply,status=ReviewTests().run_peer(COMPLETE,case=case)',
-    'assert status==0',
-    'print(json.dumps(reply))'
-  ].join('\n')
   // 禁用用户启动脚本、站点和字节码写入，不传递调用端环境、客户端路径、历史或凭据。
-  const run=spawnSync(python,['-I','-S','-B','-X','utf8','-c',code,process.cwd()],{
+  trace.phase='ACP_SPAWN'
+  const run=spawnSync(python,['-I','-S','-B','-X','utf8','-c',bridgeCode,process.cwd()],{
     cwd,windowsHide:true,encoding:'utf8',timeout:10000,maxBuffer:4096,input:JSON.stringify(packet),
     env:{SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:'',TMP:cwd,TEMP:cwd,
       HOME:cwd,APPDATA:cwd,LOCALAPPDATA:cwd,USERPROFILE:cwd}
   })
-  // 只解析成功关闭的一次候选，子进程诊断与原始报文均不进入验收输出。
-  if (run.status!==0) throw Error('虚构管道未正常关闭')
+  // 只有外层明确报告超时才给出超时短码。提前退出、未知错误或输出超限都不能被误诊为并发不足。
+  if (run.error||run.status!==0) {
+    const code=(run.error as NodeJS.ErrnoException|undefined)?.code
+    trace.phase=code==='ETIMEDOUT'?'ACP_PYTHON_TIMEOUT':code==='ENOBUFS'?'ACP_LIMIT':
+      failure.get(run.status??-1)??'ACP_PYTHON_EXIT'
+    throw Error(trace.phase)
+  }
+  trace.phase='ACP_JSON'
   return JSON.parse(run.stdout)
 }
 
@@ -181,14 +202,24 @@ test('DUAL-01 宿主二版证据经 Python 和独立虚构 ACP 往返，原任�
   const h=exportHarness(t)
   await h.v2()
   const ready=await h.act('test'),cmd=command(ready,'handoff'),before=ledger(h)
+  const trace={phase:'ACP_NO_CALLBACK',calls:0}
   const {host}=isolated(h,cmd,async(packet,current)=>{
     // 两侧使用相同的原收件；Python 对端另行逐字段比对实际出站文本，且只能获得两项意见。
+    trace.phase='ACP_DUPLICATE'
+    assert.equal(++trace.calls,1)
+    trace.phase='ACP_ORIGINAL_BEFORE'
     assert.ok(current(packet))
-    const reply=offlinePeer(h.base,packet)
+    const reply=offlinePeer(h.base,packet,trace)
+    // 回来后仍必须核对同一版原件。区分适配器拒绝、未知和宿主最终未认可，不把原候选透出。
+    trace.phase='ACP_ORIGINAL_AFTER'
     assert.ok(current(packet))
+    trace.phase=reply?.status==='unknown'?'ACP_ADAPTER_UNKNOWN':
+      reply?.status==='denied'?'ACP_ADAPTER_DENIED':'ACP_HOST_CHECK'
     return reply
   })
-  assert.deepEqual(await projectReview(host,cmd),{status:'candidate',columns:true,empty:false})
+  const actual=await projectReview(host,cmd)
+  assert.equal(trace.calls,1,trace.phase)
+  assert.deepEqual(actual,{status:'candidate',columns:true,empty:false},trace.phase)
   assert.deepEqual(ledger(h),before)
   assert.deepEqual(await h.read(),ready)
 })

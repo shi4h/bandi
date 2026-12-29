@@ -1,5 +1,6 @@
 import {useRef,useState} from 'react'
 import {FileText} from 'lucide-react'
+import {DocumentVerification} from './CodexVerification'
 import type {TaskStatus} from '../shared/local'
 import {DecisionPanel,useDecision,type Workspace} from './DecisionPanel'
 import {Comparison,DocumentEditor,Opinions} from './DocumentReview'
@@ -17,8 +18,10 @@ const notices={
   submitted:'首版保存失败。重新保存只使用已有结果，不会再次执行任务。'
 }
 
-/** 只显示原任务记录的投递方式。重载后即使原试验许可已失效，也不能把外部投递改标为本机模拟。 */
+/** 只显示 work 原任务记录的接收方及模型。重载后即使改了默认客户端，也不以新设置覆盖原投递记录。 */
 function routeName(work:Work) {
+  if(work.native)return '本机 Codex · '+work.model
+  if(work.live)return 'Codex · 第三方 HTTP 文档生成'
   return work.trial?'Codex · 第三方 HTTP 验证':'本机模拟'
 }
 
@@ -28,7 +31,7 @@ export function WorkPanel({workspace:w,work,close,update}:Props) {
   const {document,confirmationId,state}=work
   // 内容无法核实时，反复保存同一份候选也不能补足依据。
   // 试验预留后可能恰好过期，明确未启动也不允许重新入队。避免“待执行”暗示系统会自动重发。
-  const unstarted=work.trial&&state==='ready'
+  const unstarted=(work.trial||work.live)&&state==='ready'
   const canSave=state==='submitted'&&!work.reason&&!document
   /** 使用原确认回执重试本地保存，失败继续保留当前任务，不回到再次派发入口。 */
   async function publish() {
@@ -45,7 +48,8 @@ export function WorkPanel({workspace:w,work,close,update}:Props) {
         <h3 className="excerpt">{work.goal}</h3>
         <div className="pair"><span className="field">验收条件</span><span className="excerpt">{work.criteria}</span></div>
       </div>
-      <p className={work.reason?'warm':'explain'}>{unstarted?'未启动模型。本次验证保留原记录，不会自动重发。':work.reason||notices[state]}</p>
+      <p className={work.reason?'warm':'explain'}>{unstarted?work.native?'未启动本机 Codex，保留原任务，不会自动重发。':
+        '未启动模型。本次验证保留原记录，不会自动重发。':work.reason||notices[state]}</p>
     </div>
     {canSave&&<div className="footer row"><span className="flex"/>
       <button className="btn primary" disabled={w.busy} onClick={publish}>重新保存初稿</button></div>}
@@ -85,12 +89,38 @@ function DocumentPanel(props:PreviewProps) {
     {r.current&&(work.reason||work.state!=='submitted')&&
       <p className="warm" role="status">{work.reason||notices[work.state]}</p>}
     {r.current&&history?.retrySave&&<p className="warm" role="status">新版未保存，重试只会保存已有结果。</p>}
+    {/* 退回内容只有标明区域角色才可供键盘与辅助技术定位，避免核对范围和正文混在一起。 */}
+    {work.live&&r.current&&history?.returned&&history.canRedo&&<section className="reviewBox" aria-label="重新交付范围">
+      {work.native?<NativeRedo work={work} reason={r.redoReason}/>:
+        <p className="warm">重选原件并重新交付会向原第三方中转发送一次。HTTP 明文可能暴露密钥和内容，可能计费。</p>}
+      <p>{work.goal} · {work.criteria}</p>
+      <details><summary>核对选中回答、原件、退回版本和修改意见</summary>
+        <p className="excerpt">{work.message}</p>
+        {doc.sources.map((ref,i)=><p key={i}>[{i+1}] {ref.name} · {ref.location} · {ref.version.slice(0,10)}</p>)}
+        <p className="excerpt">v{doc.version} · {doc.body}</p>
+        {history.items.map(item=><p key={item.id}>{item.required?'必须修改':'建议'} · {item.text}</p>)}
+      </details>
+      {!work.native&&window.bandi.documentCheck&&<DocumentVerification request={window.bandi.documentCheck} disabled={w.busy}/>}
+    </section>}
     {r.notice&&<p className="warm" role="status">{r.notice}</p>}
     {r.change?<DocumentEditor doc={doc} change={r.change} busy={w.busy} update={r.setChange}/>:
       <DocumentPreview key={doc.version} {...props} revision={r}/>}
     {deciding?<ReleaseDecision work={work} author={author} acceptance={a} busy={w.busy}/>:
       <DocumentFooter {...props} revision={r} acceptance={a}/>}
   </DecisionPanel>
+}
+
+/** 展示 work 本版独立的重交范围。reason 表示当前票不能继续操作，保留旧文和意见供检查，不在打开时自动取件。 */
+function NativeRedo({work,reason}:{work:Work;reason:string}) {
+  if(work.history?.retrySave)return <p className="small">仅重新保存已有结果，不再调用客户端。</p>
+  if(reason)return <p className="warm" role="status">{reason}</p>
+  return <>
+    <p className="warm">仅限虚构资料。重选原件并重新交付会调用本机 Codex 一次，可能计费并保留记录。取消选框不会发送。</p>
+    <p className="small">{work.history?.remaining&&work.expiresAt?
+      <>本次重交核对有效至 {new Date(work.expiresAt).toLocaleTimeString('zh-CN')}，重选原件不延长。</>:
+      '追加额度不会发送。重交前须另行核对原件。'}</p>
+    <p className="small">只读整理原目标、验收条件、选中回答与引用原文、退回版正文和意见，不带入其他对话。</p>
+  </>
 }
 
 /** 在同一任务内区分退回、额度和再次交付。未取得可重做状态时只展示已核实的信息。 */
@@ -118,7 +148,7 @@ function DocumentFooter({workspace:w,work,document:doc,revision:r,acceptance:a,c
       <span className="small">{w.data?.bot} · 剩余 {h.remaining} 次</span>
       {h.retrySave?<button className="btn primary" disabled={busy} onClick={()=>r.redo(true)}>重新保存新版</button>:
         h.canRedo&&(h.remaining>0?
-          <button className="btn primary" disabled={busy} onClick={()=>r.redo(false)}>重选原件并重新交付</button>:
+          !r.redoReason&&<button className="btn primary" disabled={busy} onClick={()=>r.redo(false)}>重选原件并重新交付</button>:
           <button className="btn" disabled={busy} onClick={r.allow}>追加一次额度</button>)}
     </div>}
   </div>

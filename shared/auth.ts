@@ -10,7 +10,9 @@ export const authCommand=z.discriminatedUnion('op',[
   z.strictObject({op:z.literal('leave'),requestId:id,scopeId:id}),
   z.strictObject({op:z.literal('read'),requestId:id,target}),
   z.strictObject({...reviewed,op:z.literal('propose'),kind}),
-  z.strictObject({...reviewed,op:z.literal('decide'),approvalId:id,allow:z.boolean(),reason:z.string().trim().max(300)})
+  // 后续选项只表达“拒绝这条命令后另起哪份预览”，有效取值不包括写入或批准，适用范围由当前服务再核。
+  z.strictObject({...reviewed,op:z.literal('decide'),approvalId:id,allow:z.boolean(),reason:z.string().trim().max(300),
+    followUp:z.enum(['command','undo']).optional()})
 ])
 export type AuthCommand=z.infer<typeof authCommand>
 export type AuthTarget=z.infer<typeof target>
@@ -26,7 +28,7 @@ export type ActionEntry={
 }
 export type AuthDesk={
   target:AuthTarget,scopeName:string,taskTitle:string,stepTitle:string,botName:string,attemptId:string,
-  stamp:string,entries:ActionEntry[],available:ActionKind[],notice:string
+  stamp:string,entries:ActionEntry[],available:ActionKind[],notice:string,allowFollowUp?:true
 }
 export type AuthAnswer={requestId:string,desk?:AuthDesk,error?:string}
 

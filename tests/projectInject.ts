@@ -7,9 +7,12 @@ import {projectReviewWire} from './projectReviewWire'
 import {selection,selectionQuestion} from './projectSelection'
 import {seedLoginProposal} from './projectLoginFixture'
 import type {ProjectTracking} from '../desktop/providers/projectTracking'
+import {awaitDeskDecision,DeskTracking} from '../desktop/reviewDesk'
+import {chooseDelivery,deskOriginals} from './w20DeliveryChoice'
 
 declare const __PROJECT_CHANNEL__:string
-type Session=Parameters<typeof projectReviewWire>[0]&{tracking?:ProjectTracking}
+declare const __W20_DELIVERY__:boolean
+type Session=Parameters<typeof projectReviewWire>[0]&{tracking?:ProjectTracking,chooseDelivery?:true,desk?:true}
 type Active=Awaited<ReturnType<typeof propose>>
 
 /** 一条控制消息只接受一行规范 JSON，不能把重复键、分包尾料或正文中的名字解释成第二次指令。 */
@@ -96,12 +99,35 @@ function proposalPort(socket:Socket,input:ReturnType<typeof messages>,question:s
   }
 }
 
+/** 仅工作区额外要求一次显式首启答复。选择器出现前检查新库、根身份和原件，只有握手阶段限时，不占用执行名额。 */
+async function deskHandshake(session:Session,socket:Socket,nonce:string,input:ReturnType<typeof messages>) {
+  if(!session.chooseDelivery||!(session.tracking instanceof DeskTracking))throw Error('SCOPE_DENIED')
+  const check=deskOriginals(session.db,session.home)
+  check('empty')
+  socket.setTimeout(45_000,()=>socket.destroy())
+  socket.write(JSON.stringify({hello:nonce})+'\n')
+  // 普通工作区没有监听器，或者启动器未确认安装及库登记时，禁止提前发题、绑定或根据端口存在自行授权。
+  if(!isDeepStrictEqual(await read(input),{desk:nonce})||socket.destroyed)throw Error('SCOPE_DENIED')
+  check('empty')
+  socket.setTimeout(0)
+  return check
+}
+
 /** 在本次空库建立分工，逐步验证投递、候选和本地操作。内部异常不把原始请求或路径带入控制端。 */
 async function serve(session:Session,socket:Socket,nonce:string,channel:{
-  input:ReturnType<typeof messages>,wire:ReturnType<typeof projectReviewWire>
+  input:ReturnType<typeof messages>,wire:ReturnType<typeof projectReviewWire>,candidate:boolean
 }) {
   let run:Active|undefined
   const {tracking}=session
+  // 旧流程点发送才暗中建立任务，无法核对具体双仓与分工。只有 W20 明确登记的工作台改由本人提前选定。
+  // 普通提议、W19 及故障注入不获得此能力。选择失败不能回退到旧自动造样。
+  const choosing=session.chooseDelivery===true
+  if (choosing&&(!channel.candidate||!tracking||!session.delivery))
+    throw Error('SCOPE_DENIED')
+  const {input,wire}=channel
+  const desk=session.desk?await deskHandshake(session,socket,nonce,input):undefined
+  const actual=choosing?chooseDelivery({db:session.db,home:session.home,tracking:tracking!,desk,
+    notify:scope=>session.auth.changed(scope)}):undefined
   // 同窗允许先做个人问答。开始预检后才限制本次提议的等待时间，不为未点击的项目预留额度。
   const deadline=()=>socket.setTimeout(110_000,()=>socket.destroy())
   if(tracking)tracking.connect(()=>{
@@ -109,19 +135,26 @@ async function serve(session:Session,socket:Socket,nonce:string,channel:{
     socket.write('{"begin":true}\n')
   },()=>socket.destroy())
   else deadline()
-  socket.write(JSON.stringify({hello:nonce})+'\n')
-  const {input,wire}=channel
+  // 只有双仓选择和本轮唤醒均已登记后才允许点发送。其余所有既有角色保留原单帧握手。
+  if(desk&&tracking instanceof DeskTracking) {
+    tracking.ready()
+    socket.write('{"ready":true}\n')
+  } else socket.write(JSON.stringify({hello:nonce})+'\n')
   try {
     const data=await read(input),login=data.login===true
     if(tracking&&(tracking.handle('status').state!=='checking'||login||!session.delivery||data.question!==undefined))
       throw Error('SCOPE_DENIED')
     const question=session.delivery&&typeof data.question==='string'?data.question:undefined
-    const expected=session.delivery?{case:data.case,login:false,delivery:true,...(question?{question}:{})}:{case:data.case,login}
+    // 只接受 W20 同窗控制器显式绑定的新任务。旧提议、旧实装及自动复核均不能自行升级为手动权限。
+    const manual=channel.candidate&&!!tracking&&data.manualDelivery===true
+    if(desk&&!manual)throw Error('SCOPE_DENIED')
+    const expected=session.delivery?{case:data.case,login:false,delivery:true,...(question?{question}:{}),
+      ...(manual?{manualDelivery:true}:{})}:{case:data.case,login}
     if (typeof data.case!=='string'||!/^W17-[a-f0-9]{16}$/.test(data.case)||!isDeepStrictEqual(data,expected))
       throw Error('INVALID_REQUEST')
     // 仅在控制器建立单次通道后准备样本。不走自动模拟派发，也不在重开时创建新工作。
     const seed=session.delivery?seedDelivery:login?seedLoginProposal:seedProposal
-    const key=question?await selected(session,socket,input,question):seed(session.db,session.home)
+    const key=actual?actual():question?await selected(session,socket,input,question):seed(session.db,session.home)
     const {providers}=session,{scopeId}=key
     const instanceId='proposal-'+data.case,port=proposalPort(socket,input,data.case,tracking)
     providers.register({scopeId,instanceId,engine:trialEngines.proposal,driverKind:'codex-app-server',
@@ -134,12 +167,14 @@ async function serve(session:Session,socket:Socket,nonce:string,channel:{
     socket.write('{"offered":true}\n')
     if (login) return await changeLogin(input,socket,run)
     // 最终状态来自本机回执，不接受页面或调试脚本提供的完成状态。
-    if (!isDeepStrictEqual(await read(input),{verify:true})) throw Error('INVALID_REQUEST')
+    if (desk) await awaitDeskDecision(session.db,key,socket)
+    else if (!isDeepStrictEqual(await read(input),{verify:true})) throw Error('INVALID_REQUEST')
     const settled=run.finish()
-    tracking?.settle(settled)
+    // 正常停止仍按原协议回传。只有服务核实两份操作回执才在当前窗口显示已撤销。
+    tracking?.settle(settled,run.reversed)
     if (!session.delivery||settled!=='done') return socket.end(JSON.stringify({settled})+'\n')
     // 完整开发回执入账后，才等待本人发起交接。首版退回和二版补测都沿用原交付页。
-    const waiting=wire.enable(key)
+    const waiting=wire.enable(key,manual)
     socket.write(JSON.stringify({settled})+'\n')
     await waiting
   } finally {
@@ -150,13 +185,25 @@ async function serve(session:Session,socket:Socket,nonce:string,channel:{
   }
 }
 
-/** 仅由 W17 的全新服务进程调用一次。管道仅承载随机题号、不可续接的摘要及候选，无凭据或外部地址。 */
+/** 在一次连接上挂接本次提议和独立复核。candidate 只取宿主构建值，断管只撤下项目能力，原窗问答仍可使用。 */
+export function projectConnection(session:Session,socket:Socket,nonce:string,candidate:boolean) {
+  socket.on('error',()=>socket.destroy())
+  const input=messages(socket),wire=projectReviewWire(session,socket,()=>read(input))
+  // 未连接时不查询工作区中的任何文件。首启没有登记本机监听器，直接进入项目不可用状态。
+  const start=()=>void serve(session,socket,nonce,{input,wire,candidate}).catch(()=>{
+    session.tracking?.close()
+    socket.destroy()
+  })
+  if(session.desk) {
+    socket.once('close',()=>session.tracking?.close())
+    socket.once('connect',start)
+  } else start()
+  return wire.run
+}
+
+/** 仅由受控新库服务发起一次连接。旧包不具备工作区选择权，管道断开不重连，不给同名历史任务补发。 */
 export function __PROJECT_SEED__(session:Session) {
   const [name,nonce]=__PROJECT_CHANNEL__.split('.')
   const socket=createConnection('\\\\.\\pipe\\bandi-'+name)
-  socket.on('error',()=>socket.destroy())
-  // 窗口只通过原有审批接口看到申请。握手或联调失败不转入旧模拟造样入口，也不暴露本机诊断。
-  const input=messages(socket),wire=projectReviewWire(session,socket,()=>read(input))
-  void serve(session,socket,nonce,{input,wire}).catch(()=>socket.destroy())
-  return wire.run
+  return projectConnection(session,socket,nonce,typeof __W20_DELIVERY__==='boolean'&&__W20_DELIVERY__)
 }

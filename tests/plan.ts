@@ -72,7 +72,16 @@ test('PLAN-01 个人拆单只保留各自分句，取消中项、同号重送、
   const middle=request(one,{kind:'open',scopeId:projects[1].scopeId,entry:'hub',draftId:forms[1].draftId}).model!
   request(one,act(middle,{kind:'cancel',reason:'先处理两个独立目标'}))
   assert.deepEqual(request(one,cmd,id),first)
-  assert.deepEqual(request(one,{kind:'list'}).list?.drafts.map(d=>d.goal).sort(),[fragments[0],fragments[2]])
+  const summary=request(one,{kind:'list'}).list!
+  assert.deepEqual(summary.drafts.map(d=>d.goal).sort(),[fragments[0],fragments[2]])
+  // 同一请求重送只返回原受理，不能把已取消的第二项再次标为待确认；回查中不带任何分句原文。
+  assert.deepEqual(summary.batch?.map(row=>row.status),['open','cancelled','open'])
+  assert.ok(fragments.every(fragment=>!JSON.stringify(summary.batch).includes(fragment)))
+  assert.deepEqual(request(one,{kind:'split',message:fragments.join('，')}).previous,summary.batch)
+  assert.equal(request(one,{kind:'split',message:fragments[0]}).previous,undefined)
+  // 另一个入口只看本项目的草案，即便在同一窗口也不能拿到其他项目的整批处置。
+  one.handle({op:'visit',targetId:projects[0].scopeId,requestId:randomUUID()})
+  assert.equal(request(one,{kind:'list',scopeId:projects[0].scopeId}).list?.batch,undefined)
   // 个人副窗能查看明确的本范围，不能借已知主窗请求号回查混合消息。
   const side=new OrganizationService(db,true)
   side.handle({op:'open',requestId:randomUUID()})
@@ -98,6 +107,7 @@ test('PLAN-01 含糊追问、同名范围、混合要求及普通问题先澄清
   const parts=request(one,{kind:'split',message}).parts!
   assert.equal(parts[0].scopeId,undefined)
   assert.deepEqual(parts.map(row=>row.choices.length),[2,0,0,0])
+  assert.deepEqual(parts.map(row=>!!row.followUp),[false,false,true,false])
   const accepted=request(one,{kind:'batch',message,items:[{index:0,scopeId:b.scopeId}]})
   assert.equal(accepted.draftIds?.length,1)
   assert.throws(()=>request(one,{kind:'new',scopeId:b.scopeId,entry:'hub',body:'C 报表分析慢查询'}),/文字指向其他范围/)

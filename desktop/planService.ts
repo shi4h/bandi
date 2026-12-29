@@ -6,6 +6,10 @@ import {asUser,checkDestination,conflict,createBatch,loadDraft,planContext,planL
 import {PlanRuleError,reviewPlan,validateDraft} from './planRules'
 import {publishPlan,readPlanHistory,recordChange,rejectChange} from './planWork'
 import {scopeOf} from './orgRecords'
+import {lastBatch} from './planProgress'
+import {prepareLoginCheck} from './loginForm'
+import type {OrganizationService} from './organization'
+import {guardSource,recordSource,recoverSource,resolveAnswer,selectedAnswer,type AnswerLink} from './planAnswer'
 
 type EditRequest=Extract<PlanCommand,{kind:'edit'}>
 type Action={requestId:string,command:PlanCommand}
@@ -151,12 +155,29 @@ function compare(db:DatabaseSync,m:PlanModel):PlanReview {
 export class PlanService {
   private active?:PlanModel
   private reviewedWork=''
+  private source?:AnswerLink
 
   /** 共用组织事务连接，不读外部配置。受限调用只能按当前组织范围办理本地分工。 */
-  constructor(private db:DatabaseSync,private secondary=false) {}
+  constructor(private db:DatabaseSync,private secondary=false,private owner?:OrganizationService) {}
 
   /** 页面切换会令旧核对号失效，已存草案和已受理请求仍可以原编号复查。 */
-  clear() {this.active=undefined;this.reviewedWork=''}
+  clear() {this.active=undefined;this.reviewedWork='';this.source=undefined}
+
+  /** 只接受本人从当前项目记录主动选中的单条原答复。沿用原提议人判定，目标和验收条件留给本人填写。 */
+  private fromAnswer(cmd:Extract<PlanCommand,{kind:'answer'}>) {
+    if(this.secondary||!this.owner)throw Error('SCOPE_DENIED')
+    const {view,link,postId}=selectedAnswer(this.db,this.owner,cmd)
+    const model=startModel(this.db,{kind:'new',scopeId:cmd.scopeId,entry:cmd.entry,
+      body:view.text,postId,leadRevision:view.leadRevision})
+    // 未选的私聊与记录不会成为交付人摘要，所选文字只放进首步输入。多步和本次覆盖仍须逐项选择。
+    if(model.context.scope.revision!==cmd.address.revision)throw Error('REVISION_CONFLICT')
+    model.form.goal=''
+    model.form.steps[0].title='处理选中答复'
+    model.form.steps[0].input=view.text.trim()
+    model.source=view
+    this.source=link
+    return model
+  }
 
   /** 仅主会话可以拆单或汇总。其他入口按本窗口实际选择核验，不接受假冒的任务或项目范围。 */
   private check(cmd:PlanCommand,current:string) {
@@ -190,7 +211,17 @@ export class PlanService {
       if (prior) return prior
       if (cmd.kind==='edit') this.check(cmd,current)
       if (cmd.kind==='list') return {list:planList(this.db,cmd.scopeId)}
-      if (cmd.kind==='split') return {parts:splitMessage(this.db,cmd.message),list:planList(this.db)}
+      if (cmd.kind==='checkLoginForm') {
+        // 新版模拟检查必须由主窗口原任务单独发起。原件核查在事务外，证据与防重回执一并提交。
+        if(this.secondary||this.active)throw Error('SCOPE_DENIED')
+        const persist=prepareLoginCheck(this.db,cmd,a.requestId)
+        return commit(this.db,a,cmd.scopeId,persist)
+      }
+      if (cmd.kind==='split') {
+        // 只在主会话本地按原文提示已有拆单，不能把另一意图按相似词合并；真正重送仍按原请求号回查。
+        const previous=lastBatch(this.db,cmd.message)
+        return {parts:splitMessage(this.db,cmd.message),list:planList(this.db),...(previous?{previous}:{})}
+      }
       if (cmd.kind==='batch') {
         const personal=String(this.db.prepare("SELECT id FROM org_scopes WHERE kind='personal'").get()?.id)
         return commit(this.db,a,personal,()=>createBatch(this.db,a.requestId,cmd))
@@ -202,7 +233,9 @@ export class PlanService {
       // 打开时不向任何执行器投递。仅在成功生成新模型时才将其绑定到当前窗口。
       if (cmd.kind==='edit') return this.edit(a,cmd)
       this.clear()
-      const model=startModel(this.db,cmd)
+      const model=cmd.kind==='answer'?this.fromAnswer(cmd):startModel(this.db,cmd)
+      // 只在打开具体草案或回查任务时读取来源；批量列表、追加和改派不加载任职历史。
+      if(cmd.kind==='open'||cmd.kind==='inspect')this.source=recoverSource(this.db,model,this.secondary)
       this.active=model
       return {model}
     } catch (error) {
@@ -230,6 +263,11 @@ export class PlanService {
   /** 目录核验、任职查询、历史与原操作回执均在短事务之前复查，确认阶段再校验并发修订。 */
   private refresh(m:PlanModel) {
     const scope=m.context.scope.id
+    // 冲突分支也会回显模型。若原件已不可读，先撤下旧核对资格，不能因“重新比较”而泄露原任职文字。
+    if(this.source){
+      try {resolveAnswer(this.db,scope,this.source)}
+      catch {this.clear();throw Error('SOURCE_CHANGED')}
+    }
     const context=planContext(this.db,scope)
     const history=m.taskId?readPlanHistory(this.db,scope,m.taskId):m.history
     return {...m,context,history}
@@ -244,6 +282,8 @@ export class PlanService {
     const m=this.refresh(previous)
     if (edit.kind==='rebase') {
       this.active=rebase(this.db,m,edit.form)
+      // 已确认的首版历史只读。下一次变更不能以原选择号转入另一份新稿或继承签发资格。
+      if(this.active.taskId){this.source=undefined;delete this.active.source}
       return {model:this.active}
     }
     if (m.readOnly) throw Error('SCOPE_DENIED')
@@ -263,6 +303,8 @@ export class PlanService {
   /** 在同一写事务内检查范围和正式任务版本，关闭目录核对后到事务开始前的并发修改窗口。 */
   private guard(m:PlanModel,advance:boolean) {
     const {id,revision}=m.context.scope
+    // 先检查原答复，再更新项目修订。并发撤权、换任、回执更换不能借用预览时的旧许可。
+    if(this.source)guardSource(this.db,m,this.source)
     if (advance) {
       const update=this.db.prepare('UPDATE org_scopes SET revision=revision+1 WHERE id=? AND revision=?')
       if (!update.run(id,revision).changes) throw Error('REVISION_CONFLICT')
@@ -279,6 +321,7 @@ export class PlanService {
     const reply=commit(this.db,a,scope,()=>{
       this.guard(m,!!affected)
       storeDraft(this.db,m,'open')
+      if(this.source&&!m.revision)recordSource(this.db,m.draftId,this.source)
       if (m.reviewId) stamp=workStamp(this.db,m)
       if (affected) recordChange(this.db,scope,{...decision(m,a),entry:m.entry,body:m.body,affected})
       return {notice,draftIds:[m.draftId],changed:affected?scope:undefined}

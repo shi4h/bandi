@@ -9,6 +9,9 @@ import {fileDigest,receiptBytes} from './win-msi-files.mjs'
 import {checkImage,safeJson} from './win-report.mjs'
 import {inventory} from './win-accept-index.mjs'
 
+// W20 复用同一套原件、脱敏报告和 PNG 结构核验。只共用结果结构，实装版本、来源及归档位置由各自入口独立锁定。
+export {directory,snapshot,parse,screenshot,resultSchema,approved}
+
 const entry=fileURLToPath(import.meta.url),repo=dirname(dirname(entry))
 const firstBuild='21b3e05f1282dfc9dc58ca8ff219ca61f52cffe54bd35b465c0de1efec413be9'
 const current={构建:'37d3da931e421d93c042637b6ef1a01499f24b7eaecea344122bd7976112b81b',

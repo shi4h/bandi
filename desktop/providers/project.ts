@@ -59,6 +59,8 @@ export async function propose(request:Request) {
   await exchange(selected,run,raw=>run.publish(raw))
   return {
     lost:()=>run.lost(),finish:()=>run.finish(),
+    // 仅转发停止状态会把已撤销误报成拒绝。完成后按需读取本轮服务核对的结果，不复制初始值或接受外层填报。
+    get reversed(){return run.reversed},
     /** 仅原提议实例可接收最少进度。未声明补充能力时不冻结旧任务或预留第二次调用。 */
     async supplement(caseId:string) {
       const route=proposalRoute(request,'supplement')

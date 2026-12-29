@@ -10,9 +10,9 @@ type Prepare=Extract<Action,{op:'task.exportPrepare'}>
 export type Reveal=Extract<Action,{op:'task.exportReveal'}>
 type Request=Prepare|ExportChoice|Reveal
 export type ExportPreview={
-  exportId:string;path:string;exists:boolean;size:number;version:number;digest:string;bytes:number
+  exportId:string;path:string;exists:boolean;size:number;version:number;digest:string;bytes:number;expiresAt:number
 }
-type Ticket={exportId:string;binding:string;target:ExportTarget;expires:number}
+type Ticket={exportId:string;binding:string;target:ExportTarget;expires:number;expiresAt:number}
 
 // 预览允许用户短暂核对，过期后只能重新选择。授权只存在于本次服务及视图内。
 const validity=5*60*1000
@@ -80,7 +80,8 @@ export class DocumentExport {
     return path
   }
 
-  /** 无路径时只做选择前的权限核验。路径必须由主进程本次选择提供，预览阶段不创建任何文件。 */
+  /** 按本次验收版本和系统选框的唯一目标签发限时预览，返回截止时刻供原窗撤下提示。
+   * 无路径仅做前置核权；核对本身不创建文件，页面不能改变路径或续期。 */
   prepare(action:Prepare,paths:string[]):ExportPreview|undefined {
     this.reset()
     const {reviewId,body}=available(this.records,action)
@@ -90,12 +91,14 @@ export class DocumentExport {
     // 目标检查可能耗时，失去任职后不可向页面披露刚才选中的目录。
     if (available(this.records,action).reviewId!==reviewId) throw Error('REVISION_CONFLICT')
     const exportId=randomUUID()
-    this.ticket={exportId,binding:binding(action,reviewId),target,expires:performance.now()+validity}
-    return {exportId,path:target.path,exists:target.exists,size:target.size,
+    // 原窗静置五分钟后仍显示可确认，原因是页面拿不到截止点。只将绝对时刻随原号交给页面。
+    const expiresAt=Date.now()+validity
+    this.ticket={exportId,binding:binding(action,reviewId),target,expires:performance.now()+validity,expiresAt}
+    return {exportId,expiresAt,path:target.path,exists:target.exists,size:target.size,
       version:action.version,digest:action.digest,bytes:Buffer.byteLength(body,'utf8')}
   }
 
-  /** 在持有写锁的短事务中核验并消费许可。先查原回执，避免迟到重送破坏另一次新预览。 */
+  /** 在写事务内按原决定和目标消费一次许可，只返回允许写入的正文与凭据。先查原回执，迟到重送不破坏新预览。 */
   private consume(action:ExportChoice) {
     const {reviewId,body}=accepted(this.records,action)
     if (replayed(this.records,action,reviewId)) return
@@ -103,7 +106,9 @@ export class DocumentExport {
     if (!ticket || ticket.exportId!==action.exportId) throw Error('REVISION_CONFLICT')
     // 本次核对号一经答复即失效，冲突、过期和取消也不能反复试写。
     this.reset()
-    if (ticket.binding!==binding(action,reviewId) || performance.now()>=ticket.expires) throw Error('REVISION_CONFLICT')
+    // 任一时钟到点即失效，系统休眠后按绝对时刻拦截，时钟回拨也不能延长原有五分钟。
+    if (ticket.binding!==binding(action,reviewId) || performance.now()>=ticket.expires ||
+        Date.now()>=ticket.expiresAt) throw Error('REVISION_CONFLICT')
     reserveExport(this.records,action,reviewId,ticket.target)
     if (action.op==='task.exportCancel') return
     return {ticket,body,reviewId}

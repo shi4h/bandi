@@ -6,11 +6,22 @@ import {DecisionPanel} from './DecisionPanel'
 import {PlanFields,PlanSteps,planProblem} from './PlanSteps'
 import {PlanLocalText} from './planLocalText'
 import {Summary,Snapshot,Supplement} from './PlanSummary'
+import {rulesForPreview,type RuleSource} from './PlanRuleReview'
 import './planEditor.css'
 
 type Props={model:PlanModel,send:(command:PlanEdit)=>Promise<boolean>,close:()=>void,busy:boolean,
-  revoked?:boolean,countedReply?:()=>boolean,onSupplement?:(text:string)=>void}
+  revoked?:boolean,countedReply?:()=>boolean,onSupplement?:(text:string)=>void,ruleSource?:RuleSource}
 type Version=PlanModel['history']['versions'][number]
+
+/** 说明当前草案是否已有独立签收。重开时原固定文案会与操作记录冲突，只采用本任务同一补充原版的签收说明，保留模拟标记。 */
+function receiptNotice(model:PlanModel,approved:boolean){
+  if(!model.recorded||approved)return '只在本机登记，不启动引擎。'
+  // 重新比较会更换分工基线，签收仍属于最初登记的版本。不能从停止、其他草案的签收或旧执行结果推定已收。
+  const original=model.history.events.filter(event=>event.draftId===model.draftId)
+  const registered=original.find(event=>event.label==='已记录，等待接收')
+  const receipt=original.find(event=>event.version===registered?.version&&event.label==='已接收')
+  return receipt?'补充已在本机登记。'+receipt.detail:'补充已在本机登记，暂无执行者接收回执。'
+}
 
 /** 浏览已确认的版本时保留本地草稿。选项是只读版号，历史回执始终不能触发确认。 */
 function Versions({versions,value,set}:{versions:Version[],value:Version,set:(version:number)=>void}){
@@ -41,8 +52,8 @@ function useEditorEscape(dismiss:()=>void){
   return footer
 }
 
-/** 同一个窗口会话里的草案、补充与确认共用一个决定框。失败只更新提示，成功才用服务回传的草案替换编辑。 */
-export function PlanEditor({model,send,close,busy,onSupplement,revoked,countedReply}:Props){
+/** 同一会话共用分工决定框。规则只供本次预览，提交仍按原表单办理，成功后才用服务返回的草案替换编辑。 */
+export function PlanEditor({model,send,close,busy,onSupplement,revoked,countedReply,ruleSource}:Props){
   const [edits,setEdits]=useState<PlanForm>()
   const [typed]=useState(()=>new PlanLocalText())
   const [body,setBody]=useState<string>()
@@ -146,7 +157,7 @@ export function PlanEditor({model,send,close,busy,onSupplement,revoked,countedRe
     </>
   }
 
-  /** 撤销仅影响本草案。切换取消或浏览状态时不卸载编辑数据，避免用户返回时丢失本地选择。 */
+  /** 按阶段展示当前草案或历史。原预览仅显示步骤，易漏核任职约定，故只在本人可确认的当次预览补上本地对照。 */
   function content(){
     if(cancel)return <>
       <h3>取消草案 · {form.goal}</h3>
@@ -156,7 +167,8 @@ export function PlanEditor({model,send,close,busy,onSupplement,revoked,countedRe
     </>
     if(review)return <>
       {history&&current&&<Versions versions={versions} value={current} set={setVersion}/>}
-      <Snapshot review={review} base={base}/>
+      <Snapshot review={review} base={base} rules={!approved&&!busy&&!revoked&&!dirty&&!abandon&&!supplement?
+        rulesForPreview(model,ruleSource):undefined}/>
     </>
     // 记录始终绑定原版步骤，版本冲突后必须重核并再次勾选，不能沿用过期的序号。
     if(supplement&&!base)return <p className="warm">无法核实原版步骤，请关闭并重新打开任务。</p>
@@ -184,7 +196,7 @@ export function PlanEditor({model,send,close,busy,onSupplement,revoked,countedRe
   return <DecisionPanel title="任务分工" close={dismiss} busy={busy} error={model.error===warning?undefined:model.error}>
     <div className="spread">
       <div className="row"><span className="pill">{phase}</span>
-        <span className="small">{model.recorded&&!approved?'补充已在本机登记，暂无执行者接收回执。':'只在本机登记，不启动引擎。'}</span>
+        <span className="small">{receiptNotice(model,approved)}</span>
       </div>
       {!history&&!cancel&&latest&&<button className="link" disabled={busy||abandon}
         onClick={()=>{setVersion(latest.version);setHistory(true)}}>查看历史</button>}

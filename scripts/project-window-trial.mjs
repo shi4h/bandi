@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict'
-import {randomBytes} from 'node:crypto'
+import {channel,listen} from './project-channel.mjs'
 import {existsSync,mkdirSync} from 'node:fs'
-import {createServer} from 'node:net'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {createInterface} from 'node:readline'
-import {once} from 'node:events'
 import {fixture} from './org-fixture.mjs'
 import {witness} from './auth-proof.mjs'
 import {attach} from './auth-window.mjs'
@@ -17,59 +14,6 @@ import {confirmProposal,openProposal,waitForDecision,leaveProposal} from './proj
 const widths={'deny-write':1024,'deny-command':1280,'allow-command':1440,'login-change':1280}
 const handoffs={'delivery-1024':1024,'delivery-1280':1280,'delivery-1440':1440,'drift-1440':1440}
 let phase='prepare'
-
-/** 仅与上级控制器和本机一次性服务收发单行对象。严格核对编码，拒绝重复键及未知长度的控制消息。 */
-function channel(input,output) {
-  const lines=createInterface({input,crlfDelay:Infinity,terminal:false})
-  const iterator=lines[Symbol.asyncIterator]()
-  /** 核对单帧长度与等待时间。仅手动工作台尚未发起项目时允许管道先到末尾，所有已受理步骤均须有回执。 */
-  async function read(limit=2048,wait=105000,allowEnd=false) {
-    let timer
-    try {
-      // 仅手动入口等待首次点击允许无期限，关闭管道仍立即结束。投递后的阶段继续限时。
-      const timeout=new Promise((_,reject)=>{if(wait)timer=setTimeout(()=>reject(Error('OUTCOME_UNKNOWN')),wait)})
-      const {done,value}=await Promise.race([iterator.next(),timeout])
-      // 本人只用问答就退出时，项目没有首帧。区分正常结束和非法帧，避免用退出耗时猜测是否受理。
-      if(done&&allowEnd===true)return null
-      assert.ok(!done&&typeof value==='string'&&Buffer.byteLength(value)<=limit)
-      const row=JSON.parse(value)
-      assert.ok(row&&typeof row==='object'&&!Array.isArray(row)&&JSON.stringify(row)===value)
-      return row
-    } finally {clearTimeout(timer)}
-  }
-  /** 一条消息只用于当前通道，业务结果额外由原步骤核对，输出中不包含任何本机程序或配置。 */
-  function write(value) {output.write(JSON.stringify(value)+'\n')}
-  return {read,write,close:()=>lines.close()}
-}
-
-/** 新建一次性命名管道，只接受新服务连接。独立随机握手避免同机误连的其他窗口得到题号或投递事实。 */
-async function listen(group) {
-  const name=group?.name??randomBytes(24).toString('hex'),nonce=group?.nonce??randomBytes(24).toString('hex')
-  const suffix=group?'-'+group.index:''
-  // 每个只读任务有独立管道，范围由本进程生成，不能让窗口自行指定接收者。
-  if(group)assert.ok(/^[a-f0-9]{48}$/.test(name)&&/^[a-f0-9]{48}$/.test(nonce)&&/^[0-3]$/.test(group.index))
-  const server=createServer()
-  let socket
-  server.maxConnections=1
-  server.listen('\\\\.\\pipe\\bandi-'+name+suffix)
-  await once(server,'listening')
-  const connected=once(server,'connection',{signal:AbortSignal.timeout(30000)}).then(([client])=>{
-    socket=client
-    client.on('error',()=>client.destroy())
-    return channel(client,client)
-  })
-  // 先登记错误处理，防止构建异常时留下未被等待的超时拒绝。
-  connected.catch(()=>{})
-  // 主动断线与常规收尾都需要释放同一管道，二次收尾不得再关闭另一轮服务。
-  let closed=false
-  function close() {
-    if(closed)return
-    closed=true
-    socket?.destroy()
-    server.close()
-  }
-  return {project:name+'.'+nonce,nonce,connected,close}
-}
 
 /** 每个原生回合均须核对新预留。控制器确认本次投递后才交给服务，首轮和追加分开匹配结束通知。 */
 async function relay(control,host,kind) {
@@ -251,7 +195,8 @@ try {
   const win=Number(/win-accept-[\w-]+\.mjs:(\d+)/.exec(error?.stack??'')?.[1]??0)
   // 只记录白名单脚本的首个失败位置和固定错误枚举，不输出断言或底层诊断中的路径与资料。
   const source=error?.cause?.stack??error?.stack??''
-  const point=/(win-accept-(?:parallel|panel|ime|metrics|window|basic|drift|checkout|expiry)|win-(?:input|window|terminal|trial-navigation)|workbench-window|live-window|project-window-trial)\.mjs:(\d+)/.exec(source)
+  // 独立工作区握手失败时只传模块短名与行序，禁止通过错误消息带出系统控件、工作区或客户端内容。
+  const point=/(w20-(?:ownership(?:-state)?|brief-live|fail-desk|desk-exercise|desk-project|pending-exit|timeout(?:-state|-proof)?|stale-view(?:-frame)?)|project-delivery-window|win-accept-(?:parallel|panel|ime|metrics|window|basic|drift|checkout|expiry)|win-(?:input|window|terminal|trial-navigation)|workbench-window|live-window|project-window-trial)\.mjs:(\d+)/.exec(source)
   const token=/^(IME_[A-Z]+|ERR_ASSERTION|TimeoutError)$/
   const reason=token.test(error?.message)?error.message:token.test(error?.name)?error.name:'CHECK'
   if(process.env.BANDI_WIN_ACCEPTANCE&&point)control.write({failed:phase,line:Number(point[2]),point:point[1],reason})

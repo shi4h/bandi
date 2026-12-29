@@ -44,7 +44,8 @@ function fixture(t:TestContext,withSources=true) {
   const root=mkdtempSync(join(realpathSync(tmpdir()),'bandi-quick-'))
   const records=new Records(root)
   const {view,attemptId,botId,paths}=answer(records,root,withSources)
-  const calls:Parameters<TaskHarness['simulate']>[0][]=[]
+  // 真实文档没有可注入的模拟器。模拟用例只从原离线协议取投递形状，防止混用真实凭据。
+  const calls:Parameters<import('../desktop/step').Simulator>[0][]=[]
   const target:Simulation={scopeId:view.scopeId,purpose:'task-simulation',engine:'Codex',model:'演练',
     profileRef:'独立任务配置',policyRevision:'1'}
   const harness:TaskHarness={quick:{...quick},target:()=>target,simulate:async packet=>{

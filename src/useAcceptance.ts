@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
+import {permitOpen,usePermitDeadline} from './usePermitDeadline'
 import type {Answer} from '../shared/local'
 import type {PreviewProps,useRevision} from './useRevision'
 import {UnconfirmedExport,VersionConflict} from './useWorkspace'
@@ -6,7 +7,7 @@ import {UnconfirmedExport,VersionConflict} from './useWorkspace'
 type Preview=NonNullable<Answer['preview']>
 type Action='task.accept'|'task.exportPrepare'|'task.exportConfirm'|'task.exportCancel'
 
-/** 验收只针对用户正在看的版本。系统选框返回的目标仅供核对，窗口不能指定路径或替换待写正文。 */
+/** 按当前版本与修订状态返回验收、限时预览、导出和回查操作。系统选框目标仅供核对，窗口不能指定路径或替换正文。 */
 export function useAcceptance({workspace:w,work,document:doc,update}:PreviewProps,r:ReturnType<typeof useRevision>) {
   const {review,lastExport,history}=work
   const target={confirmationId:work.confirmationId,version:doc.version,deliveryId:doc.deliveryId,digest:doc.digest}
@@ -19,6 +20,16 @@ export function useAcceptance({workspace:w,work,document:doc,update}:PreviewProp
   // 人工另存只改变当前版作者，交付责任仍归原任务确定的负责人。
   const owner=work.owner===w.data?.botId?w.data?.bot:work.owner
   const lock=useRef(false)
+  /** 撤下未答复的旧核对号。过期不是用户取消，不能产生回执，也不能代替已交给宿主的写入结果。 */
+  function expirePreview() {
+    setPreview(undefined)
+    setChecking(false)
+    setNotice('导出预览已到期，请重新选择目标文件。')
+  }
+  // 原页不更新任务时，过期目标仍会亮着确认按钮。静置、休眠切回都只撤下同一份未提交的决定。
+  const previewOpen=usePermitDeadline(preview?(preview.expiresAt??0):undefined,deadline=>{
+    if(!lock.current&&preview&&(preview.expiresAt??0)===deadline)expirePreview()
+  })
   // 同版主动重查也会返回新的任务记录，撤下已失效的决定和提示。未知回执只认原导出编号的明确结果。
   useEffect(()=>{
     setChecking(false)
@@ -57,12 +68,16 @@ export function useAcceptance({workspace:w,work,document:doc,update}:PreviewProp
     if (!next) return setNotice('已取消导出，未写入文件。')
     if (next.version!==doc.version||next.digest!==doc.digest||!next.exportId||!next.path)
       throw new VersionConflict('导出预览与当前版本不符，请查看最新版。')
+    if (!permitOpen(next.expiresAt)) return expirePreview()
     setPreview(next)
   }
 
   /** 一次只允许一个明确操作。先核对任务和版本，再显示真实的验收或写入结果，拒绝回执错配。 */
   async function run(op:Action) {
     if (lock.current||w.busy) return
+    // 定时器可能比点击更晚触发，确认或取消都先检查原号期限，不能向宿主自动补交。
+    if ((op==='task.exportConfirm'||op==='task.exportCancel')&&!previewOpen())
+      return expirePreview()
     lock.current=true
     setError('')
     setNotice('')

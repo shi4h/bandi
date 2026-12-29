@@ -1,7 +1,7 @@
 import {authCommand,type AuthAnswer,type AuthTarget} from '../shared/auth'
 import {readAuthContext} from './authContext'
 import {executeLocal,prepareLocal} from './authLocal'
-import {local,offerFor,proposal,review,valid,verifyOwner,type Trial} from './authPolicy'
+import {afterRefusal,local,offerFor,proposal,review,valid,verifyOwner,type Trial} from './authPolicy'
 import {answer,consume,createRequest,expire,finish,history,replay,uncertain,type Decision,type Operation} from './authRecords'
 import {atomic,fingerprint} from './queueRecords'
 
@@ -19,6 +19,8 @@ function outstanding({db}:Trial) {
 
 /** 所有决定在单个本机服务串行落账，具体文件操作和命令在短事务之外。没有浏览器传入的执行通道。 */
 export class AuthService {
+  // 只在本次工作区存活期间关联拒绝与其明确选中的新预览。重开不重建权限，旧库无需补表。
+  private readonly followUps=new Map<string,string>()
   private timer?:NodeJS.Timeout
   private closed=false
   private now:()=>number
@@ -39,6 +41,15 @@ export class AuthService {
     this.register(row)
     this.changed(key.scopeId)
   }
+
+  /** 结算时验证两份不同的操作来自同一次拒测选择。无本次关联、事后改号或历史拼接均不能作为新命令依据。 */
+  follows(rejected:Operation,next:Operation) {
+    return this.config.desk===true&&!this.closed&&rejected.spec.kind==='command'&&rejected.state==='denied'&&
+      rejected.decidedAt===next.createdAt&&this.followUps.get(rejected.id)===fingerprint([rejected.basis,next.basis])
+  }
+
+  /** 仅普通工作区原步能在写后直接撤销。其他受控入口仍按各自严格的写入、命令两次规则核实。 */
+  get deskActions() {return this.config.desk===true&&!this.closed}
 
   /** 初次提议和后续申请共用挂起步骤检查。只有本人主动发起的后续申请才带窗口请求号。 */
   private register(row:Operation,cmd?:Extract<Decision,{op:'propose'}>) {
@@ -85,21 +96,14 @@ export class AuthService {
     }
   }
 
-  /** 申请与决定互斥。批准之后先返回等待结果，只有唯一领取成功的后台调用能接触本机执行器。 */
+  /** 按锁前已展示的 view 处理申请或答复。只有原动作的明确允许才安排执行，拒绝后新提的操作必须等独立决定。 */
   private submit(cmd:Decision,view:Review) {
-    const {db}=this.config,{current,offers}=view
+    const {current,offers}=view
     if (cmd.op==='propose') {
       const row=proposal(current.context,offerFor(offers,cmd.kind),this.now())
       this.register(row,cmd)
     } else {
-      // 无论允许还是拒绝，都要证明用户刚看到的是尚未答复的同一份操作。
-      if (cmd.approvalId!==current.id||current.state!=='pending') throw Error('REVISION_CONFLICT')
-      valid(this.config,current,this.now())
-      // 文件和程序在事务外复核。短事务再确认归属、原申请以及同一时刻的有效期，不在持锁时等待系统进程。
-      atomic(db,()=>{
-        verifyOwner(this.config,current,false)
-        answer(db,cmd,this.time())
-      })
+      this.recordDecision(cmd,view)
       // 拒绝没有执行回调。允许也须等答复交回窗口后再由服务异步核权领取。
       if (cmd.allow) {
         const run=()=>this.perform(cmd.target,current.id)
@@ -108,6 +112,29 @@ export class AuthService {
       }
     }
     this.changed(cmd.target.scopeId)
+  }
+
+  /** 对本窗核实的原申请落账。文件检查放在短事务外，锁内一次登记原答复与可选新申请，只保留本次关联凭据。 */
+  private recordDecision(cmd:Extract<Decision,{op:'decide'}>,view:Review) {
+    const {db}=this.config,{current}=view
+    if (cmd.approvalId!==current.id||current.state!=='pending') throw Error('REVISION_CONFLICT')
+    if(cmd.followUp&&(cmd.allow||!view.page.allowFollowUp))throw Error('SCOPE_DENIED')
+    valid(this.config,current,this.now())
+    // 旧实现拒测后下一次轮询立即停止，用户无法另审撤销。先核新操作原件，两项意图必须同进退。
+    const offer=cmd.followUp?afterRefusal(this.config,current,cmd.followUp):undefined
+    const next=atomic(db,()=>{
+      verifyOwner(this.config,current,false)
+      const at=this.time()
+      answer(db,cmd,at)
+      // 原确认只决定拒绝，所选的补救动作一律生成新待批号。任何挂接失败均回滚，不能复活旧许可。
+      if(!offer)return
+      const row=proposal(current.context,offer,Date.parse(at))
+      verifyOwner(this.config,row,false,true)
+      createRequest(db,row)
+      return row
+    })
+    // 只有事务已提交的新号可以参与这次运行的结算，服务重开后没有依据继续执行。
+    if(next)this.followUps.set(current.id,fingerprint([current.basis,next.basis]))
   }
 
   /** 在实际启动的最后时刻复查，失权、回拨、过期、换版或改过其他行都使未消费的决定失效。 */
@@ -180,6 +207,8 @@ export class AuthService {
   /** 只发送失效范围及整体未完数。按最近的截止时间唤醒一次，用户关闭弹窗不等于停止或延长许可。 */
   changed(scopeId:string) {
     const {db,notify}=this.config
+    // 项目断管可能晚于服务开始关闭，此时通知会在已销毁的窗口上重挂计时器。只允许存活的原服务刷新审批。
+    if(this.closed||!db.isOpen)return
     notify(scopeId,outstanding(this.config))
     clearTimeout(this.timer)
     // 前一项可能已被另一个窗口决定，每次仅为剩余申请中最早的到期时间设一次提醒。
@@ -193,6 +222,7 @@ export class AuthService {
   /** 退出后不再启动尚未领取的工作；重开时以持久记录区分已消费和未消费，关闭无需伪造执行回执。 */
   close() {
     this.closed=true
+    this.followUps.clear()
     clearTimeout(this.timer)
   }
 }

@@ -10,3 +10,6 @@
 .planMessage{margin:8px 0;gap:16px}
 .decision select.planTarget{margin-left:0;width:100%;padding:8px 11px;min-width:0;text-overflow:ellipsis}
 .taskPlanLinks .link{display:inline-flex;align-items:center;gap:5px}
+.planBatch{margin-top:10px}
+.planBatch summary{color:var(--accent);cursor:pointer}
+.planProgress{flex-basis:100%;overflow-wrap:anywhere}

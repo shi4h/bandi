@@ -6,7 +6,7 @@ import {openTaskContact,taskCards} from '../desktop/leadTasks'
 import {appoint,initializeOrg,scopeOf} from '../desktop/orgRecords'
 import {impactWork,listWork,withdrawWork} from '../desktop/orgWork'
 import {OrganizationService} from '../desktop/organization'
-import {planContext} from '../desktop/planDesk'
+import {planContext,planList} from '../desktop/planDesk'
 import {reviewPlan} from '../desktop/planRules'
 import {observeSampleSignal,publishPlan,readPlanHistory,recordChange,rejectChange,
   verifySampleChange} from '../desktop/planWork'
@@ -78,12 +78,49 @@ test('改派冻结等待与下游，保留无关工作编号、状态和原版�
   const history=readPlanHistory(db,scope,taskId)
   // 没有执行者接收过的等待项，用户直接确认不补造接收和验证回执。
   assert.deepEqual(history.events.map(row=>row.label),['已确认','已记录，等待接收','已纳入计划'])
+  // 等待项直接纳入新版本，三个入口共享登记与纳入号，不能按确认动作补出接收或成果验证。
+  const progress=planList(db,scope).tasks[0].progress
+  assert.deepEqual(progress,{entry:'hub',version:1,started:false,stopped:false,included:2,rejected:false})
+  assert.deepEqual(planList(db).tasks[0].progress,progress)
   assert.match(history.events[2].detail,/五分钟.*第 1 步 核对验证码.*第 2 步 整理结果/)
   assert.deepEqual(history.versions.map(row=>row.review.snapshot.delivery),['原交付','新交付'])
   assert.deepEqual(readPlanHistory(db,randomUUID(),taskId),{versions:[],events:[]})
   // 新版授权关系只依赖本次交付人，历史交付人没有继续控制权。
   assert.equal(impactWork(db,scope,{postId:old.delivery.postId},false).length,0)
   assert.equal(impactWork(db,scope,{postId:next},false).length,2)
+})
+
+test('T04/T05 同名改派后只重连下游依赖，保留无关执行及已换新的上游工作',t=>{
+  const {db,scope,taskId,form,change,first}=setup(t)
+  const replacement=appoint(db,scopeOf(db,scope),{botName:'原交付',skills:['项目跟进'],engine:'Codex'})
+  const context=planContext(db,scope,false)
+  const [a,b,c]=listWork(db,scope)
+  db.prepare("UPDATE org_work SET state='running' WHERE id=?").run(c.id)
+  const base=readPlanHistory(db,scope,taskId).versions[0].review.snapshot
+  const reassigned={...form,deliveryId:replacement}
+  const review=reviewPlan(context,reassigned,base)
+  assert.deepEqual(review.affected,['A','B'])
+  assert.equal(taskCards(db,scope)[0].delivery.postId,first)
+  publishPlan(db,scope,{...change,review})
+  assert.equal(taskCards(db,scope)[0].delivery.postId,replacement)
+  const current=listWork(db,scope)
+  assert.ok(current.every(row=>row.id!==a.id&&row.id!==b.id))
+  const upstream=current.find(row=>row.title===a.title)
+  const downstream=current.find(row=>row.title===b.title)
+  assert.ok(upstream&&downstream)
+  // 第二次仅将 B 的前序从 A 切至 C，两个前序自身都不应因连边发生变化而重建。
+  const steps=form.steps.map(step=>step.key==='B'?{...step,dependsOn:['C']}:step)
+  const rewire=reviewPlan(context,{...reassigned,steps},review.snapshot)
+  assert.deepEqual(rewire.affected,['B'])
+  publishPlan(db,scope,{taskId,baseVersion:2,draftId:randomUUID(),requestId:randomUUID(),review:rewire})
+  const final=listWork(db,scope)
+  assert.equal(final.length,3)
+  assert.equal(final.find(row=>row.id===c.id)?.status,'执行中')
+  assert.ok(final.some(row=>row.id===upstream.id))
+  const replacementStep=final.find(row=>row.title===b.title)
+  assert.ok(replacementStep&&replacementStep.id!==downstream.id)
+  const parents=db.prepare('SELECT parent FROM org_work_edges WHERE scope=? AND child=?').all(scope,replacementStep.id)
+  assert.deepEqual(parents.map(edge=>edge.parent),[c.id])
 })
 
 test('三入口提交到原任务，基线冲突后保留其他草案冻结，拒绝不复活旧许可',t=>{
@@ -107,6 +144,8 @@ test('三入口提交到原任务，基线冲突后保留其他草案冻结，�
   assert.match(history.events.at(-1)!.detail,/v3.*原补充 v1 补充意见/)
   assert.equal(listWork(db,scope).find(item=>item.title==='独立整理')?.approvalExpired,true)
   assert.equal(history.versions.length,3)
+  // 最后登记的是任务详情提出的补充，其后另两份较早的要求被确认，不能混成同一进度或沿用确认号。
+  assert.deepEqual(planList(db,scope).tasks[0].progress,{entry:'detail',version:1,started:false,stopped:false,rejected:true})
 })
 
 test('模拟接收、停止、用户确认和验证分别取证，拒绝迟到、错回合、错成果和缺项',t=>{
@@ -124,6 +163,9 @@ test('模拟接收、停止、用户确认和验证分别取证，拒绝迟到�
   const signal={...change,original:change.requestId,requestId:randomUUID(),kind:'received' as const,receipts:[receipt]}
   refused(db,()=>observeSampleSignal(db,scope,{...signal,receipts:[{...receipt,turnId:'其他'}]}),/REVISION_CONFLICT/)
   observeSampleSignal(db,scope,signal)
+  // 接收凭据须明确标为模拟。此时没有核实停止，不能显示已纳入或已验证。
+  assert.deepEqual(planList(db,scope).tasks[0].progress,
+    {entry:'hub',version:1,started:true,received:'sample',stopped:false,rejected:false})
   // 已收到补充并不能说明停止。另验独立停止凭据后才允许发布。
   refused(db,()=>publishPlan(db,scope,publish),/OUTCOME_UNKNOWN/)
   refused(db,()=>observeSampleSignal(db,scope,{...signal,kind:'stopped',requestId:randomUUID()}),/INVALID_REQUEST/)
@@ -138,6 +180,8 @@ test('模拟接收、停止、用户确认和验证分别取证，拒绝迟到�
   // 少一步证据即不能核实，失败不增加事件。验证后仍须由用户决定是否验收。
   refused(db,()=>verifySampleChange(db,scope,{...result,results:result.results.slice(1)}),/INVALID_REQUEST/)
   verifySampleChange(db,scope,result)
+  assert.deepEqual(planList(db,scope).tasks[0].progress,
+    {entry:'hub',version:1,started:true,received:'sample',stopped:true,included:2,verified:'sample',rejected:false})
   const {events}=readPlanHistory(db,scope,taskId)
   assert.deepEqual(events.map(e=>e.label),['已确认','已记录，等待接收','已接收','已核实停止','已纳入计划','已验证'])
   assert.match(events.at(-1)!.detail,/本机模拟.*未实发、未验收/)

@@ -13,7 +13,7 @@ function current(result:CodexStatus):CodexStatus {
 }
 
 /** 每次只读取一次宿主状态。点击才调用验证，等待期间关掉重复入口，重载及定时刷新只查状态。 */
-function useVerification(request:Request,running:boolean) {
+function useVerification(request:NonNullable<LocalBridge['documentCheck']>,running:boolean) {
   const [status,show]=useState<CodexStatus>()
   const start=useRef<(()=>void)|undefined>(undefined)
   useEffect(()=>{
@@ -23,7 +23,12 @@ function useVerification(request:Request,running:boolean) {
       start.current=undefined
       if(op==='verify')show({state:'checking'})
       let next:CodexStatus
-      try {next=current(await request(op))}
+      try {
+        // 未挂载独立宿主时不展示操作入口，不能因为前端有桥接方法就推断已配置接收者。
+        const result=await request(op)
+        if(!result){if(active)show(undefined);return}
+        next=current(result)
+      }
       catch {next={state:'blocked'}}
       // 切换引擎或离开工作空间后，不接受前一视图的回执，也不保留定时器。
       if(!active)return
@@ -41,6 +46,19 @@ function useVerification(request:Request,running:boolean) {
   // 回答终态往往早于下一次轮询。切换在途状态立即重读，避免已完成的历史旁仍显示“正在回答”。
   },[request,running])
   return {status,start}
+}
+
+/** 文档使用另一组独立核验题。只有用户点击才发四题，成功后仍需核对资料和生成额度。 */
+export function DocumentVerification({request,disabled}:{request:NonNullable<LocalBridge['documentCheck']>;disabled:boolean}) {
+  const {status,start}=useVerification(request,false)
+  if(!status)return null
+  const verify=status.state==='idle'||status.state==='blocked'
+  // 沿用工作台已有风险提示与状态组件，避免把问答已核验误作任务已批准。
+  return <section className="codexVerification spread" aria-label="只读文档验证">
+    {verify?<><p className="small">{status.state==='blocked'?'上次核验不可用。':''}文档生成单独向第三方中转发送 4 道虚构验证题，可能计费。HTTP 明文可能暴露密钥和内容。</p>
+      <button className="btn row" disabled={disabled} onClick={()=>start.current?.()}><ShieldCheck/>验证文档生成</button></>:
+      <span className="small">{status.state==='ready'?'文档生成已验证，仍需逐次确认。':status.state==='checking'?'正在核验文档生成，尚未发送原件。':'正在等待文档回执。'}</span>}
+  </section>
 }
 
 /** 在输入框旁说明验证范围、代价与状态。权限丢失或批次改变时撤下旧核对，保留原文供重新检查。 */

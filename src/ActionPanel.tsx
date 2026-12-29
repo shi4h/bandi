@@ -145,21 +145,40 @@ function Proposals({desk,store,busy}:Controls) {
     disabled={busy||store.screen.checking} onClick={()=>void store.act(desk,{op:'propose',kind})}>{labels[kind]}</button>)}</>
 }
 
-/** 本次只准处理最后一个有效请求。原因只在拒绝态输入，返回核对后不能残留一份可误提交的旧决定。 */
+/** 选择拒测后是否另看预览。默认只拒绝本次命令，控件没有执行或批准下一步的能力。 */
+function RefusalChoice({value,choose,locked}:{value:''|'command'|'undo';choose:(value:''|'command'|'undo')=>void;locked:boolean}) {
+  return <label className="row small">拒绝测试后
+    <select aria-label="拒绝测试后" value={value} disabled={locked} onChange={event=>{
+      const next=event.currentTarget.value
+      if(next===''||next==='command'||next==='undo')choose(next)
+    }}>
+      <option value="">保留已写入的修改并停止</option>
+      <option value="undo">预览反向差异，另行批准</option>
+      <option value="command">重提测试命令，另行批准</option>
+    </select>
+  </label>
+}
+
+/** 当前申请的拒绝理由与后续选择同属一次决定。换申请或返回原核对时清空选择，不继承批准。 */
 function Decision({desk,store,busy,entry}:Controls&{entry:ActionEntry}) {
   const [reason,edit]=useState<string>()
+  const [followUp,choose]=useState<''|'command'|'undo'>('')
+  const canChoose=desk.allowFollowUp&&entry.kind==='command'
   // 输入理由不代表已经拒绝。没有提交的文字只影响本窗离开提醒。
   useExitDrafts('decision',()=>Number(!!reason))
   // 后台重读期间保留拒绝原因输入框的焦点。只锁定实际提交，核对印记若变化，整份编辑会随原请求撤下。
-  const locked=busy||store.screen.checking
-  /** 将用户对原请求的一个明确决定交给服务；允许时不附带未提交的拒绝草稿。 */
+  const locked=busy||store.screen.checking===true
+  /** 允许时不附带未提交的拒绝草稿。选择了补救动作也只生成新的待批号，不能复用本次按钮。 */
   function decide(allow:boolean) {
-    if (!locked) void store.act(desk,{op:'decide',approvalId:entry.approvalId,allow,reason:allow?'':reason?.trim()??''})
+    if(locked)return
+    const next=!allow&&canChoose&&followUp?{followUp}:{}
+    void store.act(desk,{op:'decide',approvalId:entry.approvalId,allow,reason:allow?'':reason?.trim()??'',...next})
   }
   if (reason!==undefined) return <>
     <label className="actionReason">拒绝原因<textarea value={reason} maxLength={300} disabled={busy}
       placeholder="选填，说明哪些影响或条件需要重新核对" onChange={event=>edit(event.target.value)}/></label>
-    <button type="button" className="btn" disabled={busy} onClick={()=>edit(undefined)}>返回核对</button>
+    {canChoose&&<RefusalChoice value={followUp} choose={choose} locked={locked}/>}
+    <button type="button" className="btn" disabled={busy} onClick={()=>{choose('');edit(undefined)}}>返回核对</button>
     <button type="button" className="btn actionDeny" disabled={locked} onClick={()=>decide(false)}>确认拒绝</button>
   </>
   return <>
@@ -192,6 +211,9 @@ function Content(props:Controls) {
           <summary>{kinds[row.kind]} · {states[row.state]} · <Moment at={row.createdAt}/></summary>
           <Evidence entry={row}/>
         </details>)}</>:<>
+        {/* 刚拒测又另起申请时，原拒绝始终可查。本次还没批准，不能让新预览看起来已经替用户执行。 */}
+        {desk.entries.at(-2)?.kind==='command'&&desk.entries.at(-2)?.state==='denied'&&pending&&
+          <p className="actionNotice">上一项测试已拒绝，未运行。当前是新申请，原决定不会沿用。</p>}
         {entry&&<PriorWrite desk={desk} entry={entry}/>}
         {entry&&<Evidence entry={entry} elapsed={elapsed}/>}
         {desk.notice&&<p role="status" className="actionNotice">{desk.notice}</p>}
@@ -218,7 +240,7 @@ function Content(props:Controls) {
       {/* 离开核对页不撤销决定，也不结束进程。使用明确的返回入口避免被理解为取消执行。 */}
       <button type="button" className="btn" onClick={close}>返回任务</button>
       {!history&&(outdated||waiting?<button type="button" className="btn" disabled={busy} onClick={()=>void store.read()}>重新核对</button>:
-        pending?<Decision {...props} entry={entry}/>:<Proposals {...props}/>)}
+        pending?<Decision key={entry.approvalId} {...props} entry={entry}/>:<Proposals {...props}/>)}
     </footer>
   </>
 }

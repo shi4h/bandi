@@ -1,6 +1,7 @@
 import {useState,type RefObject} from 'react'
 import {ArrowLeft,Folder,FolderOpen,PanelRight,ShieldCheck,X} from 'lucide-react'
-import type {OrgView,Resource} from '../shared/org'
+import type {Scope} from '../shared/org'
+import type {CheckoutResource as Resource} from '../shared/checkout'
 import {CheckoutBrowser} from './CheckoutBrowser'
 import {CheckoutPath} from './CheckoutPath'
 import {ManualTerminal} from './ManualTerminal'
@@ -8,7 +9,7 @@ import {useCheckout} from './useCheckout'
 import './checkoutPage.css'
 
 type Props={
-  view:OrgView,initial?:string,back:()=>void,details:()=>void,
+  view:{scope:Pick<Scope,'id'|'name'|'revision'>;resources:Resource[]},initial?:string,back:()=>void,details:()=>void,
   drawer:RefObject<HTMLDialogElement|null>
 }
 type Selection={resources:Resource[],resource?:Resource,choose:(id:string)=>void}
@@ -55,7 +56,7 @@ function Details({selection,close}:{selection:Selection,close?:()=>void}) {
   </>
 }
 
-/** 从项目进入文件页时保留主窗口和导航。用户明确选择才读取目录，已失效的根不能按名称静默恢复。 */
+/** 用 view 的目录显示字段和 initial 编号打开同窗文件页。back 返回原项目，details 切换本页详情。根授权须由服务复核。 */
 export default function CheckoutPage({view,initial,back,details,drawer}:Props) {
   const {scope}=view
   const [selected,choose]=useState(initial)
@@ -89,7 +90,8 @@ export default function CheckoutPage({view,initial,back,details,drawer}:Props) {
         {resource?<CheckoutBrowser key={resource.id} origin={origin} resource={resource}
           unavailable={()=>hide(list=>list.includes(resource.id)?list:[...list,resource.id])}/>:
           <section className="fileChooser col">
-            {selected&&<p className="warm" role="alert">原目录已移动、被替换或不可访问。请返回项目重新关联，原终端不可继续使用。</p>}
+            {/* 原项目仍持有旧位置，直接重选会冲突。就地说明核对与重新关联的顺序，不自动转用同名替身。 */}
+            {selected&&<p className="warm" role="alert">原目录已移动、被替换或不可访问，原终端不可继续使用。请返回项目刷新索引，核对后解除旧关联，再关联新位置。</p>}
             <h2>{available?'选择要查看的目录':resources.length?'关联目录暂不可用':'项目还没有关联目录'}</h2>
             <p className="explain">{available?'每次只打开一份检出，切换不会改变已打开终端的位置。':
               resources.length?'返回项目刷新索引。原目录如已移动，请解除旧关联，再选择新位置。':'返回项目后，在“项目目录”中选择“关联目录”。'}</p>

@@ -1,0 +1,73 @@
+{
+  "时间": "2026-12-29T03:11:36.386Z",
+  "范围": "Windows x64 本机多引擎工作台，仅静态核验，未安装、升级、卸载或签名",
+  "构建": {
+    "version": "0.1.0",
+    "engine": "45.8.2",
+    "dependencies": {
+      "react": {
+        "version": "19.3.1",
+        "license": "MIT"
+      },
+      "react-dom": {
+        "version": "19.3.1",
+        "license": "MIT"
+      },
+      "scheduler": {
+        "version": "0.28.0",
+        "license": "MIT"
+      },
+      "lucide-react": {
+        "version": "0.577.0",
+        "license": "ISC"
+      },
+      "@xterm/xterm": {
+        "version": "6.0.0",
+        "license": "MIT"
+      },
+      "@xterm/addon-fit": {
+        "version": "0.11.0",
+        "license": "MIT"
+      },
+      "zod": {
+        "version": "4.6.7",
+        "license": "MIT"
+      },
+      "node-pty": {
+        "version": "1.1.0",
+        "license": "MIT"
+      },
+      "react-markdown": {
+        "version": "10.1.0",
+        "license": "MIT"
+      },
+      "remark-gfm": {
+        "version": "4.0.1",
+        "license": "MIT"
+      },
+      "highlight.js": {
+        "version": "11.13.0",
+        "license": "BSD-3-Clause"
+      }
+    },
+    "sha256": "b8fced4f4569a92320d740755c9599b0e58c15da66b772d86fc9088d432e23f0"
+  },
+  "清单摘要": "c10e393504cafea6c940f5faad11b63cfe43612d95f468ca2f7d7e771eb184b2",
+  "校验": {
+    "ok": true,
+    "version": "0.1.0",
+    "arch": "x64",
+    "scope": "per-user",
+    "root": "LocalAppDataFolder/BandiNativeWorkbench",
+    "files": 107,
+    "bytes": 380716238,
+    "verified": 107,
+    "cabinetBytes": 159845259,
+    "cabinetSha256": "6c1a7040724691e5af6830990fc3006fe9e11653514bee41a80481bf84effe10",
+    "msiBytes": 160043008,
+    "msiSha256": "43f1960be9d27c83b616c28397b18f4a176148b73c03ccc333203c1242364fbe",
+    "tables": 11,
+    "actions": 16,
+    "customActions": 0
+  }
+}

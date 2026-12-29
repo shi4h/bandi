@@ -1,4 +1,5 @@
 """个人问答专用子进程。只按标准管道的核验和受理消息工作，不接收配置、路径、凭据或历史报告。"""
+import os
 import secrets
 import sys
 import time
@@ -7,7 +8,6 @@ from . import codex_admission as admission
 from . import codex_probe as c
 from . import codex_selected as selected
 from . import codex_stream as stream
-from . import codex_trial as trial
 from . import project_relay as relay
 
 
@@ -17,7 +17,7 @@ _REASONS = {
     'BINARY_CHANGED', 'VERSION', 'THREAD', 'MODEL', 'APPROVAL', 'SANDBOX', 'TURN_POLICY', 'TURN_SCOPE',
     'INPUT', 'SOURCE', 'UNSELECTED', 'NO_POST', 'CLIENT_TIMEOUT', 'CLIENT_EXIT', 'LATE_EVENT',
     'RELAY_TRANSPORT', 'RELAY_RESPONSE', 'RELAY_TIMEOUT', 'RELAY_BODY', 'RELAY_TEXT', 'REFLECTION',
-    'RESPONSE_MODEL', 'RESPONSE_REUSE', 'INVALID_REASONING', 'INVALID_STREAM', 'ANSWER_FORMAT',
+    'SEQUENCE_GAP', 'TRUNCATED', 'RESPONSE_MODEL', 'RESPONSE_REUSE', 'INVALID_REASONING', 'INVALID_STREAM', 'ANSWER_FORMAT',
     'ANSWER_TEXT', 'ANSWER_SCOPE', 'ANSWER_FACTS', 'CITATIONS', 'DATE_CONFLICT', 'NO_CONFLICT', 'FIELD_ORDER',
 }
 
@@ -52,8 +52,17 @@ def _meter(writer, channel, tokens):
 
 
 def _closed(reader):
-    """Windows 桌面销毁子进程写端后，非消耗式检查本次标准输入管道，不抢读下一份本人决定。"""
-    if sys.platform != 'win32' or reader is not sys.stdin.buffer:
+    """检查 reader（二进制标准输入流）的对端是否结束，返回 bool。只观察本次连接，不抢读下一份本人决定。"""
+    if reader is not sys.stdin.buffer:
+        return False
+    if sys.platform == 'darwin':
+        import select
+        from contextlib import closing
+        # Node 的子进程管道在 Mac 上可能是 socketpair。EV_EOF 同时覆盖管道和套接字关闭。
+        with closing(select.kqueue()) as watcher:
+            event = select.kevent(reader.fileno(), filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD)
+            return any(row.flags & (select.KQ_EV_EOF | select.KQ_EV_ERROR) for row in watcher.control([event], 1, 0))
+    if sys.platform != 'win32':
         return False
     import ctypes
     import msvcrt
@@ -181,18 +190,23 @@ class _Host:
         return True
 
     def exchange(self, packet):
-        """只发送通过原生投影和本次守卫的两条消息；使用已有单次 POST 通道，异常不重试。"""
+        """按一次守卫发送 packet 的两条已核准消息并返回原始完整流。仅 T05 隔离题附计时，不向页面追加字段，失败不重试。"""
         c.require(self.allowed, 'REVOKED')
         self.allowed = False
         channel = relay.Relay(self.config, {'one': packet}, enabled=True)
         preview, self.preview = self.preview, None
         watch = relay.Watch(lambda: _closed(self.reader), preview.observe if preview else None)
+        finish = None
+        # 仅 Windows 本批虚构问答的独占临时根会启用数字计时，四道验证、普通工作区及其他平台不加载验收模块。
+        if preview and sys.platform == 'win32' and os.path.basename(os.environ.get('TEMP', '')).startswith('bandi-w20-t05-'):
+            from .w20_wire import local_watch
+            watch, finish = local_watch(watch)
         tokens = None
         try:
             raw = channel.send('one', packet, watch=watch)
-            # 通道兼容项目特有元信息，个人问答须重验更窄的完整流规则。批内响应去重由准入控制器执行。
+            # 本题计量与批内去重共用完整流规则，避免两处对同一推理项的中转字典判定不一致。
             identities = set()
-            result = trial._reply(raw, self.config.model, identities)
+            result = admission.complete_reply(raw, self.config.model, identities)
             tokens = result['usage']['total_tokens']
             # 仅查 SSE 原始字节会漏掉回答对象内的二次 Unicode 转义，必须解码正文再交给原生客户端。
             data = c.decode_object(result['text'])
@@ -200,6 +214,9 @@ class _Host:
             _safe(data['text'], self.config)
             if preview:
                 preview.finish(identities, data['text'])
+            # 到此才能把当次观测标为传输完整。客户端后续的归属核实、回答落库仍是独立的必要证据。
+            if finish:
+                finish()
             return raw
         finally:
             _meter(self.writer, channel, tokens)

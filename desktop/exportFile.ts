@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto'
 import fs from 'node:fs'
-import {win32} from 'node:path'
+import {dirname,join} from 'node:path'
 import {identity,inspect,localPath,lookup,parentOf,recheck,stamp,timeLeft,type ExportTarget} from './exportTarget'
 import {checkOriginal,closeFolder,parkOriginal,prepareOriginal,restoreOriginal,releaseOriginal,type SavedOriginal} from './exportReplace'
 
@@ -144,6 +144,6 @@ export function writeMarkdown(source:ExportTarget,content:string,verify?:()=>voi
   // 孤立代理项会被编码器替换，不能把损失文字的文件认作用户验收的原版。
   if (bytes.toString('utf8')!==content) throw Error('EXPORT_FAILED')
   const digest=createHash('sha256').update(bytes).digest('hex')
-  const temp={path:win32.join(win32.dirname(source.path),'.bandi-'+randomUUID()+'.tmp')}
+  const temp={path:join(dirname(source.path),'.bandi-'+randomUUID()+'.tmp')}
   return commit({source,temp,verify,deadline,digest,size:bytes.length,committed:false},bytes,exportId)
 }

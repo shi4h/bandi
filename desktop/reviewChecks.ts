@@ -1,18 +1,21 @@
 import {randomUUID} from 'node:crypto'
 
 export type CheckName='columns'|'empty'|'login'|'wrong'|'before'|'expiry'|'after'|'resend'
-export type ReviewCheck={name:CheckName,passed:boolean,observed:string}
-export type ReviewTest={
-  attemptId:string,startedAt:string,finishedAt:string,source:'approved'|'memory',checks:ReviewCheck[]
+// 既有交付会话按原枚举逐项核对。登录表单的独立观察不进入旧版投影或复核协议。
+type FormName=CheckName|'fields'|'blankName'|'blankPhone'
+export type ReviewCheck<Name extends FormName=CheckName>={name:Name,passed:boolean,observed:string}
+export type ReviewTest<Name extends FormName=CheckName>={
+  attemptId:string,startedAt:string,finishedAt:string,source:'approved'|'memory',checks:ReviewCheck<Name>[]
 }
+export type LoginFormTest=ReviewTest<FormName>
 
 // 仅允许固定虚构用例。其他行可能是用户编辑或未授权输入，既不解析也不随测试回执返回。
 export const exportExample='姓名,房间,电话\n小禾,,示例号码\n'
 export const exportHeader='姓名,房间,电话'
 const oldHeader='姓名,电话,房间'
 
-/** 为每次实际执行单独记录时间和尝试号。未调用、校验被拒或运行异常都不会生成“通过”凭据。 */
-function measure(run:()=>ReviewCheck[]):ReviewTest{
+/** 为 run 实际执行的这一组观察记录时间和独立尝试号。保留本次检查类型，拒绝或异常时不给通过凭据。 */
+function measure<Name extends FormName>(run:()=>ReviewCheck<Name>[]):ReviewTest<Name>{
   const attemptId=randomUUID(),startedAt=new Date().toISOString()
   const checks=run()
   const finishedAt=new Date().toISOString()
@@ -58,28 +61,81 @@ function login(minutes:5|10){
   return {issue,accepts}
 }
 
-/** 每个时间样本均重新签发，防止前一项登录的结果影响下一项。预期来自既定测试点，实际取本轮模型返回。 */
-function probe(minutes:5|10,name:Exclude<CheckName,'columns'|'empty'|'resend'>,at:number,expected:boolean):ReviewCheck{
-  const model=login(minutes)
+type LoginFactory=()=>ReturnType<typeof login>
+
+/** 每个测试点用 create 生成新对象，防止前一轮签发影响下一轮。预期来自既定时间点，实际观察由本次对象返回。 */
+function probe(create:LoginFactory,name:Exclude<CheckName,'columns'|'empty'|'resend'>,at:number,expected:boolean):ReviewCheck{
+  const model=create()
   const code=model.issue(0)
   const accepted=model.accepts(name==='wrong'?code+1:code,at)
   const observed=(name==='wrong'?'错误输入':'第 '+at+' 秒')+(accepted?'可登录':'被拒绝')
   return {name,observed,passed:accepted===expected}
 }
 
-/** 使用受控时钟分别演练项目默认十分钟或本任务五分钟。选择只作用于这一轮，没有全局配置或短信服务。 */
+/** 用同一组受控秒数核验 create 给出的本版规则。表单检查须实际经过字段校验，不能拼接一次独立的时钟结果。 */
+function clockChecks(minutes:5|10,create:LoginFactory):ReviewCheck[]{
+  const deadline=minutes===5?300:600
+  const checks=[probe(create,'login',0,true),probe(create,'wrong',1,false),
+    probe(create,'before',deadline-1,true),probe(create,'expiry',deadline,false),probe(create,'after',deadline+1,false)]
+  // 在原期限内重发，排除旧码因自然到期被拒的假象。新码也必须实际可用。
+  const model=create()
+  const old=model.issue(0),fresh=model.issue(60)
+  const rejected=!model.accepts(old,61),accepted=model.accepts(fresh,61)
+  checks.push({name:'resend',passed:rejected&&accepted,
+    observed:(rejected?'重发后旧码失效':'重发后旧码仍有效')+(accepted?'，新码可登录':'，新码被拒绝')})
+  return checks
+}
+
+/** 旧交付仍用独立的登录规则和六项观察。minutes 只改变本轮期限，没有全局配置或短信服务。 */
 export function runLoginChecks(minutes:5|10):ReviewTest{
   if(minutes!==5&&minutes!==10)throw Error('INVALID_REQUEST')
-  return measure(()=>{
-    const deadline=minutes===5?300:600
-    const checks=[probe(minutes,'login',0,true),probe(minutes,'wrong',1,false),
-      probe(minutes,'before',deadline-1,true),probe(minutes,'expiry',deadline,false),probe(minutes,'after',deadline+1,false)]
-    // 在原期限内重发，排除旧码因自然到期被拒的假象。新码也必须实际可用。
-    const model=login(minutes)
-    const old=model.issue(0),fresh=model.issue(60)
-    const rejected=!model.accepts(old,61),accepted=model.accepts(fresh,61)
-    checks.push({name:'resend',passed:rejected&&accepted,
-      observed:(rejected?'重发后旧码失效':'重发后旧码仍有效')+(accepted?'，新码可登录':'，新码被拒绝')})
-    return checks
-  })
+  return measure(()=>clockChecks(minutes,()=>login(minutes)))
+}
+
+type FormInput={header:string,minutes:5}
+type Blank='姓名'|'电话'|'房间'
+
+/** 仅由本版首行生成三个输入位置。blank 指定本轮留空项；值全部虚构，缺少姓名或电话时不能签发或登录。 */
+function loginForm(input:FormInput,blank?:Blank) {
+  const sample=new Map([['姓名','小禾'],['房间','甲室'],['电话','示例号码']])
+  if(blank)sample.set(blank,'')
+  const fields=input.header.split(',').map(name=>({name,value:sample.get(name)??''}))
+  // 按实际位置构造提交数据，空房间保留对应槽位。必填字段按列名读取，绝不把房间当成电话。
+  const values=new Map(fields.map(field=>[field.name,field.value]))
+  const valid=!!values.get('姓名')?.trim()&&!!values.get('电话')?.trim()
+  const auth=login(input.minutes)
+  return {fields,issue:(second:number)=>valid?auth.issue(second):0,
+    accepts:(code:number,second:number)=>valid&&auth.accepts(code,second)}
+}
+
+/** 在同一签发时点分别填写虚构完整表单及三种留空输入，返回实际校验和列映射结果，不把输入值写入回执。 */
+function fieldChecks(input:FormInput):ReviewCheck<FormName>[] {
+  const filled=loginForm(input)
+  const columns=filled.fields.map(field=>field.name).join(',')==='姓名,房间,电话'
+  const accepted=filled.accepts(filled.issue(0),0)&&filled.fields.map(field=>field.value).join(',')==='小禾,甲室,示例号码'
+  // 负例明确拒绝签发且不能使用首轮编号。若正例也失败，完整表单检查会同时阻断通过。
+  const name=loginForm(input,'姓名'),phone=loginForm(input,'电话')
+  const blankName=name.issue(0)===0&&!name.accepts(1,0)
+  const blankPhone=phone.issue(0)===0&&!phone.accepts(1,0)
+  const room=loginForm(input,'房间')
+  const empty=room.accepts(room.issue(0),0)&&room.fields.map(field=>field.value).join(',')==='小禾,,示例号码'
+  // 仅输出固定观察，避免把模拟数据误作真实账号、短信或登录凭据。
+  return [
+    {name:'columns',passed:columns,observed:columns?'表单依次为姓名、房间、电话':'表单字段顺序不符'},
+    {name:'fields',passed:accepted,observed:accepted?'三个字段有效，可模拟登录':'完整表单校验失败'},
+    {name:'blankName',passed:blankName,observed:blankName?'空姓名被拒绝':'未拦截空姓名'},
+    {name:'blankPhone',passed:blankPhone,observed:blankPhone?'空电话被拒绝':'未拦截空电话'},
+    {name:'empty',passed:empty,observed:empty?'房间留空可登录，电话仍在第三列':'房间留空校验失败或列错位'}
+  ]
+}
+
+/** 调用方先核准本版写入，只传首行及本轮五分钟规则。拒绝备注、旧表头和额外字段；全程只做内存检查。 */
+export function runLoginFormChecks(input:FormInput):LoginFormTest {
+  if(!input||typeof input!=='object'||Object.keys(input).length!==2)throw Error('INVALID_REQUEST')
+  const {header,minutes}=input
+  if(!Object.hasOwn(input,'header')||!Object.hasOwn(input,'minutes')||header!==exportHeader||minutes!==5)
+    throw Error('INVALID_REQUEST')
+  // 取一次已核实的快照，每个边界和重发场景独立构建同版表单，不能复用上一版的签发状态。
+  const current={header,minutes}
+  return measure(()=>[...fieldChecks(current),...clockChecks(minutes,()=>loginForm(current))])
 }

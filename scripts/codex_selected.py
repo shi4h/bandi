@@ -1,6 +1,7 @@
 """只在受控宿主内存读取当前第三方目标，不查认证文件、线程、环境密钥或其他提供方。"""
 from pathlib import Path
 import shutil
+import sys
 import tomllib
 
 from . import codex_probe as c
@@ -31,10 +32,27 @@ def selected():
     raise ValueError('CONFIG')
 
 
-def question_binary():
-    """沿本机安装的 CLI 查找 P1 程序，链接只用于定位，启动仍须复核真实文件摘要。"""
-    entry = shutil.which('codex.cmd')
+def question_entry():
+    """返回当前 PATH 中的个人问答 CLI 入口（Path）。保留 npm 链接所在目录供隔离宿主再次查找。"""
+    entry = shutil.which('codex' if sys.platform == 'darwin' else 'codex.cmd')
     c.require(entry is not None, 'CLIENT')
+    return Path(entry).absolute()
+
+
+def question_binary():
+    """返回 npm 安装的个人问答程序（Path），缺失时拒绝。启动前仍需按平台核对版本及文件摘要。"""
+    entry = question_entry()
+    if sys.platform == 'darwin':
+        # npm 的 bin/codex 指向 @openai/codex/bin/codex.js，不能误用桌面应用的同名命令。
+        wrapper = entry.resolve(strict=True)
+        c.require(wrapper.parts[-4:] == ('@openai', 'codex', 'bin', 'codex.js'), 'CLIENT')
+        package = wrapper.parents[1]
+        relative = Path('@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex')
+        for modules in (package / 'node_modules', package.parents[1]):
+            candidate = modules / relative
+            if candidate.is_file():
+                return candidate.resolve(strict=True)
+        raise ValueError('CLIENT')
     # 同名桌面程序属于项目验证批次，不能在个人客户端缺失时替换。
     vendor = 'node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor'
-    return (Path(entry).parent / vendor / 'x86_64-pc-windows-msvc/bin/codex.exe').resolve(strict=True)
+    return (entry.parent / vendor / 'x86_64-pc-windows-msvc/bin/codex.exe').resolve(strict=True)

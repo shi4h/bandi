@@ -1,0 +1,21 @@
+{
+  "环境": "Windows x64，Electron 内置 Node，以文件隔离的合成样本和临时 Git 仓",
+  "阶段": "接入独立审核与本机引用后的首批联合测试，未安装",
+  "用例": 158,
+  "通过": 152,
+  "失败": 6,
+  "跳过": 0,
+  "失败项": [
+    {
+      "文件": "tests/local.ts",
+      "数量": 1,
+      "现象": "解除后恢复项目仍用旧修订发起命令，服务在路由前返回 REVISION_CONFLICT，对旧路由错误的断言未满足"
+    },
+    {
+      "文件": "tests/agentWorkspaceGit.ts、tests/nativeReviewEvidence.ts",
+      "数量": 5,
+      "现象": "Electron 在 Windows 上回收临时 Git 仓只读对象时失败，EPERM"
+    }
+  ],
+  "真实外发": 0
+}

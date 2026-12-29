@@ -6,6 +6,7 @@ import {scopeOf} from './orgRecords'
 import {bindings,inspect} from './orgFolders'
 import {PlanRuleError} from './planRules'
 import {readPlanHistory} from './planWork'
+import {lastBatch,withProgress} from './planProgress'
 
 // 混合原文只属于用户的个人视图。项目草案只关联批次和分句位置，不拼入相邻原文或完整个人聊天。
 export const planDeskSchema=`
@@ -43,8 +44,11 @@ export function planList(db:DatabaseSync,scopeId?:string):PlanList {
   const tasks=db.prepare(`SELECT v.scope AS scopeId,v.taskId,t.title AS goal,v.version,t.deliveryName AS delivery
     FROM plan_versions v JOIN lead_tasks t USING(scope,taskId,version)
     WHERE (? IS NULL OR v.scope=?) AND v.version=(SELECT max(version) FROM plan_versions
-    WHERE scope=v.scope AND taskId=v.taskId) ORDER BY v.rowid DESC`).all(scopeId??null,scopeId??null) as PlanTask[]
-  return {scopes:options,tasks,drafts:rows.map(row=>({...row,recorded:!!row.recorded}) as PlanDraft)}
+    WHERE scope=v.scope AND taskId=v.taskId) ORDER BY v.rowid DESC`).all(scopeId??null,scopeId??null) as Omit<PlanTask,'progress'>[]
+  // 只有主会话回查整批去向。项目和详情入口仍只返回本范围的进度，不读主会话的其他分句。
+  const batch=scopeId?undefined:lastBatch(db)
+  return {scopes:options,tasks:withProgress(db,tasks,scopeId),...(batch?{batch}:{}),
+    drafts:rows.map(row=>({...row,recorded:!!row.recorded}) as PlanDraft)}
 }
 
 /** 只读任职的结构化权限。拆单前不枚举目录，不取草稿、规则、会话或外部历史。 */
@@ -96,7 +100,7 @@ export function splitMessage(db:DatabaseSync,message:string):PlanPart[] {
     // 问答不自动转为任务。要追问时必须在任务列表选择具体卡片。
     if (/[?？]$|(?:吗|呢|么)$/.test(text)) return {index,text,choices:[],reason:'普通问题请留在聊天中。'}
     if (/(刚才|之前|上次|那个|那项|这项|前面|原任务)/.test(text))
-      return {index,text,choices:[],reason:'请点“追加要求”选择具体任务。'}
+      return {index,text,choices:[],followUp:true,reason:'请点“追加要求”选择具体任务。'}
     if (new Set(named.map(s=>s.name)).size>1) return {index,text,choices:[],reason:'多个范围共用一段，请分开写。'}
     // 同名也要逐项选择，未明确指向时允许从本机目标列表显式指定一个范围。
     const choices=(named.length?named:options).map(s=>s.id)

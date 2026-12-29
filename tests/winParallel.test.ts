@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os'
 import {dirname,join} from 'node:path'
 import {createInterface} from 'node:readline'
 import {test,type TestContext} from 'node:test'
+import {setTimeout as wait} from 'node:timers/promises'
 import {AuthService} from '../desktop/authService'
 import {taskCards} from '../desktop/leadTasks'
 import {directory} from '../desktop/projectIndex'
@@ -17,6 +18,7 @@ import {isolateProject} from '../desktop/queueState'
 import {queueView} from '../desktop/queueView'
 import {Records} from '../desktop/records'
 import {initializeReview} from '../desktop/reviewRecords'
+import {windowFor} from './authFixture'
 import {winParallel} from './winParallel'
 
 const options={skip:process.platform!=='win32',timeout:15_000}
@@ -206,3 +208,72 @@ test('W19 一路夹带操作决定只冻结自己的尝试，不妨碍另一题�
   assert.deepEqual(view.groups.map(g=>g.rows[0].status),['待核实','已完成'])
   assert.equal(db.prepare('SELECT count(*) n FROM auth_actions').get()!.n,0)
 })
+
+/** 只在本例新库发出真实队列打断意图。在原工作仍运行、条目和尝试均已停止中时交还同一有权管道。 */
+async function stopping(t:TestContext) {
+  const {session:{db},peers:[peer]}=await opened(t,1)
+  await permit(peer)
+  const {itemId,token}=queueView(db).groups[0].rows[0]
+  windowFor(db)({op:'queue',command:{kind:'act',action:'stop',itemId,token}})
+  // 先证明原始条件确实可以接收有效迟到帧，再单独引入一个不应登记迟到原因的变化。
+  const [item]=items(db)
+  assert.equal(item.state,'stopping')
+  assert.equal(item.workState,'running')
+  assert.equal(db.prepare('SELECT state FROM queue_attempts WHERE id=?').get(item.attemptId)!.state,'stopping')
+  return {db,peer,frame:{...peer.proof,answer:peer.answer}}
+}
+
+/** 已消费额度不退款。无论哪种无效回报，都不能得到有效回包的迟到原因或释放原占用。 */
+async function unverified({db,peer}:Awaited<ReturnType<typeof stopping>>) {
+  assert.equal(await peer.read(),undefined)
+  // 本端截断时行读取器可能先结束，服务端尚未提交失联事务。仅有界等待原项变化，不重试交接。
+  for(let i=0;i<100&&items(db)[0].state==='stopping';i++)await wait(10)
+  const view=queueView(db)
+  assert.equal(view.occupied,1)
+  assert.equal(view.groups[0].budget.used,1)
+  assert.equal(view.groups[0].rows[0].status,'待核实')
+  // 只有通用失联事实，不能把拒绝不合规回包误计为已解析的本次合法答复。
+  assert.equal(view.events.filter(e=>e.label==='迟到回报未采纳').length,0)
+  assert.equal(view.events.filter(e=>e.label==='结果待核实').length,1)
+  assert.equal(db.prepare("SELECT count(*) n FROM queue_calls WHERE state='started'").get()!.n,1)
+}
+
+for(const kind of ['错题','错误原生关联','错列','多余字段','重复帧','截断帧']) {
+  test('T12 已打断后收到'+kind+'只记未决，不取得迟到拒收证据',options,async t=>{
+    const lane=await stopping(t),{peer,frame}=lane
+    const line=JSON.stringify(frame)+'\n'
+    // 不更换已核实的原管道，分别验证协议边界、原生身份和结构化候选。
+    if(kind==='错题')peer.send({...frame,case:'W17-'+randomBytes(8).toString('hex')})
+    if(kind==='错误原生关联')peer.send({...frame,links:{...frame.links,turn:randomBytes(32).toString('hex')}})
+    if(kind==='错列')peer.send({...frame,answer:{...frame.answer,columns:['姓名','电话','房间']}})
+    if(kind==='多余字段')peer.send({...frame,approved:true})
+    // 一个载荷里不能附上第二次响应，截断也不能凭 EOF 推断服务已接受。
+    if(kind==='重复帧')peer.socket.write(line+line)
+    if(kind==='截断帧')peer.socket.end(line.slice(0,-2))
+    await unverified(lane)
+  })
+}
+
+const changes={
+  任职变权:'UPDATE org_posts SET permission=permission+1 WHERE scope IN (SELECT scope FROM queue_items)',
+  冻结原工作:"UPDATE org_work SET state='paused',queueHold=0",
+  新增审批:"UPDATE org_work SET approvalId='虚构待核对'",
+  尝试未打断:"UPDATE queue_attempts SET state='running'",
+  条目未打断:"UPDATE queue_items SET state='running'",
+  原启动替换:"UPDATE queue_attempts SET startedAt='2000-01-01T00:00:00.000Z'",
+  原计量替换:"UPDATE queue_calls SET reservedAt='2000-01-01T00:00:00.000Z'",
+  工作输入替换:"UPDATE queue_items SET body='其他虚构任务'",
+  伪造状态缺决定:"DELETE FROM queue_events WHERE label='已请求打断'",
+  // 在持久化待核实的最后一步人为触发异常。整个结算事务必须回滚，然后仅由失联机制单独保留占用。
+  结算写入失败:`CREATE TEMP TRIGGER stop_result BEFORE INSERT ON queue_events WHEN NEW.label='结果待核实'
+    AND EXISTS(SELECT 1 FROM queue_events WHERE label='迟到回报未采纳') BEGIN SELECT RAISE(ABORT,'断点'); END`
+}
+for(const [name,sql] of Object.entries(changes)){
+  test('T12 完整帧遇到'+name+'不登记已采信的原帧',options,async t=>{
+    const lane=await stopping(t)
+    // 全部故障只影响本例新建的单个虚构工作，首发授权和未决的业务动作均由正式处理器执行。
+    lane.db.exec(sql)
+    lane.peer.send(lane.frame)
+    await unverified(lane)
+  })
+}

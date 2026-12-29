@@ -4,6 +4,8 @@ import {z} from 'zod'
 import type {Address,Records} from './records'
 import {inspectTask,localDecision,taskTargetKey,taskRecord,type Simulation,type TaskTarget} from './dispatch'
 import {checkTrial,executeTrial,trialSource,type TrialTarget} from './taskTrial'
+import {checkDocumentSource,executeDocument,type DocumentTarget} from './providers/liveDocument'
+import type {Amendment} from './documentInput'
 import {bindDocumentSources} from './document'
 import {confirmedInput} from './task'
 import {verifyOriginals} from './taskSources'
@@ -11,6 +13,7 @@ import {verifyOriginals} from './taskSources'
 // 重做由本机服务注入事务内的归属检查和回应登记。首次派发不接受页面指定的回调或执行状态。
 type Repeat={reserve:(attemptId:string)=>void;submitted:(attemptId:string)=>void}
 type Claim={confirmationId:string;claimId:string;target:TaskTarget;paths:string[];repeat?:Repeat}
+type Revision={change:Amendment;receive:(responses:Awaited<ReturnType<typeof executeDocument>>['responses'])=>void}
 type Packet={
   sessionId:string;turnId:string;attemptId:string;goal:string;criteria:string;message:string
   excerpts:ReturnType<typeof verifyOriginals>
@@ -37,6 +40,8 @@ function eligible(records:Records,address:Address,claim:Claim) {
   // 当前任职、能力、定稿答复和所选出处都必须仍与确认时一致。
   if (draft.engine!==target.engine || draft.skillRevision!==row.skillRevision ||
       JSON.stringify(draft.sources)!==row.sources) throw Error('SOURCE_CHANGED')
+  // 每个真实尝试都核对同一条可见定稿，换资料、换账号及撤权不能凭旧计划重做。
+  if(target.purpose==='task-document')checkDocumentSource(records,address,target,draft)
   // 试验只能领取一次，连明确未启动的尝试也不能凭换号再次领取；核对和预留都要在本批期限内。
   if (target.purpose==='task-trial') {
     if (claim.repeat || !trialSource(records,address,draft) ||
@@ -91,6 +96,16 @@ export async function simulateStep(records:Records,address:Address,request:Claim
 export async function trialStep(records:Records,address:Address,request:Claim&{target:TrialTarget},simulate:Simulator) {
   if (request?.target?.purpose!=='task-trial' || request.repeat) throw Error('CAPABILITY_UNVERIFIED')
   return runStep(records,address,request,simulate)
+}
+
+/** 真实文档只接收当前注册实例。没有调用方提供的执行回调，退回意见必须与独立重做预留配对。 */
+export async function documentStep(records:Records,address:Address,request:Claim&{target:DocumentTarget},revision?:Revision) {
+  if(request.target?.purpose!=='task-document'||!!request.repeat!==!!revision)throw Error('CAPABILITY_UNVERIFIED')
+  return runStep(records,address,request,async packet=>{
+    const {responses,...receipt}=await executeDocument(records,address,request,packet,revision?.change)
+    revision?.receive(responses)
+    return receipt
+  })
 }
 
 /** 原件只在事务外读取，接收方只得到批准的业务文本和本地关联标识。试验回调还须消费本次独立授权。 */

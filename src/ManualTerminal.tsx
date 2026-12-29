@@ -1,7 +1,7 @@
 import {useCallback,useLayoutEffect,useRef,useState,type SyntheticEvent} from 'react'
 import {ChevronDown,ChevronUp,SquareTerminal} from 'lucide-react'
 import type {TerminalView} from '../shared/manualTerminal'
-import type {Resource} from '../shared/org'
+import type {CheckoutResource as Resource} from '../shared/checkout'
 import {DecisionPanel} from './DecisionPanel'
 import {CheckoutPath} from './CheckoutPath'
 import {terminalRequest,terminalTarget,useManualTerminal} from './useManualTerminal'

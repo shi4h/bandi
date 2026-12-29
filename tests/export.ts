@@ -127,6 +127,31 @@ test('DOC-03 原生选框取消与明确取消均不写入，换目标后初始�
   counts(data,1)
 })
 
+test('W20 导出核对五分钟到点拒绝，不留取消或覆盖回执，重选只给原版新号',async t=>{
+  const data=await published(t)
+  const {api,path}=data
+  fs.writeFileSync(path,'虚构旧稿',{flag:'wx'})
+  // 仅替换本例进程的时间，模拟睡眠唤醒后墙钟已到点、单调时钟尚未走满。
+  const start=Date.now()
+  const clock=t.mock.method(Date,'now',()=>start)
+  const first=ticket(data)
+  assert.equal(first.preview.expiresAt,start+300000)
+  clock.mock.mockImplementation(()=>first.preview.expiresAt)
+  // 过期不产生任何写入或取消记录，原稿内容和验收版本均应不动。
+  assert.equal(api.handle(first.confirm).error,'REVISION_CONFLICT')
+  assert.equal(fs.readFileSync(path,'utf8'),'虚构旧稿')
+  counts(data,0)
+  clock.mock.restore()
+  const fresh=ticket(data)
+  assert.equal(fresh.preview.version,first.preview.version)
+  assert.notEqual(fresh.preview.exportId,first.preview.exportId)
+  // 即使使用新请求号重放旧目标也不能消费新预览，时钟回拨不得恢复已过期的那一号。
+  assert.equal(api.handle({...first.confirm,requestId:randomUUID()}).error,'REVISION_CONFLICT')
+  assert.equal(api.handle({...fresh.confirm,op:'task.exportCancel'}).status?.work?.lastExport?.state,'cancelled')
+  assert.equal(fs.readFileSync(path,'utf8'),'虚构旧稿')
+  counts(data,1)
+})
+
 test('DOC-03 同一核对号不能跨视图、重订阅、换版、授权失效或超时使用',async t=>{
   const data=await published(t)
   const {api,subscribe,path,records}=data

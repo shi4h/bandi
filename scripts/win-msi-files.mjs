@@ -3,7 +3,7 @@ import {closeSync,fstatSync,lstatSync,openSync,readSync,readdirSync,realpathSync
 import {tmpdir} from 'node:os'
 import {basename,dirname,join,relative} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
-import {previewModules,runtimeFiles} from './win-portable.mjs'
+import {acceptanceApp,acceptanceRoles,acceptanceSpec,markdownModules,previewModules,runtimeFiles} from './win-portable.mjs'
 import {terminalFiles} from './terminal-runtime.mjs'
 
 const app='resources/app'
@@ -13,6 +13,7 @@ const allowed=new Set(['Bandi.exe',...runtimeFiles,...previewModules.map(name=>'
 
 // 终端运行库只允许进入实窗或验收产品。必须从固定运行文件反推目录，不能放行整棵 node_modules。
 const terminal=new Set(['licenses/node-pty.txt',...terminalFiles('x64').map(name=>app+'/node_modules/node-pty/'+name)])
+const nativeNotices=new Set(markdownModules.map(name=>'licenses/'+name+'.txt'))
 const terminalFolders=new Set()
 for(const path of terminal){
   const parts=path.split('/')
@@ -21,9 +22,17 @@ for(const path of terminal){
 
 /** 按显式用途返回固定的安装末级目录。旧布尔值语义不变，禁止把其他真值误作独立实窗。 */
 export function msiFolder(trial) {
-  if(trial==='accept')return 'BandiW19Acceptance'
+  // 各批 W20 同为 0.1.0。固定映射中的独立物理目录不得与另一批组件混用。
+  if(acceptanceRoles.includes(trial))return acceptanceSpec(trial).folder
   if(typeof trial!=='boolean')throw Error('安装包类型不明')
   return trial?'BandiW19Trial':'BandiW19Preview'
+}
+
+/** 对固定用途 trial 返回唯一脚本开关，组包、复验和查询必须同向，未知用途不可降级为试用版。 */
+export function msiSwitch(trial) {
+  msiFolder(trial)
+  if(typeof trial==='boolean')return trial?'-Trial':null
+  return acceptanceSpec(trial).flag
 }
 
 /** 固定安装清单的 UTF-8 字节，交付端与首次构造端共用，禁止用同名的另一份内容替代原件。 */
@@ -45,7 +54,7 @@ export function checkDelivery({msi,index,manifest,proof}) {
 
 /** 安装输入限定为普通构建、运行时及其许可证。按整段名称识别语言与页面资源，不从用户目录递归补文件。 */
 function permitted(name,trial) {
-  return allowed.has(name)||trial&&terminal.has(name)||/^locales\/[a-z0-9-]+\.pak$/i.test(name)||
+  return allowed.has(name)||trial&&terminal.has(name)||trial==='native'&&nativeNotices.has(name)||/^locales\/[a-z0-9-]+\.pak$/i.test(name)||
     /^resources\/app\/ui\/assets\/[\w.-]+\.(js|css)$/.test(name)
 }
 
@@ -97,15 +106,15 @@ export function fileDigest(file) {
   })
 }
 
-/** 核实验收版 Electron 自身的名称与入口。外层安装目录不同仍可能错包，读取的元信息必须也属于当前清单。 */
-export function verifyAcceptanceApp(bin,manifest) {
+/** 对照指定版本 trial 的名称与入口。外层安装目录不同仍可能错包，核实 bin 中元信息的摘要与清单后再比内容。 */
+export function verifyAcceptanceApp(bin,manifest,trial='accept') {
   const path=app+'/package.json'
   const bytes=receiptBytes(join(bin,path))
   const entry=manifest.files.find(file=>file.path===path)
   if(entry?.size!==bytes.length||entry.sha256!==createHash('sha256').update(bytes).digest('hex'))
     throw Error('验收程序入口与原件不符')
   // 不能让主进程名称或依赖解析落回试用产品，非法元信息也不能通过解析错误进入日志。
-  const expected={name:'bandi-w19-acceptance',productName:'Bandi W19 Acceptance',version:'0.1.0',main:'entry.mjs'}
+  const expected={...acceptanceApp(trial),version:'0.1.0',main:'entry.mjs'}
   let current
   try {current=JSON.parse(bytes.toString('utf8'))} catch {throw Error('验收程序入口格式不符')}
   if(!isDeepStrictEqual(current,expected))throw Error('验收程序身份不符')
@@ -143,6 +152,8 @@ export function complete(files,trial=false) {
     throw Error('安装输入超出本次产品范围')
   // 按目标确定是否必须包含终端运行库。额外的命令脚本、未授权运行库或重复文件不能冒充必需项。
   const required=trial?[...allowed,...terminal]:[...allowed]
+  // 新工作台的渲染依赖与旧版不同，缺任一许可不可混用旧清单。
+  if(trial==='native')required.push(...nativeNotices)
   if(!required.every(name=>found.has(name))||!found.has('locales/zh-CN.pak')||
     !files.some(file=>file.path.startsWith(app+'/ui/assets/')&&file.path.endsWith('.js')))
     throw Error('测试安装包缺少必需的运行文件')

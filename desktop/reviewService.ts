@@ -1,7 +1,8 @@
 import type {DatabaseSync} from 'node:sqlite'
 import {projectReturn,reviewCommand,type ReviewAnswer,type ReviewDesk,type ReviewTarget} from '../shared/review'
-import {controlledDelivery,deliveryBlock,handoffBlock,returnForSupplement,verifyDeliveryReturn} from './projectDelivery'
+import {controlledDelivery,deliveryBlock,handoffBlock,manualDelivery,returnForSupplement,verifyDeliveryReturn} from './projectDelivery'
 import {authorizeReview,snapshotInput,type ReviewHost} from './reviewAccess'
+import {compareColumns,confirmColumns,decisionProof,verifyColumns} from './reviewColumns'
 import {approvedTest,freshEdition,handoff,testCurrent,validateApproval,verifyEvidence,verifyTest} from './reviewEvidence'
 import {opinions,reviewPage} from './reviewProjection'
 import {endDevelopment,reviewBlock,runReviewStep} from './reviewQueue'
@@ -53,7 +54,13 @@ function testEdition(db:DatabaseSync,source:ReviewBinding,row:Evidence):Evidence
 /** 从原分工推进当前成果。专用首版只允许本人退回，普通演练保留模拟交接，各项决定仍独立核对。 */
 function advance(db:DatabaseSync,source:ReviewBinding,row:Evidence,cmd:ReviewDecision):Evidence {
   if (source.origin==='project'&&row.version===1) return returnForSupplement(db,source,row,cmd)
-  if (cmd.op==='test') return testEdition(db,source,row)
+  // 旧流程将首项核对推迟到整版复核之后。仅明确选择本版对照时允许先核 01，仍须另外点击补测。
+  if (row.stage==='testing'&&cmd.op==='resolve') return confirmColumns(row,cmd)
+  if (cmd.op==='test') {
+    if (row.columns&&!row.columns.confirmed) throw Error('REVISION_CONFLICT')
+    const tested=testEdition(db,source,row)
+    return row.columns?{...tested,columns:{...row.columns,tested:decisionProof(cmd)}}:tested
+  }
   if (cmd.op==='handoff') {
     // 普通服务不持有专用传输许可。即使其他入口绕过外层分发，也不能让模拟结果占用真实复核名额。
     if (source.origin==='project') throw Error('REVISION_CONFLICT')
@@ -93,7 +100,7 @@ export class ReviewService {
     const cmd=parsed.data,{requestId,target}=cmd
     try {
       const current=this.locate(target,secondary)
-      if (cmd.op==='handoff'&&current.source.origin==='project') throw Error('REVISION_CONFLICT')
+      if (cmd.op==='handoff'&&(current.source.origin==='project'||cmd.manualReview)) throw Error('REVISION_CONFLICT')
       if (cmd.op==='read'||replayReview(this.host.db,cmd)) return {requestId,desk:current.desk}
       this.allowed(current,cmd)
       // 只有准备和重取要求重新读取两仓对象。其余动作只比较已检查过的精确现场，不能从窗口提交快照。
@@ -142,12 +149,19 @@ export class ReviewService {
       this.host.notify(target.scopeId)
     }
     // 测试已回传但缺开发回合结束凭证时，卡片、详情和交接三个入口均只允许核实，不能再次消耗复核名额。
+    if (row?.stage==='testing') verifyColumns(db,source,row)
     if (row?.stage==='ready') verifyTest(db,source,row)
     if (row&&['reviewed','submitted','accepted'].includes(row.stage)) verifyEvidence(db,source,row)
     const proof=!row&&source.kind==='export'?approvedTest(db,source):undefined
     // 失联后先展示真实队列阻碍。只有原本可交接的二版再核对本窗专用通道，历史和已签收记录仍可查看。
     const block=deliveryBlock(source,row)||reviewBlock(db,source,row)||handoffBlock(db,source,row,secondary)||initialBlock(this.host,proof)
     const desk=reviewPage(source,items,owner,proof?fingerprint(proof.approval):'',block)
+    // 仅在原手动连接上说明用例与两次挑战。断开后即使仍能查看退回记录，也不能再次请求提供文件。
+    const manual=manualDelivery(db,source)
+    if(manual&&row?.version===1&&row.stage==='returned'&&!block&&(secondary||!manual.available(target))) {
+      desk.available=[]
+      desk.notice='本次手动交付通道已关闭。保留首版记录，不会补发。'
+    } else if(manual&&desk.available.length)desk.manualUntil=manual.until
     return {source,desk,row}
   }
 
@@ -190,12 +204,33 @@ export class ReviewService {
   private async prepare(current:Located,cmd:ReviewDecision,secondary:boolean) {
     const {source,row}=current
     const version=cmd.op==='rebase'?row!.version:(row?.version??0)+1
+    // 首版、重开和普通演练不能借手动按钮取得写权限。缺少本人选用固定样本的原决定，同样不可准备手动二版。
+    const manual=manualDelivery(this.host.db,source)
+    const provide=cmd.op==='prepare'&&cmd.provideExample===true
+    const compare=cmd.op==='prepare'&&cmd.compareColumns===true
+    if(provide!==!!(manual&&version===2)||provide&&secondary||compare&&!provide)throw Error('SCOPE_DENIED')
     if (source.kind==='login') return freshEdition(source,version)
     const {db}=this.host,owner=this.owner(source,secondary)
     const input=snapshotInput(this.host,source,()=>{
       if (owner!==this.owner(source,secondary)) throw Error('SCOPE_DENIED')
       authorizeReview(db,source)
     })
+    // 先复核已退回的原件，才允许外层提供唯一的虚构文件。无路径或正文参数，失联、重送和重开都不补写。
+    if(provide&&manual) {
+      if(row?.stage!=='returned'||!row.snapshot||!manual.available(source.target))throw Error('SCOPE_DENIED')
+      const expected=row.snapshot
+      /** 外层独占提供固定样本期间也可能被撤权、替换原件或损坏退回凭据。两侧都查原决定，不能因已有新文件恢复资格。 */
+      function verifyReturn() {
+        const items=editions(db,source)
+        if(items.length!==1||fingerprint(items[0])!==fingerprint(row))throw Error('OUTCOME_UNKNOWN')
+        verifyDeliveryReturn(db,source,items)
+        verifySnapshot(input,expected)
+      }
+      verifyReturn()
+      await manual.provide()
+      if(!manual.available(source.target))throw Error('OUTCOME_UNKNOWN')
+      verifyReturn()
+    }
     // Git 查询前后都对照现有许可，防止两个窗口之间以同名文件替换实际测试时的输入。
     const snapshot=await reviewSnapshot(input,version===1?1:2)
     // 退回后若仅比对二版字节，同内容重存也会套用首版写入回执。复核原检出与已批文件，不把新增用例算作旧文件。
@@ -204,6 +239,8 @@ export class ReviewService {
       verifySnapshot(input,row.snapshot)
     }
     const next=freshEdition(source,version,snapshot)
+    // 只有补样与本轮两仓取证都成功才生成对照，既不调用测试命令，也不把首版结果写入本版。
+    if(compare)next.columns=compareColumns(source,next,decisionProof(cmd))
     if (row) {
       if (cmd.op==='rebase') next.change=difference(row.snapshot!,snapshot)
       return next
@@ -229,6 +266,8 @@ export class ReviewService {
       }
       // 入锁后重建完整核对号，不能依据上个异步查询返回的可用按钮核销决定。
       const latest=items.at(-1)
+      // 本人核对或补测入锁后再读一次分段依据，防止核对后事件失效却仍能领取测试额度。
+      if(latest?.stage==='testing')verifyColumns(db,source,latest)
       const desk=reviewPage(source,items,this.owner(source,secondary),proof?fingerprint(proof.approval):'',
         deliveryBlock(source,latest)||reviewBlock(db,source,latest)||handoffBlock(db,source,latest,secondary))
       this.allowed({source,row,desk},cmd)

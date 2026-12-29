@@ -3,6 +3,8 @@
    ============================================================================ */
 
 .bar{-webkit-app-region:drag}
+/* 为 macOS 左侧原生窗口按钮留出宽度，品牌与范围仍在同一可拖拽顶栏。 */
+.bar.mac{padding-left:86px}
 button,select,textarea,input{font:inherit;color:inherit}
 button{border:none;padding:0;cursor:pointer;background:none;-webkit-app-region:no-drag}
 button:not(:disabled):hover{color:var(--accent-text)}
@@ -39,6 +41,15 @@ svg{width:16px;height:16px;stroke-width:1.8;flex:none}
 .welcome{align-items:center;gap:10px;padding-block:44px 24px;text-align:center}
 .welcome h1{margin-top:8px}
 .welcome .btn{margin-top:10px}
+.projectFiles{margin:8px 0;overflow-wrap:anywhere;line-height:1.65}
+.projectFiles summary{cursor:pointer;color:var(--accent)}
+.projectPath{overflow-wrap:anywhere;max-width:100%;margin-bottom:10px}
+.detailCard .projectPath{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left}
+.navSearch.fileSearch{padding-left:8px;margin-bottom:6px}
+.projectChoices{max-height:155px;overflow:auto}
+.projectChoices button{display:block;width:100%;text-align:left;overflow-wrap:anywhere;font-size:12px;padding:5px 6px;border-radius:5px}
+.projectChoices button:hover{background:var(--bg-hover)}
+.top h2[title]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* 输入舱 */
 textarea{resize:vertical;width:100%;padding:2px 2px 4px;border:none;background:transparent;min-height:56px;max-height:20vh;line-height:1.65;color:var(--ink)}
@@ -99,6 +110,34 @@ dialog::backdrop{
   -webkit-backdrop-filter:blur(4px);
 }
 
+/* Mac 个人问答的引擎设置。 */
+dialog.engineSettings{width:min(510px,92vw);height:fit-content;max-height:90dvh;margin:auto;padding:24px;border:1px solid var(--line-strong);border-radius:18px;background:var(--bg-canvas)}
+.engineSettings h2{font-size:18px;gap:9px}
+.engineSettings h2 svg,.engineIcon svg{width:20px;height:20px}
+.engineSettings p{margin:8px 0;font-size:13px;color:var(--ink-secondary);line-height:1.65}
+.engineSettings button:disabled{opacity:.55}
+.engineTabs{margin:18px 0 12px;padding:4px;background:var(--bg-card-subtle);border-radius:10px;gap:3px}
+.engineTabs button{flex:1;padding:8px;color:var(--ink-secondary);font-size:13px;border-radius:7px}
+.engineTabs [aria-pressed=true]{color:var(--accent-text);background:var(--pale);font-weight:600}
+.modelRoute{margin:14px 0;padding:15px;border:1px solid var(--line-strong);border-radius:12px}
+.modelRoute p{margin:4px 0 12px}
+.routeFields{display:grid;grid-template-columns:38% minmax(0,1fr);gap:12px}
+.routeFields label{display:grid;gap:5px;min-width:0;font-size:12px;color:var(--ink-secondary)}
+.routeFields :is(select,input){min-width:0;width:100%;height:35px;color:var(--ink);font-size:13px}
+.routeFields input{padding:0 10px;border-radius:var(--r-control);border:1px solid var(--line-strong);background:var(--bg-input)}
+.routeFields input:disabled{background:var(--bg-card-subtle)}
+.composeFooter>.row{flex-wrap:wrap}
+.codexVerification,.detailCard .pair{overflow-wrap:anywhere}
+.engineHead{margin-top:21px}
+.engineHead .link{font-size:13px;gap:5px}
+.engineList{display:grid;gap:8px;margin:15px 0}
+.engineRow{gap:13px;padding:13px;border-radius:11px;border:1px solid var(--line-strong)}
+.engineRow.chosen{background:var(--pale);border-color:var(--accent-border)}
+.engineIcon{background:var(--bg-card-subtle);width:36px;height:36px;border-radius:9px;color:var(--ink-secondary)}
+.chosen .engineIcon{color:white;background:var(--accent)}
+.engineDefault{font-size:13px;color:var(--accent-text);gap:5px}
+.engineDone{display:flex;justify-content:flex-end;margin-top:18px}
+.engineDone .btn{padding-inline:23px}
 /* 响应式断点：确保 1440 / 1280 / 1120 / 1024 均无任何横向溢出 */
 @media(max-width:1280px){.page{--rail:44px;--left:216px;--right:272px;--util:36px}}
 .collapsed .right{display:none}
@@ -196,12 +235,16 @@ dialog::backdrop{
 @media(max-height:820px){.review{padding-block:14px}.reviewBox{padding:12px 15px;margin:10px 0 12px}}
 
 /* ============================================================================
-   Mira 1:1 复刻左对齐消息流（纯色阶无硬边框：用户 #e3e9f7 / Bot #eeeeee）
+   个人问答使用 Mira 气泡配色，Mac 工作台将自己的消息放在右边。
    ============================================================================ */
 .feed>.history{margin:0 auto;overflow-wrap:anywhere;padding:18px 0 8px}
 .history article+article,.history .center+article{margin-top:20px}
 
 .userRow{align-items:flex-start;gap:10px;margin-bottom:14px}
+.userRow.outgoing{flex-direction:row-reverse}
+.outgoing .user{margin-left:auto;max-width:82%;border-top-right-radius:4px}
+.assistantIcon{color:var(--accent-text)}
+.assistantIcon svg{width:56%;height:56%}
 .userBadge{
   width:30px;
   height:30px;

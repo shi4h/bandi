@@ -1,3 +1,4 @@
+import {nativePolicy,nativeTools,nativeWindows} from './nativeMode'
 import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {mergeEvent,observeAttempt,type AttemptEvent,type AttemptView} from './events'
@@ -13,12 +14,19 @@ type Selection=Omit<Citation,'location'>&{parts:{location:string}[]}
 export type HistoryItem={
   cursor:number; requestId:string; attemptId:string; question:string; text:string
   state:AttemptView['state']; seq:number; reason?:string
-  engine:PreparedInput['engine']; sources:Citation[]
+  engine:PreparedInput['engine']; requestedModel?:string; sources:Citation[]; projectFiles?:string[]
+  pendingReceipt?:{claimed:boolean;deltas:number}
+  nativeDocument?:true
 }
 
 // 旧的来源入口只看完成标志，遇到序号缺口时可能把半条回答用作草案。所有引用入口都须同时确认正文与事件连续性。
 // h、a 固定为服务端历史与尝试表别名，不接受窗口拼入列名或筛选条件。
 export const finalizedAnswer="a.state='completed' AND h.seq>0 AND h.requiredSeq IS NULL AND length(trim(h.text))>0"
+
+// 只有原始受理明确登记的本机纯资料选区可以用于成文。无标志的历史、零调用或部分回执不得按程序名猜测资格。
+export const nativeDocumentSource=`(${finalizedAnswer}) AND a.calls=1 AND h.engine='Codex' AND h.profileRef='cli-Codex'
+  AND json_array_length(h.sources)>0 AND json_array_length(h.selection)>0
+  AND NOT EXISTS (SELECT 1 FROM json_each(h.selection) s WHERE json_extract(s.value,'$.document') IS NOT 1)`
 
 // 只在首次建库时创建。复合外键阻止同名聊天或另一范围的尝试被重复挂接。
 export const historySchema=`
@@ -58,8 +66,11 @@ export function beginHistory(db:DatabaseSync,owner:Owner,input:PreparedInput,con
   const {requestId,scopeId,chatId,attemptId}=observeAttempt(owner)
   const sessionId=randomUUID()
   if (input.scopeId!==scopeId || input.chatId!==chatId) throw Error('SCOPE_DENIED')
+  // 仅本机新答复记录可提议用途，不保存记忆原文、项目摘录、账号或客户端历史。选区不授予模型调用权。
+  const personal=nativeWindows&&input.engine==='Codex'&&config.profileRef==='cli-Codex'&&config.policyRevision===nativePolicy&&
+    !input.project&&!input.memory&&!input.requireSystemIsolation
   const selection=input.sources.map(({id,name,version,parts})=>({
-    id,name,version,parts:parts.map(({location})=>({location}))
+    id,name,version,parts:parts.map(({location})=>({location})),...(personal?{document:true}:{})
   }))
   // 只绑定本聊天已登记的运行记录，重复受理交由上层查询原回执。
   const result=db.prepare(`INSERT INTO chat_history(requestId,attemptId,scope,chat,bot,permission,
@@ -179,21 +190,47 @@ export function historyPage(db:DatabaseSync,address:Address,before?:number,activ
   if (!address.scopeId||!address.chatId) throw Error('SCOPE_DENIED')
   if (before!==undefined && (!Number.isSafeInteger(before)||before<=0)) throw Error('INVALID_REQUEST')
   const rows=db.prepare(`SELECT h.cursor,h.requestId,h.attemptId,h.question,h.text,h.reason,h.seq,h.engine,
+    CASE WHEN ?=1 AND h.policyRevision=? AND h.profileRef='cli-'||h.engine AND h.model<>'客户端默认'
+      THEN h.model END requestedModel,
     CASE WHEN ${finalizedAnswer} THEN h.sources ELSE '[]' END sources,
+    CASE WHEN ?=1 AND h.policyRevision=? AND ${nativeDocumentSource} THEN 1 END nativeDocument,
     CASE WHEN a.state='completed' AND NOT (${finalizedAnswer}) THEN 'unknown' ELSE a.state END state
     FROM visible_history h JOIN attempts a ON h.attemptId=a.id
     WHERE h.scope=? AND h.chat=? AND h.cursor<? ORDER BY h.cursor DESC LIMIT 21`)
-    .all(address.scopeId,address.chatId,before??Number.MAX_SAFE_INTEGER)
+    // 原生入口只投影同一平台核对过的指定模型。旧中转历史与相邻平台记录不用于替代当前配置。
+    .all(Number(nativeTools||process.platform==='darwin'),nativePolicy,Number(nativeWindows),nativePolicy,
+      address.scopeId,address.chatId,before??Number.MAX_SAFE_INTEGER)
   // 额外一行仅用于确定是否还有旧页，明确投影避免将内部输入快照交给页面。
   const items=rows.slice(0,20).reverse().map(row=>({
     cursor:Number(row.cursor),requestId:String(row.requestId),attemptId:String(row.attemptId),
     question:String(row.question),text:String(row.text),seq:Number(row.seq),
+    ...(row.requestedModel?{requestedModel:String(row.requestedModel)}:{}),
+    ...(row.nativeDocument===1?{nativeDocument:true as const}:{}),
     engine:row.engine as HistoryItem['engine'],sources:JSON.parse(String(row.sources)) as Citation[],
     reason:row.reason===null?undefined:String(row.reason),
     // 只有持有本次投递的服务能证明仍在处理，重启和其他连接一律待核实。
     state:(row.state==='running'&&!active?.has(String(row.attemptId))?'unknown':row.state) as HistoryItem['state']
   }))
   return rows.length>20?{items,before:items[0].cursor}:{items}
+}
+
+/** 在当前工作区仅核对一条未决问答。用本次任职、请求、修订、受理及连续事件交叉验证，返回本机计数。
+ * 本地会话号无法证明远端线程仍存在。缺任何依据都不展示数字，不查客户端或把编号交给页面。 */
+export function pendingReceipt(records:Records,current:ReturnType<Records['locate']>,item:HistoryItem) {
+  if(!records.chatIsolation||current.isolation!=='personal'||item.state!=='unknown')return
+  const owner=records.db.prepare(`SELECT a.calls,h.seq FROM visible_history h
+    JOIN attempts a ON a.id=h.attemptId AND a.chat=h.chat AND a.scope=h.scope
+    JOIN receipts r ON r.id=h.requestId AND r.chat=h.chat AND r.scope=h.scope AND r.revision=h.revision+1
+    WHERE h.scope=? AND h.chat=? AND h.requestId=? AND h.attemptId=? AND h.bot=? AND h.permission=?
+      AND h.skill=? AND h.skillRevision=? AND a.state IN ('unknown','running')`)
+    .get(current.scopeId,current.chatId,item.requestId,item.attemptId,current.botId,current.permission,current.skill,current.skillRevision)
+  if(!owner||owner.seq!==item.seq||(owner.calls!==0&&owner.calls!==1))return
+  // 事件序号为复合主键。数量与两端点同时相符才能声称中间没有断档，未领取的尝试不能附带模型增量。
+  const events=records.db.prepare(`SELECT count(*) n,min(seq) first,max(seq) last,
+    count(*) FILTER(WHERE kind='delta' AND state='running') parts FROM chat_events WHERE attemptId=?`).get(item.attemptId)
+  if(!events||events.n!==item.seq||item.seq>0&&(events.first!==1||events.last!==item.seq))return
+  if(!owner.calls&&events.parts)return
+  return {claimed:owner.calls===1,deltas:Number(events.parts)}
 }
 
 /** 按当前有权查看的聊天回查已完成答复的第 index 条引用（从 0 开始），不授予任何路径权限。 */

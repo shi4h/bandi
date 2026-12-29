@@ -8,6 +8,8 @@ import {planContext} from './planDesk'
 export type QueueSource={
   scope:string,taskId:string|null,step:string|null,version:number,postId:string,permission:number,
   engine:'Codex'|'Antigravity',title:string,executor:string,input:string,paths:string[],stamp:string
+  // 只有受控个人普通问答绑定本地受理号。模拟记录和旧记录没有此字段，不能据相同提问或名称推断授权。
+  questionReceipt?:string
 }
 type Post=PlanSnapshot['posts'][number]
 type Work={id:string,postId:string,deliveryPostId:string|null}

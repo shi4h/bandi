@@ -97,7 +97,7 @@ export class OrganizationService {
 
   /** 总览只注入隔离主窗。副窗可在选定范围核对工作，不因能打开项目而获得汇总权限。 */
   constructor(private db:DatabaseSync,private secondary=false,queue=false,private inbox?:InboxService) {
-    this.plans=new PlanService(db,secondary)
+    this.plans=new PlanService(db,secondary,this)
     if (queue) this.queue=new QueueService(db,secondary)
     if (!secondary&&inbox) this.briefs=new BriefService(db,inbox)
   }

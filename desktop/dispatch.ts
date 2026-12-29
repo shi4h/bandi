@@ -3,6 +3,7 @@ import {isDeepStrictEqual} from 'node:util'
 import {z} from 'zod'
 import type {Records,Address} from './records'
 import {checkTask,confirmedInput,type TaskDraft} from './task'
+import {checkDocumentSource,documentKey,type DocumentTarget} from './providers/liveDocument'
 import {verifyOriginals} from './taskSources'
 import {checkTrial,trialAdmission,trialKey,trialSource,type TrialTarget} from './taskTrial'
 
@@ -12,7 +13,7 @@ const simulation=z.strictObject({
   profileRef:z.string().trim().min(1),model:z.string().trim().min(1),policyRevision:z.string().trim().min(1)
 })
 export type Simulation=z.infer<typeof simulation>
-export type TaskTarget=Simulation|TrialTarget
+export type TaskTarget=Simulation|TrialTarget|DocumentTarget
 const challenge=z.strictObject({reviewId:z.uuid(),chatRevision:z.int().nonnegative()})
 const confirmation=z.strictObject({requestId:z.uuid(),attemptId:z.uuid(),revision:z.int().positive(),
   allowance:z.int().nonnegative(),challenge:challenge.optional()})
@@ -50,6 +51,7 @@ export function simulationKey(address:Address,target:Simulation) {
 
 /** 模拟器与试验授予的能力彼此独立。后者必须持有原宿主注册的连接级授权，不能只靠公开字段通过。 */
 export function taskTargetKey(records:Records,address:Address,target:TaskTarget) {
+  if(target?.purpose==='task-document')return documentKey(records,address,target)
   return target?.purpose==='task-trial'?trialKey(records,address,target):simulationKey(address,target)
 }
 
@@ -94,7 +96,7 @@ export function inspectTask(records:Records,address:Address,requestId:string) {
     const published=saved?(saved.reviewId?'completed':saved.returned?'revision':'review'):'waiting'
     const taskState=state==='ready'?'in_progress':published
     const target=JSON.parse(row.target)
-    const failure=target.purpose==='task-trial'?'任务执行失败，已保留记录':'模拟执行失败，已保留记录'
+    const failure=target.purpose!=='task-simulation'?'任务执行失败，已保留记录':'模拟执行失败，已保留记录'
     const reason=state==='unknown'?'结果待核实，禁止重发':state==='failed'?failure:undefined
     return {requestId,taskId,planId,stepId,queueId,state,taskState,reason,plan,target,
       allowance,budgetRevision,started:row.started,pending:row.pending,attempts,candidate:attempts.at(-1)?.result??null}
@@ -158,7 +160,7 @@ function existing(records:Records,address:Address,input:Confirmation,intent:stri
   if (row.permission!==permission) throw Error('SCOPE_DENIED')
   if (row.intent!==intent) throw Error('REQUEST_CONFLICT')
   // 试验只有原确认号可查收，不能把另一窗口的申请也变成有效领取凭据。
-  if (JSON.parse(String(row.target)).purpose==='task-trial') throw Error('REVISION_CONFLICT')
+  if (JSON.parse(String(row.target)).purpose!=='task-simulation') throw Error('REVISION_CONFLICT')
   saveReceipt(records,input,String(row.id),intent)
   return true
 }
@@ -199,6 +201,12 @@ export function confirmTask(records:Records,address:Address,request:Confirmation
   const draft=localDecision(records,true,()=>{
     if (existing(records,address,input,intent)) return
     const current=checkTask(records,address,version)
+    // 真实生成必须本人核对一次，不能借模拟器的无票确认或自选调用额度。
+    if(target.purpose==='task-document'){
+      if(!input.challenge||input.allowance!==1)throw Error('CAPABILITY_UNVERIFIED')
+      documentKey(records,address,target)
+      checkDocumentSource(records,address,target,current)
+    }
     // 试验只允许由界面明确核对的三份样本进入首次尝试，不能用模拟器的可调额度或无票入口。
     if (target.purpose==='task-trial') {
       if (!input.challenge || input.allowance!==1 || !trialSource(records,address,current))
@@ -214,6 +222,11 @@ export function confirmTask(records:Records,address:Address,request:Confirmation
     const admitted=localDecision(records,true,()=>{
       if (existing(records,address,input,intent)) return
       if (!isDeepStrictEqual(checkTask(records,address,version),draft)) throw Error('REVISION_CONFLICT')
+      // 重选期间换客户端或权限会使同一草案失去发送资格。新核对前仍然保存本地草案。
+      if(target.purpose==='task-document'){
+        documentKey(records,address,target)
+        checkDocumentSource(records,address,target,draft)
+      }
       // 文件核对期间可能过期或已由另一个视图受理。事务内只允许一个首次试验任务落库。
       if (target.purpose==='task-trial' && !trialSource(records,address,draft)) throw Error('CAPABILITY_UNVERIFIED')
       const register=target.purpose==='task-trial'?trialAdmission(records,address,target,requestId):undefined
@@ -235,7 +248,8 @@ export function increaseAllowance(records:Records,address:Address,confirmationId
     const {db}=records
     const {taskId,allowance,budgetRevision,target}=taskRecord(records,address,confirmationId)
     // 本次准入仅覆盖一次首版。追加预算不能绕开独立任务确认或使批次再次生效。
-    if (JSON.parse(target).purpose==='task-trial') throw Error('CAPABILITY_UNVERIFIED')
+    const purpose=JSON.parse(target).purpose
+    if (purpose==='task-trial'||purpose==='task-document'&&(!document||extra!==1))throw Error('CAPABILITY_UNVERIFIED')
     const prior=db.prepare('SELECT * FROM task_increases WHERE requestId=?').get(requestId)
     if (prior) {
       // 相同编号不允许改成另一任务的追加决定。

@@ -10,9 +10,10 @@ import {arm,frozen,isIsolatedProject,pauseLater,pauseOne,syncStep} from './queue
 import {checkedRow,queueView,taskGroup} from './queueView'
 import {checkReceivers,interrupt,sample} from './queueFacts'
 import {schedule} from './queueSchedule'
+import {readingPorts} from './queueReadingBridge'
 
 type Request={requestId:string,command:QueueCommand}
-type Write=Exclude<QueueCommand,{kind:'list'}>
+type Write=Exclude<QueueCommand,{kind:'list'|'reading'}>
 type ItemCommand=Extract<Write,{itemId:string}>
 type Result={notice:string,restored?:string|null,drive?:boolean,scope?:string}
 
@@ -76,6 +77,12 @@ function control(db:DatabaseSync,item:Item,action:Extract<Write,{kind:'act'}>['a
     if (!item.taskId||itemOf(db,next.id).workState==='withdrawn') pauseLater(db,next)
     return {scope,notice:'已撤回，未发起本次调用。',restored:item.id}
   }
+  // 受控普通问题的恢复仅撤掉暂停；若沿用模拟恢复的 arm 和 drive，会在核对前错误留下调度标记。
+  if (action==='resume'&&isIsolatedProject(db)) {
+    const next=move(db,item,'queued','')
+    logEvent(db,next,'用户确认恢复','保留原配置，等待本人核对普通问题。')
+    return {scope,notice:'已恢复原问题。尚未验证或发送，请重新核对。'}
+  }
   // 历史尝试不删除。用户主动重试才进入下一轮，旧回执无法覆盖新尝试，已消耗额度不退还。
   const ready=move(db,item,'queued','')
   arm(db,ready)
@@ -105,12 +112,12 @@ function changeItem(db:DatabaseSync,c:ItemCommand):Result {
   return {scope:item.scope,notice:'已加入同一会话，等待前序。'}
 }
 
-/** 分别保存名额、用户调度与普通提问。一次调度只启用当前已确认的项，不改变其他任务额度。 */
-function apply(db:DatabaseSync,c:Write):Result {
+/** 分别保存名额、用户调度与普通提问。原 requestId 绑定本次单独受理的文字，不赋予启动权限。 */
+function apply(db:DatabaseSync,c:Write,requestId:string):Result {
   switch (c.kind) {
     case 'capacity':
       setCapacity(db,c.capacity,c.expected)
-      return {notice:'已设置隔离演练的并发名额。现有占用保留到核实结束。'}
+      return {notice:'已设置本机并发名额。现有占用保留到核实结束。'}
     case 'budget':case 'taskPause': return changeTask(db,c)
     case 'dispatch':
       // 用户只授权本次可见且未冻结的排队项。后来才加入的任务仍需独立确认。
@@ -118,22 +125,28 @@ function apply(db:DatabaseSync,c:Write):Result {
         if (item.state==='queued'&&!frozen(item)&&item.workState!=='withdrawn') arm(db,item)
       }
       return {notice:'已核对就绪项，可在队列中查看实际启动结果。',drive:true,scope:c.scopeId}
-    case 'question': return question(db,c.body)
+    case 'question': return question(db,c.body,requestId)
     default: return changeItem(db,c)
   }
 }
 
-/** 普通问题取个人总管当前配置和独立会话，不产生任务、任务额度或项目目录引用。 */
-function question(db:DatabaseSync,body:string):Result {
+/** 普通问题取个人总管当前配置和独立会话。受控主窗将 requestId 留给出站核对，不产生任务或授权。 */
+function question(db:DatabaseSync,body:string,requestId:string):Result {
   const scope=String(db.prepare("SELECT id FROM org_scopes WHERE kind='personal'").get()?.id)
   destination(db,scope,body)
   const source=questionSource(db,scope,body)
+  // 旧演练只认模拟调度，不能在受控库内复用其自动启动分支。没有匹配的只读端口时直接拒绝并保稿。
+  if (isIsolatedProject(db)) {
+    if (!readingPorts.has(db)||source.engine!=='Codex') throw Error('SCOPE_DENIED')
+    source.questionReceipt=requestId
+  }
   // 任职和权限修订必须同时一致，仅凭总管同名不能续接原提问。
   const prior=db.prepare(`SELECT lane FROM queue_items WHERE scope=? AND taskId IS NULL
     AND json_extract(source,'$.permission')=? AND json_extract(source,'$.postId')=? ORDER BY ordinal DESC LIMIT 1`)
     .get(scope,source.permission,source.postId)
   // 同一配置的个人问答遵循原队列。新配置不接管旧问答的线程或输入。
   const item=enqueue(db,source,body,prior?String(prior.lane):randomUUID())
+  if (source.questionReceipt) return {scope,notice:'普通问题已单独受理，没有创建任务。请核对后再发送。'}
   arm(db,item)
   return {scope,notice:'普通问题已单独受理，没有创建任务。',drive:true}
 }
@@ -156,7 +169,7 @@ function accept(db:DatabaseSync,requestId:string,c:Write) {
     const duplicate=replay(db,{requestId,command:c})
     if (duplicate) return duplicate
     preflight(db,c,false)
-    const result=apply(db,c)
+    const result=apply(db,c,requestId)
     db.prepare('INSERT INTO queue_receipts VALUES(?,?,?,?)')
       .run(requestId,fingerprint(c),result.notice,result.restored??null)
     return result
@@ -183,10 +196,21 @@ export class QueueService {
     const scope='scopeId' in c?c.scopeId:undefined
     if (scope?(scope!==current||scopeOf(db,scope).kind==='team'):this.secondary) throw Error('SCOPE_DENIED')
     if (c.kind==='list') return {view:queueView(db,scope)}
+    // 文字核对仅限受控主窗。核验号和投递号各自只能消费一次，不能交给模拟派发或普通写入回放。
+    const reading=readingPorts.get(db)
+    if (c.kind==='reading') {
+      if (this.secondary||!reading||!isIsolatedProject(db)) throw Error('SCOPE_DENIED')
+      const result=reading.handle(c)
+      return {view:queueView(db,scope),reading:result}
+    }
     // 原窗口也不能手工拼接演练投递、追发或终态。预算和停止意图本身不会创建或结算真实调用。
-    if (isIsolatedProject(db)&&!['capacity','budget','taskPause'].includes(c.kind)&&!(c.kind==='act'&&c.action==='stop'))
+    // 受控主窗只开放普通问题的本地登记、未启动撤回与手动恢复。原条目修订与 options 仍阻断已启动、未知及任务。
+    const personal=reading&&!scope&&!this.secondary&&(c.kind==='question'||c.kind==='act'&&['withdraw','resume'].includes(c.action))
+    if (isIsolatedProject(db)&&!personal&&!['capacity','budget','taskPause'].includes(c.kind)&&!(c.kind==='act'&&c.action==='stop'))
       throw Error('SCOPE_DENIED')
     const result=accept(db,a.requestId,c)
+    // 暂停或打断落库后仅停掉已不再匹配原状态的本机管道。其他任职的在途答复仍按各自凭证核销。
+    if (c.kind==='act'||c.kind==='taskPause') reading?.check()
     // 仅本轮服务允许接续的回执才推动全局调度。手动调度只能推进所选范围，旧回执重查不驱动任何项。
     const changed=result.drive?schedule(db,c.kind==='sample'?undefined:scope):new Set<string>()
     if (result.scope) changed.add(result.scope)

@@ -66,6 +66,7 @@ test('DOC-03 非绝对路径、网络入口、备用数据流、路径跳转和�
     '\\\\?\\C:\\目录\\周报.md','\\\\.\\设备\\周报.md','file:///测试.md',dir+'\\..\\越界.md',
     dir+'\\周报.md:正文.md',dir+'\\周报.txt',dir+'\\尾随.\\周报.md',dir+'\\CON.md',dir+'\\LPT1.md',
     dir+'\\文档.md ',dir+'\\报告\0.md',dir+'\\*.md']
+  if(process.platform==='darwin')invalid.push(dir+'/../越界.md',dir+'//周报.md',dir+'/./报告.md',dir+'/周报.md:正文.md')
   for (const path of invalid) assert.throws(()=>inspectTarget(path),{message:'EXPORT_FAILED'})
   assert.equal(probe.mock.callCount(),0)
 })

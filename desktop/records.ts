@@ -1,4 +1,9 @@
+import {nativeTools,nativePolicy} from './nativeMode'
 import {Sources} from './sources'
+import {initializeChatIsolation,isolationFor,verifyChatIsolation} from './chatIsolation'
+import type {LocalProjects} from './localProjects'
+import type {AgentManager} from './agentManager'
+import type {Candidate} from '../shared/projectIndex'
 import {memorySchema} from './memory'
 import {feedbackSchema} from './feedback'
 import {cardReceiptSchema} from './cardReceipts'
@@ -10,6 +15,7 @@ import {dispatchSchema} from './dispatchSchema'
 import {taskSchema} from './task'
 import {historySchema} from './history'
 import {checkTools} from './tools'
+import {chatTarget,type CliEngine,type DraftChoice,type RoleSettings} from '../shared/local'
 import {DatabaseSync} from 'node:sqlite'
 import {randomUUID} from 'node:crypto'
 import {existsSync} from 'node:fs'
@@ -36,7 +42,7 @@ export function isApprovalStore(db:DatabaseSync):boolean {
 }
 
 export type Address = {scopeId:string; chatId:string}
-export type Chat = {chatId:string; title:string; revision:number}
+export type Chat = {chatId:string; title:string; revision:number; project?:Candidate}
 type Identity = {
   scopeId:string; scope:string; botId:string; bot:string; avatar:string
   permission:number; skill:string; description:string; skillRevision:number; defaultEngine:string
@@ -65,7 +71,7 @@ const schema = `
 `
 
 // 隔离试验使用独立文件和标记，只有创建新库时允许在同一事务建立组织表。
-type Extension={initialize:(db:DatabaseSync,scope:string)=>void,approval?:true,delivery?:true}
+type Extension={initialize:(db:DatabaseSync,scope:string)=>void,approval?:true,delivery?:true,chatIsolation?:true}
 
 /** 构造与初始化共用本地服务选定的试验类别。旧入口仍查原文件，页面不能自行传入库名或路径。 */
 function storage(extension?:Extension) {
@@ -107,17 +113,21 @@ function initialize(db:DatabaseSync,extension?:Extension) {
   for (const title of ['主会话','资料 Bot']) {
     db.prepare("INSERT INTO chats(scope,id,bot,title) VALUES(?,?,'research',?)").run(scope,randomUUID(),title)
   }
+  // 只有本轮明确启用对话约束的独立新库才创建策略，此处仍在建库事务，不能暴露未绑策略的主会话。
+  if(extension?.chatIsolation)initializeChatIsolation(db)
   extension?.initialize(db,scope)
   const {appId,version}=storage(extension)
   db.exec(`PRAGMA application_id=${appId}; PRAGMA user_version=${version}; COMMIT`)
 }
 
 /** 对本入口同名文件先只读核对库标识与版本。版本不符不补表、不迁移或清理。 */
-function checkVersion(path:string,appId:number,version:number) {
+function checkVersion(path:string,appId:number,version:number,chatIsolation:boolean) {
   const probe=new DatabaseSync(path,{readOnly:true})
   try {
     if (probe.prepare('PRAGMA application_id').get()?.application_id!==appId ||
         probe.prepare('PRAGMA user_version').get()?.user_version!==version) throw Error('DATABASE_CONFLICT')
+    // 第三候选须有建库时签入的逐对话要求，缺证时在可写连接创建前关停。
+    if(chatIsolation)verifyChatIsolation(probe)
   } catch {
     // 版本不明和非本产品文件均须保留原件，不重建同名库。
     throw Error('DATABASE_CONFLICT')
@@ -127,6 +137,12 @@ function checkVersion(path:string,appId:number,version:number) {
 /** 个人、组织与操作试验分别核验文件及版本，不向已有库补表或转移原有业务记录。 */
 export class Records {
   readonly db:DatabaseSync
+  readonly chatIsolation:boolean
+  // 原生问答仅覆盖当前客户端的默认引擎。组织成员、分工和项目权限各自独立。
+  personalDefault?:CliEngine
+  personalRoles?:RoleSettings
+  projects?:LocalProjects
+  agents?:AgentManager
   readonly sources:Sources
 
   /** directory 由本地服务提供，只有独立测试入口指定扩展，窗口不能选择库名或版本。 */
@@ -134,7 +150,8 @@ export class Records {
     const {name,appId,version}=storage(extension)
     const path = join(directory,name)
     const exists = existsSync(path)
-    if (exists) checkVersion(path,appId,version)
+    this.chatIsolation=extension?.chatIsolation===true
+    if (exists) checkVersion(path,appId,version,this.chatIsolation)
     this.db = new DatabaseSync(path)
     this.sources=new Sources(this.db)
     try {
@@ -159,24 +176,41 @@ export class Records {
       FROM scopes s JOIN posts p ON s.id=p.scope JOIN bots b ON p.bot=b.id JOIN skills k ON b.skill=k.id
       WHERE s.kind='personal' AND b.id='research' AND p.active=1 AND b.enabled=1`).get()
     if (!row) throw Error('SCOPE_DENIED')
-    return row as Identity
+    const identity=row as Identity
+    if(this.personalDefault)identity.defaultEngine=this.personalDefault
+    return identity
   }
 
   /** 查询给定范围和聊天的本地快照，只返回当前 Bot 的状态计数，未知结果禁止自动重发。 */
   locate(address?:Address) {
     const identity = this.identity()
     if (address && identity.scopeId !== address.scopeId) throw Error('SCOPE_DENIED')
-    const chats = this.db.prepare(`SELECT id chatId,title,revision FROM chats WHERE scope=? AND bot=?
-      ORDER BY title='主会话' DESC,id`).all(identity.scopeId,identity.botId) as Chat[]
+    // 只有挂载独立本机项目目录的工作台才需要分开列项目聊天。普通聊天不能因为同名前缀被隐藏或回落。
+    // 工作台与本机管理器共用目录事实，防止已移除的聊天又作为普通会话出现。旧库没有这两种绑定。
+    const separate=!!this.projects&&(nativeTools||!!this.agents)
+    const chats:Chat[] = this.db.prepare(`SELECT id chatId,title,revision FROM chats WHERE scope=? AND bot=?
+      AND (?=0 OR title NOT LIKE '本地项目 · %') ORDER BY title='主会话' DESC,id`).all(identity.scopeId,identity.botId,Number(separate))
+      .map(row=>({chatId:String(row.chatId),title:String(row.title),revision:Number(row.revision)}))
+    if(separate&&this.projects)chats.push(...this.projects.list(identity.scopeId,identity.botId))
     // 显式指定的聊天失效时不能悄悄回落到主会话。
     const chat = address ? chats.find(c=>c.chatId===address.chatId) : chats[0]
     if (!chat) throw Error('SCOPE_DENIED')
-    const counts = this.db.prepare(`SELECT count(*) pending FROM attempts
-      WHERE scope=? AND chat=? AND state IN ('unknown','running')`).get(identity.scopeId,chat.chatId)
+    // 旧版停止与断管都记为 unknown，无法追认哪次主动停止。保留原结果和调用次数，
+    // 仅已领取的单次本机 CLI 问答允许另发新题。运行中、来源不明和中转仍按原规则占用。
+    const counts = this.db.prepare(`SELECT count(*) pending FROM attempts a
+      WHERE a.scope=? AND a.chat=? AND a.state IN ('unknown','running')
+      AND NOT EXISTS (SELECT 1 FROM chat_history h WHERE ?=1 AND a.state='unknown' AND a.calls=1
+        AND h.attemptId=a.id AND h.scope=a.scope AND h.chat=a.chat
+        AND h.policyRevision=? AND h.profileRef='cli-'||h.engine)`).get(identity.scopeId,chat.chatId,Number(separate||!!this.personalDefault),nativePolicy)
     // 只返回当前聊天正文，左栏列表不携带其他草稿内容。
     const draft=this.db.prepare('SELECT body,engine FROM chats WHERE scope=? AND id=?')
-      .get(identity.scopeId,chat.chatId) as {body:string;engine:''|'Codex'|'Antigravity'}
-    return {...identity,draft,chats,...chat,pending:Number(counts?.pending)}
+      .get(identity.scopeId,chat.chatId) as {body:string;engine:DraftChoice}
+    // 旧主会话可能留下已隐藏的手选引擎或用途。资料选区使用当前默认客户端，保留原稿和旧历史。
+    const automatic=this.agents&&this.personalDefault&&!chat.project&&chat.title==='主会话'
+    const target=chatTarget(automatic?'':draft.engine,identity.defaultEngine,chat.project||chat.title==='主会话'?this.personalRoles:undefined)
+    // 仅在新建时绑定过策略的库中查当前聊天，不把其他入口或其他聊天的选择带入本题。
+    const policy=this.chatIsolation?{isolation:isolationFor(this.db,{scopeId:identity.scopeId,chatId:chat.chatId})}:{}
+    return {...identity,draft,target,chats,...chat,...policy,pending:Number(counts?.pending)}
   }
 
   /** 最近入口只能从已获授权的个人范围恢复。失效的聊天不再读取正文或资料。 */
@@ -184,7 +218,9 @@ export class Records {
     const {scopeId,botId}=this.identity()
     const last=this.db.prepare(`SELECT chat FROM last_view v JOIN chats c ON v.scope=c.scope AND v.chat=c.id
       WHERE v.scope=? AND c.bot=?`).get(scopeId,botId)
-    return this.snapshot(last?{scopeId,chatId:String(last.chat)}:undefined)
+    // 当前项目已移除，或在解除关联和新订阅之间退出时，恢复主会话。
+    const available=last&&(!this.projects||(!nativeTools&&!this.agents)||this.locate().chats.some(chat=>chat.chatId===last.chat))
+    return this.snapshot(available?{scopeId,chatId:String(last.chat)}:undefined)
   }
 
   /** 仅有效订阅更新最近位置。重复订阅不写库，编辑草稿不会改变当前入口。 */

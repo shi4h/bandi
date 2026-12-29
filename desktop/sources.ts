@@ -1,6 +1,8 @@
+import {nativeWindows} from './nativeMode'
 import {createHash,randomUUID} from 'node:crypto'
 import {closeSync,fstatSync,lstatSync,openSync,readSync,realpathSync,type BigIntStats} from 'node:fs'
-import {basename,extname,resolve} from 'node:path'
+import {basename,extname,join,relative,resolve} from 'node:path'
+import {codeExtensions} from '../shared/local'
 import {workbook,type Part} from './xlsx'
 import type {Address} from './records'
 import type {DatabaseSync} from 'node:sqlite'
@@ -10,13 +12,25 @@ type Resource={id:string;path:string;version:string;location:string}
 export type Reference=Omit<Resource,'path'>&{name:string;error?:string}
 const limit=1024*1024
 
-/** 有界读取宿主选定的常规文件并返回原字节和来源版本。项目文件还须在读前读后核对句柄与原清单，个人资料沿用原版本算法。 */
+/** 核实宿主选择的绝对路径 path（string），返回原件元数据（BigIntStats）。拒绝链接、特殊文件和路径重定向。 */
+export function sourceStat(path:string):BigIntStats {
+  // Mac 的选框给出 POSIX 路径。先拒绝双斜线、点段及相对路径，再按本机规则比较真实位置。
+  const local=process.platform==='darwin'
+    ? path.startsWith('/')&&!path.startsWith('//')&&resolve(path)===path
+    : process.platform==='win32'&&/^[a-z]:[\\/][^:]+$/i.test(path)
+  if (!local) throw Error('SOURCE_CHANGED')
+  const info=lstatSync(path,{bigint:true})
+  if (!info.isFile() || relative(path,realpathSync.native(path))!=='') throw Error('SOURCE_CHANGED')
+  return info
+}
+
+/** 读取 path（string）指定的原件，返回字节与来源版本。可选 verify（元数据核验函数）在读取前后检查同一文件句柄。 */
 export function readLocalFile(path:string,verify?:(info:BigIntStats)=>void) {
-  if (!/^[a-z]:[\\/][^:]+$/i.test(path) || lstatSync(path).isSymbolicLink() ||
-      realpathSync.native(path).toLowerCase()!==resolve(path).toLowerCase()) throw Error()
+  const selected=sourceStat(path)
   const fd=openSync(path,'r')
   try {
     const info=fstatSync(fd,{bigint:true})
+    if (info.dev!==selected.dev || info.ino!==selected.ino) throw Error('SOURCE_CHANGED')
     // 文件展示与打开之间若发生替换，必须在读取任何正文前比对对象身份，不能只凭同名路径放行。
     verify?.(info)
     if (!info.isFile() || info.size>limit) throw Error()
@@ -25,7 +39,10 @@ export function readLocalFile(path:string,verify?:(info:BigIntStats)=>void) {
     if (readSync(fd,bytes)!==bytes.length) throw Error()
     const after=fstatSync(fd,{bigint:true})
     verify?.(after)
-    if (after.mtimeNs!==info.mtimeNs) throw Error()
+    // 原件移走后旧句柄依然可读，必须复查当前路径，避免把旧正文展示为同名新文件的内容。
+    const current=sourceStat(path)
+    if (current.dev!==info.dev || current.ino!==info.ino || after.mtimeNs!==info.mtimeNs ||
+        current.mtimeNs!==info.mtimeNs || current.size!==info.size) throw Error('SOURCE_CHANGED')
     const version=createHash('sha256').update([info.dev,info.ino,info.birthtimeNs,info.mtimeNs].join('/')).update(bytes).digest('hex')
     return {bytes,version}
   } finally {closeSync(fd)}
@@ -36,7 +53,10 @@ export function preview(path:string,id:string=randomUUID(),expected=''):Preview 
   const base={id,name:basename(path),version:expected,parts:[]}
   try {
     const format=extname(path).toLowerCase()
-    if (!['.md','.txt','.xlsx'].includes(format)) return {...base,error:'不支持此格式'}
+    // 扩展格式只开放给实际具备源码选材能力的工作台。旧 Windows 问答保持原格式白名单。
+    const code=(nativeWindows||process.platform==='darwin')&&(codeExtensions.includes(format.slice(1))||base.name==='go.mod')
+    if (!['.md','.txt','.xlsx'].includes(format)&&!code)
+      return {...base,error:'不支持此格式'}
     const {bytes,version}=readLocalFile(path)
     if (expected && expected!==version) return {...base,error:'资料已变化，请重新选择'}
     // UTF-8 文本以空行分段。拒绝无法解码的资料，不静默截断。
@@ -77,9 +97,19 @@ export class Sources {
   /** 视图变化后丢弃待选清单，禁止旧视图继续提交。 */
   clear() {this.candidates.clear()}
 
-  /** 原生选择器有且仅有本次明确的文件，逐项返回读取结果。 */
-  pick(paths:string[]) {
+  /** 读取系统选框 paths（string[]），project（boolean）表示只检查所选目录的固定说明和清单。返回 Preview[] 并暂存候选句柄。 */
+  pick(paths:string[],project=false) {
     this.clear()
+    if (project&&paths.length) {
+      if(paths.length!==1)throw Error('INVALID_REQUEST')
+      const [root]=paths
+      // 不遍历子目录。每份原件仍由 preview 校验链接、实际位置、大小和版本。
+      const names=['README.md','README.txt','package.json','pyproject.toml','Cargo.toml','pom.xml','go.mod','Package.swift']
+      try {
+        paths=names.map(name=>join(root,name)).filter(path=>lstatSync(path,{throwIfNoEntry:false})?.isFile())
+      } catch {throw Error('SOURCE_CHANGED')}
+      if(!paths.length)return [{id:randomUUID(),name:'项目目录',parts:[],version:'',error:'未找到项目说明或清单，请用“选择资料”指定文件。'}]
+    }
     if (paths.length>8) throw Error('SOURCE_LIMIT')
     return paths.map(path=>{
       const item=preview(path)

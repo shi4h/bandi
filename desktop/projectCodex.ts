@@ -1,6 +1,7 @@
 import {isDeepStrictEqual} from 'node:util'
 import {readAuthContext,type AuthKey} from './authContext'
-import {checkLocal,prepareLocal} from './authLocal'
+import {checkLocal,checkReversed,prepareLocal} from './authLocal'
+import {misplaced,sampleOutcome} from './authLocalCommand'
 import {local,type Trial} from './authPolicy'
 import {basis,history,type Operation} from './authRecords'
 import type {AuthService} from './authService'
@@ -68,42 +69,101 @@ export function reserveProject(request:Request) {
   return new Proposal(request,ticket)
 }
 
-/** 逐笔复核申请、决定和原尝试关系，不能只看最后一条回执或状态名就推定申请已获本人答复。 */
+/** 仅额外样例的原许可可以承认列错位。拒绝、进程异常、普通命令退出 1 或缺少时间依据均不能给出明确失败。 */
+function sampleFailure(row:Operation) {
+  const {result,consumedAt}=row
+  if(!row.context.originalOrder||row.spec.kind!=='command'||row.state!=='failed'||!result||!consumedAt)return false
+  return result.status==='failed'&&result.exitCode===1&&result.output===misplaced&&
+    Date.parse(consumedAt)<=Date.parse(result.startedAt)&&Date.parse(result.startedAt)<=Date.parse(result.finishedAt)
+}
+
+/** 逐笔复核申请、决定和原尝试关系。明确的额外样例失败也必须有本人批准、唯一领取和实际命令启动。 */
 function decided(request:Request,row:Operation,binding:Bound) {
   const decision=request.db.prepare("SELECT choice,at FROM auth_decisions WHERE action=? AND choice IN ('allow','deny')").get(row.id)
   if (row.context.attemptId!==binding.proof.attemptId||row.context.stamp!==binding.context||row.basis!==basis(row)||
     !decision||decision.at!==row.decidedAt||!row.decidedAt) throw Error('REVISION_CONFLICT')
   // 决定记录与领取事实必须一致。超时、失联及被撤销的待办不能归为用户明确拒绝。
   if (row.state==='denied'&&decision.choice==='deny'&&!row.consumedAt&&!row.result) return
-  if (row.state!=='succeeded'||decision.choice!=='allow'||!row.consumedAt||!row.result?.started||!row.receiptId)
+  if ((row.state!=='succeeded'&&!sampleFailure(row))||decision.choice!=='allow'||!row.consumedAt||!row.result?.started||!row.receiptId)
     throw Error('OUTCOME_UNKNOWN')
 }
 
-/** 结算前先核对完整原件。测试后即使仅用户备注变化，也要保留两条旧回执并拒绝按新版完成。 */
+/** 从原写入和最终动作之间逐项复核拒测。只有用户明确选中的下一张待批可以接续，旧许可不随新号转移。 */
+function verifiedPath(auth:AuthService,rows:Operation[]) {
+  const [write]=rows
+  // 原专用入口只容许写入与单一命令，超过两项直接阻断。第二项的现场须按既有顺序先核原件再判命令类型。
+  if(!auth.deskActions&&rows.length>2)throw Error('REVISION_CONFLICT')
+  for(let i=1;i<rows.length;i++){
+    const row=rows[i]
+    if(!write.result||row.originalId!==write.id||row.spec.before!==write.spec.after||
+      row.spec.version!==write.result.version)throw Error('OUTCOME_UNKNOWN')
+    // 真实例外只接受前一条明确拒绝的命令、同一事务的独立新号。未知、过期或撤销后决不能再次执行。
+    if(i+1<rows.length&&!auth.follows(row,rows[i+1]))throw Error('REVISION_CONFLICT')
+  }
+  return rows.length>1?rows[rows.length-1]:undefined
+}
+
+/** 反向许可单独验证。成功则核对恢复后的完整版本，拒绝则仍须是本次写后原件，两者都不启动复核。 */
+function verifyUndo(request:Request,write:Operation,undo:Operation) {
+  const target=local(request.home,write.context)
+  if(!write.receiptId||!write.result||undo.spec.original!==write.spec.stamp||
+    undo.spec.after!==write.spec.before)throw Error('OUTCOME_UNKNOWN')
+  if(undo.state==='denied'){
+    // 拒绝没有反向回执，须按原写入重算合法的反向差异，不能把第三方编辑误记为本人撤销。
+    const expected=prepareLocal(target,'undo',{spec:write.spec,result:write.result})
+    if(!isDeepStrictEqual(expected,undo.spec))throw Error('SOURCE_CHANGED')
+    return
+  }
+  if(undo.state!=='succeeded'||!undo.result||!undo.receiptId||undo.receiptId===write.receiptId||
+    undo.originalReceipt!==write.receiptId)throw Error('OUTCOME_UNKNOWN')
+  checkReversed(target,{spec:write.spec,result:write.result},{spec:undo.spec,result:undo.result})
+}
+
+/** 结算前按 binding 复核每次明确决定与完整原件。反向分支只结束原尝试，未执行命令绝不能交给复核。 */
 function verifiedDecision(request:Request,binding:Bound) {
   const {db,home,key}=request
   const context=readAuthContext(db,home,key,true)
   if (context.stamp!==binding.context) throw Error('SOURCE_CHANGED')
   const rows=history(db,key)
-  const [write,command]=rows
-  if (!write||rows.length>2||write.spec.kind!=='write'||write.spec.stamp!==binding.spec)
+  const [write]=rows
+  if (!write||write.spec.kind!=='write'||write.spec.stamp!==binding.spec)
     throw Error('REVISION_CONFLICT')
   // 此前只看步骤摘要，目录没换时会错把测试后的外部编辑也当成通过。改为逐笔比对现场及完整版本。
-  for (const row of rows) decided(request,row,binding)
+  for (const row of rows) {
+    if(!isDeepStrictEqual(row.context,context))throw Error('SCOPE_DENIED')
+    decided(request,row,binding)
+  }
+  const command=verifiedPath(request.auth,rows)
+  // 普通工作区若把恢复的目标与撤销前版本比较，必然误报失联。独立验证新后态和两个真实操作号。
+  // 原专用入口不接受撤销结算，仍先按待操作版本查现场。提前按种类拒绝曾把原件变化误报为版本号冲突。
+  if(request.auth.deskActions&&command?.spec.kind==='undo'){
+    verifyUndo(request,write,command)
+    return {rows,signal:'stopped' as const}
+  }
   checkLocal(local(home,context),(command??write).spec)
   if (write.state==='denied'&&!command) return {rows,signal:'stopped' as const}
-  if (!write.result||command?.spec.kind!=='command'||command.originalId!==write.id||
-    command.spec.before!==write.spec.after||command.spec.version!==write.result.version) throw Error('OUTCOME_UNKNOWN')
+  if (!write.result||command?.spec.kind!=='command') throw Error('OUTCOME_UNKNOWN')
   // 拒绝测试保留本次写入。只有零退出且指向原写入后态的独立命令回执才能完成开发步骤。
   if (command.state==='denied') return {rows,signal:'stopped' as const}
-  if (command.originalReceipt!==write.receiptId||command.result?.exitCode!==0||command.result.version!==write.result.version)
+  if (!command.result||command.originalReceipt!==write.receiptId||command.result.version!==write.result.version)
     throw Error('OUTCOME_UNKNOWN')
+  if (context.originalOrder) {
+    // 以当前完整后态重建原写入印记，排除错件、旧版、串回执。只比对印记，不创建撤销申请或执行撤销。
+    prepareLocal(local(home,context),'undo',{spec:write.spec,result:write.result})
+    // 使用同一尝试的真实差异复算，不能把勾选附加条件本身当作不通过的依据。
+    return {rows,signal:sampleOutcome(write.spec.patch,command.result)}
+  }
+  if(command.result.exitCode!==0)throw Error('OUTCOME_UNKNOWN')
   return {rows,signal:'done' as const}
 }
 
 /** 只在隔离宿主存活期间持有本次关联。任何重开都沿用待核实规则，不从历史记录恢复发送或审批能力。 */
 class Proposal {
   private binding?:Bound
+  private undone=false
+
+  /** 只向同一控制器说明本次正常停止是否因已核实的反向写入产生，不能用预览或单击批准作结论。 */
+  get reversed() {return this.undone}
   private state:'reserved'|'started'|'offered'|'closed'='reserved'
   /** 凭证和业务归属均由刚完成领取的宿主绑定，窗口不能指定其他项目、工作或通道。 */
   constructor(private request:Request,private ticket:Ticket) {}
@@ -161,23 +221,30 @@ class Proposal {
       return signal
     })
     this.state='closed'
+    // 普通工作区须区分明确拒绝和已经撤销，管道仍只交还原有的停止信号。
+    this.undone=result==='stopped'&&rows.at(-1)?.spec.kind==='undo'&&rows.at(-1)?.state==='succeeded'
     return result
   }
 
   /** 通道失联即撤销本次提议资格。仅在原连接仍可用时登记待核实，不补发、退款、改派或创建新申请。 */
   lost() {
     if (this.state==='closed') return
-    const {db}=this.request
+    const {db,auth,key}=this.request
+    const offered=this.state==='offered'
     // 重开可能先于断管。旧连接已关时开启事务会抛错并留下可用的旧对象，先撤销资格，恢复交给新连接。
     this.state='closed'
     if (!db.isOpen) return
-    atomic(db,()=>{
+    const refresh=atomic(db,()=>{
       const {item,attempt}=original(db,this.ticket)
-      if (item.state==='unknown') return
+      if (item.state==='unknown') return false
       // 失联时可能尚未收到本机启动证明。分别走原预留和已启动两条恢复路径。
       if (attempt.startedAt) finish(db,this.ticket,'unknown','proposal')
       else applyStart(db,this.ticket,'unknown','proposal')
       logEvent(db,item,'提议通道失联','仅保留原尝试，禁止自动重发。')
+      return offered&&!!item.approvalId
     })
+    // W20 实测中，失联冻结触发 auth_drop 作废原许可，但静置的核对页仍显示可批准。
+    // 确认原申请曾挂在该步骤且冻结提交后，只通知这个项目重读。未提议、未挂申请或已结束的尝试不产生提醒。
+    if(refresh)auth.changed(key.scopeId)
   }
 }

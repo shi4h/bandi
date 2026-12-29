@@ -1,11 +1,13 @@
 import {createContext,useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {GitBranch,MessageSquarePlus} from 'lucide-react'
-import type {PlanAnswer,PlanCommand,PlanEdit,PlanEntry,PlanList,PlanModel,PlanTask} from '../shared/plan'
+import type {PlanAnswer,PlanCommand,PlanEdit,PlanEntry,PlanList,PlanModel,PlanProgress,PlanTask} from '../shared/plan'
+import type {OrganizationQuestionAddress} from '../shared/organizationQuestion'
 import type {TaskCard,TaskDraft} from '../shared/leadTasks'
 import type {InboxTarget} from '../shared/inbox'
 import type {QueueView} from '../shared/queue'
 import {DecisionPanel} from './DecisionPanel'
 import {PlanEditor} from './PlanEditor'
+import type {RuleSource} from './PlanRuleReview'
 import {PlanSplit} from './PlanSplit'
 import {PlanRequests} from './planRequest'
 import {QueuePanel} from './QueuePanel'
@@ -23,6 +25,7 @@ const empty:PlanList={drafts:[],scopes:[],tasks:[]}
 const entries={hub:'主会话',project:'项目会话',detail:'任务详情'}
 const messages:Record<string,string>={
   SCOPE_DENIED:'范围或任职已失效，请核对原任务和成员。',INVALID_REQUEST:'请核对目标、唯一交付人、输入长度与版本。',
+  SOURCE_CHANGED:'原件或权限已变化，请返回原项目核实。未确认分工。',
   OUTCOME_UNKNOWN:'原操作尚未核实，不能按新版本继续。请先核实执行与停止回执。',
   REVISION_CONFLICT:'任务或草案已经变化，请重开并比较最新版。',REQUEST_CONFLICT:'本次请求与原记录不同，请先核对回执。'
 }
@@ -138,21 +141,24 @@ function useList(scopeId:string|undefined,epoch:number) {
     }
     load()
     const release=window.onOrgChange?.(load)
-    return ()=>{active='';release?.()}
+    // 执行者接收或停止只触发队列通知。若只在重新进项目时读进度，当前卡会长期停留在登记状态。
+    const releaseQueue=window.onQueueChange?.(()=>load())
+    return ()=>{active='';release?.();releaseQueue?.()}
   },[scopeId,epoch])
   return list
 }
 
 export type Destination={target:InboxTarget,plan?:PlanModel,queue?:QueueView}
-type Props={children:ReactNode,entry:PlanEntry,scopeId?:string,changed:()=>void,disabled:boolean,jump?:Destination}
+type Props={children:ReactNode,entry:PlanEntry,scopeId?:string,changed:()=>void,disabled:boolean,jump?:Destination,
+  ruleSource?:RuleSource}
 
 /** 只释放指定的本窗分工核对。旧响应晚到或已退出时不补发，不能取消用户此前已保存、已确认的工作。 */
 function releasePlan(sessionId:string) {
   void window.organization?.({op:'plan',requestId:crypto.randomUUID(),command:{kind:'close',sessionId}}).catch(()=>{})
 }
 
-/** 每次会话只保留当前范围的一份编辑现场，入口改变后丢弃在途响应。模型和用户决定使用不同命令。 */
-export function PlanSpace({children,entry,scopeId,changed,disabled,jump}:Props) {
+/** 每次会话只保留当前范围的一份编辑现场。以实际入口限定可用规则，入口改变后丢弃在途响应。 */
+export function PlanSpace({children,entry,scopeId,changed,disabled,jump,ruleSource}:Props) {
   // 仅在首次到达时使用随原引用核准的快照。关闭后即使后台刷新，也不会重新打开或替换用户的决定。
   const [panel,setPanel]=useState<Panel|undefined>(()=>jump?.target.page==='queue'&&jump.queue?
     {kind:'queue',focusId:jump.target.itemId,view:jump.queue}:undefined)
@@ -261,16 +267,43 @@ export function PlanSpace({children,entry,scopeId,changed,disabled,jump}:Props) 
   }
   const tools={list,entry,busy:busy||disabled,submitting:busy,scopeId,notice,error,request,
     show:(value:Panel)=>{fail('');report('');setPanel(value)}}
+  // 已保存稿可能从主会话转到项目，按本次页面而非最初建稿入口判断。列表已出现新版时撤下旧对照。
+  const currentRules=model&&ruleSource&&entry!=='hub'&&!disabled&&!revoked&&scopeId===ruleSource.scope.id&&
+    !list.drafts.some(row=>row.scopeId===scopeId&&row.draftId===model.draftId&&row.revision>model.revision)&&
+    !list.tasks.some(row=>row.scopeId===scopeId&&row.taskId===model.taskId&&row.version>model.baseVersion)?
+    ruleSource:undefined
   return <Desk.Provider value={tools}>
     {children}
     {panel?.kind==='queue'&&<QueuePanel scopeId={scopeId} focusId={panel.focusId} initial={panel.view}
       onClose={close} onChanged={changed}/>}
-    {panel?.kind==='split'&&<PlanSplit initial={panel.body} busy={busy} error={error} request={request} close={close}/>}
+    {panel?.kind==='split'&&<PlanSplit initial={panel.body} busy={busy} error={error} request={request} close={close}
+      followUp={list.tasks.length?body=>tools.show({kind:'append',body}):undefined}/>}
     {panel?.kind==='append'&&<Append panel={panel} tools={tools} close={close}/>}
     {model&&<PlanEditor key={model.sessionId} model={{...model,error}} busy={busy} close={close} send={send}
-      revoked={revoked} countedReply={()=>!!replyDraft.current&&pending.has(replyDraft.current)}
+      revoked={revoked} ruleSource={currentRules} countedReply={()=>!!replyDraft.current&&pending.has(replyDraft.current)}
       onSupplement={text=>{if(replyDraft.current) remember(replyDraft.current,text)}}/>}
   </Desk.Provider>
+}
+
+/** 主会话回查最近一批。只给该分句的原草案或已确认任务提供入口，已取消项与失效目标始终只读。 */
+function LastBatch({desk}:{desk:Tools}){
+  const {list,request,busy}=desk
+  if(desk.entry!=='hub'||!list.batch?.length)return null
+  return <details className="planBatch">
+    <summary>最近一次拆单 · {list.batch.length} 项</summary>
+    {list.batch.map(({scopeId,draftId,index,status,taskId})=>{
+      const draft=status==='open'&&list.drafts.find(row=>row.scopeId===scopeId&&row.draftId===draftId)
+      const task=status==='confirmed'&&list.tasks.find(row=>row.scopeId===scopeId&&row.taskId===taskId)
+      const label=status==='cancelled'?'已取消':task?'已确认 · 当前 v'+task.version:draft?'待确认':'待核实'
+      return <div key={draftId} className="source spread">
+        <span className="flex">第{index+1}项 · {scopeName(list,scopeId)} · {label}</span>
+        {draft&&<button className="link" disabled={busy} onClick={()=>request({kind:'open',entry:'hub',scopeId,draftId})}>
+          继续第{index+1}项</button>}
+        {task&&<button className="link" disabled={busy} onClick={()=>request({kind:'inspect',entry:'hub',scopeId,taskId:task.taskId})}>
+          查看第{index+1}项分工</button>}
+      </div>
+    })}
+  </details>
 }
 
 /** 主会话仅在用户选择拆单时带入当前文本。补充入口一律先选具体任务，普通问答仍走原聊天。 */
@@ -290,6 +323,7 @@ export function PlanTools({body=''}:{body?:string}) {
     </div>
     {notice&&<p className="explain" role="status">{notice}</p>}
     {error&&<p className="warm" role="alert">{error}</p>}
+    <LastBatch desk={desk}/>
     {list.drafts.map(row=><div className="spread source" key={row.draftId} data-plan-draft={row.draftId}
       data-inbox-plan={row.draftId} data-inbox-scope={row.scopeId} data-inbox-revision={row.revision}>
       <div className="flex"><b>{row.goal}</b><p className="small">{scopeName(list,row.scopeId)}
@@ -312,12 +346,52 @@ export function MessagePlan({body,postId,leadRevision}:{body:string,postId:strin
   </div>
 }
 
+/** 只有当前项目卡与原任职记录重合时才显示。待原分工服务消费后退出问答，避免空草稿的状态检查先使选择失效。 */
+export function AnswerPlan({address,ticket,close}:{address:OrganizationQuestionAddress,ticket:string,close:()=>void}) {
+  const tools=useContext(Desk)
+  if(!tools||tools.entry!=='project'||tools.scopeId!==address.scopeId)return null
+  return <div className="planMessage">
+    <p className="small">只将这条答复放入首步输入。不附原问题、引用或权限，确认分工前不会建任务。</p>
+    <button className="link" type="button" disabled={tools.busy} onClick={()=>
+      void tools.request({kind:'answer',entry:'project',scopeId:address.scopeId,address,ticket}).finally(close)}>
+      用这条答复拟定分工</button>
+  </div>
+}
+
+/** 仅按各自回执展示最新补充。未启动时允许确认新版，不推断接收、验证、交付完成或审批成功。 */
+function Progress({value}:{value:PlanProgress}){
+  const {entry,version,started,received,stopped,included,rejected,verified}=value
+  const labels=['已记录']
+  if(started)labels.push(stopped?'已核实停止':'原执行待核实')
+  if(received)labels.push(received==='sample'?'已接收（模拟）':received==='readonly'?'已接收（只读签收）':'已接收')
+  else if(!included&&!rejected)labels.push(started?'等待接收':'原步骤未启动，等待接收')
+  if(rejected)labels.push('补充已拒绝')
+  // 文字逐行一致不验证程序行为、审批状态或交付完成，卡片也须保留这一边界。
+  if(included)labels.push('已纳入计划 v'+included,verified==='sample'?'已验证（仅模拟）':
+    verified==='readonly'?'已验证（仅规则原文）':'尚未验证')
+  return <div className="small planProgress" aria-label="最新补充进度">
+    最新补充 · {entries[entry]} · 原 v{version} · {labels.join(' · ')}
+  </div>
+}
+
 /** 当前卡片目标优先于外层会话。仅对拥有完整分工记录的任务开放版本与追加入口。 */
 export function PlanLinks({card}:{card:TaskCard}) {
   const tools=useContext(Desk)
-  if (!tools?.list.tasks.some(item=>item.taskId===card.taskId&&item.scopeId===card.scopeId)) return null
+  const task=tools?.list.tasks.find(item=>item.taskId===card.taskId&&item.scopeId===card.scopeId&&item.version===card.version)
+  if (!tools||!task) return null
   const {scopeId,taskId}=card
+  const trial=task.progress?.loginTrial
+  const ticket=trial?.ticket
   return <div className="taskPlanLinks">
+    {task.progress&&<Progress value={task.progress}/>}
+    {/* 方案确认不授权任何测试。只为原任务的本机表单另开明确选择，命令、短信与人工验收仍各自独立。 */}
+    {ticket&&<details className="source">
+      <summary>核对本版模拟登录</summary>
+      <p>按已写入的三列表头，在内存中检查虚构输入、5 分钟有效期和重发失效。仅保存模拟结果，不执行命令或发送短信。</p>
+      <button className="btn" disabled={tools.busy} onClick={()=>tools.request({kind:'checkLoginForm',
+        entry:tools.entry,scopeId,taskId,version:task.version,ticket})}>运行并保存模拟检查</button>
+    </details>}
+    {trial?.passed&&<span className="small">本版表单与验证码 {trial.passed} 项模拟检查通过，未发送短信。</span>}
     <button className="link" disabled={tools.busy} onClick={()=>tools.request({kind:'inspect',entry:tools.entry,scopeId,taskId})}>查看分工</button>
     <button className="link" disabled={tools.busy} onClick={()=>tools.show({kind:'append',target:card,body:''})}>
       <MessageSquarePlus/>回复任务</button>

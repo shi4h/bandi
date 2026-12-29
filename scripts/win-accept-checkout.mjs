@@ -126,7 +126,10 @@ async function displace(ui,initial) {
 async function untouched(ui) {
   const {app,page,profile,database}=ui
   const states=await page.evaluate(async()=>[await window.bandi.codex('status'),await window.bandi.projectRun('status')])
-  assert.deepEqual(states,[{state:'idle'},{state:'idle',bytes:0}])
+  // W20 在这一步只提供独立选仓入口。选仓前必须仍为 available，已绑定、已确认或出现任务号都说明发生了越界操作。
+  const project=process.env.BANDI_W20_CANDIDATE==='1'
+    ?{state:'idle',bytes:0,selection:'available'}:{state:'idle',bytes:0}
+  assert.deepEqual(states,[{state:'idle'},project])
   assert.deepEqual(calls(ui),{写入:0,命令启动:0,命令正常退出:0})
   const counts=await app.evaluate(({app},{profile,database})=>{
     const fs=process.getBuiltinModule('node:fs')

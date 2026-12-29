@@ -76,7 +76,8 @@ export function verifyInstalledFiles(root,manifest,trial=true) {
     const files=checkedFiles(manifest,trial),tree=directories(root,files)
     // 单件核验后仍可能在读后续文件时换掉前件。前后比对整批身份和精确目录，仅说明本次检查时的状态。
     const before=snapshot(root,tree,files)
-    if(trial==='accept')verifyAcceptanceApp(root,manifest)
+    // 目录已由 msiFolder 严格核定。只有旧实窗版不含验收身份，所有并排产品都须逐项验明入口。
+    if(trial!==true)verifyAcceptanceApp(root,manifest,trial)
     const bytes=verifyBytes(root,files)
     if(!isDeepStrictEqual(before,snapshot(root,tree,files)))throw Error()
     return {files:files.length,bytes}

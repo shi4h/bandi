@@ -107,21 +107,25 @@ function prepareStore(db:DatabaseSync,{scopeId,postId}:Project){
   arm(db,rows[0])
 }
 
-/** 依评审稿顺序建立六组对照，加完整空项目与独立未选项目。时间基准相同，项目标识只交还本次调用者。 */
-function populate(db:DatabaseSync):ScopeIds{
+/** 在已核验的新库事务中建立六组对照、空项目与独立丙。旧组织库保留授权样本，实装库只接受独立交接。 */
+export function populate(db:DatabaseSync,pending:'approval'|'accept'='approval'):ScopeIds{
+  // 实装表上的临时编号不能代替真实审批原件。调用方仍须单独核验本轮物理原库及运行角色。
+  const review=pending==='accept'
+  if(!db.isTransaction||db.prepare('PRAGMA application_id').get()?.application_id!==(review?0x42445233:0x42445032)||
+    db.prepare('PRAGMA user_version').get()?.user_version!==(review?1:5))throw Error('简报样本与原库不符')
   ensureEmpty(db)
   const now=Date.now(),due=deadlines(now)
   const map={} as Record<Sample,Project>
   for(const key of Object.keys(projects) as Sample[])map[key]=project(db,key)
   // 仅看期限时外部合作最先，加入等待方与确认影响后养老优先。
-  waiting(db,map.care,{kind:'approval',minutes:2,titles:['等待测试许可'],level:'blocker',due:due.care},now)
+  waiting(db,map.care,{kind:pending,minutes:2,titles:[review?'等待测试验收':'等待测试许可'],level:'blocker',due:due.care},now)
   waiting(db,map.weekly,{kind:'accept',minutes:180,titles:['验收内部周报'],level:'normal',due:due.weekly},now)
   waiting(db,map.legal,{kind:'external',minutes:2880,titles:['等待合作方确认'],level:'important',due:due.legal},now)
-  waiting(db,map.audit,{kind:'approval',minutes:60,level:'normal',due:due.audit,
+  waiting(db,map.audit,{kind:pending,minutes:60,level:'normal',due:due.audit,
     titles:['核对月初资料','核对月末资料','核对库存资料','核对交接资料','核对汇总资料']},now)
   // 完整空项目只保留在任者。丙用另一项目同名任务检验未选范围没有查询或定位。
   prepareStore(db,map.store)
-  waiting(db,map.other,{kind:'approval',minutes:1,titles:['核对独立资料']},now)
+  waiting(db,map.other,{kind:pending,minutes:1,titles:['核对独立资料']},now)
   return Object.fromEntries(Object.entries(map).map(([key,p])=>[key,p.scopeId])) as ScopeIds
 }
 

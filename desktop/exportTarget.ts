@@ -1,13 +1,20 @@
 import {createHash} from 'node:crypto'
 import fs,{type BigIntStats} from 'node:fs'
-import {win32} from 'node:path'
+import {dirname,extname,join,parse,sep} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
 
 export type ExportTarget=Readonly<{
   path:string;parent:string;exists:boolean;size:number;identity?:string;stamp?:string;digest?:string;modified?:string
 }>
-/** 在访问磁盘前拒绝非盘符路径、设备、备用数据流和可能被 Windows 重解释的名字。 */
+/** 校验 path（原生保存框返回的绝对路径字符串），返回本机格式的 Markdown 路径。
+ * Mac 使用单斜杠根，拒绝反斜杠、空段和点段，避免归一化改变实际授权的目标。 */
 export function localPath(path:string) {
+  if(process.platform==='darwin') {
+    if(typeof path!=='string'||!path.startsWith('/')||extname(path).toLowerCase()!=='.md')throw Error()
+    const parts=path.slice(1).split('/')
+    if(parts.some(part=>!part||part==='.'||part==='..'||/[\\:\x00-\x1f\x7f]/.test(part)))throw Error()
+    return path
+  }
   if (process.platform!=='win32' || typeof path!=='string' || !/^[a-z]:[\\/]/i.test(path)) throw Error()
   const parts=path.slice(3).split(/[\\/]/)
   for (const part of parts) {
@@ -15,7 +22,7 @@ export function localPath(path:string) {
     if (!part || /[ .]$|[<>:"|?*\x00-\x1f]/.test(part)) throw Error()
     if (/^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(\.|$)/i.test(part)) throw Error()
   }
-  if (win32.extname(path).toLowerCase()!=='.md') throw Error()
+  if (extname(path).toLowerCase()!=='.md') throw Error()
   return path.replaceAll('/','\\')
 }
 
@@ -26,14 +33,14 @@ export function identity(info:BigIntStats) {
   return [info.dev,info.ino].join(':')
 }
 
-/** 由盘符向下逐层核实父目录，先排除联接再进入下一层。临时文件会改变目录修改时间，故只绑定目录身份。 */
+/** 从 path（已核验的本机路径字符串）的根开始逐层检查，返回目录身份链字符串，拒绝链接及路径替换。 */
 export function parentOf(path:string) {
-  const folder=win32.dirname(path)
-  const levels=[path.slice(0,3),...folder.slice(3).split('\\').filter(Boolean)]
+  const folder=dirname(path),root=parse(path).root
+  const levels=[root,...folder.slice(root.length).split(sep).filter(Boolean)]
   const chain:string[]=[]
   let current=''
   for (const part of levels) {
-    current=win32.join(current,part)
+    current=join(current,part)
     const info=fs.lstatSync(current,{bigint:true})
     // 目录联接、符号链接或解析到另一卷及共享路径时，均不可继续沿原字符串访问子项。
     if (!info.isDirectory() || info.isSymbolicLink()) throw Error()

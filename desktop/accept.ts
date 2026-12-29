@@ -1,19 +1,20 @@
 import {createHash,randomUUID} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {z} from 'zod'
-import {assess,engineName,type Engine} from './admission'
+import {assessQuestion,questionEngine} from './admission'
 import {beginHistory,type Configuration} from './history'
-import {prepareInput,type PreparedInput} from './input'
+import type {PreparedInput} from './input'
+import {memoryCurrent,prepareQuestionInput} from './memoryInput'
 import type {Address,Records} from './records'
 
 type Intent=Address & {
-  requestId:string; reviewId?:string; revision:number; permission:number; skillRevision:number; engine:Engine
+  requestId:string; reviewId?:string; revision:number; permission:number; skillRevision:number; engine:PreparedInput['engine']
 }
-type Target=Parameters<typeof assess>[0]
+type Target=Parameters<typeof assessQuestion>[0]
 
 const submission=z.strictObject({
   requestId:z.uuid(),reviewId:z.uuid().optional(),scopeId:z.uuid(),chatId:z.uuid(),revision:z.int().nonnegative(),
-  permission:z.int().positive(),skillRevision:z.int().positive(),engine:engineName
+  permission:z.int().positive(),skillRevision:z.int().positive(),engine:questionEngine
 })
 
 /** 按原意图查回执，先复验访问权。新草稿或已替换文件不影响旧记录查询，缺失映射也不能再启动一次。 */
@@ -40,20 +41,23 @@ function authorize(intent:Intent,target:Target,evidence:unknown) {
   if (!target.current || target.engine!==intent.engine) throw Error('CAPABILITY_UNVERIFIED')
   // 直接受理也可能绕过窗口预检。旧配置与旧报告即使彼此匹配，仍无权处理新任职的输入。
   if (target.current.permissionRevision!==String(intent.permission)) throw Error('REVISION_CONFLICT')
-  const {proofKey}=assess(target,evidence)
+  const {proofKey}=assessQuestion(target,evidence)
   if (!proofKey) throw Error('CAPABILITY_UNVERIFIED')
   const {profileRef,policyRevision,clientVersion,model}=target.current
   return {proofKey,config:{profileRef,policyRevision,clientVersion,model}}
 }
 
-/** 仅比较本地状态，不持有写锁访问文件。选区与文字共用聊天修订，任职及能力各自独立修订。 */
+/** 仅比较本地状态，不持有写锁访问文件。记忆撤销不会改变聊天修订，必须在同一事务中再查决定。 */
 function checkCurrent(records:Records,input:PreparedInput) {
   const state=records.locate(input)
+  // 事务内仍按原聊天重核，不能用其他未受限对话的路由、预览或旧能力决定替代这次授权。
+  if(state.isolation==='system'||input.requireSystemIsolation)throw Error('CAPABILITY_UNVERIFIED')
   if (state.pending) throw Error('OUTCOME_UNKNOWN')
+  if (!memoryCurrent(records,input,true)) throw Error('MEMORY_UNAVAILABLE')
   if (state.revision!==input.revision || state.permission!==input.permission ||
       state.skillRevision!==input.skillRevision || state.botId!==input.botId ||
       state.skill!==input.skill || state.draft.body!==input.question ||
-      (state.draft.engine||state.defaultEngine)!==input.engine) throw Error('REVISION_CONFLICT')
+      state.target.engine!==input.engine || state.target.model!==(input.requestedModel??'')) throw Error('REVISION_CONFLICT')
 }
 
 /** 在同一事务中记录一次本地受理和对应输入。running 表示本地占用，模型调用计数仍为零。 */
@@ -67,6 +71,9 @@ function record(records:Records,requestId:string,digest:string,input:PreparedInp
   db.prepare("INSERT INTO attempts(id,scope,chat,state,calls) VALUES(?,?,?,'running',0)")
     .run(attemptId,scopeId,chatId)
   beginHistory(db,{requestId,scopeId,chatId,attemptId},input,config)
+  // 只保留本题提供给模型的相对路径，受理失败时随聊天一并回滚。
+  if(input.project)db.prepare('INSERT INTO local_projects.reads(attempt,files) VALUES(?,?)')
+    .run(attemptId,JSON.stringify(input.project.files.map(file=>file.path)))
   // 只清除该修订已受理的文字、单次覆盖和引用，保留其他聊天及后续输入。
   const saved=db.prepare("UPDATE chats SET revision=?,body='',engine='' WHERE scope=? AND id=? AND revision=?")
     .run(revision,scopeId,chatId,input.revision)
@@ -99,10 +106,13 @@ export function acceptQuestion(records:Records,intent:Intent,target:Target,evide
   const existing=previous(records,request,digest)
   if (existing) return existing
   // 先检查准入再解析资料，解析和来源比对都在事务外完成。
+  // 即使内部调用者没有传强隔离标记，也先从原聊天查明要求，阻止在未获系统证明时进入受理。
+  if(records.chatIsolation&&records.locate(request).isolation!=='personal')throw Error('CAPABILITY_UNVERIFIED')
   const before=authorize(request,target,evidence)
   let input:PreparedInput
   try {
-    input=prepareInput(records,request)
+    // 只按本次核对时的编号与修订重新查库，不采纳调用者转交的记忆正文或来源。
+    input=prepareQuestionInput(records,request,reviewed?.memory)
   } catch (error) {
     // 另一窗口可能在解析期间受理并清空草稿，原请求应查回结果，不能误报草稿为空或版本过期。
     const accepted=previous(records,request,digest)

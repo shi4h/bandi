@@ -157,7 +157,7 @@ export function personalTasks(records:Records,address:Address,confirmationId:str
   // 资料历史、能力版本和交付配置都要对应原始确认。目标不能借同名 Bot 切换范围。
   if (draft.attemptId!==attemptId||draft.skillRevision!==plan.skillRevision||assigned?.scopeId!==address.scopeId||
       assigned.engine!==draft.engine||!isDeepStrictEqual(draft.sources,JSON.parse(plan.sources))) return []
-  if (!['task-simulation','task-trial'].includes(assigned.purpose)) return []
+  if (!['task-simulation','task-trial','task-document'].includes(assigned.purpose)) return []
   // 确认号可以多对一，决定始终关联到原始草案的实际修订。
   const target:Target={page:'personal',chatId:address.chatId,attemptId,confirmationId}
   if (selection&&!selection.confirmationId) return [{kind:'dispatch',key:['draft',draft.revision],
@@ -177,7 +177,7 @@ export function personalTasks(records:Records,address:Address,confirmationId:str
   // 旧版只在有明确原决定时回答，不能借一次旧通知跳到新交付或以新依据补旧缺口。
   if (selection?.version&&selection.version!==doc.version) return rows
   const current={...task,doc,target:{...target,version:doc.version}}
-  return [...rows,...deliveries(current,assigned.purpose!=='task-simulation')]
+  return [...rows,...deliveries(current,assigned.purpose==='task-trial')]
 }
 
 /** 只回查原退回记录和原反馈决定。未处理就被新版替换的旧意见不能补作解决或补作验收。 */

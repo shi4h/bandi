@@ -1,6 +1,7 @@
 """分别核对四项环回与七项试验请求，只在本批内存比较客户端归属，不提供模型授权。"""
 import hashlib
 import json
+import sys
 from uuid import UUID
 from . import codex_probe as c
 
@@ -54,7 +55,8 @@ def _metadata(body, *, trial=False):
     c.require(type(started) is int and started > 0, 'TURN_SCOPE')
     expected = dict(common, installation_id=installation, agent_name='/root', window_id=thread+':0', window_number=0,
                     context_window_id=window, request_kind='turn', history_initialization='new', root_turn_id=turn,
-                    sandbox='none', sandbox_mode='read-only', auto_review_enabled=False, analytics_enabled=False,
+                    sandbox='seatbelt' if sys.platform == 'darwin' else 'none', sandbox_mode='read-only',
+                    auto_review_enabled=False, analytics_enabled=False,
                     node_repl_auto_review_required=False, node_repl_disabled=False, model=body['model'],
                     turn_started_at_unix_ms=started)
     # 七项模板必须同时具备两处策略差异，四项环回仍严格要求原有字段。

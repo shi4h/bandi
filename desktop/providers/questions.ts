@@ -1,12 +1,14 @@
+import {nativeTools,nativePolicy} from '../nativeMode'
 import {isDeepStrictEqual} from 'node:util'
 import type {Records} from '../records'
 import type {Provider,Route} from '../question'
 import type {PreparedInput} from '../input'
 import {textInput} from '../readonly'
+import {memoryCurrent} from '../memoryInput'
 import type {ProviderInstances} from './registry'
 
 type Packet=ReturnType<typeof textInput>
-type Metadata=Pick<PreparedInput,'engine'|'permission'|'scopeId'>
+type Metadata=Pick<PreparedInput,'engine'|'permission'|'scopeId'|'requestedModel'>
 type Inspection=Omit<Route,'transport'|'generation'>&{
   transport:(packet:Packet,emit:(text:string)=>void,signal:AbortSignal,canSend:()=>boolean)=>ReturnType<Route['transport']>
 }
@@ -29,19 +31,25 @@ function supports(driver:QuestionDriver,packet:Packet) {
 export function questionProvider(instances:ProviderInstances,records:Records):Provider {
   return input=>{
     const {scopeId,engine,permission}=input
+    // 角色、目录原文及模型只能进入已选原生实例。历史问答与同名验收端口不能获得这些字段。
+    const extended=engine==='Gemini'||input.requestedModel||input.questionRole||input.project
+    if(extended&&(!nativeTools||!records.personalDefault))return
     const binding=instances.resolve({scopeId,engine},'question')
     if (!binding) return
     const {port,generation,instanceId}=binding
     const expected=textInput(input)
     if (!supports(port,expected)) return
     // profileRef 是既有证据和历史记录中的配置引用。只接收本范围内该实例的报告，禁止串用同驱动另一账号。
-    const route=port.probe({scopeId,engine,permission})
+    const route=port.probe({scopeId,engine,permission,...(input.requestedModel?{requestedModel:input.requestedModel}:{})})
     if (!route||route.current.profileRef!==instanceId||typeof route.transport!=='function') return
+    // 改用本机客户端时不能把配置丢失视为允许回退中转，必须有同一平台和该引擎的已选实例。
+    if(nativeTools&&(instanceId!=='cli-'+engine||route.current.policyRevision!==nativePolicy))return
+    if(input.requestedModel&&route.current.model!==input.requestedModel)return
     const {current,evidence,recipient,notice,transport}=route
-    // ACP 初始化可能跨越撤权或配置切换，发送前再次核对原任职。受理已清空草稿，不能重新读取下一份输入。
+    // 原生启动可能跨越撤权、记忆撤销或配置切换，守卫前按原决定重查，不能读取已清空或下一份草稿。
     const canSend=()=>{
       const actor=records.identity()
-      return binding.current()&&actor.scopeId===scopeId&&actor.botId===input.botId&&
+      return binding.current()&&memoryCurrent(records,input)&&actor.scopeId===scopeId&&actor.botId===input.botId&&
         actor.permission===permission&&actor.skill===input.skill&&actor.skillRevision===input.skillRevision
     }
     let used=false

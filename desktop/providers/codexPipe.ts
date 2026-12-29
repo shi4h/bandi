@@ -1,7 +1,8 @@
+import {createHash} from 'node:crypto'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {appendFileSync,statSync} from 'node:fs'
-import {join} from 'node:path'
+import {delimiter,join} from 'node:path'
 import {z} from 'zod'
 
 // 只接受当前宿主的短期观察，旧报告、本机合成题和项目策略没有通用导入入口。
@@ -22,7 +23,7 @@ const frame=z.discriminatedUnion('op',[
 ])
 export type Binding=z.infer<typeof binding>
 export type Meter=Extract<z.infer<typeof frame>,{op:'meter'}>
-export type Pipe={current:()=>boolean;write:(message:object)=>void;next:()=>Promise<unknown>;close:()=>void}
+export type Pipe={signature?:string;current:()=>boolean;write:(message:object)=>void;next:()=>Promise<unknown>;close:()=>void}
 type Run={pipe:Pipe;allowed:()=>boolean;observe:(value:Meter)=>void;append?:(text:string)=>void}
 
 /** 仅在已领取的普通题接收连续正文。验证题没有增量回调，额外内容不能混入下一题。 */
@@ -77,7 +78,9 @@ export function openPipe(disconnected:()=>void):Pipe {
   // 同窗虚构仓库的祖先含 AGENTS.md，若在此启动个人线程会被指令检查拒绝。仅问答子进程改用独立空根。
   const TEMP=scratch??process.env.TEMP,TMP=scratch??process.env.TMP
   const child=spawn(python,['-B','-X','utf8','-m','scripts.codex_host'],{cwd:repo,windowsHide:true,
-    env:{SystemRoot,WINDIR,TEMP,TMP,USERPROFILE:home,PATH:[node,cli].join(';'),PYTHONNOUSERSITE:'1'},
+    env:{SystemRoot,WINDIR,TEMP,TMP,USERPROFILE:home,PATH:[node,cli].join(delimiter),PYTHONNOUSERSITE:'1',
+      // 只有 Python 宿主需要定位所选配置，客户端由宿主另建独立目录和最小环境。
+      ...(process.platform==='darwin'?{HOME:home,TMPDIR:TEMP}:{})},
     stdio:['pipe','pipe','ignore']})
   const input=createInterface({input:child.stdout,crlfDelay:Infinity})[Symbol.asyncIterator]()
   let closed=false
@@ -92,7 +95,9 @@ export function openPipe(disconnected:()=>void):Pipe {
   child.once('exit',close)
   child.stdin.once('error',close)
   child.stdout.once('error',close)
-  return {close,current:()=>!closed&&identity()===initial,
+  // 仅将本机文件身份做单向摘要。文档跨批重验要拒绝配置或客户端替换，不读取密钥、路径原文或模型名。
+  const signature=createHash('sha256').update(initial).digest('hex')
+  return {close,signature,current:()=>!closed&&identity()===initial,
     /** 单行 JSON 不将正文作为进程参数，断管不尝试恢复连接。 */
     write(message) {
       if (closed) throw Error('OUTCOME_UNKNOWN')
@@ -106,7 +111,9 @@ export function openPipe(disconnected:()=>void):Pipe {
       // 完整流拒绝时 HTTP 仍可能是 200。验收只留受信拒绝码，不将原始异常或响应送进页面和文件。
       if (value?.op==='blocked'&&process.env.BANDI_CODEX_MEASURE==='1') {
         const codes=['INVALID_REASONING','RELAY_RESPONSE','RELAY_TIMEOUT','INVALID_STREAM','ANSWER_FORMAT',
-          'RELAY_TEXT','CITATIONS','CONFIG','EXPIRED','PROFILE','UNSELECTED','REVOKED','RELAY_TRANSPORT','INSTRUCTIONS']
+          'SEQUENCE_GAP','TRUNCATED','RESPONSE_MODEL','RESPONSE_REUSE','ANSWER_TEXT','ANSWER_FACTS','ANSWER_SCOPE',
+          'DATE_CONFLICT','NO_CONFLICT',
+          'FIELD_ORDER','RELAY_TEXT','CITATIONS','CONFIG','EXPIRED','PROFILE','UNSELECTED','REVOKED','RELAY_TRANSPORT','INSTRUCTIONS']
         const reason=codes.includes(value.reason)?value.reason:'UNVERIFIED'
         appendFileSync(join(process.argv[2],'blocked.log'),reason+'\n')
       }

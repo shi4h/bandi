@@ -4,6 +4,7 @@ import type {TaskCard} from '../shared/leadTasks'
 import {handoffBlock} from './projectDelivery'
 import {isReviewStore} from './records'
 import {authorizeReview} from './reviewAccess'
+import {verifyColumns} from './reviewColumns'
 import {verifyEvidence,verifyTest} from './reviewEvidence'
 import {reviewBlock} from './reviewQueue'
 import {binding,editions,type ReviewBinding} from './reviewRecords'
@@ -14,6 +15,7 @@ function state(db:DatabaseSync,source:ReviewBinding) {
     const current=editions(db,source).at(-1)
     if (!current) return 'unknown'
     // 缺少开发收尾记录时，界面和实际操作必须一起阻止交接。撤回或暂停另给出恢复前的解释。
+    if (current.stage==='testing') verifyColumns(db,source,current)
     if (current.stage==='ready') verifyTest(db,source,current)
     if (['reviewed','submitted','accepted'].includes(current.stage)) verifyEvidence(db,source,current)
     // 专用通道关闭不会改变原测试状态。与交付弹窗共用实时查询，不再把无发送资格的二版列成可办。

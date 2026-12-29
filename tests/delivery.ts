@@ -49,6 +49,44 @@ function stub() {
   return {packets,send,emit:(text:string)=>append(text),finish:(text:string,citations=[1])=>settle({text,citations})}
 }
 
+test('Mac 主动停止本机问答后保留前缀，回收期间拒绝迟到片段，结束后可以在原会话继续发送',async t=>{
+  const {records,delivery}=fixture(t),first=register(records),client=stub()
+  records.personalDefault='Codex'
+  delivery.start(first.job,first.input,client.send)
+  client.emit('已有片段')
+  delivery.stop(first.job,first.job.attemptId)
+  assert.equal(records.locate(first.job).pending,1)
+  client.emit('迟到片段')
+  client.finish('已有片段迟到片段')
+  await tick()
+  const item=delivery.page(first.job).items[0]
+  assert.deepEqual([item.state,item.text,item.sources],['stopped','已有片段',[]])
+  assert.equal(records.locate(first.job).pending,0)
+  const next=register(records)
+  delivery.start(next.job,next.input,async()=>({text:'新答复',citations:[1]}))
+  delivery.stop(first.job,first.job.attemptId)
+  await tick()
+  assert.deepEqual(delivery.page(next.job).items.map(row=>row.state),['stopped','completed'])
+  assert.equal(client.packets.length,1)
+})
+
+test('Mac 旧版已领取的 CLI 待核实记录可另发新题，原始状态保留，运行中和其他配置继续占用',async t=>{
+  const {records,delivery}=fixture(t),{job,input}=register(records),client=stub()
+  // 显式构造 Mac 专用服务的当前选择。只有历史的同名标记不足以让其他平台释放未知占用。
+  records.personalDefault='Codex'
+  records.db.prepare("UPDATE chat_history SET profileRef='cli-Codex',policyRevision='mac-cli-1' WHERE attemptId=?").run(job.attemptId)
+  delivery.start(job,input,client.send)
+  assert.equal(records.locate(job).pending,1)
+  // 旧版主动停止留下的是 unknown，和新版本意外断管的状态相同。
+  delivery.close()
+  const state=records.locate(job)
+  assert.equal(state.pending,0)
+  assert.equal(historyPage(records.db,job).items[0].state,'unknown')
+  assert.equal(records.db.prepare('SELECT calls FROM attempts WHERE id=?').get(job.attemptId)?.calls,1)
+  records.db.prepare("UPDATE chat_history SET profileRef='其他配置' WHERE attemptId=?").run(job.attemptId)
+  assert.equal(records.locate(job).pending,1)
+})
+
 test('CHAT-03 同一受理只领取一次，两聊天交错投递按原范围写入且只传选区',async t=>{
   const {records,delivery}=fixture(t)
   const a=register(records),b=register(records,1)

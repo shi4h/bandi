@@ -1,5 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
-import {Bell,ChevronRight,Folder,LayoutList,LogOut,MessageSquare,Search,Users} from 'lucide-react'
+import {Bell,ChevronRight,Folder,LayoutList,LogOut,MessageSquare,Plus,Search,Users,X} from 'lucide-react'
+import type {Chat} from '../desktop/records'
 import type {OrgView} from '../shared/org'
 import type {InboxDesk} from './useInbox'
 import {ProjectRun} from './ProjectRun'
@@ -13,7 +14,8 @@ type Props={
   scopes:Scopes,active?:string,busy:boolean,select:(id:string)=>void,query:string
 }
 type Menu=Omit<Props,'query'>&{
-  chats:{chatId:string,title:string}[],chatId?:string,lockedChat?:string,openChat:(id:string)=>void,home?:InboxDesk,
+  chats:Chat[],chatId?:string,lockedChat?:string,openChat:(id:string)=>void,home?:InboxDesk,
+  changeProject:(id?:string)=>Promise<void>
   showHome:()=>void,overview:boolean,unread:number,reminders:()=>void,returning:boolean
   briefing:boolean,returnBrief?:()=>void
 }
@@ -46,8 +48,8 @@ function ScopeLinks({scopes,select,busy,active,query}:Props) {
   return <>{(['project','team'] as const).map(kind=>{
     const all=scopes.filter(row=>row.kind===kind)
     const list=keyword?all.filter(row=>row.name.toLowerCase().includes(keyword)):all
-    if (!list.length&&(kind==='team'||keyword)) return null
-    return <div key={kind}><div className="sub">{kind==='project'?'项目':'团队'}</div>
+    if (!list.length&&(kind==='team'||keyword||window.bandi.tools)) return null
+    return <div key={kind}><div className="sub">{kind==='team'?'团队':window.bandi.tools?'组织项目':'项目'}</div>
       {list.map(item=><button className={'nav'+(active===item.id?' active':'')} key={item.id} disabled={busy}
         data-scope-id={item.id} onClick={()=>select(item.id)}>
         <span className={'navBadge '+(kind==='project'?'proj':'team')}>{kind==='project'?<Folder/>:<Users/>}</span>
@@ -75,8 +77,20 @@ export function WorkspaceNav(props:Menu) {
   const inOrg=!!active
   const showChats=filter==='all'||filter==='chat'
   const showProjects=filter==='all'||filter==='project'
-  const visibleChats=keyword?chats.filter(c=>c.title.toLowerCase().includes(keyword)):chats
-  const projectCount=scopes.filter(s=>s.kind==='project').length
+  const visibleChats=chats.filter(c=>!c.project).map(chat=>window.bandi.tools&&chat.title==='资料 Bot'?
+    {...chat,title:'资料整理'}:chat).filter(chat=>chat.title.toLowerCase().includes(keyword))
+  const projects=chats.filter(c=>c.project)
+  const visibleProjects=projects.filter(c=>c.project?.path.toLowerCase().includes(keyword))
+  const projectCount=projects.length+scopes.filter(s=>s.kind==='project').length
+  const [problem,setProblem]=useState('')
+  /** 通过 changeProject 添加目录或移除 id（可选 string）所指的聊天。失败时在项目列表显示提示。 */
+  async function changeProject(id?:string) {
+    setProblem('')
+    try {
+      await props.changeProject(id)
+      if(!id)setQuery('')
+    } catch(error){setProblem(error instanceof Error?error.message:'项目操作失败，请重试。')}
+  }
   const hasVisibleProjects=scopes.some(s=>(s.kind==='project'||s.kind==='team')&&(!keyword||s.name.toLowerCase().includes(keyword)))
   const showOrgBtn=!keyword||'ai 组织'.includes(keyword)
 
@@ -159,11 +173,27 @@ export function WorkspaceNav(props:Menu) {
               !overview&&!!pending&&<button className="link row navNext" disabled={busy||home.busy}
                 onClick={home.next}>查看下一项<ChevronRight/></button>}
           </>}
-          {isFirst&&!keyword&&visibleChats.length>1&&<div className="sub">常用 Bot</div>}
+          {isFirst&&!keyword&&visibleChats.length>1&&<div className="sub">{window.bandi.tools?'资料工具':'常用 Bot'}</div>}
         </div>
       })}
 
-      {showProjects&&(showOrgBtn||hasVisibleProjects||!keyword)&&<div className="sub">组织与项目</div>}
+      {showProjects&&window.bandi.tools&&<>
+        <div className="sub spread">本地项目
+          <button className="link row projectAdd" disabled={busy||!!props.lockedChat} aria-label="添加项目"
+            onClick={()=>void changeProject()}><Plus/>添加项目</button>
+        </div>
+        {problem&&<p className="navEmpty warm" role="alert">{problem}</p>}
+        {visibleProjects.map(({chatId:id,title,project})=><div className="row localProject" key={id}>
+          <button className={'nav flex'+(id===chatId?' active':'')} title={project?.path}
+            disabled={busy||!!props.lockedChat} onClick={()=>openChat(id)}>
+            <span className="navBadge proj"><Folder/></span><span className="flex">{title}
+              {projects.some(other=>other.title===title&&other.chatId!==id)&&<small dir="rtl"><bdi dir="ltr">{project?.path}</bdi></small>}</span>
+          </button>
+          <button className="center removeProject" title="从 OnCue 移除，保留磁盘文件" aria-label={'移除项目 '+title}
+            disabled={busy||!!props.lockedChat} onClick={()=>void changeProject(id)}><X/></button>
+        </div>)}
+      </>}
+      {showProjects&&(showOrgBtn||hasVisibleProjects||!keyword)&&<div className="sub">{window.bandi.tools?'协作':'组织与项目'}</div>}
       {/* 侧栏改版后若把提议一同放入筛选分支，在途切到会话就无法停止。保留同一组件，由它区分闲置和在途。 */}
       {window.bandi.projectRun&&<ProjectRun request={window.bandi.projectRun} visible={showProjects&&!keyword}/>}
       {showProjects&&<>
@@ -172,7 +202,7 @@ export function WorkspaceNav(props:Menu) {
         <ScopeLinks scopes={scopes} select={select} busy={busy} active={active} query={query}/>
       </>}
 
-      {keyword&&!visibleChats.length&&!showOrgBtn&&!hasVisibleProjects&&
+      {keyword&&!visibleChats.length&&!visibleProjects.length&&!showOrgBtn&&!hasVisibleProjects&&
         <p className="navEmpty mute">没有匹配“{query}”的条目</p>}
 
       {/* Mira 左下角白色圆角状态底卡：展示本机状态与退出应用 */}

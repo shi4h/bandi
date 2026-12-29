@@ -29,9 +29,9 @@ def reply(body, status=200, headers=b""):
     return line + b"Content-Type: text/event-stream; charset=utf-8\r\n" + headers + b"\r\n" + body
 
 
-def reasoning_rows():
-    """重建第三帧在推理项携带两份中转字典的形状，分开构造开始、结束和终态，方便定点污染。"""
-    rows = response("仅交付此句")
+def reasoning_rows(text="仅交付此句"):
+    """按助手正文 text（str）生成推理项带中转字典的回执，返回事件列表及三处独立推理项组成的元组。"""
+    rows = response(text)
     for row in rows:
         if "output_index" in row:
             row["output_index"] = 1
@@ -162,6 +162,23 @@ class RelayTests(unittest.TestCase):
             relay.Relay(replace(CONFIG, limit=1), {"a": packet(), "b": packet(1)}, enabled=True)
         self.open.assert_not_called()
 
+    def test_loopback_codex_metadata(self):
+        """本机中转按客户端类型保留审核帧。核对固定标识、原始请求和带序号的完整回执。"""
+        rows = response("虚构回答")
+        rows.insert(6, dict(type="response.metadata", metadata={"openai_chatgpt_moderation_metadata": {"tool_call": {}}}))
+        for index, event in enumerate(rows):
+            event["sequence_number"] = index
+        raw = wire(rows)
+        for host in ("127.0.0.1", "[::1]", "localhost"):
+            with self.subTest(host=host):
+                config = replace(CONFIG, base_url=f"http://{host}:3425/v1", allow_http=True)
+                self.inbox.append(reply(raw))
+                gateway = relay.Relay(config, {"one": packet()}, enabled=True)
+                self.assertEqual(gateway.send("one", packet()), raw)
+                head, body = self.outbox[-1].getvalue().split(b"\r\n\r\n", 1)
+                self.assertIn(b"User-Agent: Codex-Bandi", head.splitlines())
+                self.assertEqual(body, c.encode(packet()))
+
     def test_approved_bytes_and_report(self):
         """登记后篡改原字典不能替换已批准数据。核实真实线格式与对外统计互相隔离。"""
         batch = {"a": packet()}
@@ -179,6 +196,7 @@ class RelayTests(unittest.TestCase):
         head, payload = self.outbox[0].getvalue().split(b"\r\n\r\n", 1)
         # 请求路径精确到接口，密钥只能出现在指定的 Authorization 头。
         self.assertTrue(head.startswith(b"POST /v1/responses HTTP/1.1\r\n"))
+        self.assertNotIn(b"User-Agent:", head)
         self.assertIn(b"\r\nAuthorization: Bearer " + CONFIG.token.encode(), head)
         self.assertEqual(payload, c.encode(packet()))
         # 外部修改返回值不能重启发送或改变证据；报告仅输出标量，无身份、地址和正文。

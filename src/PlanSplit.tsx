@@ -1,6 +1,6 @@
 import {useEffect,useEffectEvent,useRef,useState} from 'react'
 import {useExitDrafts} from './useExitDrafts'
-import type {PlanAnswer,PlanCommand,PlanPart,PlanScope} from '../shared/plan'
+import type {PlanAnswer,PlanBatchPart,PlanCommand,PlanPart,PlanScope} from '../shared/plan'
 import {DecisionPanel} from './DecisionPanel'
 import './planSplit.css'
 
@@ -9,16 +9,17 @@ type Props={
   busy:boolean
   error?:string
   request:(command:PlanCommand)=>Promise<PlanAnswer|undefined>
+  followUp?:(text:string)=>void
   close:()=>void
 }
-type Choice=Pick<PlanPart,'index'|'text'|'reason'>&{options:PlanScope[],selected:boolean,target:string}
+type Choice=Pick<PlanPart,'index'|'text'|'reason'|'followUp'>&{options:PlanScope[],selected:boolean,target:string}
 
 /** 只采用本机服务提供的分句和范围。重名或未指定时留空，不让下拉框默认选中列表首项。 */
 function choices(parts:PlanPart[],scopes:PlanScope[]):Choice[]{
-  return parts.map(({index,text,reason,scopeId,choices})=>{
+  return parts.map(({index,text,reason,scopeId,choices,followUp})=>{
     const options=scopes.filter(scope=>choices.includes(scope.id))
     const target=options.find(scope=>scope.id===scopeId)?.id??''
-    return {index,text,reason,options,selected:options.length>0,target}
+    return {index,text,reason,followUp,options,selected:options.length>0,target}
   })
 }
 
@@ -46,11 +47,12 @@ function Part({row,change}:{row:Choice,change:(row:Choice)=>void}){
 }
 
 /** 在主会话本机预览分句，用户逐条选择后才提交对应位置。生成草案不确认分工，也不带入附件。 */
-export function PlanSplit({initial,busy,error,request,close}:Props){
+export function PlanSplit({initial,busy,error,request,close,followUp}:Props){
   const [message,setMessage]=useState(initial)
   const [rows,setRows]=useState<Choice[]>()
   const [abandon,setAbandon]=useState(false)
   const [changed,setChanged]=useState(false)
+  const [previous,remember]=useState<PlanBatchPart[]>([])
   const sending=useRef(false)
   const panel=useRef<HTMLDivElement>(null)
   const dirty=initial!==message
@@ -58,6 +60,9 @@ export function PlanSplit({initial,busy,error,request,close}:Props){
   const missing=included.filter(row=>!row.options.some(scope=>scope.id===row.target)).length
   const valid=!!message.trim()&&message.length<=8000
   const ready=valid&&!missing&&included.length>0
+  // 仅比较同一原文、同一分句和实际选择的范围。用户可另建新单，但不能把新请求误认成回查旧单。
+  const repeated=included.filter(row=>previous.some(part=>part.scopeId===row.target&&part.index===row.index))
+  const single=rows?.length===1&&rows[0].followUp&&!dirty&&followUp
 
   // 编辑仅留在本窗口，退出桌面应用时交由宿主保护未保存的消息，不能自动创建任务。
   useExitDrafts('plan',()=>Number(dirty))
@@ -67,6 +72,7 @@ export function PlanSplit({initial,busy,error,request,close}:Props){
     if(sending.current)return
     if(rows)setChanged(true)
     setRows(undefined)
+    remember([])
     setMessage(value)
   }
 
@@ -84,6 +90,7 @@ export function PlanSplit({initial,busy,error,request,close}:Props){
       const answer=await request({kind,message})
       if(!answer?.parts||!answer.list)return
       setRows(choices(answer.parts,answer.list.scopes))
+      remember(answer.previous??[])
       setChanged(false)
     }finally{sending.current=false}
   }
@@ -126,6 +133,11 @@ export function PlanSplit({initial,busy,error,request,close}:Props){
       {message.length>8000&&<p className="warm" role="alert">请将本次消息缩短到 8000 字以内。</p>}
       {changed&&<p role="status" className="warm">消息已修改，请重新预览拆分。</p>}
       {rows&&<><h3>逐项核对范围</h3>{rows.map(row=><Part key={row.index} row={row} change={replace}/>)}</>}
+      {/* 只转交用户当前单条追问，不复制混合正文或放弃本窗新编辑。选择任务和记录仍在不同步骤。 */}
+      {single&&<button className="btn" disabled={busy} onClick={()=>single(message)}>选择原任务追加</button>}
+      {!!repeated.length&&<p className="warm" role="status">
+        {repeated.map(row=>'第'+(row.index+1)+'项').join('、')}已在相同范围拆过。继续会另建草案，原草案和任务保持不变。
+      </p>}
     </div>
     <div className="footer row splitActions">
       {abandon?<><p className="warm flex">放弃对拆单消息的修改？</p>
@@ -134,7 +146,8 @@ export function PlanSplit({initial,busy,error,request,close}:Props){
         <span className="flex small" role="status">{!rows?'预览后可逐项排除。':missing?
           '还有 '+missing+' 项需要选择范围或取消勾选。':'已选 '+included.length+' 项，共 '+rows.length+' 项'}</span>
         <button className="btn" disabled={busy} onClick={dismiss}>取消</button>
-        <button className="btn primary" disabled={busy||!ready} onClick={()=>submit('batch')}>生成独立草案</button>
+        <button className="btn primary" disabled={busy||!ready} onClick={()=>submit('batch')}>
+          {repeated.length?'另建独立草案':'生成独立草案'}</button>
       </>}
     </div>
   </DecisionPanel>

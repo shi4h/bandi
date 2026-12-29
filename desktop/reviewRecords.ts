@@ -19,8 +19,12 @@ export type Evidence={
   attemptId?:string,testAttempt?:string,submittedAt?:string,decidedAt?:string,reason?:string,
   // 仅封存专用首版的本人退回请求，供二版反查原决定。窗口不接收旧核对号，不能用它恢复处理资格。
   returnProof?:{requestId:string,stamp:string},
+  // 仅手动选择二版列对照时保存。补测和第一项核对分别保留原请求，不能从任一项推断另一项已获准。
+  columns?:{front:string,agreement:string,frontVersion:string,serviceVersion:string,stamp:string,
+    prepared:Seen,confirmed?:Seen,tested?:Seen},
   resolved:Partial<Record<'01'|'02',string>>,change?:string
 }
+type Seen={requestId:string,stamp:string}
 export type ReviewDecision=Exclude<ReviewCommand,{op:'read'}>
 
 // 仅保存受控差异、独立测试与本人决定。每次重新取证另建记录，同一任务历史不被新版本覆盖。

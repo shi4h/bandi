@@ -26,7 +26,10 @@ export type CheckoutAnswer={
   preview?:CheckoutText,git?:CheckoutGit,patch?:CheckoutPatch,invalidRoot?:boolean
 }
 
-// 主窗口仅在独立的文件演练包内获得三个固定入口。终端键盘输入不经过工作服务、组织请求或 Bot 消息。
+// 原生项目不需要组织索引与任职。页面只使用同一套目录显示字段，实际根和授权由服务重新取得。
+export type CheckoutResource=Pick<import('./org').Resource,'id'|'name'|'path'|'overlap'|'available'>
+
+// Windows 本机项目和旧文件演练共用三个固定入口。终端键盘输入不经过工作服务、组织请求或 Bot 消息。
 declare global {interface Window {
   fileTrial?:true
   checkout?:(command:CheckoutCommand)=>Promise<CheckoutAnswer>

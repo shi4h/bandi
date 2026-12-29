@@ -4,6 +4,7 @@ import {finalizedAnswer} from './history'
 import {isIsolatedProject} from './queueState'
 import {isApprovalStore,isReviewStore,type Records} from './records'
 import {reviewSummary} from './reviewSummary'
+import {pendingOrganizationQuestions} from './organizationQuestionStore'
 
 // 回合、用户决定与文件操作分列。同一回合可以等待一份授权，不能把不同列相加作为任务总数。
 export type ExitImpact={
@@ -224,6 +225,8 @@ export function exitImpact(records:Records):ExitImpact {
     if (appId!==0x42445031&&appId!==0x42445032&&!isApprovalStore(db)) throw Error('DATABASE_CONFLICT')
     personal(db,impact)
     if (appId===0x42445031) return impact
+    // 任职提问不在个人尝试或项目队列中，原先退出时会漏报。只计独立登记且未收到定稿的本任期提问。
+    impact.unknown+=pendingOrganizationQuestions(records)
     queue(db,impact)
     impact.unknown+=uncertainProjectCalls(db)
     // 专用表只能由 Records 已验明的对应连接读取。未完成手动终端和窗口编辑另由原生窗口层汇总。

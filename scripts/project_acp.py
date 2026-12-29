@@ -147,8 +147,9 @@ class Conversation:
                 require(set(notice) == {'sessionUpdate', 'availableCommands'} and type(notice['availableCommands']) is list, 'COMMANDS')
         return capacity
 
-    def ask(self, text):
-        """只发送宿主重建的一段文本，回收本次唯一正文和用量。失败后同一会话也不能重发。"""
+    def ask(self, text, *, observed=None):
+        """单次发送 text 并回收本次唯一正文与用量。可选 observed 只在原业务首个有效正文片段后触发，不交出内容。"""
+        require(observed is None or callable(observed), 'OBSERVER')
         require(not self.sent and type(text) is str and 0 < len(text.encode()) <= 1500, 'SPENT')
         self.sent = True
         self.pipe.send(4, 'session/prompt', dict(sessionId=self.session, prompt=[dict(type='text', text=text)]))
@@ -180,3 +181,7 @@ class Conversation:
                     message = notice['messageId']
                     answer += part
                     require(len(answer) <= 512, 'LENGTH')
+                    # 仅标题、思考和空白都不能证明收到了本次答复。先消费通知，再同步观察，失败沿用不可重发约束。
+                    if observed is not None and part.strip():
+                        notify, observed = observed, None
+                        require(notify() is True, 'OBSERVER')

@@ -76,6 +76,26 @@ test('缺证、混入本机演练、数字冒充真值、过期、重复守卫�
   }
 })
 
+test('核对后墙钟仍在允许范围但单调时钟到期，不受理或续期',async t=>{
+  const h=setup(t),batch=observations()
+  batch.binding.verifiedAt-=15000
+  let monotonic=performance.now()
+  t.mock.method(performance,'now',()=>monotonic)
+  assert.equal(await verify(h,batch),'ready')
+  const review=h.check().review!.delivery!
+  // 模拟第三方验证已用十五秒，回拨后墙钟仍有效。轮询不能从此刻另加两分钟，按原剩余时间截止。
+  monotonic+=100000
+  assert.equal(h.driver.status().state,'ready')
+  monotonic+=5000
+  assert.equal(h.driver.status().state,'idle')
+  assert.equal(h.send(review.id).accepted,undefined)
+  // 不生成待核实尝试，不通知真实目标，不重复挑战；本题可继续作为草稿编辑。
+  assert.equal(h.commands.length,5)
+  assert.equal(h.records.locate().pending,0)
+  assert.equal(h.records.locate().draft.body,'虚构问答')
+  assert.ok(h.transport.closed)
+})
+
 test('核对后变更配置或任职须保稿且不领取普通题',async t=>{
   for (const reason of ['config','permission']) {
     const h=setup(t)

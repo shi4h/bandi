@@ -7,7 +7,8 @@ import {reviewStatus} from './review'
 import {exportResult} from './exportLedger'
 import {appendDocument,compareDocuments,readDocument} from './document'
 import {decideFeedback,feedbackStatus,respondToFeedback,returnDocument} from './feedback'
-import {simulateStep,type Simulator} from './step'
+import {documentStep,simulateStep,type Simulator} from './step'
+import type {DocumentTarget} from './providers/liveDocument'
 
 export type RevisionAction=Extract<Action,{op:'task.version'|'task.edit'|'task.return'|'task.decide'|'task.allow'|'task.store'}>
 type Redo=Extract<Action,{op:'task.redo'}>
@@ -136,8 +137,9 @@ export function revise(records:Records,action:RevisionAction) {
   })
 }
 
-/** 同一任务、同一方案和原步骤上执行一次重做。仅隔离服务可注入模拟器，调用前重新核实所有原件。 */
-export async function redo(records:Records,action:Redo,paths:string[],target:Simulation,simulate:Reviser) {
+/** 原步骤上重做一次。真实目标只读退回版本和逐项意见，模拟器不得覆盖原目标或注入真实回应。 */
+export async function redo(records:Records,action:Redo,paths:string[],target:Simulation|DocumentTarget,simulate?:Reviser) {
+  if((target.purpose==='task-document')===!!simulate)throw Error('CAPABILITY_UNVERIFIED')
   const {confirmationId,version,requestId}=action
   const initial=localDecision(records,false,()=>{
     if (recorded(records,action)) return
@@ -164,12 +166,17 @@ export async function redo(records:Records,action:Redo,paths:string[],target:Sim
       records.db.prepare('UPDATE revision_runs SET responses=? WHERE attemptId=?').run(JSON.stringify(responses),attemptId)
     }
   }
-  const view=await simulateStep(records,action,{confirmationId,claimId:requestId,target,paths,repeat},async packet=>{
-    const {responses:answers,...receipt}=await simulate({...packet,body:doc.body,version,items})
-    // 回执协议不明时不重放，保留待核实状态。意见授权由提交时再按版本逐一核对。
-    responses=replies.parse(answers??[])
-    return receipt
-  })
+  const change={body:doc.body,version,items}
+  const claim={confirmationId,claimId:requestId,paths,repeat}
+  // 回执协议不明时不重放，保留待核实状态。意见授权由提交时再按版本逐一核对。
+  const receive=(answers:unknown)=>{responses=replies.parse(answers??[])}
+  const view=target.purpose==='task-document'
+    ?await documentStep(records,action,{...claim,target},{change,receive})
+    :await simulateStep(records,action,{...claim,target},async packet=>{
+      const {responses:answers,...receipt}=await simulate!({...packet,...change})
+      receive(answers)
+      return receipt
+    })
   // 多次退回可能已有多条提交记录，只允许本次实际领取的成功尝试触发新版保存。
   if (claimed && view.state==='submitted' && view.attempts.some(row=>row.state==='submitted'&&row.id===claimed))
     publishRevision(records,action,claimed)

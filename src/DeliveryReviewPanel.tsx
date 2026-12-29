@@ -31,10 +31,20 @@ function direct(desk:ReviewDesk) {
 
 /** 按服务核实的专用包来源区分实际复核与普通演练。外发提示在固定头部，避免与滚动区重复。 */
 function actionText(desk:ReviewDesk,op:Direct) {
+  if(desk.manualUntil&&op==='prepare'&&desk.versions.length)return {
+    label:'提供虚构用例并准备新版',hint:'仅在本轮前端目录新建“空房间号用例.csv”，已有同名文件时停止。样例为小禾、空房间号、示例号码。同时只读比对本版前端首行和服务字段。补测须另行启动。'}
+  if(desk.manualUntil&&op==='handoff')return {label:'允许两次验证和一次复核',hint:''}
   if (desk.project&&op==='handoff') return {label:'交给 Antigravity 复核',hint:''}
   // 退回后的准备操作沿用原工作卡，不为新提交重复申请开发或外发。
   if (op==='prepare'&&desk.versions.length) return {label:'准备新版',hint:'保留当前退回记录，准备同一任务的新版。'}
   return {label:labels[op],hint:hints[op]}
+}
+
+/** 按当前服务的手动范围形成单次操作。补样只附带本版列对照，只有交接时才允许两次验证和一次复核。 */
+function decision(desk:ReviewDesk,op:Direct):Decision {
+  if(desk.manualUntil&&op==='prepare'&&desk.versions.length)return {op,provideExample:true,compareColumns:true}
+  if(desk.manualUntil&&op==='handoff')return {op,manualReview:true}
+  return {op}
 }
 
 /** 未验证范围始终随原版保留，尤其不能把模拟短信的检查结论用于真实发送。 */
@@ -64,7 +74,9 @@ function Current({desk,disabled,act}:Controls) {
   if (!row) return next?<p>{hints[next]}</p>:null
   const prior=desk.kind==='login'&&row.minutes===5?desk.versions.find(old=>old.minutes===10):undefined
   // 只开放本版确已核实的具体意见。服务未给出动作时，复核通过也不能在前端直接确认。
-  const resolve=desk.available.includes('resolve')&&row.session?.passed?(item:'01'|'02')=>act({op:'resolve',item}):undefined
+  const columns=row.stage==='testing'&&row.columnCheck&&!row.test
+  const resolve=desk.available.includes('resolve')&&(row.session?.passed||columns)?
+    (item:'01'|'02')=>act({op:'resolve',item}):undefined
   return <>
     <p>{row.summary}</p>
     <Limits edition={row}/>
@@ -86,6 +98,10 @@ function Header({desk,history,compare,disabled,changed}:{
     <div className="spread"><h3>{desk.taskTitle}</h3>
       {!history&&edition&&<span className="pill">交付 v{edition.version} · {stages[edition.stage]}</span>}</div>
     {!history&&desk.notice&&<p role="status" className="deliveryNotice">{desk.notice}</p>}
+    {!history&&desk.manualUntil&&!edition?.session&&<p className="deliveryNotice">
+      请在 <ReviewTime at={new Date(desk.manualUntil).toISOString()}/> 前发起交接。
+      {desk.available.includes('handoff')&&'将先发送两道无项目资料的配置验证题，再发送本版所列虚构材料一次。失联不重发。'}
+    </p>}
     {changed&&<p role="alert" className="warm">交付记录已更新。请重新核对后再决定。</p>}
   </header>
 }
@@ -105,7 +121,7 @@ function Actions({desk,disabled,act,draft,edit}:Controls&{draft?:Draft,edit:(dra
     {canReturn&&<button type="button" className="btn" disabled={disabled}
       onClick={()=>edit({stamp:desk.stamp,version:row.version,reason:''})}>退回修改</button>}
     {next&&<button type="button" className="btn primary" disabled={disabled}
-      onClick={()=>act({op:next})}>{actionText(desk,next).label}</button>}
+      onClick={()=>act(decision(desk,next))}>{actionText(desk,next).label}</button>}
   </>
 }
 

@@ -1,5 +1,6 @@
 """W17 仅用虚构模型和进程回执校验新版独立身份，不访问本机用户设置或联网。"""
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -15,7 +16,11 @@ class NativeIdentityTest(TestCase):
     def test_distinct_profiles(self):
         """保留旧版本与真实程序摘要的原配对，两版不得凭相同数字前缀混用。"""
         self.assertEqual(c.AGENT, "0.180.0")
-        self.assertEqual(c.BINARY, "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2")
+        if sys.platform == 'darwin':
+            self.assertEqual(c.BINARY, "80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c")
+        else:
+            self.assertEqual(c.BINARY, "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2")
+        self.assertEqual(c.QUESTION_CLIENT.digest, c.BINARY)
         self.assertEqual(project.CLIENT.version, "0.180.0-alpha.5.1")
         self.assertEqual(project.CLIENT.digest, "354298e06c4272b6e5413bfd0554bc8f35e7862bc0dabe432909948964751beb")
         for version in (c.AGENT, project.CLIENT.version + "0", "1" + project.CLIENT.version):

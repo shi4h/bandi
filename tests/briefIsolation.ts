@@ -2,13 +2,16 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {test} from 'node:test'
-import {leadTerms} from '../desktop/lead'
+import {changeLead,leadTerms} from '../desktop/lead'
 import {resolveInput} from '../desktop/organization'
-import {scopeOf} from '../desktop/orgRecords'
+import {appoint,scopeOf} from '../desktop/orgRecords'
 import {meterBlock,reserveCall,setCapacity} from '../desktop/queueMeter'
 import {atomic} from '../desktop/queueRecords'
 import type {BriefCard,BriefField} from '../shared/brief'
 import type {BriefCommand} from '../shared/briefCommand'
+import {moveCard,orderCards} from '../shared/briefOrder'
+import {taskRecipient} from '../shared/leadTasks'
+import {BriefReader,proofOf} from '../src/briefRequest'
 import {briefFixture as fixture} from './briefFixture'
 
 type Fixture=ReturnType<typeof fixture>
@@ -211,6 +214,81 @@ test('只查甲乙时丙无业务请求，定位和访问甲只加载该项目�
   assert.equal(post.draft,'样本标记-care')
   assert.deepEqual(post.memories.map(m=>m.body),['样本标记-care'])
   t.diagnostic('甲乙各查一次，丙项目业务请求 0。进入甲后另取导航目录，仅含范围编号、名称与类型。')
+})
+
+test('T14/T15 手调乙后甲换任并撤权，迟到简报不得恢复旧卡，项目与任务分别联系现任和原交付人',async t=>{
+  const ctx=fixture(t),{db,ids,service}=ctx
+  const {care,empty}=compare(ctx)
+  const changes=db.prepare('SELECT total_changes() AS n')
+  const attempts=db.prepare('SELECT id,state FROM queue_attempts ORDER BY id')
+  const active=attempts.all()
+  assert.equal(active.length,1)
+  const before=changes.get()
+  const ordered=orderCards([empty,care],fields)
+  assert.deepEqual(ordered,[care,empty])
+  assert.deepEqual(moveCard(ordered,ids.empty,-1),[empty,care])
+  assert.deepEqual(changes.get(),before)
+  const original=back(ctx,care).cards[0]
+  assert.equal(original.lead?.postId,original.delivery.postId)
+
+  // 再查同一对项目。服务已经生成甲卡，在返回给窗口读取器前换任并撤销本次查看。
+  const replies:BriefCard[]=[]
+  const reader=new BriefReader(async command=>{
+    const {value,reads}=observe(db,()=>service.handle({op:'brief',requestId:randomUUID(),command}))
+    if (value.error) {
+      assert.equal(command.kind,'verify')
+      assert.equal(command.proof.scopeId,ids.care)
+      assert.equal(reads.length,0)
+      throw Error(value.error)
+    }
+    assert.ok(value.brief)
+    if (command.kind==='verify') {
+      assert.equal(command.proof.scopeId,ids.empty)
+      verifyScope(ctx,reads,'empty')
+    }
+    if (command.kind==='read') {
+      const {scopeId,viewId}=command
+      verifyScope(ctx,reads,scopeId===ids.care?'care':'empty')
+      assert.ok(value.brief.card)
+      replies.push(value.brief.card)
+      if (scopeId===ids.care) {
+        const scope=scopeOf(db,scopeId)
+        atomic(db,()=>{
+          const postId=appoint(db,scope,{botName:'甲继任',skills:['项目跟进'],engine:'Codex'})
+          changeLead(db,scopeId,{postId,leadRevision:scope.leadRevision})
+        })
+        assert.ok(brief(ctx,{kind:'revoke',scopeId,viewId}).valid)
+      }
+    }
+    return value.brief
+  })
+  await assert.rejects(reader.read([ids.care,ids.empty],fields),{message:'SCOPE_DENIED'})
+  assert.deepEqual(replies.map(card=>card.scopeId),[ids.care,ids.empty])
+  const [late,other]=replies
+  assert.ok(await reader.verify([other]))
+  assert.equal(service.handle({op:'visit',requestId:randomUUID(),targetId:ids.care,proof:proofOf(late)}).error,'SCOPE_DENIED')
+  reader.close()
+
+  // 回到原项目走新入口，不借用已失效的简报授权。两次联系都只取指定收件人的草稿。
+  const {view}=service.handle({op:'visit',requestId:randomUUID(),targetId:ids.care})
+  assert.ok(view)
+  const [current]=view.cards
+  assert.equal(view.terms[0].postId,view.scope.leadId)
+  assert.equal(view.terms[0].draft,'')
+  assert.equal(current.taskId,original.taskId)
+  assert.equal(current.lead?.name,'甲继任')
+  assert.deepEqual(current.delivery,original.delivery)
+  assert.deepEqual(current.steps,original.steps)
+  const contact={op:'taskContact',scopeId:ids.care,revision:view.scope.revision}
+  const stale=service.handle({...contact,requestId:randomUUID(),target:taskRecipient(original,'lead')})
+  assert.equal(stale.error,'REVISION_CONFLICT')
+  for (const role of ['lead','delivery'] as const) {
+    const target=taskRecipient(current,role)
+    const reply=service.handle({...contact,requestId:randomUUID(),target})
+    assert.equal(reply.contact?.target.postId,role==='lead'?view.scope.leadId:original.delivery.postId)
+    assert.equal(reply.contact?.body,'')
+  }
+  assert.deepEqual(attempts.all(),active)
 })
 
 test('仅读计数时不读影响和期限，未选丙的请求在查表前即被拒绝，诊断只给错误码',t=>{

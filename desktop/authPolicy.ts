@@ -6,14 +6,14 @@ import {checkLocal,prepareLocal,type LocalSpec} from './authLocal'
 import {basis,history,type Operation} from './authRecords'
 import {fingerprint} from './queueRecords'
 
-export type Trial={db:DatabaseSync,home:string}
+export type Trial={db:DatabaseSync,home:string,desk?:boolean}
 type Offer={spec:LocalSpec,originalId?:string}
 type Options={choices:Offer[],notice:string}
 const validity=10*60*1000
 
-/** 执行器的目标只能来自刚核实的项目根，页面提供的目标号不能拼成磁盘路径。 */
-export function local(home:string,{root,identity}:AuthContext) {
-  return {home,root,identity}
+/** 执行目录与额外验收条件都取自已核实的原分工，禁止从页面传入路径、命令或数据行。 */
+export function local(home:string,{root,identity,originalOrder}:AuthContext) {
+  return {home,root,identity,...originalOrder?{originalOrder}:{}}
 }
 
 /** 提议、重提和反向操作始终签发独立申请。十分钟从本次生成预览算起，不能通过重读窗口续期。 */
@@ -55,12 +55,22 @@ export function valid(trial:Trial,row:Operation,now:number) {
     row.spec.kind==='undo'&&undo.stamp!==row.spec.stamp) throw Error('SOURCE_CHANGED')
 }
 
-/** 从服务内的有限工作流生成下一次可预览的选项。未知效果不会被一次新请求或手工撤销覆盖。 */
+/** 按服务用途、原步骤的动作历史和当前状态返回可预览的选项，未知效果不允许被新请求或手工撤销覆盖。 */
 function choices(trial:Trial,rows:Operation[],current:Operation):Options {
   const none=(notice='')=>({choices:[],notice})
   if (rows.some(row=>row.state==='unknown')) return none('核实前请勿重跑。工作台已停用后续申请和自动撤销。')
+  // 普通首启项目交还终态前有轮询空隙。不能利用该空隙抢发第三笔操作，拒测后的新申请须和拒绝意图一起核实。
+  if(trial.desk&&current.state==='denied')return none('已记录本次拒绝，保留原操作结果。')
+  if(trial.desk&&current.spec.kind==='command'&&current.state==='succeeded')return none('原测试已完成，不能在交接前追加操作。')
+  // 命令与开发结算之间有一次轮询间隔。失败后再次提议会产生第三笔申请，破坏首次回执归属。
+  if (current.context.originalOrder&&current.spec.kind==='command'&&current.state==='failed')
+    return none('本次测试未通过。保留已写入差异，不自动重试。')
   if (['pending','approved','running'].includes(current.state)) return none()
   if (current.state==='succeeded'&&current.spec.kind==='undo') return none('可在操作历史中对照原写入和撤销回执。')
+  // 首启双仓的旧许可失效到下次轮询之间，步骤仍在运行。通用重提会让同一题拿到另一版本的新申请。
+  // 只有第一笔原写入已经签收才能另审测试或撤销；拒测补救由拒绝事务单独挂接，其他演练仍按原件重新核对。
+  if(trial.desk&&(rows.length!==1||current.spec.kind!=='write'||current.state!=='succeeded'||!current.receiptId))
+    return none('原提议已失效，请返回任务核实，不能沿用本次许可。')
   // 历史可查并不表示任务仍有执行资格，尤其是重开后的失联尝试和运行中追加变更的旧方案。
   const {db,home}=trial,c=current.context
   try {
@@ -112,7 +122,22 @@ export function review(trial:Trial,target:AuthTarget) {
   const {scopeName,taskTitle,stepTitle,botName,attemptId}=context
   const page:Omit<AuthDesk,'stamp'>={target,scopeName,taskTitle,stepTitle,botName,attemptId,
     entries:rows.map(row=>entry(row,rows)),available:offers.map(item=>item.spec.kind),notice}
+  // 仅当前写后待批命令显示另选预览。标志参与窗口印记，旧工作区和模拟审批不能自行启用。
+  if(trial.desk&&current.state==='pending'&&current.spec.kind==='command'&&current.originalId)
+    page.allowFollowUp=true
   return {current,page,offers,stable:fingerprint([page,offers,current.basis])}
+}
+
+/** 拒测与新预览属于一次明确选择。只重建同一份成功写入的后态，返回候选要素，不执行或批准任何操作。 */
+export function afterRefusal(trial:Trial,current:Operation,kind:'command'|'undo'):Offer {
+  if(!trial.desk||current.spec.kind!=='command'||!current.originalId||current.state!=='pending')throw Error('SCOPE_DENIED')
+  const original=written(history(trial.db,current.context),current.originalId)
+  const target=local(trial.home,current.context)
+  // 刚核对过的命令或文件可能被替换，必须再次按完整后态计算。重提不改变程序、参数或本版验收要求。
+  const spec=prepareLocal(target,kind,kind==='undo'?original:undefined)
+  if(spec.version!==current.spec.version||spec.before!==current.spec.before||
+    kind==='command'&&spec.stamp!==current.spec.stamp)throw Error('SOURCE_CHANGED')
+  return {spec,originalId:original.id}
 }
 
 /** 只接受核对页给出的指定动作，不能从拒绝写入直接跳到测试，也不能用测试许可替代撤销。 */

@@ -13,6 +13,7 @@ import type {ReviewHost} from './reviewAccess'
 import type {Evidence,ReviewBinding} from './reviewRecords'
 import type {ReviewSnapshot} from './reviewSnapshot'
 import {runExportChecks,runLoginChecks,type ReviewTest} from './reviewChecks'
+import {readyEdition,verifyColumns} from './reviewColumns'
 import {verifyProjectReceipt,verifyReviewReceipt,type ReviewFile,type ReviewInput} from './reviewSession'
 
 /** 取证号绑定具体需求、两仓快照、任务及本次装配。相同内容重取也不允许自动移植旧测试或复核。 */
@@ -124,6 +125,8 @@ function completed(db:DatabaseSync,source:ReviewBinding,step:string,id?:string) 
 /** 交接前先核对本次开发测试，决定时再次核对。模拟用例与外部命令各有自己的实际调用依据。 */
 export function verifyTest(db:DatabaseSync,source:ReviewBinding,row:Evidence) {
   if (!row.test||row.testStamp!==row.stamp) throw Error('REVISION_CONFLICT')
+  // 兼顾交接前、在途和签收三处核验。分段处理时缺少本版 01 决定，真实复核同样没有启动资格。
+  verifyColumns(db,source,row)
   if (row.approval) {
     const proof=approvedTest(db,source)
     if (!proof||!isDeepStrictEqual(proof.approval,row.approval)||!isDeepStrictEqual(proof.test,row.test))
@@ -160,12 +163,16 @@ function projectDecisions(row:Evidence,reviewed:Evidence,events:Record<string,un
 
 /** 仅 W17 原生收件按补测、交接和后续决定核对前后依据。普通复核仍沿用原回执校验，不要求补录或改写历史。 */
 function projectEvents(db:DatabaseSync,row:Evidence) {
-  const {session,attemptId,submittedAt,decidedAt,reason,...rest}=row
-  const ready={...rest,stage:'ready',resolved:{}}
+  const {session,attemptId}=row,ready=readyEdition(row)
   const reviewed:Evidence={...ready,stage:'reviewed',session,attemptId}
-  // 只取本次交付的有序事件。待交接和实际收件时都没有核销项，不能将后来的决定套入交接依据。
-  const [test,receipt,...decisions]=db.prepare(`SELECT op,item,prior,result FROM review_events
+  // 旧链交接前无本人核对。分段链须先精确匹配已独立查验的首项，再从补测开始核对后续事件。
+  const events=db.prepare(`SELECT op,item,prior,result FROM review_events
     WHERE edition=? AND op IN ('test','handoff','resolve','submit') ORDER BY rowid`).all(row.id)
+  if(row.columns) {
+    const first=events.shift()
+    if(first?.op!=='resolve'||first.item!=='01'||first.result!==events[0]?.prior)throw Error('OUTCOME_UNKNOWN')
+  }
+  const [test,receipt,...decisions]=events
   if (test?.op!=='test'||test.item!==null||test.result!==fingerprint(ready)||receipt?.op!=='handoff'||
       receipt.item!==null||receipt.prior!==test.result||receipt.result!==fingerprint(reviewed))
     throw Error('OUTCOME_UNKNOWN')

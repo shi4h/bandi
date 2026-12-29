@@ -4,7 +4,7 @@ import {verifyLinks} from '../desktop/projectProof'
 import {trialEngines} from '../desktop/providers/policy'
 import type {ProposalPort} from '../desktop/providers/registry'
 import {finish} from '../desktop/queueFacts'
-import {atomic,itemOf,items,type Item} from '../desktop/queueRecords'
+import {atomic,fingerprint,itemOf,items,logEvent,type Item} from '../desktop/queueRecords'
 import {allocate,applyStart,original,type Ticket} from '../desktop/queueSchedule'
 import {checkSource} from '../desktop/queueSource'
 import {arm,barrier,frozen,isIsolatedProject} from '../desktop/queueState'
@@ -59,13 +59,61 @@ function reserve(db:Host['db'],work:Item) {
   })
 }
 
-/** 只读任务无原件可替换，仍在许可前和结算时重核原尝试、在任资格及冻结状态。 */
-function current(lane:Lane,ticket:Ticket) {
+/** 核对原调用与分工登记。返回本机授权时的不可变依据，不读取任何目录、原生历史或其他尝试的正文。 */
+function origin(db:Host['db'],ticket:Ticket) {
+  // 原活动条目、真实领取、原任职和分工必须指向同一回合。仅有相同题号不构成接收资格。
+  const row=db.prepare(`SELECT a.id,a.threadId,a.turnId,a.startedAt,c.reservedAt,c.revision,c.sessionId,
+      i.ordinal,i.source,i.body,r.scope,r.taskId,r.step,r.version,v.workGroup,v.mapping,v.review,p.botId
+    FROM queue_live i JOIN queue_attempts a ON i.attemptId=a.id AND i.id=a.itemId AND i.state=a.state
+    JOIN queue_calls c ON c.attemptId=a.id AND c.scope=i.scope AND c.taskId=i.taskId AND c.sessionId=i.lane
+    JOIN plan_sample_attempts r ON r.attemptId=a.id AND r.scope=i.scope AND r.taskId=i.taskId AND r.step=i.step
+      AND a.threadId=r.threadId AND a.turnId=r.turnId
+    JOIN plan_versions v ON v.scope=r.scope AND v.taskId=r.taskId AND v.version=r.version
+    JOIN org_work w ON w.scope=i.scope AND w.id=i.step AND w.plan=v.workGroup AND w.hasAttempt=1
+    JOIN org_posts p ON p.scope=i.scope AND p.id=w.postId AND p.active=1
+    WHERE i.id=? AND a.id=? AND c.state='started' AND c.paths='[]' AND r.version=1
+      AND a.startedAt IS NOT NULL AND a.endedAt IS NULL
+      AND NOT EXISTS(SELECT 1 FROM auth_actions x WHERE x.attemptId=a.id OR (x.scope=i.scope AND x.step=i.step))`)
+    .get(ticket.itemId,ticket.id)
+  if(!row)throw Error('SCOPE_DENIED')
+  return row
+}
+
+/** 在许可前和收件事务内分别核对原工作、任职与启动记录。只允许原工作在中间多一次本人打断决定。 */
+function current(lane:Lane,ticket:Ticket,prior?:{stamp:string,revision:number}) {
   const {session:{db}}=lane.batch
-  const {item}=original(db,ticket)
-  if (item.state!=='running'||item.workState!=='running'||frozen(item)||item.approvalId||
-      !isDeepStrictEqual(item.source,lane.work.source)) throw Error('SCOPE_DENIED')
+  const {item,attempt}=original(db,ticket),work=lane.work
+  const stopping=item.state==='stopping'
+  if(attempt.state!==item.state||item.state!=='running'&&!(prior&&stopping)||
+      item.workState!=='running'||frozen(item)||item.queueHold!==0||item.expired!==0||item.approvalId!==null)
+    throw Error('SCOPE_DENIED')
+  // 调用来源须与启动前的实际选中项相同，不能凭当前同名任职、队列项的最新版本或另一条后续消息补证。
+  if(item.scope!==work.scope||item.id!==work.id||item.lane!==work.lane||item.body!==input||
+      item.taskId!==work.taskId||item.step!==work.step||!isDeepStrictEqual(item.source,work.source))
+    throw Error('SCOPE_DENIED')
   checkSource(db,item.source,false)
+  const stamp=fingerprint(origin(db,ticket))
+  // 只读确认期间冻结的工作不能接收。使用本次启动前后两次核对的指纹，拒绝同号下被替换的计量或分工依据。
+  if(prior&&(stamp!==prior.stamp||item.revision!==prior.revision+Number(stopping)))throw Error('REVISION_CONFLICT')
+  return {item,stamp,revision:item.revision,stopping}
+}
+
+/** 仅在已解析并逐字核对成功后消费当前原管道的响应。返回是否完成，迟到回报只在本事务留下唯一拒收记录。 */
+function settle(lane:Lane,ticket:Ticket,prior:ReturnType<typeof current>) {
+  const {db}=lane.batch.session
+  if(!db.isTransaction)throw Error('INVALID_REQUEST')
+  const {item,stopping}=current(lane,ticket,prior)
+  if(stopping){
+    // 原先把已解析的迟到回报和错帧、断管都记成失联。只有真实打断事件紧跟该次启动才能解释拒收原因。
+    const history=db.prepare('SELECT label,detail FROM queue_events WHERE itemId=? AND attemptId=? ORDER BY seq')
+      .all(item.id,ticket.id)
+    if(!isDeepStrictEqual(history.map(row=>row.label),['已预留','只读核对已启动','已请求打断'])||
+        history[2].detail!==item.reason)throw Error('REVISION_CONFLICT')
+    logEvent(db,item,'迟到回报未采纳','已请求打断，原回报不用于完成结算。')
+  }
+  // 新事件与待核实状态同时提交或回滚。未知不结束已启动计量，绝不把停止决定当作远端终态。
+  finish(db,ticket,stopping?'unknown':'done','readonly')
+  return !stopping
 }
 
 /** 启动回执缺失时保留预留，已启动后失联保留已用次数。重开另走原恢复逻辑，不生成替代尝试。 */
@@ -128,11 +176,12 @@ async function exchange(lane:Lane,ticket:Ticket,caseId:string,route:ReturnType<t
   atomic(db,()=>applyStart(db,ticket,'started','readonly'))
   auth.changed(lane.work.scope)
   if (!route.current()) throw Error('SCOPE_DENIED')
-  current(lane,ticket)
+  const prior=current(lane,ticket)
   // 只接受原题、尝试、全部关联值与确定的表头结果。额外正文、按钮决定或命令参数均不能成为回报。
   const reply=await route.port.permitted()
   const answer={case:caseId,columns:exportHeader.split(','),test:'columns'}
   if (!route.current()||!isDeepStrictEqual(reply,{...proof,answer})) throw Error('OUTCOME_UNKNOWN')
+  return prior
 }
 
 /** 单路仅接一题。完成和失联都通知原范围，主会话和执行队列重查同库事实，不向窗口发送原生标识。 */
@@ -152,16 +201,16 @@ async function serve(lane:Lane,nonce:string) {
     const reserved=reserve(db,work)
     ticket=reserved
     auth.changed(work.scope)
-    await route.run(()=>exchange(lane,reserved,caseId,route))
+    const prior=await route.run(()=>exchange(lane,reserved,caseId,route))
     // 注销、换实例或撤权可与回报同时发生。重新核实后原子结算，不得把只读提议标为写入或交付成功。
-    if (!route.current()) throw Error('SCOPE_DENIED')
-    atomic(db,()=>{
-      current(lane,reserved)
-      finish(db,reserved,'done','readonly')
+    const completed=atomic(db,()=>{
+      if (!route.current()) throw Error('SCOPE_DENIED')
+      return settle(lane,reserved,prior)
     })
     // 结算已经提交，通知断开不再回写未知。其他未结束的路径始终保留唯一尝试和占用。
     ticket=undefined
-    socket.end('{"settled":"done"}\n')
+    if(completed)socket.end('{"settled":"done"}\n')
+    else socket.end()
   } finally {
     providers.remove(work.scope,route.instanceId)
     if (ticket) lost(db,ticket)

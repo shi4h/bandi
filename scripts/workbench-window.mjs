@@ -11,6 +11,7 @@ import {waitForDecision} from './project-manual.mjs'
 import {identity} from './workbench-build.mjs'
 import {button} from './home-check.mjs'
 import {checkPersonalQuestion} from './live-window.mjs'
+import {chooseProject} from './w20-delivery-select.mjs'
 
 /** 仅审核同一临时应用里的专用验证界面。逐个切换原生尺寸和项目主题，确认取消不会预留工作。 */
 async function approve(ui,output) {
@@ -149,19 +150,24 @@ async function personal(ui,output,reload) {
 }
 
 /** 根据控制帧和实装入口匹配唯一模式，返回该批结束回执。手动窗口不代点、不改导航，不在关闭时放行申请。 */
-export async function workbenchWindow({control,input,pipe,delivery,launch}) {
+export async function workbenchWindow({control,input,pipe,delivery,launch,manualDelivery=false}) {
   const {mode}=input
   assert.deepEqual(input,{scenario:'workbench',mode})
   const disconnect=launch&&['disconnect','disconnect-offline'].includes(mode)?pipe.close:undefined
   const command=mode==='command'&&launch&&process.env.BANDI_WIN_ACCEPTANCE==='stage'
   const expiry=mode==='expiry'&&launch&&process.env.BANDI_WIN_ACCEPTANCE==='installed'
-  assert.ok((command||disconnect||expiry||['manual','verify','stop','offline'].includes(mode))&&process.env.BANDI_CODEX_RUNTIME)
+  // 模拟的是首版只读展示的到达顺序，仍沿用原命令、补测、复核与提交后的原件异动检查。
+  const exercise=['w20-accept','w20-changed','w20-stale'].includes(mode)
+  assert.ok((command||disconnect||expiry||exercise||['manual','verify','stop','offline'].includes(mode))&&process.env.BANDI_CODEX_RUNTIME)
   // 过期演练只能接受空的离线宿主位置。涉及实际模型的审批属于另一批次，不能复用那一批的工作台。
   if(expiry){
     const runtime=JSON.parse(process.env.BANDI_CODEX_RUNTIME)
     assert.ok(['home','python','cli','node','repo','binary'].every(key=>runtime[key]==='offline'))
   }
   const manual=mode==='manual',stop=mode==='stop'||mode==='offline'||!!disconnect
+  // 手动二版必须由新版实装控制器明确提供。不能从一般手动、开发目录或自动验收推断已允许外部复核。
+  assert.ok(!exercise&&manualDelivery===false||manualDelivery===true&&(manual||exercise)&&launch&&
+    process.env.BANDI_WIN_ACCEPTANCE==='installed'&&process.env.BANDI_W20_CANDIDATE==='1')
   // Windows 候选必须由已验原件的启动器创建，既不重编译，也不能在启动失败时降级到开发夹具。
   const data=launch?await launch({mode:'bench',channel:pipe.project,runtime:process.env.BANDI_CODEX_RUNTIME}):
     await fixture({approval:true,delivery:true,workbench:true,project:pipe.project,plugins:[witness()]})
@@ -175,6 +181,8 @@ export async function workbenchWindow({control,input,pipe,delivery,launch}) {
     assert.deepEqual(await host.read(),{hello:pipe.nonce})
     const output=join(tmpdir(),'workbench')
     mkdirSync(output)
+    // 新版双仓必须先逐仓选择并确认本机任务。只有显式验收脚本代点，真人路径仍等待本人所有决定。
+    if(!manual&&launch&&process.env.BANDI_W20_CANDIDATE==='1')await chooseProject(ui.page)
     if(!manual)await approve(ui,output)
     // 未点击前没有项目程序预检、外发或队列预留。手动窗口关闭导致管道退出，不能模拟用户点击。
     // 程序收尾超过两秒时，旧的退出竞速会误报失败。仅手动未发起时接受空管道，最终仍须核准正常退出。
@@ -187,17 +195,31 @@ export async function workbenchWindow({control,input,pipe,delivery,launch}) {
     control.write({begin:true,build:identity(data.folder)})
     const {case:caseId}=await control.read()
     assert.match(caseId,/^W17-[0-9a-f]{16}$/)
-    host.write({case:caseId,login:false,delivery:true})
+    host.write({case:caseId,login:false,delivery:true,...(manualDelivery?{manualDelivery:true}:{})})
     const {frames,bytes,reserved}=await receive({control,host,ui,stop,output,disconnect})
     if(stop){
       const recovered=await recover(ui,reserved,output,!!disconnect)
       closed=true
       return {frames,bytes,...recovered}
     }
+    if(exercise) {
+      // 代点是单独控制帧，不能由手动等待超时、按钮可见或用户没有操作触发。
+      const {exerciseManual}=await import('./w20-delivery-exercise.mjs')
+      const report=await exerciseManual({ui,host,control,caseId,mode})
+      return {frames,bytes,...report}
+    }
     if(manual){
       const result=await waitForDecision(ui,performance.now()+100000)
       host.write({verify:true})
       assert.deepEqual(await host.read(),{settled:result})
+      // 原先开发一结束就断开，手动入口无法提供用例及选择复核。仅 W20 等待原窗两次明确选择，不代点。
+      if(manualDelivery&&result==='done') {
+        const {manualReview}=await import('./w20-delivery-manual.mjs')
+        const folder=join(tmpdir(),'evidence-'+caseId)
+        mkdirSync(folder)
+        const review=await manualReview({ui,host,control,output:folder})
+        return {frames,bytes,settled:result,review}
+      }
       return {frames,bytes,settled:result}
     }
     if(expiry){

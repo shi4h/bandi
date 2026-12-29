@@ -2,7 +2,8 @@ import {useCallback,useLayoutEffect,useRef,useState} from 'react'
 import type {ReviewAction,ReviewCommand,ReviewDesk,ReviewIssue,ReviewTarget} from '../shared/review'
 import type {} from '../shared/auth'
 
-export type Decision={op:Exclude<ReviewAction,'return'|'resolve'>}|{op:'return',reason:string}|{op:'resolve',item:ReviewIssue['item']}
+export type Decision={op:Exclude<ReviewAction,'return'|'resolve'>}|{op:'return',reason:string}|{op:'resolve',item:ReviewIssue['item']}|
+  {op:'prepare',provideExample:true,compareColumns:true}|{op:'handoff',manualReview:true}
 type Screen={desk?:ReviewDesk,error?:string,changed?:boolean,reading?:boolean,saving?:boolean}
 const errors:Record<string,string>={
   SCOPE_DENIED:'当前任务或目录已无权查看，请返回原项目。',

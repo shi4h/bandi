@@ -3,14 +3,43 @@ import type {TaskStatus} from '../shared/local'
 import type {DocumentVersion} from '../desktop/document'
 import type {Workspace} from './DecisionPanel'
 import type {Change} from './DocumentReview'
-import {VersionConflict} from './useWorkspace'
+import {nativeDocumentReady,VersionConflict} from './useWorkspace'
 import {useExitDrafts} from './useExitDrafts'
+import {permitOpen,usePermitDeadline} from './usePermitDeadline'
 
 export type PreviewProps={
   workspace:Workspace;work:NonNullable<TaskStatus['work']>;document:DocumentVersion
   close:()=>void;update:(next:TaskStatus)=>void
 }
 type Operation=Parameters<Workspace['card']>[0]
+
+/** 只跟踪退回的本机文档 work。本次交付票随版本签发，不可用首版核对号、额度或另一版反馈补齐。 */
+function useRedoPermit(work:PreviewProps['work'],w:Workspace,current:boolean) {
+  const {history,reviewId,document:doc}=work
+  const required=work.native&&current&&history?.returned&&history.canRedo&&!history.retrySave&&history.remaining>0
+  const deadline=required?work.expiresAt??0:undefined
+  const [expired,setExpired]=useState<number>()
+  const [used,consume]=useState<string>()
+  // 重选、切回或回拨系统时间均不得延长原票。到时只撤下动作，保留用户已核对的正文和意见。
+  const active=usePermitDeadline(deadline,at=>{if(at===deadline)setExpired(at)})
+  let reason=''
+  if(required) {
+    if(!work.live||work.trial||!work.model||!nativeDocumentReady(w.tools,w.data,work.model))
+      reason='当前客户端与原任务不一致，请核对本机 Codex 和文档模型。'
+    else if(!reviewId||!work.message?.trim()||!doc?.sources.length||!history.items.length)
+      reason='未取得完整的重交范围，请从原答复重新打开任务。'
+    else if(expired===deadline||!permitOpen(deadline))reason='本次重交核对已到期。请关闭文档，从原答复重新打开并核对。'
+    else if(used===reviewId)reason=w.busy?'正在核对本次重交…':'本次重交核对已使用。请关闭文档，从原答复重新打开并核对。'
+  }
+  /** 原生选择器可能取消或失联，点击就撤销本地再次发起的资格，必须由服务签发新的临时票。 */
+  function take() {
+    if(!required||reason||!reviewId)return
+    if(!active()){setExpired(deadline);return}
+    consume(reviewId)
+    return reviewId
+  }
+  return {reason,take}
+}
 
 /** 固定当前任务和所见版本。人工输入仅留在本窗口，写入失败或收到新版后仍保留原始基准和文字。 */
 export function useRevision({workspace:w,work,document:doc,update,close}:PreviewProps) {
@@ -25,6 +54,7 @@ export function useRevision({workspace:w,work,document:doc,update,close}:Preview
   const lock=useRef(false)
   // 旧版本、已退回和执行未结束时都只能阅读。并发冲突不能靠改下拉框直接跨过。
   const current=history?.latest===doc.version
+  const permit=useRedoPermit(work,w,current)
   // 独立验证只核对首版成功和来源。不开放编辑、退回或验收，服务端也单独检查试验身份。
   const editable=current&&!work.trial&&!history.returned&&work.state==='submitted'&&!stale&&!work.review?.accepted
   const diverged=!!change&&change.base.version!==doc.version
@@ -86,17 +116,22 @@ export function useRevision({workspace:w,work,document:doc,update,close}:Preview
     if (editable&&!change) void apply({op:'task.decide',...edition,id,decision})
   }
 
-  /** 仅更新所见任务的预算，追加不触发下一次模拟调用，也不改变授权范围。 */
+  /** 仅更新所见任务的预算，追加不触发调用，也不改变授权范围。 */
   function allow() {
     if (history?.canRedo && current && !stale && !work.review?.accepted && !history.remaining)
       void apply({op:'task.allow',...edition,budgetRevision:history.budgetRevision})
   }
 
-  /** 重做须重选原件。已有候选仅保存当前结果，两个操作不共用提交入口。 */
+  /** 重做须重选原件，store 指定只保存已有结果。本机重交还须本人点击后交付所见版本的单次核对号。 */
   function redo(store:boolean) {
-    if (!current || stale || !history?.returned || work.review?.accepted) return
+    if (lock.current||w.busy||!current||stale||!history?.returned||work.review?.accepted) return
     if (store && history.retrySave) void apply({op:'task.store',...edition})
-    else if (!store && history.canRedo && history.remaining>0) void apply({op:'task.redo',...edition})
+    else if (!store && history.canRedo && history.remaining>0) {
+      // 旧入口保留原协议，既不传空票，也不从本机的过期分支回退到旧入口。
+      if(!work.native)return void apply({op:'task.redo',...edition})
+      const reviewId=permit.take()
+      if(reviewId)void apply({op:'task.redo',...edition,reviewId})
+    }
   }
 
   /** 显式放弃只影响窗口内尚未提交的草稿，不删除现有文档或反馈。 */
@@ -111,5 +146,5 @@ export function useRevision({workspace:w,work,document:doc,update,close}:Preview
     else close()
   }
   return {current,editable,diverged,change,setChange,comparing,setComparing,stale,setStale,leaving,setLeaving,
-    error,notice,view,begin,save,decide,allow,redo,discard,dismiss}
+    error,notice,view,begin,save,decide,allow,redo,redoReason:permit.reason,discard,dismiss}
 }

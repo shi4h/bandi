@@ -2,10 +2,12 @@ import {build} from 'esbuild'
 import {spawnSync} from 'node:child_process'
 import electron from 'electron'
 import {localGitTool} from './file-tools.mjs'
+import {windowsWorkbench} from './live-build.mjs'
 
 // 系统 Node 可能没有 SQLite，使用已安装的 Electron 同款运行时，不启动应用或打开用户目录。
 const suites=['local','input','admission','readonly','events','history','accept','delivery','send','task','memory','dispatch','taskSources','memoryInput','memoryStop','memoryRules','cardReceipts','quick','document','taskDesk','taskProof','taskTrial','versions','feedback','revision','review','exportFile','export']
-suites.push('projectIndex','orgWork','organization','lead','leadTasks')
+// 同一项目快速重选也必须等旧访次退出，避免重复撤权。只加入全量回归，保持历史专项统计口径。
+suites.push('projectIndex','orgWork','organization','lead','leadTasks','projectLeave.test')
 suites.push('planRules','planWork','planService','planRequest','plan')
 suites.push('queueMeter','queueSource','queueResources','queueRace','queueFailure','queueEdges','queueRecovery')
 suites.push('inboxPersonal','inboxProjects','inboxService')
@@ -31,12 +33,20 @@ const recoveryOnly=recoveryReport||process.argv.includes('--recovery')
 const groups=[briefReport&&brief,fileOnly&&checkout,authOnly&&approval,reviewOnly&&reviews,dualOnly&&dual,recoveryOnly&&recovery].filter(Boolean)
 if(groups.length>1)throw Error('请分开运行各专项，避免混合验证范围。')
 // Windows 命名管道专项只在本机全量回归运行，避免影响其他平台与既有专项证据计数。
-const windows=process.platform==='win32'?['winParallel.test']:[]
+const windows=process.platform==='win32'?['windowsClients','cliProcess','agentWorkspaceGit','nativeCheckout','nativeReviewEvidence','nativeReview','nativeReply','nativeControl','nativeFileApproval','nativeApproval','nativePersonalMemory','agentIntent','winParallel.test','w20Roots','w20Delivery.test','w20DeliveryLocal.test',
+  'w20DeliveryReading.test','w20DeliveryChoice.test','w20DeskDelivery.test','w20Transfer.test','w20ReceiveDesk.test','w20Platform.test','w20ChatIsolation.test','w20Document.test','w20Exit','w20ReadingPersonal.test','w20LoginForm.test',
+  'w20QueueReason.test','w20Permit.test','w20PlanRuleReview.test']:[]
 const selected=groups[0]??[...suites,...brief,...checkout,...approval,...reviews,...dual,...recovery,...windows]
 // 文件专项与普通全量入口使用同一份本机 Git 核验结果。归档只需知道是否已找到，不传递实际安装位置。
 const git=briefReport||authOnly||dualOnly||recoveryOnly?'':localGitTool()
 await build({entryPoints:selected.map(name=>'tests/'+name+'.ts'),platform:'node',target:'node24',
   bundle:true,outdir:'dist/tests',outExtension:{'.js':'.cjs'}})
+// 真实本机策略只能在独立构建中启用。仅全量包含该套离线实例测试，其他套件不可沿用它的能力标记。
+if(process.platform==='win32'&&!groups[0]){
+  await build({entryPoints:['tests/nativeDocument.ts'],platform:'node',target:'node24',bundle:true,
+    outfile:'dist/tests/nativeDocument.cjs',define:windowsWorkbench()})
+  selected.push('nativeDocument')
+}
 // 文件读取和进程探针会替换内置方法。以文件为单位隔离进程，最多四个并行，不共享库或模拟状态。
 const files=selected.map(name=>'dist/tests/'+name+'.cjs')
 // 版本对照测试只在新建的合成目录内运行，不触碰本机真实客户端。工作线程使用原始模块向临时目录复制测试对象。

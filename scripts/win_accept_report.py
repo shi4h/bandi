@@ -9,6 +9,14 @@ from statistics import median
 import sys
 
 
+# 后续候选通过独立对象选择产品，不能把回执中的文字、数字或任意真值当成某一版的证明。
+W20_R2 = object()
+W20_R3 = object()
+W20_R4 = object()
+W20_R5 = object()
+W20_R6 = object()
+W20_R7 = object()
+W20_R8 = object()
 ORDERS = ((0, 1, 4), (1, 4, 0), (4, 0, 1))
 ROLES = ('Browser', 'GPU', '网络服务', 'Tab', '本地服务')
 PROOF = '仅接受同一当前用户实装验收版及其完整原件回执'
@@ -61,8 +69,22 @@ def _read(path):
     return json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=_unique)
 
 
-def _proof(proof):
-    """核实安装登记和原件范围。沿用验收端的产品和组件约束，三个完整摘要只在内存中作同版比较。"""
+def _product(candidate):
+    """按调用方给出的固定身份返回产品与目录。只有最早两版接受布尔对象，数字、回执文字和任意真值均不能选版。"""
+    if candidate is False:
+        return 'Bandi W19 Acceptance', 'BandiW19Acceptance'
+    if candidate is True:
+        return 'Bandi W20 Candidate', 'BandiW20Candidate'
+    # 后续各包版本号相同。逐一比较对象身份，避免布尔与整数相等，或伪造对象自定义相等操作冒用登记。
+    for number, marker in enumerate((W20_R2, W20_R3, W20_R4, W20_R5, W20_R6, W20_R7, W20_R8), 2):
+        if candidate is marker:
+            return f'Bandi W20 Candidate {number}', f'BandiW20Candidate{number}'
+    raise Invalid(PROOF)
+
+
+def _proof(proof, *, candidate=False):
+    """按调用端指定的实装产品核实登记和组件。默认只认 W19，W20 需显式指定，不能由回执自行选择。"""
+    product, folder = _product(candidate)
     _fields(proof, '来源 安装 构建 包 清单 profiles starts 原件复核', PROOF)
     _check(proof['来源'] == '当前用户实装' and proof['原件复核'] is True and
            _int(proof['profiles']) == _int(proof['starts']) == 1, PROOF)
@@ -71,8 +93,8 @@ def _proof(proof):
     # 同版本号的旧试用产品与安装输入树都不能混入。件数取自已复核的实装登记，不借用上一版总数。
     installed = proof['安装']
     _fields(installed, '产品 版本 当前用户 产品状态 本地功能状态 组件标记 文件数 总字节 安装位置', PROOF)
-    _check(installed['产品'] == 'Bandi W19 Acceptance' and installed['版本'] == '0.1.0' and
-           installed['安装位置'] == 'LocalAppDataFolder/BandiW19Acceptance' and installed['当前用户'] is True, PROOF)
+    _check(installed['产品'] == product and installed['版本'] == '0.1.0' and
+           installed['安装位置'] == 'LocalAppDataFolder/' + folder and installed['当前用户'] is True, PROOF)
     _check(_int(installed['产品状态']) == 5 and _int(installed['本地功能状态']) == 3 and
            0 < _int(installed['组件标记']) == _int(installed['文件数']) <= 1024 and _int(installed['总字节']) > 0, PROOF)
 
@@ -284,11 +306,11 @@ def _aligned(streams, bound):
     return result
 
 
-def _record(row, n):
-    """复核单次实装结果，返回供同版与顺序比对的内部事实。仅统计本轮观察区间内可互证的数据。"""
+def _record(row, n, *, candidate=False):
+    """按指定产品和任务数复核一次实装结果，返回同版事实和观察区间内可互证的数据，两个产品共用计时规则。"""
     _fields(row, '时间 场景 实际外发模式 原件 结果')
     _check(row['场景'] == 'load' and row['实际外发模式'] is bool(n), '场景或实传模式与轮换次序不符')
-    _proof(row['原件'])
+    _proof(row['原件'], candidate=candidate)
     at = datetime.fromisoformat(row['时间'])
     _check(at.utcoffset() == timedelta(0) and at.isoformat() == row['时间'], CLOCK)
     # 零组也有独立主窗、启动和合成输入。无传输时使用实测应用样本范围，不造客户端读数。
@@ -375,14 +397,14 @@ def _group(records, count):
                 交互与执行={name: _stats(points) for name, points in values.items()}, 进程=_resources(pairs))
 
 
-def summarize(reports):
-    """核对九份已脱敏结果，完整通过才返回分档统计。无效时仅列序号和固定原因，不从其余记录拼凑基线。"""
+def summarize(reports, *, candidate=False):
+    """核对同一指定产品的九份脱敏结果。完整才分档统计，无效时仅列序号和固定原因，预算由调用端另核。"""
     if type(reports) is not list or len(reports) != 9:
         return dict(有效=False, 原因=[dict(序号=0, 原因='请按轮换顺序明确给出九份结果')])
     accepted, errors, seen = [], [], set()
     for index, (row, count) in enumerate(zip(reports, sum(ORDERS, ())), 1):
         try:
-            record = _record(row, count)
+            record = _record(row, count, candidate=candidate)
             # 时间戳、原件和内容分别比较。不得借另一安装版、重复样本或异机核数填补任一档。
             if accepted:
                 _check(record['proof'] == accepted[0]['proof'], PROOF)
@@ -401,7 +423,7 @@ def summarize(reports):
     groups = [_group(accepted, n) for n in ORDERS[0]]
     return dict(有效=True, 同一实装原件=True, 逻辑核数=accepted[0]['cores'], 轮换=ORDERS,
                 实传请求数=sum(g['外发次数'] for g in groups), 合成输入保稿次数=len(accepted), 档位=groups,
-                说明='首字含合成预编辑，资源按对齐样本统计，共享页重复计数。性能阈值待人工确认。')
+                说明='首字含合成预编辑，资源按对齐样本统计，共享页重复计数。' + ('沿用本人确认的本机预算。' if candidate else '性能阈值待人工确认。'))
 
 
 def main(paths):

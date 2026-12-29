@@ -203,7 +203,7 @@ test('DUAL-01 确认映射缺卡或丢失活动工作时不显示部分清单',t
   }
 })
 
-test('DUAL-01 只读检查不枚举历史、打开文件或拉起程序，入口探测只核对六个固定名字',t=>{
+test('DUAL-01 只读检查不枚举历史、打开文件或拉起程序，入口探测只核对本平台固定名称',t=>{
   const {project,publish,service,current}=setup(t)
   const view=project('无外部历史')
   publish(view)
@@ -212,7 +212,10 @@ test('DUAL-01 只读检查不枚举历史、打开文件或拉起程序，入口
   // 正式检查使用运行器的空 PATH。另用唯一的新空目录核对工具探测，观察器不接触系统目录、其他程序或历史。
   const paths:string[]=[],unexpected:string[]=[]
   const stat=fs.statSync
-  const allow=['codex','agy'].flatMap(base=>['.exe','.cmd','.bat'].map(ext=>join(dir,base+ext)))
+  // Windows 逐个检查六个带后缀的入口，Mac 只查两个无后缀文件，其他平台继续禁止探测。
+  const names=process.platform==='win32'?['codex.exe','codex.cmd','codex.bat','agy.exe','agy.cmd','agy.bat']:
+    process.platform==='darwin'?['codex','agy']:[]
+  const allow=names.map(name=>join(dir,name))
   try {
     t.mock.method(fs,'statSync',(path:fs.PathLike,options:fs.StatOptions)=>{
       paths.push(String(path))
@@ -229,8 +232,10 @@ test('DUAL-01 只读检查不枚举历史、打开文件或拉起程序，入口
     const result=service.handle(bound)
     assert.equal(result.engineCheck?.steps.length,3)
     assert.deepEqual(paths,[])
+    checkTools('相对路径')
+    assert.deepEqual(paths,[])
     checkTools(dir)
-    assert.deepEqual(paths,process.platform==='win32'?allow:[])
+    assert.deepEqual(paths,allow)
     assert.deepEqual(unexpected,[])
   } finally {
     t.mock.restoreAll()

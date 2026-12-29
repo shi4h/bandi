@@ -1,6 +1,7 @@
 #requires -Version 7.4
-# 仅核对本轮全新 Windows 测试包。Stage 是临时根的直接子目录，实窗与并排验收不能混用。
-param([Parameter(Mandatory)][string] $Stage, [switch] $Trial, [switch] $Accept)
+# 仅核对本轮全新 Windows 安装包。Stage 是临时根的直接子目录，原生工作台与实窗验收不能混用。
+[CmdletBinding(PositionalBinding=$false)]
+param([Parameter(Mandatory)][string]$Stage, [switch]$Trial, [Parameter(ValueFromRemainingArguments)][string[]]$Purpose=@())
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -9,17 +10,51 @@ $ProgressPreference = 'SilentlyContinue'
 $script:phase = '临时目录'
 
 # 独立固定预期值，不能借用构造端数据或待核包内字段选择模式。长短名、用户标记和回执根逐一绑定。
-if ($Trial -and $Accept) { throw '实窗与并排验收不能共用安装目标。' }
-$script:expectedPackage = if ($Accept) {
-    @{File='Bandi-W19-accept.msi'; Name='Bandi W19 Acceptance'; Feature='BandiAcceptance'; Folder='BandiAcceptanceFolder'
-        Destination='BANDIA19|BandiW19Acceptance'; Registry='Software\Bandi\W19Acceptance\Components'; Root='LocalAppDataFolder/BandiW19Acceptance'}
-} elseif ($Trial) {
-    @{File='Bandi-W19-trial.msi'; Name='Bandi W19 Trial'; Feature='BandiTrial'; Folder='BandiTrialFolder'
-        Destination='BANDIT19|BandiW19Trial'; Registry='Software\Bandi\W19Trial\Components'; Root='LocalAppDataFolder/BandiW19Trial'}
-} else {
-    @{File='Bandi-W19-preview.msi'; Name='Bandi W19 Preview'; Feature='BandiPreview'; Folder='BandiPreviewFolder'
-        Destination='BANDIW19|BandiW19Preview'; Registry='Software\Bandi\W19Preview\Components'; Root='LocalAppDataFolder/BandiW19Preview'}
+# 保留旧测试脚本用 -Trial 布尔值切换实窗和预览的调用。验收用途单独核定，禁止与该布尔开关混用。
+foreach ($key in $PSBoundParameters.Keys) {
+    if ($key -cnotin @('Stage','Trial','Purpose')) { throw '安装参数不明。' }
 }
+# 单一用途只认完整开关；重复、未知及显式传假的候选不能回退到另一产品。
+if ($Purpose.Count -gt 1 -or ($Purpose.Count -eq 1 -and ($PSBoundParameters.ContainsKey('Trial') -or
+    $Purpose[0] -cnotin @('-Accept','-Candidate','-Candidate2','-Candidate3','-Candidate4','-Candidate5','-Candidate6','-Candidate7','-Candidate8','-Native')))) {
+    throw '安装包用途不明或混用。'
+}
+$ProductMode = if ($Trial) { '-Trial' } elseif ($Purpose.Count) { $Purpose[0] } else { 'preview' }
+# 所有产品的固定长短名独立列出，未知代次没有可推算的升级号或回退位置。
+$script:expectedPackage = @{
+    # 独立核对原生工作台的目录、功能、用户标记与升级号，防止旧候选的同版本号被当成新工作台。
+    '-Native' = @{File='Bandi-Native.msi'; Name='Bandi Native Workbench'; Feature='BandiNative'; Folder='BandiNativeFolder'
+        Destination='BANDIN01|BandiNativeWorkbench'; Registry='Software\Bandi\Native\Components'
+        UpgradeCode='{A59021D4-30E5-493E-BB63-72EBD6A54DDE}'; Root='LocalAppDataFolder/BandiNativeWorkbench'}
+    '-Candidate8' = @{File='Bandi-W20-r8.msi'; Name='Bandi W20 Candidate 8'; Feature='BandiCandidate8'; Folder='BandiCandidate8Folder'
+        Destination='BANDIR80|BandiW20Candidate8'; Registry='Software\Bandi\W20Candidate8\Components'
+        UpgradeCode='{2F294B6B-CCE1-4AF6-BD7E-BD1D1ABD79E5}'; Root='LocalAppDataFolder/BandiW20Candidate8'}
+    '-Candidate7' = @{File='Bandi-W20-r7.msi'; Name='Bandi W20 Candidate 7'; Feature='BandiCandidate7'; Folder='BandiCandidate7Folder'
+        Destination='BANDIR70|BandiW20Candidate7'; Registry='Software\Bandi\W20Candidate7\Components'
+        UpgradeCode='{40F1C60B-A3AF-463D-9770-D8C69343B835}'; Root='LocalAppDataFolder/BandiW20Candidate7'}
+    '-Candidate6' = @{File='Bandi-W20-r6.msi'; Name='Bandi W20 Candidate 6'; Feature='BandiCandidate6'; Folder='BandiCandidate6Folder'
+        Destination='BANDIR60|BandiW20Candidate6'; Registry='Software\Bandi\W20Candidate6\Components'
+        UpgradeCode='{311AE4A6-14FD-4B43-94E0-51A909A9B804}'; Root='LocalAppDataFolder/BandiW20Candidate6'}
+    '-Candidate5' = @{File='Bandi-W20-r5.msi'; Name='Bandi W20 Candidate 5'; Feature='BandiCandidate5'; Folder='BandiCandidate5Folder'
+        Destination='BANDIR50|BandiW20Candidate5'; Registry='Software\Bandi\W20Candidate5\Components'
+        UpgradeCode='{F9AE4D3A-609B-4EF1-BC52-690AA5CA6297}'; Root='LocalAppDataFolder/BandiW20Candidate5'}
+    '-Candidate4' = @{File='Bandi-W20-r4.msi'; Name='Bandi W20 Candidate 4'; Feature='BandiCandidate4'; Folder='BandiCandidate4Folder'
+        Destination='BANDIR40|BandiW20Candidate4'; Registry='Software\Bandi\W20Candidate4\Components'
+        UpgradeCode='{1B20AD9C-0287-4B14-81EE-7F28E51E2A4A}'; Root='LocalAppDataFolder/BandiW20Candidate4'}
+    '-Candidate3' = @{File='Bandi-W20-r3.msi'; Name='Bandi W20 Candidate 3'; Feature='BandiCandidate3'; Folder='BandiCandidate3Folder'
+        Destination='BANDIR30|BandiW20Candidate3'; Registry='Software\Bandi\W20Candidate3\Components'
+        UpgradeCode='{6EBB5869-339B-44AE-B5F2-24092A88C7B2}'; Root='LocalAppDataFolder/BandiW20Candidate3'}
+    '-Candidate2' = @{File='Bandi-W20-r2.msi'; Name='Bandi W20 Candidate 2'; Feature='BandiCandidate2'; Folder='BandiCandidate2Folder'
+        Destination='BANDIR20|BandiW20Candidate2'; Registry='Software\Bandi\W20Candidate2\Components'; Root='LocalAppDataFolder/BandiW20Candidate2'}
+    '-Candidate' = @{File='Bandi-W20-candidate.msi'; Name='Bandi W20 Candidate'; Feature='BandiCandidate'; Folder='BandiCandidateFolder'
+        Destination='BANDIC20|BandiW20Candidate'; Registry='Software\Bandi\W20Candidate\Components'; Root='LocalAppDataFolder/BandiW20Candidate'}
+    '-Accept' = @{File='Bandi-W19-accept.msi'; Name='Bandi W19 Acceptance'; Feature='BandiAcceptance'; Folder='BandiAcceptanceFolder'
+        Destination='BANDIA19|BandiW19Acceptance'; Registry='Software\Bandi\W19Acceptance\Components'; Root='LocalAppDataFolder/BandiW19Acceptance'}
+    '-Trial' = @{File='Bandi-W19-trial.msi'; Name='Bandi W19 Trial'; Feature='BandiTrial'; Folder='BandiTrialFolder'
+        Destination='BANDIT19|BandiW19Trial'; Registry='Software\Bandi\W19Trial\Components'; Root='LocalAppDataFolder/BandiW19Trial'}
+    'preview' = @{File='Bandi-W19-preview.msi'; Name='Bandi W19 Preview'; Feature='BandiPreview'; Folder='BandiPreviewFolder'
+        Destination='BANDIW19|BandiW19Preview'; Registry='Software\Bandi\W19Preview\Components'; Root='LocalAppDataFolder/BandiW19Preview'}
+}[$ProductMode]
 
 # 输入必须是规范绝对路径。先查父级和链接，再打开本次两个固定文件，拒绝通过别名切换测试根。
 function Assert-PreviewStage([string] $Root) {
@@ -144,7 +179,7 @@ function Assert-PreviewIdentity($Database, $Seen) {
     $summary = $Database.SummaryInformation(0)
     try {
         $expected = @{ 1='1252'; 2='Installation Database'; 3=$script:expectedPackage.Name; 4='Bandi'; 7='x64;1033'
-            14='500'; 15='10'; 18='Bandi W19'; 19='2' }
+            14='500'; 15='10'; 18=$(if ($ProductMode.StartsWith('-Candidate',[StringComparison]::Ordinal)) { 'Bandi W20' } else { 'Bandi W19' }); 19='2' }
         foreach ($index in $expected.Keys) {
             if (!$expected[$index].Equals([string]$summary.Property($index))) { throw '安装摘要不符' }
         }
@@ -153,6 +188,11 @@ function Assert-PreviewIdentity($Database, $Seen) {
     # 仅保留默认按用户安装所需属性。外加 ALLUSERS 或变更目录的属性都会改变实际范围。
     $fixed = @{ ProductName=$script:expectedPackage.Name; ProductVersion='0.1.0'; ProductLanguage='1033'
         Manufacturer='Bandi'; INSTALLLEVEL='1'; ARPNOMODIFY='1' }
+    # 从第三候选起按本档核对独立升级号。纳入同一个去重集合，拒绝复用为包、产品或组件标识。
+    if ($script:expectedPackage.ContainsKey('UpgradeCode')) {
+        $fixed.UpgradeCode = $script:expectedPackage.UpgradeCode
+        Assert-PreviewGuid $Seen $fixed.UpgradeCode
+    }
     $properties = Read-PreviewRows $Database 'Property' @('Property','Value') ($fixed.Count + 1)
     foreach ($name in $fixed.Keys) { Assert-PreviewRow $properties @($name,$fixed[$name]) }
     Assert-PreviewGuid $Seen $properties['ProductCode'][1]

@@ -5,7 +5,7 @@ import type {Mutation} from './useQueue'
 export type Controls={scopeId?:string,disabled:boolean,submit:(command:Mutation,lane?:string)=>void}
 export type Choice={action:QueueAction|'follow',row:QueueRow,group:QueueGroup}|{action:'taskPause',group:QueueGroup}
 type GroupProps=Controls&{group:QueueGroup,choose:(choice:Choice)=>void,selected?:Choice,
-  hasDraft:(scopeId:string|undefined,lane:string)=>boolean}
+  hasDraft:(scopeId:string|undefined,lane:string)=>boolean,read?:(itemId:string)=>void,opened?:string}
 export const actionNames={pause:'暂停',stop:'打断',resume:'恢复',retry:'重试',withdraw:'撤回',taskPause:'暂停任务'}
 const results:Record<QueueSignal,string>={done:'模拟完成',failed:'模拟失败',stopped:'模拟已停止',unknown:'模拟待核实',
   received:'模拟已接收',started:'模拟已启动',notStarted:'模拟未启动'}
@@ -61,7 +61,7 @@ function draftAnchors({group,scopeId,hasDraft}:GroupProps){
 /** 依照 row 的实际位置和可用动作展示回合。saved 只决定旧稿入口，可否续发仍由服务核定。 */
 function QueueItem(props:GroupProps&{row:QueueRow,saved:boolean}){
   const {row,group,disabled,choose,selected,saved}=props
-  const focused=selected&&'row' in selected&&selected.row.itemId===row.itemId
+  const focused=props.opened===row.itemId||selected&&'row' in selected&&selected.row.itemId===row.itemId
   // 仅展示服务当前允许的短原文，不能从历史草稿补齐失权项或重复呈现首步已有目标。
   const preview=row.inputPreview
   const repeated=group.rows[0]===row&&(preview===row.title||preview===group.goal)
@@ -75,6 +75,8 @@ function QueueItem(props:GroupProps&{row:QueueRow,saved:boolean}){
     <div className="spread">
       <small>{row.since&&new Date(row.since).toLocaleString('zh-CN')}</small>
       <div className="row queueButtons">
+        {row.reading&&props.read&&<button className="link" disabled={disabled}
+          onClick={()=>props.read!(row.itemId)}>{row.reading==='receipt'?'核对只读签收':row.reading==='result'?'查看答复':group.taskId?'核对只读步骤':'核对普通问题'}</button>}
         {row.canFollow&&<button className="link" disabled={disabled}
           onClick={()=>choose({action:'follow',row,group})}>下一条</button>}
         {saved&&!row.canFollow&&<button className="link" disabled={disabled}

@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import type {ActionEntry,ActionKind,AuthCommand,AuthDesk,AuthTarget} from '../shared/auth'
 
-type Intent={op:'propose',kind:ActionKind}|{op:'decide',approvalId:string,allow:boolean,reason:string}
+type Intent={op:'propose',kind:ActionKind}|{op:'decide',approvalId:string,allow:boolean,reason:string,followUp?:'command'|'undo'}
 type Screen={desk?:AuthDesk,error?:string,waiting?:string,changed?:boolean,checking?:boolean}
 const warnings:Record<string,string>={
   SCOPE_DENIED:'当前步骤或目录已无权访问，请回原项目核对。',
@@ -79,12 +79,13 @@ export function useActionPanel(initial:AuthTarget) {
     return ()=>{sequence.current++;release?.()}
   },[read,target])
 
-  /** 只发送用户当下看到的申请号或可选动作及核对印记。拒绝和允许都只对最后一份未过期的申请有效。 */
+  /** 只提交当前页 desk 核实的操作。拒测后的预览必须另行选择，不能把原意图或旧窗口权限交给下一份申请。 */
   async function act(desk:AuthDesk,intent:Intent) {
     if (submitting.current||visible.current!==desk) return
     const entry=desk.entries.at(-1)
     if (intent.op==='decide') {
       if (entry?.state!=='pending'||entry.approvalId!==intent.approvalId||expired(entry)) return
+      if(intent.followUp&&(!desk.allowFollowUp||entry.kind!=='command'||intent.allow))return
     } else if (!desk.available.includes(intent.kind)) return
     // 在第一次异步调用前锁住按钮，防止连点绕过渲染时差。即使允许也必须等独立回执才能说明是否执行。
     submitting.current=true

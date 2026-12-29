@@ -1,12 +1,15 @@
-import {createHash} from 'node:crypto'
+import {nativeTools} from './nativeMode'
+import {createHash,randomUUID} from 'node:crypto'
 import {TaskDesk,type TaskHarness} from './taskDesk'
 import {isDeepStrictEqual} from 'node:util'
 import {applyCard} from './cardReceipts'
 import {listMemories} from './memory'
+import {nativePersonalSelectionEnabled,personalSelectionEnabled} from './memoryInput'
 import {Delivery} from './delivery'
 import {historySource} from './history'
 import {Questions,type Provider} from './question'
 import {preview} from './sources'
+import {projectCatalog} from './projectContext'
 import {actions,type Answer,type Action} from '../shared/local'
 import type {Records} from './records'
 
@@ -35,11 +38,25 @@ export class Channel {
   private questions:Questions
   private tasks:TaskDesk
 
-  /** 执行器归服务持有，切换视图不影响在途请求。未注入经过验证的提供方时仅可核对。 */
-  constructor(private records:Records,provider?:Provider,harness?:TaskHarness) {
+  /** 绑定服务连接和独立问答、任务资格。可选 accepted 仅观测本机受理时刻，不携带正文，切换视图不重建执行器。 */
+  constructor(private records:Records,provider?:Provider,harness?:TaskHarness,accepted?:()=>void) {
     this.tasks=new TaskDesk(records,harness)
-    this.delivery=new Delivery(records)
+    this.delivery=new Delivery(records,accepted)
     this.questions=new Questions(records,this.delivery,provider)
+  }
+
+  /** 只让绑定中的个人对话发起付费核验。只查状态不发题，独立文档不继承本题的问答资格或占用。 */
+  canVerifyPersonal(action:'verify'|'status'|'document'='verify') {
+    if(this.closed)return false
+    if(!this.records.chatIsolation)return true
+    if(!this.bound)return false
+    try {
+      // 订阅键在服务内用已验证的视图和地址构造，不信任页面回传“当前对话”或角色名称。
+      const [,scopeId,chatId]=JSON.parse(this.bound)
+      const chat=this.records.locate({scopeId,chatId})
+      // 未决时页面会隐藏按钮，但旧视图仍可能点到验证。发出核验题之前重复检查本聊天，不影响另一份工作。
+      return chat.isolation==='personal'&&(action!=='verify'||chat.pending===0)
+    } catch {return false}
   }
 
   /** 服务关闭后拒绝迟到的模型回包；单纯的窗口解绑不能调用此方法。 */
@@ -87,6 +104,12 @@ export class Channel {
   /** 视图序号仅在所属聊天内比较。落后时返回完整快照，超前时拒绝。 */
   private dispatch(action:Action,paths:string[]):HostAnswer {
     const {requestId}=action
+    // 只按构建标记拦截曾使已绑定的独立项目管理器连原视图都不能读取。先验真实宿主对象，
+    // 下方仍核视图、修订和项目归属。未注册管理器的旧问答及验收包不能借共享协议创建任务。
+    if(action.op==='agent'&&(!this.records.projects||!this.records.agents))throw Error('INVALID_REQUEST')
+    const local=nativeTools&&!!this.records.projects
+    if(!local&&(action.op==='project.add'||action.op==='project.remove'||action.op==='source.pick'&&action.project||
+      action.op==='draft.save'&&['Gemini','development','review'].includes(action.engine)))throw Error('INVALID_REQUEST')
     if (action.op==='workspace.open') {
       this.questions.reset()
       this.tasks.reset()
@@ -119,13 +142,61 @@ export class Channel {
          WHERE r.id=? AND r.scope=? AND r.chat=? AND (h.requestId IS NULL OR
            (h.scope=r.scope AND h.chat=r.chat AND h.bot=? AND h.permission=? AND h.skill=? AND h.skillRevision=?))`)
         .get(action.lookup,scopeId,chatId,current.botId,current.permission,current.skill,current.skillRevision):undefined
-      return {requestId,viewId,history,snapshot:this.records.snapshot(action),accepted:found?Number(found.revision):undefined}
+      // Windows 仅在个人问答显示本题选择，不能据此借用下方 chat.create 的验收入口。
+      const selectable=personalSelectionEnabled(this.records)||nativePersonalSelectionEnabled(this.records,current)
+      const capability=selectable?{memorySelection:true as const}:{}
+      const answer:Answer={...capability,requestId,viewId,history,snapshot:this.records.snapshot(action),accepted:found?Number(found.revision):undefined}
+      if(current.project) {
+        // 目录离线仍可查看历史和移除关联。只在订阅时列文件名，历史轮询和草稿保存都不扫盘。
+        try {answer.projectPaths=projectCatalog(current.project).paths}
+        catch {answer.reason='项目目录不可读或已被替换，请检查文件夹并重新添加。'}
+      }
+      return answer
     }
     // 旧页面即使仍有资源标识也不能回查或改动当前草稿。
     if (key!==this.bound) throw Error('SCOPE_DENIED')
+    if(action.op==='agent') {
+      const agents=this.records.agents
+      // 绑定后的当前视图才有权派发。强隔离草稿不能借任务命令改道发给本机客户端。
+      if(current.isolation==='system')throw Error('SCOPE_DENIED')
+      if(!agents||paths.length)throw Error('INVALID_REQUEST')
+      const consumes=action.command.kind==='start'||action.command.kind==='steer'
+      if(consumes&&revision!==current.revision)throw Error('REVISION_CONFLICT')
+      // 由 Mac 管理器核对原号并决定是否消费草稿。只有实际受理才更换本地快照。
+      const agent=agents.handle(current,action.command,requestId)
+      if(consumes&&agent.accepted) {
+        this.questions.reset()
+        return {requestId,viewId,agent,snapshot:this.records.snapshot(action,false)}
+      }
+      return {requestId,viewId,agent}
+    }
+    if (action.op==='chat.create') {
+      if (paths.length||!personalSelectionEnabled(this.records)) throw Error('SCOPE_DENIED')
+      this.questions.reset()
+      return this.createChat(action)
+    }
+    if(action.op==='project.add'||action.op==='project.remove') {
+      const projects=this.records.projects
+      if(!projects||current.revision!==revision)throw Error('INVALID_REQUEST')
+      let openChatId=chatId
+      if(action.op==='project.add') {
+        if(paths.length!==1)throw Error('INVALID_REQUEST')
+        openChatId=projects.add(scopeId,current.botId,paths[0])
+      } else {
+        if(!current.chats.some(chat=>chat.project&&chat.chatId===action.projectId))throw Error('SCOPE_DENIED')
+        if(this.records.agents?.busy(action.projectId))throw Error('OUTCOME_UNKNOWN')
+        projects.remove({scopeId,chatId:action.projectId})
+        if(chatId===action.projectId)openChatId=current.chats[0].chatId
+      }
+      this.questions.reset()
+      return {requestId,viewId,openChatId}
+    }
     // 重送已受理的意图可查回原回执，即使当前已有新稿件也不能再次清稿。
     if (action.op==='chat.send') return this.questions.send(action)
     if (action.op==='source.replace'||action.op==='draft.save') {
+      // 主会话和本地项目可使用个人分工，资料联系人和中转不能保存这种草稿目标。
+      if (action.op==='draft.save'&&(action.engine==='development'||action.engine==='review')&&
+          (!this.records.personalRoles||(!current.project&&current.title!=='主会话'))) throw Error('INVALID_REQUEST')
       const answer=this.change(action,current.revision)
       if (answer.accepted!==current.revision) this.questions.reset()
       return answer
@@ -143,7 +214,11 @@ export class Channel {
         return {requestId,viewId,task,status}
       }
       // 撤销返回重新核权后的当前列表，不缓存用户记忆正文或复活旧版本。
-      if (action.op==='memory.revoke') return {requestId,viewId,memories:listMemories(this.records,action,current.botId)}
+      if (action.op==='memory.revoke') {
+        // 撤销原来只更新列表，旧核对可能仍留在窗口。立即作废确认，已受理的守卫会再次核对原决定。
+        if (!replayed) this.questions.reset()
+        return {requestId,viewId,memories:listMemories(this.records,action,current.botId)}
+      }
       return memory?{requestId,viewId,memory}:{requestId,viewId}
     }
     if (revision!==current.revision) throw Error('REVISION_CONFLICT')
@@ -195,7 +270,10 @@ export class Channel {
       sources.clear()
       return {requestId,viewId,snapshot}
     }
-    if (action.op==='source.pick') return {requestId,viewId,snapshot,previews:sources.pick(paths)}
+    if (action.op==='source.pick') {
+      if(action.project&&(!this.records.personalDefault||current.project||current.title!=='主会话'))throw Error('INVALID_REQUEST')
+      return {requestId,viewId,snapshot,previews:sources.pick(paths,action.project)}
+    }
     const row=sources.lookup(action,action.id)
     return {requestId,viewId,snapshot,previews:[preview(row.path,row.id,row.version)]}
   }
@@ -212,6 +290,48 @@ export class Channel {
     if (file.error || file.name!==source.name || parts.length!==1)
       return {requestId,viewId,previews:[{...source,parts:[],error:file.error??'无法核实原始出处'}]}
     return {requestId,viewId,previews:[{...file,parts}]}
+  }
+
+  /** 在同一有效个人任职创建空对话。只保存本机新编号，原草稿、资料、引擎覆盖和任务均不继承。 */
+  private createChat(action:Extract<Action,{op:'chat.create'}>):Answer {
+    const {db}=this.records
+    const {requestId,viewId,scopeId,chatId,revision,requireSystemIsolation}=action
+    // 未启用该能力的宿主不能悄悄创建普通聊天。原聊天不修改，只有本人主动新建才绑定额外限制。
+    if(requireSystemIsolation&&!this.records.chatIsolation)throw Error('SCOPE_DENIED')
+    db.exec('BEGIN IMMEDIATE')
+    let created:string
+    try {
+      const state=this.records.locate(action)
+      // 回执只认可同一份创建意图和有效任职。重查只能打开原新对话，不再生成第二条。
+      const {botId,permission}=state
+      const intent=[action.op,scopeId,chatId,revision,botId,permission]
+      // 未选择额外要求时沿用原意图，同号切换为严格要求必须冲突，不能返回原普通会话。
+      if(requireSystemIsolation)intent.push('system')
+      const digest=createHash('sha256').update(JSON.stringify(intent)).digest('hex')
+      const receipt=db.prepare('SELECT digest,scope,chat FROM receipts WHERE id=?').get(requestId)
+      if (receipt) {
+        if (receipt.digest!==digest||receipt.scope!==scopeId) throw Error('REQUEST_CONFLICT')
+        created=String(receipt.chat)
+        this.records.locate({scopeId,chatId:created})
+      } else {
+        // 每次据已提交的本地清单确定序号，不从标题匹配身份，也不自动联系客户端。
+        if (revision!==state.revision) throw Error('REVISION_CONFLICT')
+        created=randomUUID()
+        const prefix=requireSystemIsolation?'本机草稿 ':'新对话 '
+        const title=prefix+(state.chats.filter(chat=>chat.title.startsWith(prefix)).length+1)
+        db.prepare('INSERT INTO chats(scope,id,bot,title) VALUES(?,?,?,?)').run(scopeId,created,botId,title)
+        // 策略、聊天和首次回执同事务，不能出现新会话可见但策略尚未生效的中间状态。
+        if(this.records.chatIsolation)db.prepare('INSERT INTO chat_isolation VALUES(?,?,?)')
+          .run(scopeId,created,requireSystemIsolation?'system':'personal')
+        db.prepare('INSERT INTO receipts VALUES(?,?,0,?,?)').run(requestId,digest,scopeId,created)
+      }
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+    // 仅让窗口定位，正式订阅按当前权限读取新聊天；旧视图不得在重查时带回新聊天正文。
+    return {requestId,viewId,createdChatId:created}
   }
 
   /** 提交预期修订并保存受理凭据。同一请求可查回原修订，异内容不得重放。 */

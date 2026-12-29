@@ -70,10 +70,10 @@ def _check(packet, exchange):
     return current
 
 
-def _proof(report, width, *, drift=False):
+def _proof(report, width, *, drift=False, desk=False):
     """按原阶段分别核实审批和二版实窗。只接受已逐项核实的固定键值，拒绝额外诊断、旧凭据与同名截图。"""
     require(set(report) == {'evidence', 'settled', 'delivered'}, 'REPORT')
-    approval = _confirmed('allow-command', dict(evidence=report['evidence'], settled=report['settled']), delivery_width=width)
+    approval = _confirmed('allow-command', dict(evidence=report['evidence'], settled=report['settled']), delivery_width=width, desk=desk)
     expected = dict(宽度=width, 高度=900, 窗口=1, 布局核对=True, 原任务不变=True, 分工版=1,
                     写入=1, 命令启动=1, 命令正常退出=1, 用户备注保留=True, 服务约定未变=True, 虚构用例单独新增=True,
                     首版=dict(阶段='已退回', 测试项=1, 原回执一致=True, 独立复核=False, 已提交=False),

@@ -59,7 +59,9 @@ function baseline(db:DatabaseSync,scope:string,{taskId,baseVersion}:Decision):Cu
 }
 
 /** 将一份操作事实和其原始依据一起登记，不把时间、请求受理或方案保存当成接收或验证证据。 */
-function record(db:DatabaseSync,scope:string,d:Decision,event:{kind:keyof typeof actions,detail:string,proof:object}) {
+export function record(db:DatabaseSync,scope:string,d:Decision,event:{kind:keyof typeof actions,detail:string,proof:object}) {
+  // 只供原任务的本地事务登记，签收和本版逐行核对不能脱离各自的调用、原件核验单独提交。
+  if(!db.isTransaction)throw Error('INVALID_REQUEST')
   const {taskId,baseVersion,draftId,requestId}=d
   db.prepare(`INSERT INTO plan_events(scope,taskId,version,draftId,requestId,kind,detail,proof)
     VALUES(?,?,?,?,?,?,?,?)`).run(scope,taskId,baseVersion,draftId,requestId,event.kind,event.detail,JSON.stringify(event.proof))
@@ -201,6 +203,12 @@ export function requiredStarts(db:DatabaseSync,scope:string,taskId:string,proof:
 
 /** 已有执行尝试必须同时取得执行者明确接收和独立停止依据。未启动工作仅由用户核对新版。 */
 function requireReceipts(db:DatabaseSync,scope:string,d:Publish,change:Recorded) {
+  // 未启动的文字任务曾可在独立签收失联时直接换版，导致同一补充重复外发。仅限已主动预留的签收，
+  // 保留原占用和冻结等待核实，不改变无此功能的旧库、没有发起签收的草案及已有项目停止证明。
+  if(isIsolatedProject(db)&&db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='queue_read_receipts'").get()&&
+    db.prepare(`SELECT 1 FROM queue_read_receipts r LEFT JOIN queue_calls c ON c.attemptId=r.call
+      WHERE r.draftId=? AND (c.state IS NOT 'ended' OR c.scope IS NOT ? OR c.taskId IS NOT ?)`)
+      .get(change.draftId,scope,d.taskId))throw Error('OUTCOME_UNKNOWN')
   const started=requiredStarts(db,scope,d.taskId,change.proof)
   const checks=db.prepare(`SELECT kind,json_extract(proof,'$.origin') AS origin FROM plan_events WHERE scope=? AND taskId=? AND draftId=?
     AND version=? AND kind IN ('received','stopped')`).all(scope,d.taskId,d.draftId,change.version)

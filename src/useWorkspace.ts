@@ -1,8 +1,9 @@
 import {useEffect,useRef,useState} from 'react'
 import {matches} from '../shared/view'
+import {cliEngines,containsWindowsPath,type AgentCommand,type AgentReply,type AgentStart} from '../shared/agent'
 import {useExitDrafts} from './useExitDrafts'
 import type {Review} from '../desktop/question'
-import type {Action,HistoryPage,LocalBridge,Snapshot,View} from '../shared/local'
+import type {Action,HistoryPage,LocalBridge,Snapshot,ToolSettings,View} from '../shared/local'
 
 declare global {interface Window {bandi:LocalBridge}}
 type Draft=Snapshot['draft']
@@ -44,10 +45,35 @@ const taskErrors:Record<string,string>={
   OUTCOME_UNKNOWN:'任务结果待核实，请关闭后查看原任务。'
 }
 
+/** 只识别 Windows 的本机工作台。旧验证桥与本机客户端互斥，不能用同名模型或系统平台猜测发送路径。 */
+export function nativeDocumentWindow() {
+  const bridge=window.bandi
+  return !!bridge.tools&&!bridge.nativeWindowControls&&!bridge.documentCheck&&!bridge.codex&&!bridge.projectRun
+}
+
+/** 原答复 item 须由服务证明来自可成文的本机问答。两种个人入口共用资料整理任职，不按会话标题筛选。 */
+export function nativeDocumentSource(item:HistoryPage['items'][number],data?:Snapshot) {
+  return nativeDocumentWindow()&&item.nativeDocument===true&&item.state==='completed'&&item.engine==='Codex'&&
+    !!item.text.trim()&&!!item.sources.length&&!item.projectFiles?.length&&data?.skill==='organize'&&
+    !data.project&&data.isolation!=='system'
+}
+
+/** 模型可用性与旧文档的阅读权分开。要求 tools 和 data 同时指向本人已选的 Codex，给定 model 时另核成文角色。 */
+export function nativeDocumentReady(tools?:ToolSettings,data?:Snapshot,model?:string) {
+  if(!nativeDocumentWindow()||tools?.choice!=='Codex'||!tools.versions.Codex||data?.defaultEngine!=='Codex'||
+    data.target.engine!=='Codex'||data.skill!=='organize'||data.project||data.isolation==='system')return false
+  // 对齐服务端的文档角色解析。不能拿问答时暂选的模型、调用失败的客户端或历史别名代填当前设置。
+  const role=tools.roles.docs
+  if(role?.engine&&role.engine!=='Codex')return false
+  return model===undefined||model===(role?.engine==='Codex'&&role.model||'客户端默认')
+}
+
 /** 只展示同一草稿的完整四项结论。页面据此开放确认按钮，实际受理时仍由本地服务复验。 */
 function destination(review?:Review,data?:Snapshot) {
-  if (!data || data.pending || !review?.delivery || review.scopeId!==data.scopeId ||
+  if (!data || data.isolation==='system' || data.pending || !review?.delivery || review.scopeId!==data.scopeId ||
     review.chatId!==data.chatId || review.revision!==data.revision) return
+  // 原生桥只接受原生核对号，即使旧中转的核对结果仍有时效，也不能在当前入口继续使用。
+  if(window.bandi.tools&&!review.delivery.cli)return
   // 缺项或重复的通过记录不能替代某个未核实的条件。
   const checks=review.checks
   if (checks.length===4 && new Set(checks.map(check=>check.id)).size===4 &&
@@ -68,22 +94,48 @@ function latestPage(previous:HistoryPage,page:HistoryPage):HistoryPage {
   return {before:previous.before,items:[...previous.items.slice(0,index),...items]}
 }
 
+/** 对照工具设置 tools 和当前视图 data，返回原生发送受阻原因。普通工作台仍按原核对号受理。 */
+function clientNotice(tools?:ToolSettings,data?:Snapshot) {
+  if(!window.bandi.tools)return ''
+  if(!tools)return '尚未取得客户端状态，请在右上角设置中重新检测。'
+  // 旧偏好失效时，快照里的 Bot 默认值不能代表本人选好了客户端。只承认本机检测清单内的明确选择。
+  const choice=cliEngines.find(name=>tools.choice===name)
+  if(!choice)return '请在右上角设置中选择本机客户端。可继续保存草稿。'
+  if(!tools.versions[choice])return '未检测到 '+choice+'，请重新检测或选择其他本机客户端。'
+  if(data?.defaultEngine!==choice)return '当前对话尚未同步默认客户端，请重新打开对话。'
+  return ''
+}
+
 /** 同一视图串行保存。服务不可用时只保留当前输入，恢复后先比对持久化的草稿与修订号。 */
 export function useWorkspace() {
   const [data,setData]=useState<Snapshot>()
+  const [tools,setTools]=useState<ToolSettings>()
+  const clientIssue=clientNotice(tools,data)
+  const [projectPaths,setProjectPaths]=useState<string[]>([])
+  const [questions,setQuestions]=useState('')
+  const [recentProject,setRecentProject]=useState('')
   const [history,setHistory]=useState<HistoryPage>({items:[]})
   const [error,setError]=useState('')
   const [reason,setReason]=useState('')
   const [review,setReview]=useState<Review>()
+  const [memorySelection,enableSelection]=useState(false)
+  const creating=useRef(false)
   const edited=useRef(0)
   const [switching,setSwitching]=useState(false)
   const [busy,setBusy]=useState(true)
+  const [sending,setSending]=useState(false)
+  const [queued,setQueued]=useState<{generation:number;edited:number;folder?:AgentStart}>()
+  const saving=useRef(false)
+  const submitting=useRef(false)
   const [edit,setEdit]=useState<Edit>()
   // 只跟踪尚未核实的本地写入，断线重连不推测其执行结果。
   const pending=useRef<string|undefined>(undefined)
   const active=useRef<View|undefined>(undefined)
   const generation=useRef(0)
   const draft=edit?.draft??data?.draft
+  // 目录授权只走 Windows 原生选框。普通资料问答与任务板共用此提示，不能切到另一入口带出草稿中的路径。
+  const pathIssue=window.bandi.tools&&!window.bandi.nativeWindowControls&&containsWindowsPath(draft?.body??'')
+    ?'请移除绝对路径，从左侧“添加项目”选择目录，再用项目名或相对文件名提问。':''
   const delivery=destination(review,data)
   const running=history.items.some(item=>item.state==='running')
 
@@ -143,26 +195,60 @@ export function useWorkspace() {
     return {...result,snapshot:current}
   }
 
-  /** 用户确认后只提交核对标识。同步记下请求，双击、切换或失联均不能重复发起。 */
-  async function send() {
-    const view=active.current
-    if (!view || pending.current || busy || edit || error || !delivery) return
+  /** 发送当前草稿，返回 Promise<void>。folder 只用于目录派发。Windows 资料问答仅消费用户刚确认的核对号。 */
+  async function send(folder?:AgentStart) {
+    // 原生任务和资料问答共用草稿。强隔离没有系统级证明时，仅允许保存，不能改走直接发送。
+    if(data?.isolation==='system')return
+    const direct=!!window.bandi.tools
+    if (!active.current || !data || submitting.current || error || switching) return
+    // Windows 原先确认时会再次自动核对，可能把第一次看到的收件方悄悄换掉。只用原号，失效即保稿。
+    const reviewed=direct&&!window.bandi.nativeWindowControls
+    if(reviewed&&(folder||edit||!delivery||saving.current))return
+    if (direct) {
+      // 保存期间排队的回车也须复核当前设置。失效即丢弃原发送意图，重新选择客户端后不补发。
+      if(clientIssue||pathIssue)return setReason(clientIssue||pathIssue)
+      if (running || data.pending || !draft?.body.trim()) return
+      // 回车刚好落在自动保存期间时，等修订号更新再提交同一份草稿。
+      if (saving.current) return setQueued({generation:generation.current,edited:edited.current,folder})
+    } else if (edit || !delivery) return
+    if (pending.current || busy) return
+    if(direct&&folder) {
+      const result=await agent(folder)
+      if(result.error)setReason(result.error)
+      return
+    }
+    submitting.current=true
+    setSending(direct)
     setReview(undefined)
-    if (delivery.expiresAt<=Date.now()) return setReason(expired)
     const id=generation.current
+    const before=edited.current
     setBusy(true)
     setReason('正在等待本地受理回执…')
     try {
-      const result=await submit(view,{op:'chat.send',reviewId:delivery.id})
+      let target=delivery
+      if (direct&&!reviewed) {
+        await flush()
+        if (id!==generation.current || before!==edited.current) return
+        const checked=await submit(active.current,{op:'chat.check',permission:data.permission,skillRevision:data.skillRevision})
+        if (id!==generation.current || before!==edited.current) return
+        target=destination(checked.review,checked.snapshot)
+        if (!target) return setReason(checked.reason||'发送条件未满足，已保留草稿')
+      }
+      if (!target || target.expiresAt<=Date.now()) return setReason(direct?'本次核对已过期，请重新发送':expired)
+      const result=await submit(active.current,{op:'chat.send',reviewId:target.id})
       if (id!==generation.current) return
       // 受理只清掉已核对的版本。等候回执期间输入的下一题接续新修订，由自动保存处理。
       if (result.accepted!==undefined) {
         setEdit(latest=>latest&&{...latest,revision:result.snapshot.revision})
-        setReason('已受理，请在对话记录中查看结果')
+        setReason(direct?'':'已受理，请在对话记录中查看结果')
       } else setReason(result.reason||'未受理，已保留草稿')
     } catch (cause) {
       if (id===generation.current) setReason(cause instanceof Error?cause.message:'操作未确认，请重新核对对话')
-    } finally {if (id===generation.current) setBusy(false)}
+    } finally {
+      submitting.current=false
+      setSending(false)
+      if (id===generation.current) setBusy(false)
+    }
   }
 
   /** 仅确认本次写入的文字。等待受理期间的新输入仍是待保存内容。 */
@@ -175,8 +261,24 @@ export function useWorkspace() {
     setEdit(latest=>latest===edit?undefined:latest&&{...latest,revision:result.snapshot.revision})
   }
 
-  /** 首开和重连先读取有效范围；切换前保存原对话，再整页替换，新视图不用原来的响应。 */
-  async function open(target?:Snapshot,chatId=target?.chatId) {
+  /** 创建空白个人对话。isolation 来自用户点选，只有明确要求才附加系统限制，失联不重试、不改建普通对话。 */
+  async function createChat(isolation:'personal'|'system') {
+    const view=active.current
+    if (!view||!memorySelection||error) throw Error('请重新连接')
+    const requestId=crypto.randomUUID()
+    const policy=isolation==='system'?{requireSystemIsolation:true as const}:{}
+    const result=await window.bandi.request({...view,op:'chat.create',requestId,...policy})
+    // 旧聊天订阅仍在，不能把新编号与旧草稿合并。正式读取仍通过独立订阅。
+    if (view!==active.current||result.error||result.viewId!==view.viewId||result.requestId!==requestId||
+        !result.createdChatId||result.createdChatId===view.chatId) throw Error('新对话待核实')
+    return {chatId:result.createdChatId,revision:0}
+  }
+
+  /** 首开和重连先读取有效范围。切换或新建均先保存原对话，只有本人主动新建才请求新的聊天编号。 */
+  async function open(target?:Snapshot,chatId=target?.chatId,create?:'personal'|'system') {
+    if (creating.current) return
+    if (create&&(!target||!memorySelection||busy||error)) return
+    creating.current=!!create
     setReview(undefined)
     setSwitching(true)
     const id=++generation.current
@@ -191,7 +293,8 @@ export function useWorkspace() {
       } else await flush()
       if (id!==generation.current) return
       const desired=chatId??target.chatId
-      const chat=target.chats.find(c=>c.chatId===desired)
+      const chat=create?await createChat(create):target.chats.find(c=>c.chatId===desired)
+      if (id!==generation.current) return
       if (!chat) return failure('SCOPE_DENIED')
       // 新标识防止切回后旧事件误入同名聊天。
       const view:View={op:'view.subscribe',viewId:crypto.randomUUID(),requestId:crypto.randomUUID(),
@@ -200,9 +303,14 @@ export function useWorkspace() {
       if (id!==generation.current) return
       if (result.error || !result.snapshot || !matches(view,result)) return failure(result.error)
       const current=result.snapshot
+      // 请求的系统要求只有在同一新编号上核对成功才切换。旧宿主或错误回包不允许回落成普通题。
+      if(create==='system'&&current.isolation!=='system')return failure('SCOPE_DENIED')
       active.current={...view,revision:current.revision}
+      enableSelection(result.memorySelection===true)
       // 草稿、历史和聊天地址必须来自同一次订阅，不能把上一聊天的正文带入空会话。
       setHistory(result.history??{items:[]})
+      setProjectPaths(result.projectPaths??[])
+      setReason(result.reason??'')
       setData(current)
       // 回执丢失后用户可能继续输入。仅当本聊天最近修订正是原请求时允许衔接。
       if (error && edit && edit.revision!==current.revision) {
@@ -213,7 +321,80 @@ export function useWorkspace() {
       pending.current=undefined
       setError('')
     } catch {setError(previous=>previous||offline)}
-    finally {if (id===generation.current) {setBusy(false);setSwitching(false)}}
+    finally {creating.current=false;if (id===generation.current) {setBusy(false);setSwitching(false)}}
+  }
+
+  /** 保存当前草稿后添加本地目录，或移除 projectId（可选 string）对应的项目。
+   * 返回 Promise<boolean>，仅在明确收到目标会话后重订阅，取消选框时保留原页面。 */
+  async function changeProject(projectId?:string):Promise<boolean> {
+    if(!active.current||busy||error||switching)return false
+    setBusy(true)
+    setSwitching(true)
+    setReason('')
+    const id=generation.current
+    try {
+      await flush()
+      const view=active.current
+      if(!view||generation.current!==id)return false
+      const requestId=crypto.randomUUID()
+      const result=await window.bandi.request(projectId?{...view,requestId,op:'project.remove',projectId}:
+        {...view,requestId,op:'project.add'})
+      if(active.current!==view||generation.current!==id||requestId!==result.requestId)return false
+      if(result.error) {
+        const messages:Record<string,string>={SOURCE_LIMIT:'目录中的条目过多，请选择具体的代码目录。',
+          OUTCOME_UNKNOWN:'该项目仍在回答，结束后即可移除。',SOURCE_CHANGED:'无法读取此文件夹，请选择可访问的项目目录。'}
+        throw Error(messages[result.error]??'项目操作失败，请重新打开工作台。')
+      }
+      if(!result.openChatId||result.viewId!==view.viewId)return false
+      await open(undefined,result.openChatId)
+      return true
+    } finally {
+      if(id===generation.current){setBusy(false);setSwitching(false)}
+    }
+  }
+
+  /** 提交 command（项目智能体意图），返回 Promise<AgentReply>。只在派发和追加时锁定并保存同一份草稿，
+   * 受理后的草稿版本以服务回执为准。后台轮询不能覆盖其他视图或打断输入。 */
+  async function agent(command:AgentCommand):Promise<AgentReply> {
+    if(!window.bandi.tools||!active.current||switching||error||data?.isolation==='system')return {error:'请重新打开项目。'}
+    const consume=command.kind==='start'||command.kind==='steer'
+    // 仅限制会发起调用的操作，不以当前草稿阻断查看原任务或停止已在执行的回合。
+    if((consume||command.kind==='dispatch')&&clientIssue)return {error:clientIssue}
+    if(consume&&pathIssue)return {error:pathIssue}
+    if(consume&&(busy||submitting.current))return {error:'草稿同步中，请稍后再试。'}
+    const id=generation.current
+    try {
+      if(consume) {
+        submitting.current=true
+        setBusy(true)
+        setSending(true)
+        await flush()
+      }
+      const view=active.current,requestId=crypto.randomUUID()
+      if(!view||id!==generation.current)return {error:'视图已更新。'}
+      const result=await window.bandi.request({...view,requestId,op:'agent',command})
+      if(id!==generation.current||requestId!==result.requestId||view.viewId!==result.viewId||!result.agent)
+        throw Error('OFFLINE')
+      if(consume&&result.agent.accepted) {
+        const next=result.snapshot
+        if(!next||!matches(view,result)||next.revision!==view.revision+1)throw Error('OFFLINE')
+        active.current={...view,revision:next.revision}
+        setEdit(undefined)
+        setData(next)
+        if(command.kind==='start'&&result.agent.project&&!next.project) {
+          setRecentProject(result.agent.project)
+          setQuestions('')
+        }
+        setReview(undefined)
+        setReason('')
+      }
+      return result.agent
+    } catch {
+      if(consume&&id===generation.current)setError('执行回执待核实，请重新连接检查任务。')
+      return {error:'未取得工作台回执，请检查任务记录。'}
+    } finally {
+      if(consume){submitting.current=false;setSending(false);if(id===generation.current)setBusy(false)}
+    }
   }
 
   /** 引用或检查前先同步输入。核对既不自动发送，也不代替后续受理时的授权检查。 */
@@ -238,10 +419,14 @@ export function useWorkspace() {
     } finally {setBusy(false)}
   }
 
-  /** 任务、出处与记忆只绑定当前订阅，不触发聊天草稿提交。回执丢失时只允许重新查看。 */
+  /** 任务、出处与记忆只绑定当前订阅。撤销时立即撤下已显示的核对，回执丢失也不能再点击旧票。 */
   async function card(operation:CardOperation) {
     const view=active.current
     if (!view || busy || error) throw Error('请等待当前操作结束')
+    // 只拦会取得文档许可或发起调用的动作。换客户端后仍可查看历史、保稿和处理已交付的文档。
+    if(window.bandi.tools&&(operation.op==='task.review'||operation.op==='task.confirm'||operation.op==='task.redo')&&
+      !nativeDocumentReady(tools,data))throw Error('请先在设置中选用本机 Codex，再打开原答复核对。')
+    if (operation.op==='memory.revoke') setReview(undefined)
     const requestId=crypto.randomUUID()
     setBusy(true)
     try {
@@ -269,6 +454,10 @@ export function useWorkspace() {
         throw Error(taskErrors[result.error])
       // 来源失效时仍允许用户关闭卡片，撤权则连同原会话一起撤下。
       if (result.error||result.viewId!==view.viewId) return failure(result.error)
+      // 只接收当前桥对应的交付模式。原生任务缺少实际接收方时，不得降为本机模拟或套用中转文案。
+      const work=result.status?.work
+      if(work&&(work.native?!nativeDocumentWindow()||!work.live||work.trial||!work.model?.trim():!!window.bandi.tools))
+        throw Error('无法核实原任务的交付方式，请在原工作台查看。')
       return result
     } finally {if (active.current===view) setBusy(false)}
   }
@@ -291,6 +480,10 @@ export function useWorkspace() {
       if (!page) return failure()
       // 停止确认与完成可能交错，沿用服务最后一次核实的历史，不能从按钮点击推导远端已停止。
       if (operation.op==='chat.stopTracking') {
+        // 停止和终态可能同一轮返回，此后轮询会退出。只同步占用数，保留下一题编辑。
+        const snapshot=result.snapshot
+        if (!snapshot || !matches(view,result) || snapshot.revision!==view.revision) return failure()
+        setData(previous=>previous&&{...previous,pending:snapshot.pending})
         setHistory(current=>latestPage(current,page))
         return
       }
@@ -354,7 +547,7 @@ export function useWorkspace() {
     if (!running || error || switching) return
     let stopped=false
     // 短回答常在首轮 800 毫秒轮询前完成。仅在专用问答有在途消息时加快读取原快照。
-    const interval=window.bandi.codex?220:800
+    const interval=window.bandi.tools?100:window.bandi.codex?220:800
     let timer=setTimeout(refresh,interval)
     /** 一次仅查询一页，等待回包后再计时。编辑产生新修订时丢弃旧页，下次用最新订阅补齐。 */
     async function refresh() {
@@ -384,9 +577,17 @@ export function useWorkspace() {
   useEffect(()=>{
     // 短暂合并连续编辑。失联、保存中或正切换时暂停计时。
     if (!edit || busy || error) return
-    const timer=setTimeout(()=>void run().catch(()=>setReason('草稿尚未保存')),500)
+    const timer=setTimeout(()=>{
+      saving.current=true
+      void run().catch(()=>setReason('草稿尚未保存')).finally(()=>{saving.current=false})
+    },500)
     return ()=>clearTimeout(timer)
   },[edit,busy,error])
+  useEffect(()=>{
+    if (!queued || busy) return
+    setQueued(undefined)
+    if (!error && queued.generation===generation.current && queued.edited===edited.current) void send(queued.folder)
+  },[queued,busy,error])
   // 受理前可能已送达，不能和未保存的个人编辑合成一句。已入库的未知尝试单独由服务计数。
   useExitDrafts('personal',()=>Number(!!edit))
   useExitDrafts('submitting',()=>Number(!!pending.current))
@@ -398,5 +599,9 @@ export function useWorkspace() {
     return ()=>window.removeEventListener('beforeunload',guard)
   },[data?.pending])
   return {data,card,history,readHistory,error,incompatible:error===incompatible,busy,switching,open,run,draft,update,
+    memorySelection,newChat:(mode:'personal'|'system'='personal')=>open(data,undefined,mode),
+    agent,changeProject,projectPaths,questions,setQuestions,recentProject,tools,setTools,clientIssue,pathIssue,
+    mainChat:!!window.bandi.tools && (!!data?.project||data?.title==='主会话'),
+    sending:sending||!!queued,saving:saving.current,
     dirty:!!edit,reason,setReason,review,delivery,send,running,closeReview:()=>{setReview(undefined);setReason('')}}
 }

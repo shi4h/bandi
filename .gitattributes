@@ -1,0 +1,10 @@
+# 核验回执与截图按原始字节计算摘要。不同批次的 LF、CRLF 均须保留，避免跨平台检出后失配。
+docs/evidence/p4-native-msi-checked/** -text
+docs/evidence/p4-native-workbench/** -text
+docs/evidence/p4-w20/** -text
+docs/evidence/p4-w20-msi-checked/** -text
+docs/evidence/p4-w20-r[2-8]/** -text
+docs/evidence/p4-w20-r[2-8]-msi-checked/** -text
+
+# 这四份阅读页由核验脚本生成，逐字节比较时固定为生成器使用的 LF。
+docs/W20-*实测目录.md text eol=lf

@@ -3,6 +3,7 @@ import {FolderOpen,FolderPlus,PanelRight,Plus,RefreshCw,ShieldCheck,X} from 'luc
 import type {InboxLocation} from '../shared/inbox'
 import type {BriefJump,BriefProof} from '../shared/brief'
 import {requestBrief} from './briefRequest'
+import {projectLeave} from './projectLeave'
 import {type RenderNav} from './WorkspaceNav'
 import type {OrgAction,OrgAnswer,OrgInput,OrgView,Post,Resource,Folder as Directory} from '../shared/org'
 import {skills} from '../shared/orgSkills'
@@ -12,14 +13,16 @@ import type {TaskCard,TaskDraft,TaskTarget} from '../shared/leadTasks'
 import {LeadTasks} from './LeadTasks'
 import {stages} from './ReviewPanelEvidence'
 import {PlanSpace,PlanTools,MessagePlan,type Destination} from './PlanSpace'
+import {projectRules} from './PlanRuleReview'
 import {DecisionPanel} from './DecisionPanel'
 import {EngineCheck} from './EngineCheck'
+import {OrganizationQuestion} from './OrganizationQuestion'
 import {canLocate,defaultContact,projectPlace,rememberProject,type ProjectPlace} from './organizationLocation'
 import {useExitDrafts} from './useExitDrafts'
 import avatar from './bot.svg'
 import './organization.css'
 
-// 只有演练主窗明确进入文件页才加载终端组件，个人预览和团队页不加载命令行界面。
+// 只有已获文件能力的项目主窗明确进入文件页才加载终端组件，个人预览和团队页不加载命令行界面。
 const CheckoutPage=lazy(()=>import('./CheckoutPage'))
 
 type Intent<T=Exclude<OrgAction,{op:'hub'|'plan'|'queue'|'work'|'scopes'|'inbox'|'brief'|'engineCheck'}>>=T extends OrgAction?Omit<T,'requestId'|'scopeId'|'revision'>:never
@@ -62,15 +65,19 @@ function useOrganization({entry,initialScope,jump,proof,restore}:OrgPage){
   const active=useRef('')
   const accessEpoch=useRef(0)
   const entering=useRef<string|undefined>(undefined)
-  // 退回总览不会发起下一次项目选择，旧审批印记曾在离开后继续有效。撤下本窗项目绑定，绝不取消已领取的操作。
-  useEffect(()=>{
-    if (!window.actionApproval||view?.scope.kind!=='project') return
-    const scopeId=view.scope.id
+  // 恢复项目后重选同一项目或成员时，旧视图的清理曾晚于新绑定。按进入请求区分两次同名访问。
+  const [visit,setVisit]=useState('')
+  const leave=useRef<ReturnType<typeof projectLeave>>(undefined)
+  useLayoutEffect(()=>{
+    if(!window.actionApproval||view?.scope.kind!=='project')return
+    const end=projectLeave(view.scope.id,window.actionApproval)
+    leave.current=end
+    // 退回总览、换页或失联仍要收回旧印记。与主动重选共用一次通知，已经结束的页面不能撤回新印记。
     return ()=>{
-      // 失联时不重发清理。新连接或新项目自有独立印记，旧请求不应撤销新的决定。
-      void window.actionApproval?.({op:'leave',scopeId,requestId:crypto.randomUUID()}).catch(()=>{})
+      if(leave.current===end)leave.current=undefined
+      void end().catch(()=>{})
     }
-  },[view?.scope.kind,view?.scope.id])
+  },[view?.scope.kind,view?.scope.id,visit])
   // 换任时不改投未完成的消息，立即撤下旧详情。换任确认保留候选供用户复核。
   useLayoutEffect(()=>window.onOrgChange?.((scopeId,keepPlan,revision)=>{
     // 原先只在简报回跳时保护未到达的回执。重连或切换时视图同样为空，仍须撤销在途的旧项目入口。
@@ -84,24 +91,40 @@ function useOrganization({entry,initialScope,jump,proof,restore}:OrgPage){
     setPanel(previous=>previous?.kind==='lead'?previous:undefined)
   }),[view?.scope.id,view?.scope.revision,proof,comparison])
 
-  // 后台推进队列不代表换任。只替换工作卡，保留当前范围、联系人、焦点与尚未保存的输入。
-  useEffect(()=>{
-    if (!view||stale) return
+  // 本窗刷新索引或调整任职时，队列通知可能先于本次回执。用旧修订立即查工作会把成功提交误报为失权。
+  // 仅合并通知，不重放写入。等新视图提交后再按原项目查卡，切换项目及真实撤权均须丢弃挂起的读取。
+  const pendingWork=useRef('')
+  useLayoutEffect(()=>{
+    if (!view||stale) {pendingWork.current='';return}
     const {id:scopeId,revision}=view.scope
     let latest=''
-    const release=window.onQueueChange?.(()=>{
+    /** 工作卡只按当前修订读取。刚发出的本人操作与 React 提交有间隔，两道检查避免用旧视图发起查询。 */
+    function refreshWork(){
+      if (busy||active.current) {pendingWork.current=scopeId;return}
+      pendingWork.current=''
       const requestId=crypto.randomUUID()
       latest=requestId
       void window.organization!({op:'work',scopeId,revision,requestId}).then(reply=>{
         if (latest!==requestId) return
+        latest=''
+        if (active.current) {pendingWork.current=scopeId;return}
         if (reply.requestId!==requestId||!reply.work||!reply.cards) {markStale(true);return}
         // 拉取期间可能已切换项目。旧窗口的队列更新不得挤进新的视图。
         setView(current=>current?.scope.id===scopeId&&current.scope.revision===revision?
           {...current,work:reply.work!,cards:reply.cards!}:current)
       }).catch(()=>{if (latest===requestId) markStale(true)})
-    })
-    return ()=>{latest='';release?.()}
-  },[view?.scope.id,view?.scope.revision,stale])
+    }
+    // 刷新失败仍按失效处理；仅本轮已确认的同一项目可以承接通知，不接受离开后返回的旧结果。
+    const release=window.onQueueChange?.(refreshWork)
+    if (pendingWork.current===scopeId&&!busy) refreshWork()
+    else if (pendingWork.current!==scopeId) pendingWork.current=''
+    return ()=>{
+      // 请求在途又开始本窗操作时保留一次通知；仅下一次同项目有效视图按其当前修订重新读取。
+      if (latest) pendingWork.current=scopeId
+      latest=''
+      release?.()
+    }
+  },[view?.scope.id,view?.scope.revision,stale,busy])
 
   /** 只使用刚核权的快照还原位置。恢复联系人不恢复发送意图；未找到明确目标时停在原项目概况。 */
   function locate(next:OrgView,place:ProjectPlace){
@@ -172,8 +195,17 @@ function useOrganization({entry,initialScope,jump,proof,restore}:OrgPage){
     entering.current='targetId' in intent?intent.targetId:undefined
     setBusy(true)
     setError('')
-    if(intent.op==='select') setView(undefined)
+    const end=intent.op==='select'?leave.current:undefined
+    if(intent.op==='select'){
+      // 切换期间立即隐藏原资料。即使 React 合并连续更新，也不能复用上一次的退出函数。
+      setVisit(requestId)
+      setView(undefined)
+    }
     try{
+      // 先收回原窗口审批资格，再由服务重新核权。退出中离开页面、发生换任或失联都不能继续进入。
+      if(end)await end()
+      if(active.current!==requestId)return
+      if(entering.current&&epoch!==accessEpoch.current){reject({requestId,error:'SCOPE_DENIED'},intent);return}
       const result=await window.organization!(action)
       if(active.current!==requestId) return
       // 只有权限可证的响应能继续展示详情。权限错误时旧弹窗及所有原范围内容一并撤下。
@@ -286,7 +318,7 @@ function Profile({view,post,task,close}:{view:OrgView,post?:Post,task?:TaskCard,
         <div className="line"/><h3>已授权目录</h3>
         {folders.length?folders.map(folder=><div className="reference" key={folder.id}>
           <b>{folder.name}</b><div className="small">{folder.path}</div></div>):<p className="mute">暂无可用目录</p>}</>}
-      <div className="scopeNote"><ShieldCheck/>仅本地预览。原生跨会话记忆关闭，不启动引擎或执行命令。</div>
+      <div className="scopeNote"><ShieldCheck/>此处仅本地预览。原生跨会话记忆关闭，查看资料不启动引擎或执行命令。</div>
     </div></>
 }
 
@@ -332,7 +364,7 @@ function InputCheck({post,desk,term}:{post:Post,desk:Desk,term?:LeadTerm}){
   </>
 }
 
-/** 成员草稿仅保存在选中任职或任期上。引擎覆盖跟随这份草稿，记忆按用户逐条确认。 */
+/** 已保存的成员草稿归原任职或任期。只有专用窗口可另行核对本题，编辑时保留本机草稿，不从其他范围取资料。 */
 function Contact({member,desk,leave,edits,term}:{member:Post,desk:Desk,leave:()=>void,edits:LocalEdits,term?:LeadTerm}){
   const {busy,request,view}=desk
   // 同一 Bot 再次上任也应从空白开始。任期缺少草稿时禁止取成员私聊作为默认值。
@@ -386,8 +418,12 @@ function Contact({member,desk,leave,edits,term}:{member:Post,desk:Desk,leave:()=
           <button className="btn primary" disabled={busy||!dirty||conflict} onClick={save}>保存草稿</button></div>
       </div>
     </div>
+    {!dirty&&view.scope.kind!=='personal'&&window.bandi.organizationQuestion&&
+      <OrganizationQuestion key={view.scope.revision} post={post} scope={view.scope} term={term}
+        request={window.bandi.organizationQuestion} busy={busy}/>}
     {body.trim()&&!conflict&&<MessagePlan postId={post.id} leadRevision={term?.leadRevision} body={body}/>}
-    <div className="line"/><b>任职规则与记忆</b><p className="explain">由你填写，仅对{view.scope.name}的{post.name}生效。不会交给模型。</p>
+    <div className="line"/><b>任职规则与记忆</b><p className="explain">由你填写，仅对{view.scope.name}的{post.name}生效。
+      {window.bandi.organizationQuestion?'默认留在本机。只有本次勾选并确认发送的规则才会交给模型。':'不会交给模型。'}</p>
     {post.memories.map(item=><div className="orgStep spread" key={item.id}><span className="flex">{item.body}</span>
       {item.id===forget?<><button className="link" onClick={()=>setForget('')}>保留</button>
         <button className="btn" disabled={busy} onClick={()=>request({op:'forget',postId:post.id,memoryId:item.id})}>确认撤销记忆</button></>:
@@ -401,7 +437,8 @@ function Contact({member,desk,leave,edits,term}:{member:Post,desk:Desk,leave:()=
 
 /** 返回可追溯的模块档案。只按本项来源定位，未知栈、未知仓库及失效状态不补猜。 */
 function IndexSummary({resource}:{resource:Resource}){
-  if(!resource.available) return <p className="warm">目录已变化或不可访问。请核对原位置，重新选择目录。</p>
+  // 索引变化不等于根已移动。原提示只建议重选，会让同名重建的旧位置再次撞上重复绑定。
+  if(!resource.available) return <p className="warm">目录已变化或不可访问。请先刷新索引。若目录已移动，请解除旧关联，再关联新位置。</p>
   return <>
     {resource.modules.map(module=><div className="reference" key={module.path}>
       <b>{module.name}</b> · {module.stack.join('、')} · {module.repository==='未知'?'仓库未知':module.repository}
@@ -416,6 +453,8 @@ function DirectoryPicker({desk,selection,change}:{desk:Desk,selection:Picks,chan
   const [list,setList]=useState<Directory[]>()
   const [ids,setIds]=useState<string[]>([])
   const [preview,setPreview]=useState<Resource[]>([])
+  // 已关联的同一路径只有先解绑才能重选。不同目录即使名称相同也可勾选，最终仍由服务核实实际位置。
+  const bound=new Set(desk.view.resources.map(resource=>resource.path))
   /** 重新选父目录或取消都会使原编号失效。先移除旧预览，避免重新选择失败后仍可提交。 */
   async function pick(){
     toggle([])
@@ -447,10 +486,12 @@ function DirectoryPicker({desk,selection,change}:{desk:Desk,selection:Picks,chan
     <p className="explain">只关联勾选的目录，不移动文件。Bot 的访问权限需另行配置。</p>
     {list&&!list.length&&<p className="warm">没有可选的子目录，请重新选择。</p>}
     {list?.map(item=><label className="orgPick row" key={item.id}>
-      <input type="checkbox" checked={ids.includes(item.id)} aria-label={item.name} disabled={ids.length>=24&&!ids.includes(item.id)}
+      <input type="checkbox" checked={ids.includes(item.id)} aria-label={item.name}
+        disabled={bound.has(item.path)||ids.length>=24&&!ids.includes(item.id)}
         onChange={e=>toggle(e.target.checked?[...ids,item.id]:ids.filter(id=>id!==item.id),true)}/>
       <span><b>{item.name}</b>{item.overlap&&<span className="warm">　目录重叠，请核对</span>}
         <span className="small">{item.path}</span></span>
+      {bound.has(item.path)&&<small>此位置已关联</small>}
     </label>)}
     {!!ids.length&&!preview.length&&<p className="warm">请预览选中的 {ids.length} 个目录后再确认。</p>}
     {preview.map(item=><div className="source" key={item.id}>
@@ -803,7 +844,7 @@ type OrgPage={
   drafts:ReturnType<typeof useOrganizationEdits>,onScope?:(scope:string)=>void
 }
 
-/** 主窗口在统一侧栏内切换。文件页沿用项目已确认的目录和主窗详情抽屉，切换项目时撤下旧文件与终端显示。 */
+/** 主窗口按入口切换项目和详情。切换时撤下旧资料，简报回跳不额外取得项目任职的规则。 */
 export function Organization(props:OrgPage){
   const {back,nav,proof,drafts,onScope}=props
   const state=useOrganization(props)
@@ -849,7 +890,8 @@ export function Organization(props:OrgPage){
   const focused=task&&view.cards.find(item=>item.taskId===task.card.taskId)
   const title={personal:'AI 组织',project:'项目团队',team:'团队成员'}[scope.kind]
   const rows=selected?view.work.filter(item=>item.postId===selected.id):view.work
-  const canBrowse=!!window.checkout&&scope.kind==='project'&&!stale
+  // 本机项目复用浏览通道，不能把这一能力借给组织目录。只有原组织文件宿主会签发 fileTrial。
+  const canBrowse=!!window.fileTrial&&!!window.checkout&&scope.kind==='project'&&!stale
   // 文件演练中目录或草稿变化也可能使旧查看失效，不能把每次修订都说成任职变化。
   const staleText=window.fileTrial&&scope.kind==='project'?'项目已更新，请刷新后重新核对目录和联系人。旧草稿不会转交。':
     '任职已变化，请刷新后重新选择联系人。旧草稿不会转交。'
@@ -876,8 +918,9 @@ export function Organization(props:OrgPage){
         <button className="row" disabled={stale} aria-label="切换详情" onClick={toggleDetails}><PanelRight/>详情</button></div>
       {(error&&!panel||stale)&&<div className="warning spread" role="alert">{stale?staleText:error}
         <button className="link" disabled={busy} onClick={state.refresh}>刷新</button></div>}
-      {/* 简报凭据失效即卸载整页决定。普通入口由分工组件按变更种类撤下旧资料，保留本窗自己输入的文字。 */}
+      {/* 简报不提供规则，失效即卸载决定。普通入口只投影本次已核权的项目规则，撤权时仅保留本人文字。 */}
       {!(proof&&stale)&&<PlanSpace key={scope.id} entry={focused?'detail':'project'} scopeId={scope.id} jump={state.destination}
+        ruleSource={!proof&&!stale&&!busy?projectRules(scope,view.posts):undefined}
         disabled={busy||stale} changed={()=>void request({op:'sync'})}>
       {!stale&&<section className="feed" key={scope.id}><div className="review">
         {scope.kind==='personal'&&<Personal desk={desk} show={show}/>}

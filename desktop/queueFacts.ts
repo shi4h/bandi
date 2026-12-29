@@ -87,8 +87,10 @@ const messages={done:'模拟执行已完成，成果验收单独记录。',faile
   stopped:'已核实停止，原调用仍计入已用次数。',unknown:'结果未知，保留原占用，请核实。'}
 const names={done:'模拟完成',failed:'模拟失败',stopped:'已核实停止',unknown:'结果待核实'}
 
-/** 把实际来源和结束事实映射为工作卡提示。只有独立复核的两项意见齐备才能写成已收件，仍须本人核对。 */
-function outcome(origin:CallOrigin,signal:keyof typeof messages) {
+/** 按实际来源、结束事实和任务归属生成提示。普通问题不创建任务，不能要求本人验收不存在的成果。 */
+function outcome(origin:CallOrigin,signal:keyof typeof messages,taskId:string|null) {
+  // 真实开发命令的失败不能沿用模拟标题。只凭原提议服务核实的独立回执进入此分支。
+  if (origin==='proposal'&&signal==='failed') return ['开发测试未通过','原列序的虚构空房间号样例中，电话错位。已保留写入，依赖复核暂停。']
   if (origin==='handoff'&&signal==='failed') return ['复核意见未通过','Antigravity 未同时确认列顺序与空房间号用例，不能提交本版。']
   if (signal==='done') {
     // 启动计量共用一套入口，成功语义各自独立，不能把内存复测写成另一次外部调用。
@@ -96,6 +98,8 @@ function outcome(origin:CallOrigin,signal:keyof typeof messages) {
     if (origin==='recheck') return ['本机补测已结束','本版两项内存检查已结束，请核对实际观察。']
     // 只读任务没有本机操作。若沿用开发提议的文案，会把收到列顺序误报为写入和测试均已完成。
     if (origin==='readonly') return ['只读提议已核对','表头顺序为姓名、房间、电话。未写入、未运行命令。']
+    if (origin==='readStep') return ['文字核对已收件',taskId?'已收到本步文字答复，未执行本机操作，任务成果待本人核对。':
+      '已收到本题文字答复，未创建任务，未执行本机操作。']
     if (origin==='proposal') return ['开发步骤已核对','提议已核对，写入和测试各有本机回执。独立复核和验收另行确认。']
   }
   return [names[signal],messages[signal]]
@@ -118,7 +122,7 @@ export function finish(db:DatabaseSync,ticket:Ticket,signal:keyof typeof message
       WHERE id=?`).run(signal,ticket.id)
   }
   // 撤权或追加造成的外部冻结由原分工处理。只有正常回执可以直接推进旧工作卡。
-  const [title,detail]=outcome(origin,signal)
+  const [title,detail]=outcome(origin,signal,item.taskId)
   const next=move(db,item,signal,detail)
   logEvent(db,next,title,detail)
   if (frozen(item)&&signal!=='unknown') closeFrozen(db,next,origin)

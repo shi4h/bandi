@@ -9,7 +9,11 @@ export const projectReturn='01 核对电话与房间列顺序。02 补充房间�
 // 定位使用已确认分工版。成果、差异和核对号由服务选定，窗口不得传入文件、结论、回执或代填执行者。
 export const reviewCommand=z.discriminatedUnion('op',[
   z.strictObject({op:z.literal('read'),requestId:id,target}),
-  z.strictObject({...seen,op:z.enum(['prepare','test','handoff','submit','accept','rebase'])}),
+  // W20 手动补样与外部复核各自需要本人的显式选择。不能把样本、命令、权限或可选项混入其他决定。
+  // 列对照仅表示同意在本轮补样时读取两仓首行。不能携带观察值，也不授权运行补测。
+  z.strictObject({...seen,op:z.literal('prepare'),provideExample:z.literal(true).optional(),compareColumns:z.literal(true).optional()}),
+  z.strictObject({...seen,op:z.literal('handoff'),manualReview:z.literal(true).optional()}),
+  z.strictObject({...seen,op:z.enum(['test','submit','accept','rebase'])}),
   z.strictObject({...seen,op:z.literal('resolve'),item}),
   z.strictObject({...seen,op:z.literal('return'),reason:z.string().trim().max(300)})
 ])
@@ -31,12 +35,15 @@ export type ReviewRun={
 export type ReviewEdition={
   id:string,version:number,stage:ReviewStage,stamp:string,createdAt:string,summary:string,
   files:ReviewFile[],inputs:string[],excluded:string[],unverified:string[],issues:ReviewIssue[],
+  // 只展示本版两仓实际观察，核对请求与文件版本仍由主进程封存。
+  columnCheck?:{front:string,agreement:string},
   test?:ReviewRun,minutes?:5|10,session?:{sessionId:string,receiptId:string,inputStamp:string,at:string,
     passed:boolean,conclusion:string,seen:string[],engine?:'Antigravity'},
   submittedAt?:string,decidedAt?:string,reason?:string
 }
 export type ReviewDesk={
   project?:true,
+  manualUntil?:number,
   target:ReviewTarget,kind:'export'|'login',taskTitle:string,owner:string,reviewer:string,
   stamp:string,notice:string,available:ReviewAction[],versions:ReviewEdition[]
 }

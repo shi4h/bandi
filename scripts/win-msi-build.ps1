@@ -1,22 +1,56 @@
 #requires -Version 7.4
-# 只为本轮 W19 生成离线 MSI 数据库。普通预览为默认值，实窗与并排验收各有独立开关。
-[CmdletBinding()]
-param([Parameter(Mandatory)][string]$Stage, [switch]$Trial, [switch]$Accept)
+# 为 W19、W20 或原生工作台生成离线 MSI 数据库。普通预览为默认值，各独立产品只能显式选择。
+[CmdletBinding(PositionalBinding=$false)]
+param([Parameter(Mandatory)][string]$Stage, [switch]$Trial, [Parameter(ValueFromRemainingArguments)][string[]]$Purpose=@())
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # 同目录或共用当前用户标记会使并排产品互相影响。一次选择全部身份，清单不能指定产品、目录或注册表路径。
-if ($Trial -and $Accept) { throw '实窗与并排验收不能共用安装目标。' }
-$script:packageSpec = if ($Accept) {
-    @{File='Bandi-W19-accept.msi'; Name='Bandi W19 Acceptance'; Feature='BandiAcceptance'; Folder='BandiAcceptanceFolder'
-        Destination='BANDIA19|BandiW19Acceptance'; Registry='Software\Bandi\W19Acceptance\Components'}
-} elseif ($Trial) {
-    @{File='Bandi-W19-trial.msi'; Name='Bandi W19 Trial'; Feature='BandiTrial'; Folder='BandiTrialFolder'
-        Destination='BANDIT19|BandiW19Trial'; Registry='Software\Bandi\W19Trial\Components'}
-} else {
-    @{File='Bandi-W19-preview.msi'; Name='Bandi W19 Preview'; Feature='BandiPreview'; Folder='BandiPreviewFolder'
-        Destination='BANDIW19|BandiW19Preview'; Registry='Software\Bandi\W19Preview\Components'}
+# 保留旧测试脚本用 -Trial 布尔值切换实窗和预览的调用。验收用途单独核定，禁止与该布尔开关混用。
+foreach ($key in $PSBoundParameters.Keys) {
+    if ($key -cnotin @('Stage','Trial','Purpose')) { throw '安装参数不明。' }
 }
+# 单一用途只认完整开关；重复、未知及显式传假的候选不能回退到另一产品。
+if ($Purpose.Count -gt 1 -or ($Purpose.Count -eq 1 -and ($PSBoundParameters.ContainsKey('Trial') -or
+    $Purpose[0] -cnotin @('-Accept','-Candidate','-Candidate2','-Candidate3','-Candidate4','-Candidate5','-Candidate6','-Candidate7','-Candidate8','-Native')))) {
+    throw '安装包用途不明或混用。'
+}
+$ProductMode = if ($Trial) { '-Trial' } elseif ($Purpose.Count) { $Purpose[0] } else { 'preview' }
+# 所有产品的固定长短名独立列出，未知代次没有可推算的升级号或回退位置。
+$script:packageSpec = @{
+    # 原生工作台独占当前用户的程序目录和组件标记。升级号仅作身份核对，不添加替换其他产品的安装动作。
+    '-Native' = @{File='Bandi-Native.msi'; Name='Bandi Native Workbench'; Feature='BandiNative'; Folder='BandiNativeFolder'
+        Destination='BANDIN01|BandiNativeWorkbench'; Registry='Software\Bandi\Native\Components'
+        UpgradeCode='{A59021D4-30E5-493E-BB63-72EBD6A54DDE}'}
+    '-Candidate8' = @{File='Bandi-W20-r8.msi'; Name='Bandi W20 Candidate 8'; Feature='BandiCandidate8'; Folder='BandiCandidate8Folder'
+        Destination='BANDIR80|BandiW20Candidate8'; Registry='Software\Bandi\W20Candidate8\Components'
+        UpgradeCode='{2F294B6B-CCE1-4AF6-BD7E-BD1D1ABD79E5}'}
+    '-Candidate7' = @{File='Bandi-W20-r7.msi'; Name='Bandi W20 Candidate 7'; Feature='BandiCandidate7'; Folder='BandiCandidate7Folder'
+        Destination='BANDIR70|BandiW20Candidate7'; Registry='Software\Bandi\W20Candidate7\Components'
+        UpgradeCode='{40F1C60B-A3AF-463D-9770-D8C69343B835}'}
+    '-Candidate6' = @{File='Bandi-W20-r6.msi'; Name='Bandi W20 Candidate 6'; Feature='BandiCandidate6'; Folder='BandiCandidate6Folder'
+        Destination='BANDIR60|BandiW20Candidate6'; Registry='Software\Bandi\W20Candidate6\Components'
+        UpgradeCode='{311AE4A6-14FD-4B43-94E0-51A909A9B804}'}
+    '-Candidate5' = @{File='Bandi-W20-r5.msi'; Name='Bandi W20 Candidate 5'; Feature='BandiCandidate5'; Folder='BandiCandidate5Folder'
+        Destination='BANDIR50|BandiW20Candidate5'; Registry='Software\Bandi\W20Candidate5\Components'
+        UpgradeCode='{F9AE4D3A-609B-4EF1-BC52-690AA5CA6297}'}
+    '-Candidate4' = @{File='Bandi-W20-r4.msi'; Name='Bandi W20 Candidate 4'; Feature='BandiCandidate4'; Folder='BandiCandidate4Folder'
+        Destination='BANDIR40|BandiW20Candidate4'; Registry='Software\Bandi\W20Candidate4\Components'
+        UpgradeCode='{1B20AD9C-0287-4B14-81EE-7F28E51E2A4A}'}
+    '-Candidate3' = @{File='Bandi-W20-r3.msi'; Name='Bandi W20 Candidate 3'; Feature='BandiCandidate3'; Folder='BandiCandidate3Folder'
+        Destination='BANDIR30|BandiW20Candidate3'; Registry='Software\Bandi\W20Candidate3\Components'
+        UpgradeCode='{6EBB5869-339B-44AE-B5F2-24092A88C7B2}'}
+    '-Candidate2' = @{File='Bandi-W20-r2.msi'; Name='Bandi W20 Candidate 2'; Feature='BandiCandidate2'; Folder='BandiCandidate2Folder'
+        Destination='BANDIR20|BandiW20Candidate2'; Registry='Software\Bandi\W20Candidate2\Components'}
+    '-Candidate' = @{File='Bandi-W20-candidate.msi'; Name='Bandi W20 Candidate'; Feature='BandiCandidate'; Folder='BandiCandidateFolder'
+        Destination='BANDIC20|BandiW20Candidate'; Registry='Software\Bandi\W20Candidate\Components'}
+    '-Accept' = @{File='Bandi-W19-accept.msi'; Name='Bandi W19 Acceptance'; Feature='BandiAcceptance'; Folder='BandiAcceptanceFolder'
+        Destination='BANDIA19|BandiW19Acceptance'; Registry='Software\Bandi\W19Acceptance\Components'}
+    '-Trial' = @{File='Bandi-W19-trial.msi'; Name='Bandi W19 Trial'; Feature='BandiTrial'; Folder='BandiTrialFolder'
+        Destination='BANDIT19|BandiW19Trial'; Registry='Software\Bandi\W19Trial\Components'}
+    'preview' = @{File='Bandi-W19-preview.msi'; Name='Bandi W19 Preview'; Feature='BandiPreview'; Folder='BandiPreviewFolder'
+        Destination='BANDIW19|BandiW19Preview'; Registry='Software\Bandi\W19Preview\Components'}
+}[$ProductMode]
 
 # 核对单个普通目录或单链接文件，拒绝重解析点。逐级检查后再打开本次目录中的下一项。
 function Get-BandiInputItem([string]$Path, [bool]$Directory) {
@@ -238,7 +272,7 @@ function New-BandiIdentity {
 # 在本次 x64 数据库摘要中固定所选产品、长文件名、压缩和无需提升权限。版本指 Windows Installer 5.0。
 function Set-BandiPackageSummary($Database) {
     $values = [ordered]@{1=1252; 2='Installation Database'; 3=$script:packageSpec.Name; 4='Bandi'
-        7='x64;1033'; 9=(New-BandiIdentity); 14=500; 15=10; 18='Bandi W19'; 19=2}
+        7='x64;1033'; 9=(New-BandiIdentity); 14=500; 15=10; 18=$(if ($ProductMode.StartsWith('-Candidate',[StringComparison]::Ordinal)) { 'Bandi W20' } else { 'Bandi W19' }); 19=2}
     $summary = Invoke-BandiDatabaseMember $Database SummaryInformation @($values.Count) GetProperty
     try {
         foreach ($key in $values.Keys) {
@@ -288,10 +322,12 @@ function Add-BandiPackageFiles($Context) {
     Add-BandiTableRow $Context _Streams @{Name='Bandi.cab'; Data=$Context.Cabinet}
 }
 
-# 将产品名和启动条件绑定到当前模式。两种包共用每用户上下文及标准动作，不注册服务、不启动应用。
+# 按当前产品给数据库上下文写入固定身份和安装范围。只允许标准动作，不注册服务、不启动应用。
 function Add-BandiPackagePolicy($Context) {
     $fields = @{ProductCode=(New-BandiIdentity); ProductName=$script:packageSpec.Name; ProductVersion='0.1.0'
         ProductLanguage='1033'; Manufacturer='Bandi'; INSTALLLEVEL='1'; ARPNOMODIFY='1'}
+    # 从第三候选起各批独立登记升级号，首两包维持原表结构。产品号仍每次重建，不开放自动升级或卸载。
+    if ($script:packageSpec.ContainsKey('UpgradeCode')) { $fields.UpgradeCode = $script:packageSpec.UpgradeCode }
     foreach ($key in $fields.Keys) { Add-BandiTableRow $Context Property @{Property=$key; Value=$fields[$key]} }
     # 不设置 ALLUSERS，且拒绝在非 x64 能力系统或机器级上下文运行；普通账户无需请求提升。
     Add-BandiTableRow $Context LaunchCondition @{Condition='VersionNT64 AND NOT ALLUSERS'

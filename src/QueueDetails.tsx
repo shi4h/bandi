@@ -46,8 +46,8 @@ export function recovery(scopeId?:string){
   return recovering.get(key(scopeId))
 }
 
-/** 只编辑本次识别的会话。普通问题独立受理，任务后续使用原步骤的固定配置，不允许手填引擎。 */
-function Compose({scopeId,row,disabled,submit,readOnly}:Controls&{row?:QueueRow,readOnly?:boolean}){
+/** 只编辑本次识别的会话。reading 表明受控问题只先登记，任务后续使用原步骤的固定配置，不允许手填引擎。 */
+function Compose({scopeId,row,disabled,submit,readOnly,reading}:Controls&{row?:QueueRow,readOnly?:boolean,reading?:true}){
   const address=key(scopeId,row?.lane)
   // 回执到达时重建输入框会打断继续输入。显示窗口内最新草稿，只有受理回执与原文匹配时才清空。
   const [,redraw]=useState(0)
@@ -65,7 +65,8 @@ function Compose({scopeId,row,disabled,submit,readOnly}:Controls&{row?:QueueRow,
     else if(!scopeId)submit({kind:'question',body})
   }
   return <div className="queueCompose">
-    {!row&&<><h3>普通问答</h3><p className="small">单独受理，申请并发名额，不建任务。</p></>}
+    {!row&&<><h3>普通问答</h3><p className="small">{reading?
+      '只在本机登记虚构问题，不建任务。选中原题核对后再发送。':'单独受理，申请并发名额，不建任务。'}</p></>}
     <textarea rows={3} aria-label={row?'下一条内容':'普通问题'} maxLength={8000} value={body} readOnly={readOnly}
       placeholder={row?'写给同一步骤的下一条…':'问一个独立的问题…'} onChange={e=>edit(e.target.value)}/>
     {readOnly?<small>仅可复制未发内容。不会随恢复或重试发出。</small>:<div className="spread"><small>本窗口保留未发稿</small>
@@ -171,9 +172,10 @@ export function QueueDetails(props:Details&{finish:(next?:Choice)=>void}){
   if(removed)return <Returned scopeId={scopeId} view={view} item={removed} finish={finish}/>
   if(choice)return <Preview {...props} choice={choice}/>
   return <>
-    {!scopeId&&<Compose {...props}/>}
+    {/* 主会话可以单独受理纯文字，项目队列不能替主会话创建普通问题。 */}
+    {!scopeId&&<Compose {...props} reading={view.reading}/>}
     <h3>队列记录</h3>
-    {!view.events.length&&<p className="explain">暂无模拟回执。</p>}
+    {!view.events.length&&<p className="explain">{view.reading?'暂无执行回执。':'暂无模拟回执。'}</p>}
     {view.events.slice().sort((a,b)=>b.seq-a.seq).map(event=><div key={event.seq} className="source">
       <b>{event.title} · {event.label}</b>
       <p>{event.detail}</p>

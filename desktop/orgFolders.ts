@@ -3,7 +3,7 @@ import {relative,isAbsolute,sep} from 'node:path'
 import type {DatabaseSync} from 'node:sqlite'
 import type {OrgAction,Resource,Scope} from '../shared/org'
 import type {Candidate,DirectoryIndex} from '../shared/projectIndex'
-import {listCandidates,scanDirectory} from './projectIndex'
+import {directorySelection,sameDirectory,scanDirectory} from './projectIndex'
 import {impactWork} from './orgWork'
 
 type Bound={id:string,alias:string,index:DirectoryIndex}
@@ -34,17 +34,22 @@ function describe(row:Bound,available:boolean,overlap:boolean):Resource {
 /** 目录选择只在本服务的本次范围和修订内有效。预览前不展开候选，取消或切换后不能确认旧编号。 */
 export class FolderChoice {
   private choices=new Map<string,Choice>()
+  private parent?:Candidate
   private owner=''
   private revision=0
 
   /** 选择器返回空列表即取消，同时清除上次选择。重叠只对当前项目计算，不透露其他范围。 */
   pick(scope:Scope,paths:string[],existing:Bound[]) {
     this.choices.clear()
+    this.parent=undefined
     this.owner=scope.id
     this.revision=scope.revision
     if (paths.length>1) throw Error('INVALID_REQUEST')
     // 仅原生选择的父目录可列出候选，不接受窗口提供的路径。
-    return (paths.length?listCandidates(paths[0]):[]).map(candidate=>{
+    if(!paths.length)return []
+    const {root,candidates}=directorySelection(paths[0])
+    this.parent=root
+    return candidates.map(candidate=>{
       const {path,name}=candidate
       const overlap=existing.some(({index})=>contains(index.candidate.path,path)||contains(path,index.candidate.path))
       const id=randomUUID()
@@ -53,13 +58,26 @@ export class FolderChoice {
     })
   }
 
+  /** 父目录同名重建后，即使原子目录已移回原路径也不能沿用旧预览。失效即撤销本批编号，须本人重新选择。 */
+  private verifyParent(){
+    // 从未选择、已取消及被撤销的编号都没有授权，保持原拒绝语义，不对外披露原目录状态。
+    if(!this.parent)throw Error('SCOPE_DENIED')
+    if(sameDirectory(this.parent))return
+    this.choices.clear()
+    this.parent=undefined
+    throw Error('SOURCE_CHANGED')
+  }
+
   /** 预览只展开明确勾选项，失败不保留部分可提交的索引。 */
   preview(scope:Scope,ids:string[]) {
     for (const choice of this.choices.values()) choice.index=undefined
+    // 取消勾选发送空清单，仅清除旧预览。无需目录仍可访问，也不据此产生新令牌。
+    if(ids.length)this.verifyParent()
     const rows=ids.map(id=>{
       const choice=this.get(scope,id)
       return {id,alias:choice.candidate.name,index:scanDirectory(choice.candidate),overlap:choice.overlap}
     })
+    if(rows.length)this.verifyParent()
     for (const row of rows) this.get(scope,row.id).index=row.index
     return rows.map(row=>describe(row,true,row.overlap))
   }
@@ -75,13 +93,17 @@ export class FolderChoice {
   verify(scope:Scope,selection:Selection,existing:Bound[]):Bound[] {
     if (new Set(selection.map(item=>item.id)).size!==selection.length) throw Error('INVALID_REQUEST')
     if (existing.length+selection.length>24) throw Error('SOURCE_LIMIT')
-    return selection.map(({id,alias})=>{
+    // 零目录项目没有原生选择。含目录时须在重扫前后分别验证原父目录，不能把异地原件当成重新授权。
+    if(selection.length)this.verifyParent()
+    const verified=selection.map(({id,alias})=>{
       const {index,candidate}=this.get(scope,id)
       if (!index || scanDirectory(candidate,index).version!==index.version) throw Error('SOURCE_CHANGED')
       // 允许名称相同的不同检出，完全相同位置不能在同一项目重复绑定。
       if (existing.some(row=>relative(row.index.candidate.path,candidate.path)==='')) throw Error('REVISION_CONFLICT')
       return {id:randomUUID(),alias,index}
     })
+    if(verified.length)this.verifyParent()
+    return verified
   }
 }
 

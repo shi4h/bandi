@@ -11,9 +11,31 @@ export type AuthKey=AuthTarget
 // 仅限本次模拟执行端与工作台内部核验。物理路径、线程和回合不作为窗口发起操作的参数。
 export type AuthContext=AuthKey&{
   scopeName:string,taskTitle:string,stepTitle:string,postId:string,botName:string,permission:number,engine:string,
-  resourceId:string,root:string,identity:string,itemId:string,attemptId:string,threadId:string,turnId:string,stamp:string
+  resourceId:string,root:string,identity:string,itemId:string,attemptId:string,threadId:string,turnId:string,stamp:string,originalOrder?:true
 }
 type Work=Pick<AuthContext,'scopeName'|'taskTitle'|'stepTitle'|'postId'|'botName'|'resourceId'|'itemId'>
+
+// 原写入只能交换首行。新增验收条件只用于本次明确选择的虚构案例，不从工作标题或自填文字开启命令。
+export const originalOrderAcceptance='只改首行，保留其他行。用原列序的虚构空房间号样例检查新表头，电话不可错位。不迁移数据。'
+const selected=new WeakMap<DatabaseSync,AuthKey>()
+
+/** 只接收新工作区完成分工后的原开发步骤。资格不落库，重开只读旧回执，不凭同名验收条件取得执行权。 */
+export function selectOriginalOrder(db:DatabaseSync,key:AuthKey) {
+  if(selected.has(db)||key.version!==1)throw Error('REVISION_CONFLICT')
+  const {scopeId,taskId,stepId,version}=key
+  selected.set(db,{scopeId,taskId,stepId,version})
+}
+
+/** 复核首启选择与已确认版本内的正式验收条件。原回执只能供只读复查，其他任务保持既有摘要结构。 */
+function sample(db:DatabaseSync,key:AuthKey,history:AuthContext|null) {
+  const {scopeId,taskId,stepId,version}=key
+  if(!history?.originalOrder&&!isDeepStrictEqual(selected.get(db),{scopeId,taskId,stepId,version}))return {}
+  // 只读本次目标的确认记录。条件被换或版本越界时不能切回普通命令继续用旧许可。
+  const row=db.prepare("SELECT json_extract(review,'$.snapshot.form.acceptance') AS goal FROM plan_versions WHERE scope=? AND taskId=? AND version=?")
+    .get(scopeId,taskId,version)
+  if(version!==1||row?.goal!==originalOrderAcceptance)throw Error('SCOPE_DENIED')
+  return {originalOrder:true as const}
+}
 
 /** 只认项目当前确认版的实际步骤。新请求按执行状态定位，历史查证只按服务已保存的原条目定位。 */
 function locate(db:DatabaseSync,{scopeId,taskId,stepId,version}:AuthKey,history:AuthContext|null):Work{
@@ -100,7 +122,7 @@ function resolve(db:DatabaseSync,home:string|null,key:AuthKey,files:boolean,hist
   checkSource(db,item.source,files)
   const {permission,engine}=item.source
   // 同会话追发正文可以不同，纳入摘要但不返回正文。工作台临时设置 approvalId 不会令自身的决定失效。
-  const facts={scopeId,taskId,stepId,version,...work,...location,...attempt,permission,engine}
+  const facts={scopeId,taskId,stepId,version,...work,...location,...attempt,permission,engine,...sample(db,key,history)}
   return {...facts,stamp:fingerprint([facts,item.source.stamp,item.lane,item.body])}
 }
 

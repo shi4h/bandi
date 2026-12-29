@@ -11,7 +11,39 @@ const require=createRequire(import.meta.url)
 /** 仅从已定位的本地安装清单提取版本和许可，不执行包入口或安装脚本。 */
 const loadJson=file=>JSON.parse(readFileSync(file,'utf8'))
 const binary='Bandi.exe'
-// 目录包和 W19 安装包共用这份运行时清单，验包时不接受开发样例、下载缓存或额外二进制。
+
+// 只有此处列出的验收用途能进入编译、组包和实装核对。旧批次的名字及开关均固定，不能从任意命令行后缀推算。
+const products=new Map([
+  ['accept',{name:'bandi-w19-acceptance',productName:'Bandi W19 Acceptance',folder:'BandiW19Acceptance',
+    flag:'-Accept',product:'Bandi-W19-accept.msi',prefix:'Bandi-W19-Acceptance-',archive:'p4-win-msi-accept-checked',
+    label:'Windows x64 并排验收包',source:'accept'}],
+  ['w20',{name:'bandi-w20-candidate',productName:'Bandi W20 Candidate',folder:'BandiW20Candidate',
+    flag:'-Candidate',product:'Bandi-W20-candidate.msi',prefix:'Bandi-W20-Candidate-',archive:'p4-w20-msi-checked',
+    label:'Windows x64 W20 完整产品验收候选',source:'w20'}],
+  ...[[2,'二'],[3,'三'],[4,'四'],[5,'五'],[6,'六'],[7,'七'],[8,'八']].map(([n,cn])=>['w20-r'+n,{
+    name:'bandi-w20-candidate-'+n,productName:'Bandi W20 Candidate '+n,folder:'BandiW20Candidate'+n,
+    flag:'-Candidate'+n,product:'Bandi-W20-r'+n+'.msi',prefix:'Bandi-W20-R'+n+'-',archive:'p4-w20-r'+n+'-msi-checked',
+    label:'Windows x64 W20 第'+cn+'候选',source:'w20'}]),
+  // 沿用本机客户端的工作台有独立目录和构建入口，不得携带原演练的任何许可或启动控制器。
+  ['native',{name:'bandi-native-workbench',productName:'Bandi Native Workbench',folder:'BandiNativeWorkbench',
+    flag:'-Native',product:'Bandi-Native.msi',prefix:'Bandi-Native-',archive:'p4-native-msi-checked',
+    label:'Windows x64 本机多引擎工作台',source:'native'}]
+])
+export const acceptanceRoles=Object.freeze([...products.keys()])
+
+/** 只接受固定 trial 用途。返回独立副本，避免验收工具修改共享身份后影响下一次查验。 */
+export function acceptanceSpec(trial) {
+  if(!products.has(trial))throw Error('验收产品用途不明')
+  return {...products.get(trial)}
+}
+
+/** 按用途 trial 固定 Electron 身份，供封包和复验独立读取。拒绝外部产品名与未知用途，防止把旧版当成本轮。 */
+export function acceptanceApp(trial) {
+  const {name,productName}=acceptanceSpec(trial)
+  return {name,productName}
+}
+
+// 目录包和 W19、W20 安装包共用这份运行时清单，验包时不接受开发样例、下载缓存或额外二进制。
 export const runtimeFiles=Object.freeze(['LICENSE','LICENSES.chromium.html','version','chrome_100_percent.pak','chrome_200_percent.pak',
   'd3dcompiler_47.dll','dxcompiler.dll','electron_wer.dll','ffmpeg.dll','icudtl.dat','resources.pak',
   'snapshot_blob.bin','v8_context_snapshot.bin','vk_swiftshader_icd.json','vk_swiftshader.dll','vulkan-1.dll'])
@@ -53,11 +85,15 @@ function runtime(bin) {
   return version
 }
 
-/** 从实际解析到的依赖提取许可和版本。调度器由 React DOM 引入，避免误取顶层另一版本。 */
-function notices(bin,terminal) {
+// 与 Mac 的 Markdown 预览共用三项依赖。独立验包仍按用途逐件核对，不能给旧构建追加新许可。
+export const markdownModules=Object.freeze(['react-markdown','remark-gfm','highlight.js'])
+
+/** 向 bin 复制实际解析到的依赖许可，返回版本和许可。terminal 选择终端依赖，native 另须附 Markdown 与代码高亮许可。 */
+export function notices(bin,terminal,native=false) {
   const names=[...previewModules]
   const versions={}
   if(terminal)names.push('node-pty')
+  if(native)names.push(...markdownModules)
   // 调用方不能通过运行时参数给许可证名称或目录换源。
   for(const name of names) {
     const parent=name==='scheduler'?createRequire(require.resolve('react-dom')):require
@@ -65,9 +101,11 @@ function notices(bin,terminal) {
     // 只向上查找当前包，不能遗漏原许可，也不能将依赖包源码和测试一并发行。
     while(!lstatSync(join(dir,'package.json'),{throwIfNoEntry:false})&&dirname(dir)!==dir)dir=dirname(dir)
     const pkg=loadJson(join(dir,'package.json'))
-    if(pkg.name!==name||!['MIT','ISC'].includes(pkg.license))throw Error('请重核本地运行依赖和许可')
-    // 保存原许可全文，尤其保留图标依赖同时声明的两份版权信息。
-    copy(join(dir,'LICENSE'),join(bin,'licenses',name.replace('/','-')+'.txt'))
+    const licenses=name==='highlight.js'?['BSD-3-Clause']:markdownModules.includes(name)?['MIT']:['MIT','ISC']
+    if(pkg.name!==name||!licenses.includes(pkg.license))throw Error('请重核本地运行依赖和许可')
+    // 保存原许可全文，避免在区分大小写的文件系统上把小写 license 误判为缺件。
+    const notice=['react-markdown','remark-gfm'].includes(name)?'license':'LICENSE'
+    copy(join(dir,notice),join(bin,'licenses',name.replace('/','-')+'.txt'))
     versions[name]={version:pkg.version,license:pkg.license}
   }
   return versions
@@ -208,7 +246,14 @@ export function packWindows(stage) {
 
 /** 只选择内置构建。新同版包需等待原审批观察插件，旧两种构建仍同步返回，不接收外来程序。 */
 export function installerTree(trial=false) {
-  if(trial==='accept')return import('./win-accept-build.mjs').then(async module=>installation(await module.acceptSources(),true))
+  // 验收版本的全部业务件均由内存构建，不可借用工作区里其他会话生成的页面。
+  if(acceptanceRoles.includes(trial)){
+    // W20 各批共用同一组受控编译入口。最终产品元信息仍按实装目标单独确定。
+    const {source}=acceptanceSpec(trial)
+    // 原生包只从本机工作台和空库入口构建，不能从旧版演练控制器降级启动。
+    if(source==='native')return import('./win-native-build.mjs').then(async module=>installation(await module.nativeSources(),trial))
+    return import('./win-accept-build.mjs').then(async module=>installation(await module.acceptSources(source),trial))
+  }
   if(typeof trial!=='boolean')throw Error('安装包类型不明')
   return installation(trial?trialSources():undefined,false)
 }
@@ -236,7 +281,7 @@ function buildPackage(stage,mode={}) {
 /** 按内部构建模式组装空白程序。只有文件包与独立实窗包携带手动终端，任何测试数据均不随安装包交付。 */
 function assemble({root,profile,folder,sample},bin,release,{installer,compiled,accept}) {
   const appDir=join(bin,'resources','app'),terminal=!!(sample||compiled)
-  const engine=runtime(bin),dependencies=notices(bin,terminal)
+  const engine=runtime(bin),dependencies=notices(bin,terminal,accept==='native')
   const {name,productName,version}=loadJson(resolve('package.json'))
   const sha256=application(folder,appDir,compiled,accept)
   // 严格按用途选择入口，路径固定在仓内。两个安装产品的启动条件不同，均不能接触日常用户目录。
@@ -252,7 +297,7 @@ function assemble({root,profile,folder,sample},bin,release,{installer,compiled,a
   if(installer)info=compiled?{name:'bandi-w19-trial',productName:'Bandi W19 Trial'}:
     {name:'bandi-w19-preview',productName:'Bandi W19 Preview'}
   // 与旧试用程序并排安装，用独立标识阻止开始菜单或系统目录混淆两版。
-  if(accept)info={name:'bandi-w19-acceptance',productName:'Bandi W19 Acceptance'}
+  if(accept)info=acceptanceApp(accept)
   writeFileSync(join(appDir,'package.json'),JSON.stringify({...info,version,main:'entry.mjs'}),{flag:'wx'})
   // 环境按允许项重建。两种包都不继承工作站已配置的客户端、用户目录或认证信息。
   const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:root,TEMP:root,TMP:root,

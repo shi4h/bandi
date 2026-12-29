@@ -1,5 +1,7 @@
 import {z} from 'zod'
-import type {ProjectStatus} from '../../shared/local'
+import {projectSelection,type ProjectSelection,type ProjectStatus} from '../../shared/local'
+
+type Choice={bind:()=>void;confirm:(label:string,originalOrder?:true)=>{task:string;title:string};current:()=>unknown}
 
 const packet=z.strictObject({
   case:z.string().regex(/^W17-[0-9a-f]{16}$/),attemptId:z.uuid(),
@@ -12,6 +14,14 @@ export class ProjectTracking {
   private begin?:()=>void
   private disconnect?:()=>void
   private attempt?:{id:string;question:string;seq:number}
+  private choice?:Choice
+
+  /** 只有在同窗专用控制器接入前，才允许登记本批双仓与任务选择器。旧实例不能在运行中升级权限。 */
+  choose(choice:Choice) {
+    if(this.choice||this.begin||this.status.state!=='idle') throw Error('REVISION_CONFLICT')
+    this.choice=choice
+    this.status.selection='available'
+  }
 
   /** 只允许一个本机控制器登记。启动仅唤醒预检，实际投递仍需原任务和原生许可。 */
   connect(begin:()=>void,disconnect:()=>void) {
@@ -20,8 +30,35 @@ export class ProjectTracking {
     this.disconnect=disconnect
   }
 
-  /** 查询不推进业务。按钮消费本次资格，停止只切断本次提议通道，不推断远端已取消。 */
-  handle(action:'status'|'begin'|'stop'):ProjectStatus {
+  /** 前端不能凭相同按钮名字切换双仓。按阶段消费本次选择，重复点击只读原结果，错误不尝试其他造样路径。 */
+  private select(action:ProjectSelection) {
+    const selection=projectSelection.safeParse(action)
+    if (!selection.success||!this.choice||!this.begin||this.status.state!=='idle') return
+    if (selection.data.op==='bindPair'&&this.status.selection==='available') {
+      this.choice.bind()
+      this.status.selection='bound'
+    } else if (selection.data.op==='confirmExport'&&this.status.selection==='bound') {
+      // 只有实际任务、分工与计量创建成功才回显短号，未选择、过期或上次失败都不能发起提议。
+      const {label,originalOrder}=selection.data
+      const {task,title}=this.choice.confirm(label,originalOrder)
+      this.status={...this.status,selection:'confirmed',task,title,...originalOrder?{originalOrder}:{}}
+    }
+  }
+
+  /** 查询不推进业务。开始前重查本人选中的当前任务，核权失效时停止本机控制器，不触发预检或投递。 */
+  handle(action:'status'|'begin'|'stop'|ProjectSelection):ProjectStatus {
+    try {
+      if (typeof action==='object') this.select(action)
+      if (action==='begin'&&this.choice&&this.status.state==='idle') {
+        if (this.status.selection!=='confirmed') return {...this.status}
+        this.choice.current()
+      }
+    } catch {
+      // 本地建档或分工失败可能已留下部分记录，不能借第二次点击另造一份任务或默默切回原固定样本。
+      this.disconnect?.()
+      this.close()
+      return {...this.status}
+    }
     if(action==='begin'&&this.status.state==='idle'&&this.begin) {
       const start=this.begin
       this.begin=undefined
@@ -66,15 +103,24 @@ export class ProjectTracking {
     this.status.state='approval'
   }
 
-  /** 由本地账本确认本次开发结算，独立复核与验收仍由原二版流程处理。 */
-  settle(result:'done'|'stopped') {
-    if(this.status.state!=='approval')throw Error('OUTCOME_UNKNOWN')
+  /** 只向本机工作区回答当前待批尝试是否匹配。不得把另一项审批或新连接的时限附在旧申请上。 */
+  protected pendingFor(attemptId:string) {
+    return this.status.state==='approval'&&this.attempt?.id===attemptId
+  }
+
+  /** 服务结算后同步原尝试。撤销只修饰停止原因，附加用例失败与正常交付均不能据此改写为已撤销。 */
+  settle(result:'done'|'stopped'|'failed',reversed=false) {
+    if(this.status.state!=='approval'||result==='failed'&&!this.status.originalOrder)throw Error('OUTCOME_UNKNOWN')
+    // 撤销标记仅来自核实过的正反回执，页面停止和失联不提供此证据。
+    if(reversed&&result!=='stopped')throw Error('OUTCOME_UNKNOWN')
+    if(reversed)this.status.reversed=true
     this.status.state=result
   }
 
   /** 断管发生在领取前只显示不可用，已经领取的回合继续保留原状态及尝试，不允许重开补发。 */
   close() {
     this.begin=this.disconnect=undefined
+    this.choice=undefined
     if(['idle','checking'].includes(this.status.state))this.status.state='unavailable'
     if(['running','approval'].includes(this.status.state))this.status.state='unknown'
   }

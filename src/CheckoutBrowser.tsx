@@ -1,7 +1,7 @@
 import {ArrowUp,FileCode2,FileText,Folder,GitBranch,GitCompare,RefreshCw} from 'lucide-react'
 import type {CheckoutOrigin} from '../shared/checkout'
 import type {CheckoutChange,CheckoutPatch} from '../shared/checkoutGit'
-import type {Resource} from '../shared/org'
+import type {CheckoutResource as Resource} from '../shared/checkout'
 import {useCheckoutFiles,type FileDesk} from './useCheckout'
 
 const codes:Record<string,string>={A:'新增',M:'修改',D:'删除',T:'类型改变',U:'冲突','?':'未跟踪'}

@@ -6,6 +6,7 @@ import {checkSource} from './queueSource'
 import {fingerprint,items,type Item} from './queueRecords'
 import {describe,isIsolatedProject,options,stepWithdrawn} from './queueState'
 import {impacts,type Preview} from './queueImpact'
+import {readingPorts} from './queueReadingBridge'
 
 /** 项目负责人随任期更新，交付人取最后确认版。普通提问在主会话独立成组，不形成任务卡。 */
 function heading(db:DatabaseSync,item:Item) {
@@ -35,7 +36,7 @@ function preview(db:DatabaseSync,item:Item) {
   } catch {return}
 }
 
-/** 计算核对时的具体影响，包括同会话后续和依赖工作。不给窗口下发可复用的尝试凭证。 */
+/** 按当前条目、方案版本和影响预览组装队列行。保留实际等待原因和动作核对号，不向窗口下发尝试凭证。 */
 function rowOf(db:DatabaseSync,item:Item,version:number,summary:Preview):QueueRow {
   const controls=options(db,item)
   // 追加后原生接收必须有单独的真实证据。普通演练才允许从队列手动补充模拟结果。
@@ -49,9 +50,15 @@ function rowOf(db:DatabaseSync,item:Item,version:number,summary:Preview):QueueRo
   // 有过预留但未确认启动的行不计入尝试次数。另用等待原因解释尚未释放的占用。
   const attempts=Number(db.prepare('SELECT count(*) AS n FROM queue_attempts WHERE itemId=? AND startedAt IS NOT NULL')
     .get(item.id)?.n)
-  const status=describe(db,item)
+  const detail=describe(db,item)
+  // 资源就绪只说明排队条件满足。原提示会让缺少只读入口的步骤看似能开工，仅在真实桥上更正说明。
+  const port=readingPorts.get(db),reading=port?.visible(item)
+  if (port&&!reading&&detail.status==='等待调度') {
+    // 入口不透露核权失败细节，不能猜测具体哪项未通过。名额、前序、授权和专用复核等已有原因保持不变。
+    detail.reason=(item.taskId?'此步骤':'此问题')+'不能从只读队列启动，请核对引擎、目录和分工。'
+  }
   return {itemId:item.id,revision:item.revision,token,lane:item.lane,title,executor:item.source.executor,engine:item.source.engine,
-    ...status,since:item.at,position,attempts,impact,withdrawImpact,...controls,inputPreview:preview(db,item)}
+    ...detail,since:item.at,position,attempts,impact,withdrawImpact,...controls,inputPreview:preview(db,item),...(reading&&{reading})}
 }
 
 /** 先按可见行说明真正进行中的工作，再用同版活动项区分追发与整步撤回。普通问题不形成任务成果。 */
@@ -112,7 +119,9 @@ function snapshot(db:DatabaseSync,scope?:string):QueueView {
   const groups=[...visible.values()].map(rows=>groupView(db,rows))
   const home=scope??String(db.prepare("SELECT id FROM org_scopes WHERE kind='personal'").get()?.id)
   const {capacity,occupied}=meterView(db,home,null)
-  return {capacity,occupied,groups,events:events(db,scope)}
+  // 同一套预载可连接不同的专用服务。仅以当前库连接实际进行派发核权的判定描述模拟能力，不从页面猜测。
+  return {capacity,occupied,groups,events:events(db,scope),simulated:!isIsolatedProject(db),
+    ...(readingPorts.has(db)?{reading:true as const}:{})}
 }
 
 /** 并发领取时容易先读到等待、后读到已占用。短只读快照避免拼出矛盾状态，不在事务中核验磁盘。 */

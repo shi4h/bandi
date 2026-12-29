@@ -1,0 +1,540 @@
+{
+  "version": "0.1.0",
+  "files": [
+    {
+      "path": "Bandi.exe",
+      "size": 250922496,
+      "sha256": "6c5e608d5ad6aabc47d95d1ff1769187f511c8d25a3c825ea8c06f47a2063391"
+    },
+    {
+      "path": "LICENSE",
+      "size": 1096,
+      "sha256": "5154e165bd6c2cc0cfbcd8916498c7abab0497923bafcd5cb07673fe8480087d"
+    },
+    {
+      "path": "LICENSES.chromium.html",
+      "size": 5716797,
+      "sha256": "438eec3367c72097014af514ec0b7ddb3c8cc0830f7f699ab396931ed96ee888"
+    },
+    {
+      "path": "chrome_100_percent.pak",
+      "size": 568479,
+      "sha256": "d3bd0c80348ef27db06e1166f3bc2da9a3ceb18eb43ec1ea4a23bfc0fc613ab5"
+    },
+    {
+      "path": "chrome_200_percent.pak",
+      "size": 927818,
+      "sha256": "0627475518ecb15650c05a0c438ce27e84568739657f76ad6faf867b5d95ac4f"
+    },
+    {
+      "path": "d3dcompiler_47.dll",
+      "size": 4753864,
+      "sha256": "f5c95e919b4ffa1ac71049cd45b9f986d2965e6888395ca2806337985334fa56"
+    },
+    {
+      "path": "dxcompiler.dll",
+      "size": 25784320,
+      "sha256": "c1a1c8f26b93f7ad453c7b3ffbdf9ebb48c6f695f0665095f41eb502eaa7147e"
+    },
+    {
+      "path": "electron_wer.dll",
+      "size": 425472,
+      "sha256": "e84eb98156b3c52972b21ff58591a7aaa853dfcdf492567ea05d8bcf2933196d"
+    },
+    {
+      "path": "ffmpeg.dll",
+      "size": 3098112,
+      "sha256": "267cb4e0f138e1461555f44030ee9a175fde05638ed9e106ca912bc3e4de4ad1"
+    },
+    {
+      "path": "icudtl.dat",
+      "size": 10824576,
+      "sha256": "e1ed8f674bb8449731b79cae956042da59f9ecbd37c8d3f86586a22b4836e5b2"
+    },
+    {
+      "path": "licenses/@xterm-addon-fit.txt",
+      "size": 1103,
+      "sha256": "e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f"
+    },
+    {
+      "path": "licenses/@xterm-xterm.txt",
+      "size": 1261,
+      "sha256": "b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd"
+    },
+    {
+      "path": "licenses/highlight.js.txt",
+      "size": 1514,
+      "sha256": "6c081431591d9df696c82dc598fe1423765b8a299b200ed00b281afd0f64c490"
+    },
+    {
+      "path": "licenses/lucide-react.txt",
+      "size": 2004,
+      "sha256": "668dcc52803480e0a026b31140a4cae668772663cd764e5991d252eef03f98db"
+    },
+    {
+      "path": "licenses/node-pty.txt",
+      "size": 3326,
+      "sha256": "a3d60eaf32d2fb09c9d82ef39f14bd6e2c0f3ca7de30daa827486c0d6f8b6e9f"
+    },
+    {
+      "path": "licenses/react-dom.txt",
+      "size": 1088,
+      "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+    },
+    {
+      "path": "licenses/react-markdown.txt",
+      "size": 1079,
+      "sha256": "f6196c64e144f9a6fa9154c3a80bc8b89615a9567934b83a8951879f06ba2aef"
+    },
+    {
+      "path": "licenses/react.txt",
+      "size": 1088,
+      "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+    },
+    {
+      "path": "licenses/remark-gfm.txt",
+      "size": 1094,
+      "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb"
+    },
+    {
+      "path": "licenses/scheduler.txt",
+      "size": 1088,
+      "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+    },
+    {
+      "path": "licenses/zod.txt",
+      "size": 1072,
+      "sha256": "3f1189b28e3866e0d979968d466b78f813f76827cfdca1fbb124cc0a5c8841f8"
+    },
+    {
+      "path": "locales/af.pak",
+      "size": 641339,
+      "sha256": "10121e47f8fe41355dd8f4475907be7adea7f5b25459aa53c9f3ef07dafef05c"
+    },
+    {
+      "path": "locales/am.pak",
+      "size": 1037302,
+      "sha256": "5150bc6cfc63844816e305b9645cb8e15587ff826a2be1d8639f2087bfb0a5da"
+    },
+    {
+      "path": "locales/ar.pak",
+      "size": 1143039,
+      "sha256": "784a63dc8584af9537b12975f948ba6db3d654c2aae21d3b74623c52bbc64ef8"
+    },
+    {
+      "path": "locales/bg.pak",
+      "size": 1189898,
+      "sha256": "3f9d18988748118895dc026e4f56a442f078d3a5d564000d177a52ce934346b7"
+    },
+    {
+      "path": "locales/bn.pak",
+      "size": 1526566,
+      "sha256": "e2d4d1c81b0218849880b01c896d1d92c2a28347860cb4d5f37d4c777e4aa7cb"
+    },
+    {
+      "path": "locales/ca.pak",
+      "size": 724849,
+      "sha256": "e56e26373d90651c6857820cb948e81c0f011f75203ddfebb4de98acde4e5a49"
+    },
+    {
+      "path": "locales/cs.pak",
+      "size": 753878,
+      "sha256": "cdd8eb041d9e2231e737c5cacae51034d3e3935e2c33d31d216caa17e5d941ff"
+    },
+    {
+      "path": "locales/da.pak",
+      "size": 674463,
+      "sha256": "cdf0ea6c9f400af2374c88e50e0cd0a33d9a1ee58db797ad15f7b1ad99890a96"
+    },
+    {
+      "path": "locales/de.pak",
+      "size": 728061,
+      "sha256": "f2f8c9fdd2e4f964d639b9e1e981d0a2757cec382176f93b4fca451c4265cf93"
+    },
+    {
+      "path": "locales/el.pak",
+      "size": 1309811,
+      "sha256": "f8e4cc68aed45935d7311bd98627fce5934ffcc151d109093de689696c890ec0"
+    },
+    {
+      "path": "locales/en-GB.pak",
+      "size": 585046,
+      "sha256": "e2cf3bd4d2ec7f900c710346362b03bdedf0a46285fd32d9cf6b8fab373b2f20"
+    },
+    {
+      "path": "locales/en-US.pak",
+      "size": 592299,
+      "sha256": "de43db43fe0072543ab225f6d762cce3656a1639bf9e25f371fe0e80d9eabba7"
+    },
+    {
+      "path": "locales/es-419.pak",
+      "size": 714513,
+      "sha256": "242b283632b0c06ac9fcfb94e729e66cb8c4d66018ce30a055da915cda439748"
+    },
+    {
+      "path": "locales/es.pak",
+      "size": 710820,
+      "sha256": "76afec5b52d120fc66b54cadf3efff4f6614f5139df6672599b2471263813709"
+    },
+    {
+      "path": "locales/et.pak",
+      "size": 649762,
+      "sha256": "f63dba8215ab3e719e8bc0e76e5113270c16a19799e042f5b31c0b6f96431fc1"
+    },
+    {
+      "path": "locales/fa.pak",
+      "size": 1078247,
+      "sha256": "4d70f9508c9afda53f7640a297380e3c9ea5f9826f7a07d5275b972f200660b7"
+    },
+    {
+      "path": "locales/fi.pak",
+      "size": 663455,
+      "sha256": "a3e8bcb525568ba1e1908e8cc57b9e05b3ee3d9245cd74894d0fb485eb79a9a7"
+    },
+    {
+      "path": "locales/fil.pak",
+      "size": 748590,
+      "sha256": "808d6f4620a9c4fee771dfcf39f382db42e83f1e66fe206f93797b86c22dea24"
+    },
+    {
+      "path": "locales/fr.pak",
+      "size": 774089,
+      "sha256": "76e6326587d317805a05809128fdd40ab05acebd61e839933ace3c12fe18367d"
+    },
+    {
+      "path": "locales/gu.pak",
+      "size": 1508809,
+      "sha256": "71d29958f321c014b0d36625c9e7d5af7e42e5ab2d753ecd6bceaf02b64d652d"
+    },
+    {
+      "path": "locales/he.pak",
+      "size": 940970,
+      "sha256": "16306c38e0f3915321e651b17b01f0ab8e58b92d3052c5b53ae54971cdef5358"
+    },
+    {
+      "path": "locales/hi.pak",
+      "size": 1601863,
+      "sha256": "e55d2c94104b5e4329c5f254cf670caa6414ca1137af260e86adeff986f4292f"
+    },
+    {
+      "path": "locales/hr.pak",
+      "size": 724777,
+      "sha256": "96506f22e560e838ae740bfd72e07ad7a484d4af2d52816a64b9b35742dbf5b3"
+    },
+    {
+      "path": "locales/hu.pak",
+      "size": 775366,
+      "sha256": "0d44b7669e37805786b3fe637f2291654c2698b8ec8b57ddec17c1cf4bea5857"
+    },
+    {
+      "path": "locales/id.pak",
+      "size": 642971,
+      "sha256": "14a0598d1c2fd9118672bfcf23dbc0c867762021ce1cb6f8ac12add2969d5b4e"
+    },
+    {
+      "path": "locales/it.pak",
+      "size": 700989,
+      "sha256": "6d32fa9449c74cbe000b912669c0979973f1d0aafe616d7edd7238285b735a03"
+    },
+    {
+      "path": "locales/ja.pak",
+      "size": 853464,
+      "sha256": "49f5b026e85bf8c449caf1dd5f0b3c7b8390438ef641ffe9db1489e7b2886b59"
+    },
+    {
+      "path": "locales/kn.pak",
+      "size": 1738870,
+      "sha256": "cc9903cb7a98ac81c08b33d3f88e88f35b290eaf0f5eaa8fab67395b330d88f0"
+    },
+    {
+      "path": "locales/ko.pak",
+      "size": 730397,
+      "sha256": "a59783123c869a2a8d901a05e108414573f689732e30e0809be68cc8286794ba"
+    },
+    {
+      "path": "locales/lt.pak",
+      "size": 785117,
+      "sha256": "2fe1400fc3e0010f30955171124c9c8bf0fbab6aaddfce967b997bdc31fa2977"
+    },
+    {
+      "path": "locales/lv.pak",
+      "size": 782864,
+      "sha256": "3ed091a6dbba7b8a5a4beff7191918f84ee0a7de23004d76f57826104094f02b"
+    },
+    {
+      "path": "locales/ml.pak",
+      "size": 1785503,
+      "sha256": "6e3480887885349cd3198c2f608da25bc7722dbad7c1fba695f95e0e6d564b36"
+    },
+    {
+      "path": "locales/mr.pak",
+      "size": 1481173,
+      "sha256": "7bb875ecd2f725eb037758e261dea1d53c2c6668ccbc6b10fedbb427d0947b8d"
+    },
+    {
+      "path": "locales/ms.pak",
+      "size": 677751,
+      "sha256": "e0a46e0f40cf0c197c2a1fcb2adca421a93d2ade3d1333b99489f8b7d4a335d3"
+    },
+    {
+      "path": "locales/nb.pak",
+      "size": 643919,
+      "sha256": "754820b5f3ec2a19f5a0177026541654bba2a9394a665cd3006e049edd71881d"
+    },
+    {
+      "path": "locales/nl.pak",
+      "size": 671742,
+      "sha256": "122fc0b9596008b8556822555f8831628c6e10a1f337f03ad81aa1f85f633f02"
+    },
+    {
+      "path": "locales/pl.pak",
+      "size": 751664,
+      "sha256": "364ac77a3f7f3aed3f42016b12a4c140dc7e89b0ff197cddfa968269a414cb62"
+    },
+    {
+      "path": "locales/pt-BR.pak",
+      "size": 705460,
+      "sha256": "d6a3e591d5622059e75336f106ba2bed60745752cfd650d21c3e94ab8005771c"
+    },
+    {
+      "path": "locales/pt-PT.pak",
+      "size": 708341,
+      "sha256": "d92f237b68afc48f2deb3b18fa9540ed5f1f234ea59a85b051d730263a5b8a57"
+    },
+    {
+      "path": "locales/ro.pak",
+      "size": 733938,
+      "sha256": "b350fcbbffeb948a47dc113f5ae10eec2be1b9940609b7effe33d8cdb9cb0add"
+    },
+    {
+      "path": "locales/ru.pak",
+      "size": 1212171,
+      "sha256": "30e72ac33700097dbc4b6766792acdcc92b5803e1d6fc06dd4e037147c28a419"
+    },
+    {
+      "path": "locales/sk.pak",
+      "size": 766398,
+      "sha256": "97ff061baeac4437c53a5d0c332f381dfd1abb212886c785ee92fa8444f6fb3f"
+    },
+    {
+      "path": "locales/sl.pak",
+      "size": 729966,
+      "sha256": "4e9d2aa291c653c0b3a92c973e1d5d1ecd1b6c1cc64b569c0ae37a28b6d46bcd"
+    },
+    {
+      "path": "locales/sr.pak",
+      "size": 1124214,
+      "sha256": "847f575be1bb00072c1d8dad3365117b51de7ffa7ea70b09f3a76de44e804467"
+    },
+    {
+      "path": "locales/sv.pak",
+      "size": 654554,
+      "sha256": "e0954024cca50468c5b8683372deaf51567b3cfdc775ee488c327c8f47bbb654"
+    },
+    {
+      "path": "locales/sw.pak",
+      "size": 692178,
+      "sha256": "580c759a4004ae1b15145ef6310a31965e4a99ed599572b00d7dcb077b11bc59"
+    },
+    {
+      "path": "locales/ta.pak",
+      "size": 1773876,
+      "sha256": "6ef6497441c04f7dcc18caa552d961c5f22e8b369c97a6632bca6b57d6bd7876"
+    },
+    {
+      "path": "locales/te.pak",
+      "size": 1648207,
+      "sha256": "301a6b26e82540bc6079c1e210f575950b1dbd8c03437a7817d8446c06c755e7"
+    },
+    {
+      "path": "locales/th.pak",
+      "size": 1377483,
+      "sha256": "f8561245e20980e86ae56f05eed94769f8df92bd5def9716b2ce8bbddd271d27"
+    },
+    {
+      "path": "locales/tr.pak",
+      "size": 706559,
+      "sha256": "86d1ee333441bb8ce2698e3df368823a1a42d54d5cf721396c60afb0ab7ae649"
+    },
+    {
+      "path": "locales/uk.pak",
+      "size": 1225347,
+      "sha256": "e9d26214e799ec895304952223dd3a5d13d3041e3984378c710fef5626d4d880"
+    },
+    {
+      "path": "locales/ur.pak",
+      "size": 1060438,
+      "sha256": "f4d5f15daf9f3dd422f52421b93f0b5f6791a9928facb0e1b6dfd894a3814281"
+    },
+    {
+      "path": "locales/vi.pak",
+      "size": 839414,
+      "sha256": "22fa98720da7be5e4762f2ae635e4a484204a19255a44c4ade2f3848c56e7e8e"
+    },
+    {
+      "path": "locales/zh-CN.pak",
+      "size": 600080,
+      "sha256": "fe9644a1142b457ab63322f08dbd849ee9e05cad7bd49f64296204e6ce2fdefd"
+    },
+    {
+      "path": "locales/zh-TW.pak",
+      "size": 591988,
+      "sha256": "ae36c4d010e0b3ce784568f34e12adb6824b997f1a9634173843e4bd3172985d"
+    },
+    {
+      "path": "resources.pak",
+      "size": 13225363,
+      "sha256": "0385e425dff4beb67ed7c3c17e0b99eaced230bb898365c87be101b8944ee0b7"
+    },
+    {
+      "path": "resources/app/entry.mjs",
+      "size": 4203,
+      "sha256": "be946db1e415994a61621be634f356a5a753b8cbce2d0c0d99a80bd3409b6256"
+    },
+    {
+      "path": "resources/app/main.cjs",
+      "size": 864108,
+      "sha256": "0a95e50bf20d89998212864d5e9b09f366ca628c5e994f4dc6eb0f89367c68db"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/LICENSE",
+      "size": 3326,
+      "sha256": "a3d60eaf32d2fb09c9d82ef39f14bd6e2c0f3ca7de30daa827486c0d6f8b6e9f"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/lib/eventEmitter2.js",
+      "size": 1600,
+      "sha256": "f1c14613aa90c10def4ca7238329270871997eb26f919f7074dc25533e3e75dd"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/lib/index.js",
+      "size": 2008,
+      "sha256": "c1b82c92c4c63aaa8e8441fc5a291c4727cd3f3550666d2fec7250e0f6d4b173"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/lib/shared/conout.js",
+      "size": 348,
+      "sha256": "6ae3b0532616da11aa2a11b4506bb89b0d40be005a9ea9fb369fb59eefdbda47"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/lib/terminal.js",
+      "size": 7454,
+      "sha256": "5ed5cd66a766afba4a04093284e999f8516d41936501839055800b10eca5d304"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/lib/utils.js",
+      "size": 1548,
+      "sha256": "f75ad341c13fbf1a9a6605d7ee42dff5bbc5d43b7b381e413fb97eb1b8300beb"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/lib/windowsConoutConnection.js",
+      "size": 6119,
+      "sha256": "1440f70908fb1f55911ac8e936a1230f68a9c00c03096fcef6788eac6aad9d62"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/lib/windowsPtyAgent.js",
+      "size": 12388,
+      "sha256": "8636d16b38266112204061a22b135734177c242837982fd3a4055be726efa64a"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/lib/windowsTerminal.js",
+      "size": 7852,
+      "sha256": "c3a65716f53fed0135a8a633373d5f9c2ab092544d651f27ef0a67096dd3bcd9"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/lib/worker/conoutSocketWorker.js",
+      "size": 848,
+      "sha256": "3e4bac095ac3870c3248a7302f5d10217de625f30c32b7000fe48a34788e47ac"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/package.json",
+      "size": 1615,
+      "sha256": "f8b6a14f7022c14f1cd5d109486f5dacd32bffb63a9a63e38eced37dacb47439"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/prebuilds/win32-x64/conpty.node",
+      "size": 312320,
+      "sha256": "ee8f4e6f4dad71939eecfda11de249400e34bfefe4c8b48af13f3b5476f4035b"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe",
+      "size": 1148448,
+      "sha256": "d1fe7faa62f9e955e2ac2371f95d7e5513df4d496255097158f979c94782c5fc"
+    },
+    {
+      "path": "resources/app/node_modules/node-pty/prebuilds/win32-x64/conpty/conpty.dll",
+      "size": 109600,
+      "sha256": "7c7430632052ff703540b68371ec43821820aa1335d8e11dfbcd9ff00e9daaed"
+    },
+    {
+      "path": "resources/app/package.json",
+      "size": 109,
+      "sha256": "0383aa764d2d5b3da849c67caec74edbbcb45b2dd6bc4e5b56c9379ee3257676"
+    },
+    {
+      "path": "resources/app/preload.cjs",
+      "size": 4990,
+      "sha256": "3f8e819bdf116c5ee6997be9d371365fee6bb426c0ee147a15b588337d495435"
+    },
+    {
+      "path": "resources/app/service.cjs",
+      "size": 1882635,
+      "sha256": "581a9188568ec0e1675ce2682bee8467272c412fcedde456c3052471d8232a74"
+    },
+    {
+      "path": "resources/app/ui/assets/CheckoutPage-BcS4TyoH.js",
+      "size": 352926,
+      "sha256": "f07a04d29409d2f6fbfa3ee1a890a8542e6e7ecdc8035f36b64e1d320661a8d7"
+    },
+    {
+      "path": "resources/app/ui/assets/CheckoutPage-CXOW64DA.css",
+      "size": 9014,
+      "sha256": "1607e0062de804d889b82989be0cda974040a14a3553bb92234f681a136869c9"
+    },
+    {
+      "path": "resources/app/ui/assets/index-BPh7Oelf.css",
+      "size": 59603,
+      "sha256": "2b652f5bcf26b2559bd407e91211b8b35d60f4162eef5bc9bad83279e31f78f1"
+    },
+    {
+      "path": "resources/app/ui/assets/index-C5eaIPPZ.js",
+      "size": 920963,
+      "sha256": "06580bf3647ecd72af43d63a48126a9ee7021ca82a8817368a31476e5e4d97c9"
+    },
+    {
+      "path": "resources/app/ui/index.html",
+      "size": 639,
+      "sha256": "bde24c199756d8d7f596c01a15d64a5ffbfa8cbf14f4b92ed100986ff593e996"
+    },
+    {
+      "path": "snapshot_blob.bin",
+      "size": 374568,
+      "sha256": "e92d25d1ff579dd43864d3f949dba86378c0bf242b296d91a964698bbb5ebf09"
+    },
+    {
+      "path": "v8_context_snapshot.bin",
+      "size": 753600,
+      "sha256": "cf7d5ce2552bc4f0541bb5fba70a2ee0eb59c8b8207a0b3cc3d713767cbebd66"
+    },
+    {
+      "path": "version",
+      "size": 6,
+      "sha256": "5120b74fddf7689233833945ec219d45d2b9dbbbd56199922552c69cad19cb6f"
+    },
+    {
+      "path": "vk_swiftshader.dll",
+      "size": 5456896,
+      "sha256": "e20febf70716a65e50a1f184ba07e5ed6a350f1a17ee3cb6cc514cdfda40797e"
+    },
+    {
+      "path": "vk_swiftshader_icd.json",
+      "size": 106,
+      "sha256": "32d83ff113fef532a9f97e0d2831f8656628ab1c99e9060f0332b1532839afd9"
+    },
+    {
+      "path": "vulkan-1.dll",
+      "size": 957440,
+      "sha256": "cb3f6461d0e749908ceb031a2424ea84b644e1361a647b5ff88e3b97170cf873"
+    }
+  ]
+}

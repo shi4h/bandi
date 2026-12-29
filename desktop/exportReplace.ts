@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import {win32} from 'node:path'
+import {dirname,join} from 'node:path'
 import {identity,inspect,lookup,parentOf,stamp,timeLeft,type ExportTarget} from './exportTarget'
 
 export type SavedOriginal={
@@ -19,15 +19,15 @@ function checkFolder(saved:SavedOriginal) {
 
 /** 覆盖前先确认同卷支持独占链接。若文件系统或权限不支持，则在原件仍在原位时停止。 */
 export function prepareOriginal(source:ExportTarget,exportId:string,stage:{path:string;identity?:string}) {
-  const folder=win32.join(win32.dirname(source.path),recoveryFolder(exportId))
-  const path=win32.join(folder,'原件.md')
+  const folder=join(dirname(source.path),recoveryFolder(exportId))
+  const path=join(folder,'原件.md')
   if (parentOf(source.path)!==source.parent) throw Error('SOURCE_CHANGED')
   fs.mkdirSync(folder,{mode:0o700})
   // 在独占目录中只试用自己的暂存文件。不得以旧文件名试写或覆盖已有目录。
   const saved:SavedOriginal={source,path,folder,parent:parentOf(path),attempted:false}
   try {
     checkFolder(saved)
-    const probe=win32.join(folder,'卷检查.tmp')
+    const probe=join(folder,'卷检查.tmp')
     fs.linkSync(stage.path,probe)
     if (identity(fs.lstatSync(probe,{bigint:true}))!==stage.identity) throw Error()
     fs.unlinkSync(probe)
