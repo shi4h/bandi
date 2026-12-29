@@ -19,6 +19,22 @@
 .taskList .jobLink[aria-pressed=true]{background:var(--pale);border-radius:7px;color:var(--accent-text)}
 .taskList .jobLink small{font-weight:400;font-size:11px;margin:4px 0;overflow-wrap:anywhere}
 .taskList .jobLink span{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.agentCenter{grid-column:3/-1}
+.agentCenter .taskExplorer{overflow:auto;padding:22px;min-height:0;flex:1}
+.taskExplorer .btn[aria-pressed=true]{color:var(--accent-text);background:var(--pale);border-color:var(--accent-border)}
+.taskFilters{margin:14px 0 22px;gap:12px;flex-wrap:wrap}
+.taskFilters .fileSearch{margin:0;max-width:360px;flex:1;min-width:180px}
+.taskFilters>.row{width:265px;flex-shrink:0}
+.taskExplorer .jobLink{padding:14px;margin-bottom:7px;background:var(--bg-card);border-radius:10px;border:1px solid var(--line-strong)}
+.taskExplorer .jobLink:hover{background:var(--pale);border-color:var(--accent-border)}
+.taskExplorer .jobLink span{font-size:14px;line-height:1.55;margin:8px 0;font-weight:550}
+.taskExplorer .jobLink small{color:var(--ink-secondary);font-size:12px}
+.taskColumns{display:grid;grid-template-columns:repeat(5,minmax(182px,1fr));gap:10px;overflow:auto;min-height:calc(100% - 118px)}
+.taskColumns>section{background:var(--bg-card-subtle);border-radius:12px;padding:10px;min-width:0}
+.taskColumns h4{margin:4px 4px 16px;font-size:13px}
+.taskColumns h4 span{color:var(--ink-secondary);font-weight:500}
+.handoff p{white-space:pre-wrap;overflow-wrap:anywhere}
+.agentMeta .queued,.agentMeta .paused{background:var(--pale);color:var(--accent-text)}
 .agentTools label,.agentOptions label{display:flex;gap:5px;align-items:center}
 .agentTools label,.agentOptions input[type=checkbox]{cursor:pointer}
 .agentTools input,.agentOptions input[type=checkbox]{accent-color:var(--accent);margin:0}

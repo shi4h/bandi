@@ -40,7 +40,12 @@ export async function gitSummary(root:Candidate) {
   } catch {return ''}
 }
 
-/** 仅在用户选择独立工作树时，从 root（仓库）当前提交建立 id（任务 UUID）对应分支，返回新目录身份。
+/** 判断 root（Candidate，用户授权目录）是否有 Git 元数据，返回 boolean。 */
+export function gitProject(root:Candidate) {
+  return !!lstatSync(join(checkedRoot(root),'.git'),{throwIfNoEntry:false})
+}
+
+/** 显式工作树或启用并行时，从 root（仓库）当前提交建立 id（任务 UUID）对应分支，返回新目录身份。
  * 目录保留供查看和后续开发，不移动原项目的未提交内容。 */
 export async function createWorktree(root:Candidate,id:string) {
   const suffix=id.slice(0,12)

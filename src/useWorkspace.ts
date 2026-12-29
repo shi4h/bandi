@@ -75,6 +75,7 @@ export function useWorkspace() {
   const [projectPaths,setProjectPaths]=useState<string[]>([])
   const [questions,setQuestions]=useState('')
   const [recentProject,setRecentProject]=useState('')
+  const [taskCenter,setTaskCenter]=useState(false)
   const [history,setHistory]=useState<HistoryPage>({items:[]})
   const [error,setError]=useState('')
   const [reason,setReason]=useState('')
@@ -517,7 +518,7 @@ export function useWorkspace() {
     return ()=>window.removeEventListener('beforeunload',guard)
   },[data?.pending])
   return {data,card,history,readHistory,error,incompatible:error===incompatible,busy,switching,open,run,draft,update,
-    agent,changeProject,projectPaths,questions,setQuestions,recentProject,
+    agent,changeProject,projectPaths,questions,setQuestions,recentProject,taskCenter,setTaskCenter,
     mainChat:!!window.bandi.tools && (!!data?.project||data?.title==='主会话'),
     sending:sending||!!queued,saving:saving.current,
     dirty:!!edit,reason,setReason,review,delivery,send,running,closeReview:()=>{setReview(undefined);setReason('')}}

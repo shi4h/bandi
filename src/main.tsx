@@ -168,9 +168,9 @@ function App() {
   const canWork=!!(local&&settings.tools&&w.mainChat)
   const destination=canWork&&automatic&&d&&!d.references.length?mainProject(w):undefined
   const command:AgentStart|undefined=destination?{kind:'start',project:destination.folder?'draft':destination.selected||'manager',
-    role:'auto',engine:'',permission:'ask',fresh:false,worktree:false,test:false,review:false}:undefined
+    role:'auto',engine:'',permission:'ask',fresh:false,worktree:false,test:false,review:false,infer:true}:undefined
   const agent=canWork&&questions!==d?.chatId&&!w.running&&!w.review&&!d?.references.length
-  const shell=useWorkbench(w)
+  const shell=useWorkbench(w,local&&!!settings.tools)
   const {org,overview,nav,overlay}=shell
   const disabled=!!w.error||w.busy
   // 分工只在隔离入口开放，个人问题仍走原聊天。新方案落库后才刷新任务卡。

@@ -9,18 +9,20 @@ export const modelRoute=z.strictObject({engine:z.enum(['',...cliEngines]),
 export const agentPolicy=z.strictObject({
   permission:z.enum(['read','ask','edit']),memory:z.string().max(6000),review:z.boolean(),test:z.boolean(),
   fixes:z.int().min(0).max(2),interval:z.enum(['off','hourly','daily']),schedule:z.string().trim().max(2000),
-  skill:z.string().max(2000),mcp:z.boolean()
+  skill:z.string().max(2000),mcp:z.boolean(),parallel:z.boolean().optional(),handoff:z.boolean().optional()
 })
 export type AgentPolicy=z.infer<typeof agentPolicy>
-export const defaultPolicy:AgentPolicy={permission:'ask',memory:'',review:false,test:false,fixes:1,interval:'off',schedule:'',skill:'',mcp:false}
+export const defaultPolicy:AgentPolicy={permission:'ask',memory:'',review:true,test:true,fixes:1,interval:'off',schedule:'',skill:'',mcp:false,parallel:true,handoff:true}
 const project=z.uuid(),job=z.uuid()
 export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional()}),
   z.strictObject({kind:z.literal('finish'),project,taskId:job,latest:job,closed:z.boolean()}),
+  z.strictObject({kind:z.literal('control'),job,action:z.enum(['pause','resume','retry','cancel','raise','normal'])}),
+  z.strictObject({kind:z.literal('forget'),project}),
   z.strictObject({kind:z.literal('dispatch'),job,assignment:z.uuid()}),
   z.strictObject({kind:z.literal('save'),project,policy:agentPolicy}),
   z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto','analysis','development','review','test','docs']),
-    reference:project.optional(),tree:job.optional(),taskId:job.optional(),fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
+    reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
     permission:agentPolicy.shape.permission,review:z.boolean(),test:z.boolean()}),
   z.strictObject({kind:z.literal('stop'),job}),
   z.strictObject({kind:z.literal('steer'),job}),
@@ -33,15 +35,17 @@ type Engine=typeof cliEngines[number]
 export type TurnChoice={role:AgentStart['role'];engine?:Engine;review?:Engine;test?:Engine}
 export type Step={id:string;title:string;detail?:string;state:'active'|'done'|'failed'|'pending'}
 export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean}
-export type Assignment={id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string}
-export type ProjectSummary={project:string;name:string;count:number;question?:string;phase?:string;result?:string}
+export type Assignment={id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
+export type ProjectSummary={project:string;name:string;count:number;question?:string;phase?:string;result?:string;progress?:Pick<AgentTask,'id'|'title'|'status'|'closed'|'tree'>[]}
 export type Job={id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
   manager?:boolean;assignments?:Assignment[];
-  engine:string;model:string;state:'running'|'ended'|'failed'|'stopped'|'interrupted'|'attention';phase:string;
+  engine:string;model:string;state:'queued'|'paused'|'cancelled'|'running'|'ended'|'failed'|'stopped'|'interrupted'|'attention';phase:string;
+  priority?:boolean;finished?:number;replayable?:boolean;resumed?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
 export type AgentTask={id:string;project:string;title:string;tree?:string;choice?:TurnChoice;latest:string;rounds:number;
-  status:string;phase:string;closed:boolean}
-export type AgentView={jobs:Job[];tasks?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
+  status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
+export type AgentView={jobs:Job[];tasks?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;
+  next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
 export type AgentReply={view?:AgentView;error?:string;file?:string;accepted?:boolean;target?:string;project?:string}
 
 /** 从 text（string，需求）开头移除 project（string，可选项目名），返回用于识别任务的正文。 */

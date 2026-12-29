@@ -15,8 +15,8 @@ type Route={
   jump?:Extract<InboxLocation,{state:'live'}>|BriefJump,proof?:BriefProof,restore?:ProjectPlace
 }
 
-/** 当前主窗管理导航和未发草稿。个人编辑器不随项目卸载，切换目的地时仍完整卸载上一个项目的详情。 */
-export function useWorkbench(w:Workspace){
+/** 组装 w（Workspace）导航与页面状态，local（boolean）控制本机任务中心入口，返回工作台视图和操作。 */
+export function useWorkbench(w:Workspace,local=false){
   const [org,enter]=useState<Route>()
   const [visit,advance]=useState(0)
   const [overview,show]=useState(false)
@@ -90,6 +90,7 @@ export function useWorkbench(w:Workspace){
   }
   /** 个人对话用已有保存与切换流程。返回同一份草稿不重新打开服务，以免冲掉尚未落盘的输入。 */
   function chat(id?:string) {
+    w.setTaskCenter(false)
     rememberProject()
     leaveBrief()
     enter(undefined)
@@ -117,6 +118,7 @@ export function useWorkbench(w:Workspace){
     lockedChat={w.busy?w.data?.chatId:undefined}
     select={binding?.select??(scopeId=>project({scopeId}))}
     chats={w.data?.chats??[]} chatId={!org&&!overview&&!briefing?w.data?.chatId:undefined} openChat={chat}
+    center={w.taskCenter&&!org&&!overview&&!briefing} showCenter={local?id=>{chat(id);w.setQuestions('');w.setTaskCenter(true)}:undefined}
     home={home?desk:undefined} showHome={showHome} overview={overview||briefing&&!org} unread={notices.length}
     reminders={()=>display('notices')} returning={!!org?.jump&&!briefing}
     briefing={briefing} returnBrief={org?.proof?showBrief:undefined}/>

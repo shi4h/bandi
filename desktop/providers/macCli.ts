@@ -15,6 +15,22 @@ import {askCli,type Client} from './cliSession'
 
 const commands={Codex:'codex',Antigravity:'agy',Gemini:'gemini'}
 
+/** 从 home（string，当前用户目录）读取 Gemini 已配置的本机网关，返回仅包含地址的环境变量。
+ * ACP 的 SDK 在加载 .env 之前初始化，需预先提供本机地址。认证仍完全由 CLI 读取。 */
+function geminiGateway(home:string):Record<string,string> {
+  try {
+    const file=join(home,'.gemini','.env')
+    const info=lstatSync(file)
+    if(!info.isFile()||info.size>65536)return {}
+    const raw=/^\s*(?:export\s+)?GOOGLE_GEMINI_BASE_URL\s*=\s*['"]?([^'"\s#]+)/m.exec(readFileSync(file,'utf8'))?.[1]
+    if(!raw)return {}
+    const url=new URL(raw)
+    if(['http:','https:'].includes(url.protocol)&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)&&
+      !url.username&&!url.password&&!url.search&&!url.hash)return {GOOGLE_GEMINI_BASE_URL:raw}
+  } catch { /* 沿用客户端默认设置。 */ }
+  return {}
+}
+
 /** 返回入口 file（string）及其实际目标的身份串。替换链接或程序后要求重新检测。 */
 function identity(file:string) {
   const path=realpathSync.native(file)
@@ -37,7 +53,8 @@ function discover(home:string) {
         const run=spawnSync(file,['--version'],{env,cwd:home,encoding:'utf8',timeout:2000,maxBuffer:8192,stdio:['ignore','pipe','ignore']})
         const version=run.stdout?.trim().match(/^(?:codex-cli )?(\d+\.\d+\.\d+(?:-[\w.-]+)?)$/)?.[1]
         if(run.status!==0||!version||identity(file)!==original)continue
-        clients.set(engine,{engine,file,version,env,current:()=>identity(file)===original})
+        const environment=engine==='Gemini'?{...env,...geminiGateway(home)}:env
+        clients.set(engine,{engine,file,version,env:environment,current:()=>identity(file)===original})
         break
       } catch { /* 缺失或版本输出无法识别时继续检查下一处安装。 */ }
     }

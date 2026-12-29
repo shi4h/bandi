@@ -111,6 +111,7 @@ function start() {
     const codex=live||workbench?new __LIVE_SETUP__(records,providers):undefined
     const tools=workbench==='questions'&&typeof __LOCAL_CLI__==='function'&&codex?
       new __LOCAL_CLI__(records,providers,codex,process.argv[2]):undefined
+    if(records.agents)records.agents.notify=agentEvent=>process.parentPort.postMessage({agentEvent})
     const channel=new Channel(records,questionProvider(providers,records),harness)
     return {records,providers,channel,organization,checkout,auth,reviews,handoff,codex,tracking,tools}
   } catch (error) {

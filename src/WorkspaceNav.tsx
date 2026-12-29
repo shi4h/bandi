@@ -15,7 +15,7 @@ type Props={
 }
 type Menu=Omit<Props,'query'>&{
   chats:Chat[],chatId?:string,lockedChat?:string,openChat:(id:string)=>void,home?:InboxDesk,
-  changeProject:(id?:string)=>Promise<void>
+  changeProject:(id?:string)=>Promise<void>;center?:boolean;showCenter?:(id:string)=>void
   showHome:()=>void,overview:boolean,unread:number,reminders:()=>void,returning:boolean
   briefing:boolean,returnBrief?:()=>void
 }
@@ -157,11 +157,13 @@ export function WorkspaceNav(props:Menu) {
       {showChats&&visibleChats.map((chat,index)=>{
         const isFirst=!keyword&&index===0||primaryChat?.chatId===chat.chatId
         return <div key={chat.chatId}>
-          <button className={'nav'+(chat.chatId===chatId?' active':'')}
+          <button className={'nav'+(chat.chatId===chatId&&!props.center?' active':'')}
             disabled={busy||!!props.lockedChat&&props.lockedChat!==chat.chatId} onClick={()=>openChat(chat.chatId)}>
             {!isFirst?<span className="avatar"><img src={avatar} alt=""/></span>:
               <span className="navBadge chat"><MessageSquare/></span>}
             <span className="flex">{chat.title}</span></button>
+          {isFirst&&props.showCenter&&!keyword&&<button className={'nav'+(props.center?' active':'')} disabled={busy||!!props.lockedChat}
+            onClick={()=>props.showCenter?.(chat.chatId)}><span className="navBadge inbox"><LayoutList/></span><span className="flex">任务中心</span></button>}
           {isFirst&&home&&!keyword&&<>
             <div className="navInbox row">
               <button aria-label="工作总览" className={'nav flex'+(overview?' active':'')} disabled={busy}

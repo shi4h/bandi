@@ -9,15 +9,58 @@ import {Channel,trusted} from '../desktop/channel'
 import {matches} from '../shared/view'
 import {DatabaseSync} from 'node:sqlite'
 import {Records} from '../desktop/records'
-import {AgentManager} from '../desktop/agentManager'
+import {AgentManager,requestsDelivery} from '../desktop/agentManager'
+import {AgentQueue} from '../desktop/agentQueue'
 import {LocalProjects} from '../desktop/localProjects'
-import {defaultPolicy,folderRequest,newTaskBody,resolveRole,taskTitle,turnChoice,type AgentCommand} from '../shared/agent'
-import {managerPlan,managerPrompt,projectReply,projectRole} from '../desktop/managerPlan'
+import {defaultPolicy,folderRequest,newTaskBody,resolveRole,taskTitle,turnChoice,type AgentCommand,type Job} from '../shared/agent'
+import {managerPlan,managerPrompt,projectReply,projectRole,routingTarget} from '../desktop/managerPlan'
 
 /** 每次独立分配临时根，所有样本均为虚构数据。 */
 export function fresh() {
   return fs.mkdtempSync(join(tmpdir(),'bandi-test-'))
 }
+
+test('OnCue 总管路由只接受在册序号、新任务、普通对话和澄清，不接受模型指定执行参数',()=>{
+  for(const target of [-2,-1,0,1,2])assert.equal(routingTarget(JSON.stringify({target}),2),target)
+  for(const raw of ['{"target":3}','{"target":1,"permission":"edit"}','{"target":"1"}','继续'])assert.equal(routingTarget(raw,2),-2)
+  assert.equal(requestsDelivery('修复完成后提交推送'),true)
+  for(const text of ['禁止提交或推送','请不要提交','查看 git push 失败原因？','do not commit'])assert.equal(requestsDelivery(text),false)
+})
+
+test('OnCue 持久队列重启保留未领取工作，加急不得越过同任务的暂停或中断',async t=>{
+  const dir=fresh(),records=new Records(dir),{scopeId,botId}=records.identity()
+  records.personalDefault='Codex'
+  const projects=records.projects=new LocalProjects(records.db,dir)
+  const folder=join(dir,'demo')
+  fs.mkdirSync(folder)
+  const project=projects.add(scopeId,botId,folder)
+  let manager=new AgentManager(records,()=>undefined)
+  t.after(async()=>{await manager.close();records.db.close();fs.rmSync(dir,{recursive:true,force:true})})
+  const queue=new AgentQueue(records.db,scopeId)
+  const cmd={kind:'start',project,role:'auto',engine:'',fresh:false,worktree:false,permission:'ask',test:false,review:false} as const
+  /** 按 taskId（任务 UUID）和 state（执行状态）插入独立虚构回合，返回 Job。 */
+  function enqueue(taskId:string,state:Job['state']) {
+    const job:Job={id:randomUUID(),taskId,project,name:'demo',origin:records.locate().chatId,created:Date.now(),question:'核对',
+      role:'总管',engine:'Codex',model:'',state,phase:'演练',output:'',steps:[],diff:'',approvals:[],tokens:0,cwd:folder}
+    const row=records.db.prepare('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,?)')
+      .run(job.id,scopeId,project,JSON.stringify(job),Number(state==='running'))
+    queue.add(row.lastInsertRowid,job,{cmd,task:job.question,role:'lead',settings:'fixture',identity:'demo'})
+    return job
+  }
+  const task=randomUUID(),paused=enqueue(task,'paused'),later=enqueue(task,'queued')
+  const regular=enqueue(randomUUID(),'queued'),urgent=enqueue(randomUUID(),'queued')
+  const interrupted=enqueue(randomUUID(),'running')
+  queue.prioritize(later,true)
+  queue.prioritize(urgent,true)
+  await manager.close()
+  manager=new AgentManager(records,()=>undefined)
+  assert.equal(queue.get(interrupted.id).job.state,'interrupted')
+  assert.equal(queue.get(later.id).job.state,'queued')
+  assert.equal(queue.counts().get(task)?.head,'paused')
+  assert.deepEqual(queue.ready().map(r=>r.id),[urgent.id,regular.id])
+  assert.equal(manager.handle(records.locate(),{kind:'control',job:paused.id,action:'resume'},randomUUID()).accepted,true)
+  assert.deepEqual(queue.ready().map(r=>r.id),[urgent.id,paused.id,regular.id])
+})
 
 test('OnCue 角色识别兼容显式分工，分析与写入需求按原文区分',()=>{
   assert.equal(resolveRole('请分析项目入口','auto'),'analysis')
@@ -71,6 +114,11 @@ test('OnCue 总管分工仅接受在册项目和任务正文，越界、重复�
   const first={project:1,request:'查看入口'},second={project:2,request:'核对文档'}
   const reply=(tasks:unknown[])=>'按项目执行\n```oncue\n'+JSON.stringify({tasks})+'\n```'
   const plan=managerPlan(reply([second,first]),projects)
+  const openTask={id:randomUUID(),title:'登录',status:'待验收',closed:false}
+  const existing=[{...projects[0],progress:[openTask]}]
+  assert.equal(managerPlan(reply([{...first,task:1}]),existing).assignments?.[0].taskId,openTask.id)
+  assert.equal(managerPlan(reply([{...first,task:2}]),existing).assignments,undefined)
+  assert.ok(!managerPrompt(existing,'分别检查两项任务').includes(openTask.id))
   assert.equal(plan.output,'按项目执行')
   assert.deepEqual(plan.assignments?.map(row=>row.project),[projects[1].project,projects[0].project])
   assert.equal(new Set(plan.assignments?.map(row=>row.id)).size,2)

@@ -52,8 +52,26 @@ export class Channel {
     this.bound=undefined
   }
 
-  /** 仅任务确认和重做等待独立执行结果。等待期间仍能处理订阅和聊天，迟到响应不交给另一视图。 */
+  /** 异步等待自动路由、任务确认或重做。raw 为窗口意图，paths 为宿主选框路径，返回 Promise<HostAnswer>。 */
   async receive(raw:unknown,paths:string[]=[]):Promise<HostAnswer> {
+    if(raw&&typeof raw==='object'&&'op' in raw&&raw.op==='agent') {
+      const parsed=actions.safeParse(raw)
+      if(!parsed.success||parsed.data.op!=='agent')return {requestId:'',error:'INVALID_REQUEST'}
+      const action=parsed.data,command=action.command
+      if(command.kind!=='start'||!command.infer)return this.handle(action,paths)
+      const {requestId,viewId,scopeId,chatId}=action
+      const key=JSON.stringify([viewId,scopeId,chatId])
+      if(this.closed||paths.length||key!==this.bound||!this.records.agents)return {requestId,error:'SCOPE_DENIED'}
+      try {
+        const state=this.records.locate(action)
+        if(state.revision!==action.revision)throw Error('草稿已变化，请重新发送。')
+        const selected=await this.records.agents.route(state,command)
+        // 模型等待期间可能切换聊天或修改草稿，沿用同步入口重新核验绑定和版本。
+        return this.handle({...action,command:selected})
+      } catch(error) {
+        return {requestId,viewId,agent:{error:error instanceof Error&&/^[一-龥]/.test(error.message)?error.message:'请核对任务归属。'}}
+      }
+    }
     if (!raw || typeof raw!=='object' || !('op' in raw) || (raw.op!=='task.confirm' && raw.op!=='task.redo')) return this.handle(raw,paths)
     const parsed=actions.safeParse(raw)
     if (!parsed.success || (parsed.data.op!=='task.confirm' && parsed.data.op!=='task.redo')) return {requestId:'',error:'INVALID_REQUEST'}

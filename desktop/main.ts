@@ -1,4 +1,4 @@
-import {app,dialog,shell,BrowserWindow,ipcMain,utilityProcess,type IpcMainInvokeEvent} from 'electron'
+import {app,dialog,shell,BrowserWindow,ipcMain,utilityProcess,Notification,type IpcMainInvokeEvent} from 'electron'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import type {AgentCommand} from '../shared/agent'
@@ -46,6 +46,8 @@ if(workbench){
 
 const entry=join(__dirname,'ui','index.html')
 let win:BrowserWindow
+let notificationFailed=false
+let pendingNotices=0
 let worker:Electron.UtilityProcess|undefined
 let files:CheckoutHost|undefined
 let next=0, exiting=false
@@ -68,7 +70,8 @@ function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organ
     const acquiring=delivery&&typeof __PROJECT_DELIVERY__==='boolean'&&__PROJECT_DELIVERY__&&
       cmd.op==='delivery'&&'command' in cmd&&cmd.command&&'op' in cmd.command&&cmd.command.op==='handoff'
     // 等待上限不代表允许重发。服务关闭或迟到仍撤销原应答，其余本地操作沿用短时限。
-    const timer=setTimeout(fail,acquiring?110_000:8000)
+    const routing=cmd.op==='agent'&&'command' in cmd&&cmd.command&&'infer' in cmd.command&&cmd.command.infer
+    const timer=setTimeout(fail,acquiring?110_000:routing?55000:8000)
     replies.set(seq,value=>{clearTimeout(timer);replies.delete(seq);value?resolve(value):fail()})
     try {worker.postMessage({seq,cmd})} catch {clearTimeout(timer);fail()}
   })
@@ -81,6 +84,20 @@ function startService() {
   const env=runtime?{...process.env,...projectEnv,BANDI_CODEX_RUNTIME:runtime}:process.env
   worker=utilityProcess.fork(join(__dirname,'service.cjs'),[app.getPath('userData')],{serviceName:process.platform==='darwin'?'OnCue 本地服务':'班底本地服务',env})
   worker.on('message',msg=>{
+    // 通知只含阶段，避免锁屏泄露任务正文。点击后回到工作台查看实际结果。
+    if(process.platform==='darwin'&&typeof msg.agentEvent==='string') {
+      if(!exiting&&!win.isDestroyed()&&!win.isFocused()) {
+        // 开发版 Electron 可能没有系统通知权限。Dock 计数仅统计离开窗口期间的进展，返回后清零。
+        app.dock?.setBadge(String(++pendingNotices))
+        if(!Notification.isSupported()){notificationFailed=true;return}
+        const notice=new Notification({title:'OnCue · '+msg.agentEvent,body:'打开任务中心查看进度和结果。'})
+        notice.on('click',focusWorkspace)
+        notice.once('failed',()=>{notificationFailed=true})
+        notice.once('show',()=>{notificationFailed=false})
+        try {notice.show()}catch {notificationFailed=true}
+      }
+      return
+    }
     if (approval&&typeof msg.actionChanged==='string') {
       // 工作台只收范围和重读提示，执行回执仍须从原项目核权读取。
       if (!win.isDestroyed()) {
@@ -197,7 +214,12 @@ async function intent(event:IpcMainInvokeEvent,raw:unknown) {
     case 'chat.source':case 'task.source':case 'task.review':case 'task.redo':case 'source.pick':
       return chooseSources(event,parsed.data)
   }
-  if(parsed.data.op==='agent'&&(typeof __CLI_SETTINGS__!=='boolean'||!__CLI_SETTINGS__))return {requestId:parsed.data.requestId,error:'INVALID_REQUEST'}
+  if(parsed.data.op==='agent') {
+    if(typeof __CLI_SETTINGS__!=='boolean'||!__CLI_SETTINGS__)return {requestId:parsed.data.requestId,error:'INVALID_REQUEST'}
+    const reply=await ask(parsed.data)
+    if(reply.agent?.view)reply.agent.view.notificationFailed=notificationFailed
+    return reply
+  }
   return ask(parsed.data)
 }
 
@@ -303,6 +325,9 @@ function workspaceWindow() {
     ...(process.platform==='darwin'?{titleBarStyle:'hidden',trafficLightPosition:{x:13,y:11}}:{frame:false}),
     webPreferences:{preload:join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}})
   if (delivery) bindDeliveryOwner(owner)
+  owner.on('focus',()=>{
+    if(pendingNotices){pendingNotices=0;app.dock?.setBadge('')}
+  })
   // 禁止任意导航、新窗口与运行时权限请求。
   owner.webContents.on('will-navigate',event=>event.preventDefault())
   owner.webContents.setWindowOpenHandler(()=>({action:'deny'}))
