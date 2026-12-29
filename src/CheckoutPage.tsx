@@ -4,20 +4,20 @@ import type {Scope} from '../shared/org'
 import type {CheckoutResource as Resource} from '../shared/checkout'
 import {CheckoutBrowser} from './CheckoutBrowser'
 import {CheckoutPath} from './CheckoutPath'
+import {orgLabel} from '../shared/orgLabels'
 import {ManualTerminal} from './ManualTerminal'
 import {useCheckout} from './useCheckout'
 import './checkoutPage.css'
 
 type Props={
   view:{scope:Pick<Scope,'id'|'name'|'revision'>;resources:Resource[]},initial?:string,back:()=>void,details:()=>void,
-  drawer:RefObject<HTMLDialogElement|null>
+  drawer:RefObject<HTMLDialogElement|null>,bind?:()=>void
 }
 type Selection={resources:Resource[],resource?:Resource,choose:(id:string)=>void}
 
 /** 目录名可以相同。重名时追加原绑定的短编号，完整检出位置由下方及右栏提供，不用别名拼路径。 */
 function title(row:Resource,resources:Resource[]) {
-  const repeated=resources.filter(item=>item.name===row.name).length>1
-  return row.name+(repeated?' · '+row.id.slice(-6):'')+(row.available?'':' · 不可用')
+  return orgLabel(row,resources)+(row.available?'':' · 不可用')
 }
 
 /** 项目内的已绑定目录供用户独立选择，显示真实物理位置和重叠提示。切换文件不影响已经运行的手动进程。 */
@@ -56,13 +56,14 @@ function Details({selection,close}:{selection:Selection,close?:()=>void}) {
   </>
 }
 
-/** 用 view 的目录显示字段和 initial 编号打开同窗文件页。back 返回原项目，details 切换本页详情。根授权须由服务复核。 */
-export default function CheckoutPage({view,initial,back,details,drawer}:Props) {
+/** 按 initial 绑定号进入文件页。bind 只返回组织页的选框，目录身份由服务复核；即时文件查看不替代 Bot 索引刷新。 */
+export default function CheckoutPage({view,initial,back,details,drawer,bind}:Props) {
   const {scope}=view
   const [selected,choose]=useState(initial)
   const [missing,hide]=useState<string[]>([])
   // 原项目快照可能早于目录移动。核实错误后禁用旧位置，不能切走再回来就自动信任同名替身。
-  const resources=view.resources.map(row=>missing.includes(row.id)?{...row,available:false}:row)
+  const resources=view.resources.map(row=>missing.includes(row.id)?{...row,available:false}:
+    bind&&row.needsRefresh?{...row,available:true}:row)
   const {origin,error}=useCheckout(scope.id,scope.revision)
   const resource=resources.find(row=>row.id===selected&&row.available)
   const selection={resources,resource,choose}
@@ -84,8 +85,10 @@ export default function CheckoutPage({view,initial,back,details,drawer}:Props) {
               {resources.map(row=><option key={row.id} value={row.id} disabled={!row.available}>{title(row,resources)}</option>)}
             </select>
             <span className="pill">只读预览</span>
+            {bind&&<button className="link" disabled={resources.length>=24} onClick={bind}>关联目录</button>}
           </div>
           {resource&&<small className="checkoutPath"><CheckoutPath path={resource.path}/></small>}
+          {resource?.needsRefresh&&<small className="warm">显示当前文件。用于新分工前，请回项目刷新本目录索引。</small>}
         </div>
         {resource?<CheckoutBrowser key={resource.id} origin={origin} resource={resource}
           unavailable={()=>hide(list=>list.includes(resource.id)?list:[...list,resource.id])}/>:

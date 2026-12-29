@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto'
 import {test} from 'node:test'
 import {planForm,type PlanContext,type PlanForm,type PlanStep} from '../shared/planRules'
 import {PlanRuleError,reviewPlan,validateDraft} from '../desktop/planRules'
+import {orgSourceLabel} from '../shared/orgLabels'
 
 /** 构造虚构成员，任职和公共身份使用不同编号，避免测试把身份相同误作任职有效。 */
 function post(name:string,resources:string[]=[]):PlanContext['posts'][number]{
@@ -40,6 +41,26 @@ function fixture(){
     steps:[review,write,check,free]}
   return {context,form,chief,lead,executor,reviewer,other,idle,write,check,review,free}
 }
+
+/** 本地交接只能列出接手人获授的原件。两个同名仓即便索引相同也不能靠名称或版本自动转交。 */
+test('本机接手预览及变更清单按重名短号区分来源，快照不保存显示用的别名',()=>{
+  const {context,form,write}=fixture()
+  context.native=true
+  const [granted,other]=context.resources
+  other.name=granted.name
+  other.version=granted.version
+  const first=orgSourceLabel(granted,context.resources),second=orgSourceLabel(other,context.resources)
+  const initial=reviewPlan(context,form)
+  assert.notEqual(first,second)
+  assert.ok(initial.handover.includes('可见目录　'+first))
+  assert.ok(!initial.handover.join('').includes(second))
+  assert.deepEqual(initial.snapshot.resources.map(r=>r.name),[granted.name,other.name])
+  // 执行者仍有另一仓权限，接手人没有。改为只选另一仓后原可见项消失，不能自动授予同名的新来源。
+  write.resourceIds=[other.id]
+  const changed=reviewPlan(context,form,initial.snapshot)
+  assert.ok(changed.handover.includes('可见目录　无'))
+  assert.ok(changed.changes.some(line=>line.includes(first+'、'+second+' → '+second)))
+})
 
 test('PLAN-01 个人和项目四种提议来源按身份核对，现任兼任交付须另有有效能力',()=>{
   const {context,form,chief,lead,executor}=fixture()

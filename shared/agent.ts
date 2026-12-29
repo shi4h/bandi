@@ -49,7 +49,7 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('save'),project,policy:agentPolicy}),
   z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto','analysis','development','review','test','docs']),
     // 只传本人点击的本机回合编号。聊天正文及其权限由服务重新核对，页面不能传入替换后的答复。
-    replyTo:job.optional(),reference:project.optional(),tree:job.optional(),taskId:job.optional(),fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
+    replyTo:job.optional(),questionOnly:z.literal(true).optional(),reference:project.optional(),tree:job.optional(),taskId:job.optional(),fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
     permission:agentPolicy.shape.permission,review:z.boolean(),test:z.boolean()}),
   z.strictObject({kind:z.literal('stop'),job}),
   z.strictObject({kind:z.literal('steer'),job}),
@@ -68,6 +68,8 @@ export type ProjectSummary={project:string;name:string;count:number;question?:st
 export type StopReceipt={query:'active'|'unknown'|'unavailable';end:'interrupted'|'cancelled'|'completed'|'unknown'}
 export type Job={id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
   manager?:boolean;replyTo?:string;stopReceipt?:StopReceipt;assignments?:Assignment[];
+  meter?:{state:'waiting'|'held'|'submitted'|'started'|'ended'|'notStarted'|'unknown';
+    submittedAt?:string;startedAt?:string;firstAt?:string;endedAt?:string}
   engine:string;model:string;state:'running'|'ended'|'failed'|'stopped'|'interrupted'|'attention';phase:string;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens?:number;tokensIncomplete?:boolean;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
 export type AgentTask={id:string;project:string;title:string;tree?:string;choice?:TurnChoice;latest:string;rounds:number;

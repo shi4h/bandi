@@ -16,6 +16,7 @@ type Props={
 type Menu=Omit<Props,'query'>&{
   chats:Chat[],chatId?:string,lockedChat?:string,openChat:(id:string)=>void,home?:InboxDesk,
   changeProject:(id?:string)=>Promise<void>
+  createProject?:(personalId:string)=>void
   showHome:()=>void,overview:boolean,unread:number,reminders:()=>void,returning:boolean
   briefing:boolean,returnBrief?:()=>void
 }
@@ -42,14 +43,15 @@ export function useScopes(enabled:boolean,inside:boolean) {
   return scopes
 }
 
-/** 组织管理和同窗切换使用相同范围。显示重名时补稳定编号，点击只传该行的编号，不能改投同名负责人。 */
+/** 组织管理和同窗切换使用相同范围。Windows 项目标题由新建入口提供，重复名称按编号选择。 */
 function ScopeLinks({scopes,select,busy,active,query}:Props) {
   const keyword=query.trim().toLowerCase()
   return <>{(['project','team'] as const).map(kind=>{
     const all=scopes.filter(row=>row.kind===kind)
     const list=keyword?all.filter(row=>row.name.toLowerCase().includes(keyword)):all
     if (!list.length&&(kind==='team'||keyword||window.bandi.tools)) return null
-    return <div key={kind}><div className="sub">{kind==='team'?'团队':window.bandi.tools?'组织项目':'项目'}</div>
+    return <div key={kind}>{(kind==='team'||!window.bandi.tools||window.bandi.nativeWindowControls)&&
+      <div className="sub">{kind==='team'?'团队':window.bandi.tools?'组织项目':'项目'}</div>}
       {list.map(item=><button className={'nav'+(active===item.id?' active':'')} key={item.id} disabled={busy}
         data-scope-id={item.id} onClick={()=>select(item.id)}>
         <span className={'navBadge '+(kind==='project'?'proj':'team')}>{kind==='project'?<Folder/>:<Users/>}</span>
@@ -177,7 +179,7 @@ export function WorkspaceNav(props:Menu) {
         </div>
       })}
 
-      {showProjects&&window.bandi.tools&&<>
+      {showProjects&&window.bandi.tools&&!props.createProject&&<>
         <div className="sub spread">本地项目
           <button className="link row projectAdd" disabled={busy||!!props.lockedChat} aria-label="添加项目"
             onClick={()=>void changeProject()}><Plus/>添加项目</button>
@@ -193,12 +195,18 @@ export function WorkspaceNav(props:Menu) {
             disabled={busy||!!props.lockedChat} onClick={()=>void changeProject(id)}><X/></button>
         </div>)}
       </>}
-      {showProjects&&(showOrgBtn||hasVisibleProjects||!keyword)&&<div className="sub">{window.bandi.tools?'协作':'组织与项目'}</div>}
+      {showProjects&&!props.createProject&&(showOrgBtn||hasVisibleProjects||!keyword)&&<div className="sub">{window.bandi.tools?'协作':'组织与项目'}</div>}
       {/* 侧栏改版后若把提议一同放入筛选分支，在途切到会话就无法停止。保留同一组件，由它区分闲置和在途。 */}
       {window.bandi.projectRun&&<ProjectRun request={window.bandi.projectRun} visible={showProjects&&!keyword}/>}
       {showProjects&&<>
         {showOrgBtn&&<button className={'nav'+(personal&&active===personal.id?' active':'')} disabled={busy||!personal}
           onClick={()=>personal&&select(personal.id)}><span className="navBadge org"><Users/></span><span className="flex">AI 组织</span></button>}
+        {/* 单目录聊天曾绕开组织任职和任务总览。现在只提交个人空间编号，由原项目表单一次确认负责人和可选目录。 */}
+        {props.createProject&&<div className="sub spread">项目
+          <button className="link row projectAdd" aria-label="添加项目" disabled={busy||!personal}
+            onClick={()=>personal&&props.createProject?.(personal.id)}><Plus/>添加项目</button>
+        </div>}
+        {props.createProject&&!keyword&&!projectCount&&<p className="navEmpty mute">可先创建项目，稍后关联目录</p>}
         <ScopeLinks scopes={scopes} select={select} busy={busy} active={active} query={query}/>
       </>}
 

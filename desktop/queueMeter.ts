@@ -1,29 +1,14 @@
 import {win32} from 'node:path'
 import type {DatabaseSync} from 'node:sqlite'
+import {isNativeWorkStore} from './records'
 
 export type MeterTarget={scope:string,taskId:string|null,sessionId:string,paths:string[]}
 type Reason=''|'session'|'directory'|'capacity'|'budget'
 type Meter={capacity:number,occupied:number,limit:number,used:number,held:number,revision:number}
 type Fact='started'|'notStarted'|'ended'
 
-// 默认未开放并发和任务额度。保留每次追加及预留时采用的修订，重启不据进程是否存在推算执行结果。
-export const queueMeterSchema=`
-  CREATE TABLE queue_capacity(
-    singleton INTEGER PRIMARY KEY CHECK(singleton=1), capacity INTEGER NOT NULL CHECK(capacity>=0));
-  INSERT INTO queue_capacity VALUES(1,0);
-  CREATE TABLE queue_budgets(
-    scope TEXT NOT NULL, taskId TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
-    amount INTEGER NOT NULL CHECK(amount>0), ceiling INTEGER NOT NULL CHECK(ceiling>=amount),
-    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), PRIMARY KEY(scope,taskId,revision));
-  -- 一次实际尝试只有一条记录。未核实启动时保留名额和额度，已启动只计一次，终态不删除计数依据。
-  CREATE TABLE queue_calls(
-    attemptId TEXT PRIMARY KEY NOT NULL, scope TEXT NOT NULL, taskId TEXT, revision INTEGER NOT NULL,
-    sessionId TEXT NOT NULL, paths TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('held','started','notStarted','ended')),
-    reservedAt TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-    FOREIGN KEY(scope,taskId,revision) REFERENCES queue_budgets(scope,taskId,revision));
-  CREATE UNIQUE INDEX queue_active_session ON queue_calls(sessionId) WHERE state IN ('held','started');
-  CREATE INDEX queue_task_calls ON queue_calls(scope,taskId,state);
-`
+// 建表常量不依赖工作台实例。旧复核入口先载入计量器时若循环依赖数据库模块，原先可能拼出未初始化的建表文本。
+export {queueMeterSchema} from './queueMeterSchema'
 
 /** 写入必须与队列决定和回执共用调用方事务；不在此处开启、重试或跨外部操作持有事务。 */
 function requireWrite(db:DatabaseSync) {
@@ -40,11 +25,9 @@ function count(value:number,allowZero=false) {
   if (!Number.isSafeInteger(value)||value<(allowZero?0:1)) throw Error('INVALID_REQUEST')
 }
 
-/** 一次快照同时读取全局名额和本任务全部参与者的用量。普通问题仍占名额，但不汇总其他普通问题次数。 */
-export function meterView(db:DatabaseSync,scope:string,taskId:string|null):Meter {
-  identifier(scope)
-  if (taskId!==null) identifier(taskId)
-  const row=db.prepare(`WITH latest AS (
+/** 同一批卡片可复用查询语句。每次仍从本次数据库快照取实际数值，不能把上次的空闲名额留给下一次领取。 */
+export function meterReader(db:DatabaseSync) {
+  const query=db.prepare(`WITH latest AS (
       SELECT revision,ceiling FROM queue_budgets WHERE scope=? AND taskId=? ORDER BY revision DESC LIMIT 1
     ), totals AS (
       SELECT count(*) FILTER (WHERE state IN ('started','ended')) AS used,
@@ -52,8 +35,25 @@ export function meterView(db:DatabaseSync,scope:string,taskId:string|null):Meter
     )
     SELECT capacity,(SELECT count(*) FROM queue_calls WHERE state IN ('held','started')) AS occupied,
       coalesce(ceiling,0) AS "limit",used,held,coalesce(revision,0) AS revision
-      FROM queue_capacity CROSS JOIN totals LEFT JOIN latest ON 1`).get(scope,taskId,scope,taskId) as Meter
-  return {...row}
+      FROM queue_capacity CROSS JOIN totals LEFT JOIN latest ON 1`)
+  return (scope:string,taskId:string|null):Meter=>{
+    identifier(scope)
+    if (taskId!==null) identifier(taskId)
+    const row=query.get(scope,taskId,scope,taskId) as Meter
+    return {...row}
+  }
+}
+
+/** 一次快照同时读取全局名额和本任务全部参与者的用量。普通问题仍占名额，但不汇总其他普通问题次数。 */
+export function meterView(db:DatabaseSync,scope:string,taskId:string|null):Meter {
+  return meterReader(db)(scope,taskId)
+}
+
+/** 仅供本机主会话说明名额去向。直接汇总预留和已启动的总管问答，无须读取聊天、任务或原会话标识。 */
+export function managerOccupied(db:DatabaseSync) {
+  if(!isNativeWorkStore(db))throw Error('SCOPE_DENIED')
+  return Number(db.prepare(`SELECT count(*) AS n FROM queue_calls
+    WHERE taskId IS NULL AND sessionId LIKE 'manager:%' AND state IN ('held','started')`).get()!.n)
 }
 
 /** 设置整个本机的执行名额，核对用户看到的旧数值。缩限不驱逐已占用项，只阻止新增调用。 */
@@ -108,7 +108,11 @@ function reason(db:DatabaseSync,target:MeterTarget,view:Meter):Reason {
       WHERE q.state IN ('held','started') AND (instr(next.value,held.value)=1 OR instr(held.value,next.value)=1)
       LIMIT 1`).get(JSON.stringify(target.paths))) return 'directory'
   }
-  if (view.occupied>=view.capacity) return 'capacity'
+  // 首次使用总管问答无需先建任务或设置名额。只给本机个人空间无目录问答一个临时名额，不写入全局配置。
+  // 一旦用户设置过名额，问答与任务即共用显式上限；其他工作区、项目目录及普通任务不能借此绕过上限。
+  const single=!view.capacity&&target.taskId===null&&!target.paths.length&&/^manager:\S/.test(target.sessionId)&&
+    isNativeWorkStore(db)&&db.prepare("SELECT 1 FROM org_scopes WHERE id=? AND kind='personal'").get(target.scope)
+  if (view.occupied>=(single?1:view.capacity)) return 'capacity'
   if (target.taskId!==null&&view.used+view.held>=view.limit) return 'budget'
   return ''
 }

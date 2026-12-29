@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {basename,dirname,isAbsolute,join,relative,resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {isDeepStrictEqual} from 'node:util'
-import {acceptanceRoles,acceptanceSpec,installerTree} from './win-portable.mjs'
+import {acceptanceRoles,acceptanceSpec,installerTree,productVersion} from './win-portable.mjs'
 import {checkDelivery,complete,fileDigest,manifestBytes,manifestOf,msiFolder,msiSwitch,receiptBytes,verifyAcceptanceApp,verifySummary} from './win-msi-files.mjs'
 import {safeJson} from './win-report.mjs'
 import {acceptanceInputs} from './win-accept-inputs.mjs'
@@ -116,7 +116,7 @@ function finalizer(root,product) {
 }
 
 /** 核对指定目录的回执和清单，返回已核实的记录。仅复验首次读取归档时允许省略内存原件。 */
-export function checkEvidence(folder,expected) {
+export function checkEvidence(folder,expected,trial=false) {
   const bytes=receiptBytes(join(folder,record))
   let report=expected
   // 首次读取归档只解析经过物理位置核对的字节。解析错误不能把原始内容带到日志中。
@@ -126,7 +126,7 @@ export function checkEvidence(folder,expected) {
   // 过去复验忽略交付回执，丢失或修改范围仍会通过。限定历史输出格式并逐字节比对，不能只比包摘要。
   if(!bytes.equals(Buffer.from(safeJson(report),'utf8')))throw Error('静态核验回执与原件不符')
   const hashes=[report?.校验?.msiSha256,report?.清单摘要]
-  if(report?.校验?.version!=='0.1.0'||report?.构建?.version!==report.校验.version||
+  if(report?.校验?.version!==productVersion(trial)||report?.构建?.version!==report.校验.version||
     !hashes.every(hash=>typeof hash==='string'&&/^[a-f0-9]{64}$/.test(hash)))throw Error('静态核验回执缺少有效版本或摘要')
   // 两份清单分别向同一回执证明内容，防止归档时从已被替换的交付位置抄入另一份清单。
   if(fileDigest(join(folder,list)).sha256!==report.清单摘要)throw Error('清单与静态核验回执不符')
@@ -150,7 +150,7 @@ function deliver(pack,manifest,proof,{archive,trial,inputs}) {
     构建:pack.versions,清单摘要:checked,校验:proof}
   const text=safeJson(report)
   writeFileSync(join(out,record),text,{flag:'wx'})
-  checkEvidence(out,report)
+  checkEvidence(out,report,trial)
   if(archive) {
     // 验收只保留脱敏清单和校验结果，安装包不写入仓库追踪范围，禁止覆盖历史报告。
     if(relative(dirname(archived),realpathSync.native(dirname(archived))))throw Error('归档父目录变化')
@@ -160,7 +160,7 @@ function deliver(pack,manifest,proof,{archive,trial,inputs}) {
     writeFileSync(join(archived,record),text,{flag:'wx'})
     // 本轮单独保存可复查的输入摘要，不改变其他产品的静态回执或现有文件布局。
     if(inputs)writeFileSync(join(archived,'构建输入.json'),safeJson(inputs),{flag:'wx'})
-    checkEvidence(archived,report)
+    checkEvidence(archived,report,trial)
   }
   console.log('已生成并逐件核对',proof.verified,'个文件，未安装。位置',relative(repo,join(out,product)))
 }
@@ -171,13 +171,13 @@ function archivedDelivery(trial) {
   // 换包期间或只复制了部分仓库时，文件异常只会显示内部位置。明确缺少原始证据，不能转用旧版。
   if(![record,list].every(name=>lstatSync(join(archived,name),{throwIfNoEntry:false})?.isFile()))
     throw Error('缺少对应版本的静态核验记录或清单。请核对仓内证据。')
-  const report=checkEvidence(archived)
+  const report=checkEvidence(archived,undefined,trial)
   const hash=report.校验.msiSha256
-  const out=join(published,prefix+'0.1.0-'+hash.slice(0,12))
+  const out=join(published,prefix+productVersion(trial)+'-'+hash.slice(0,12))
   if(![product,list,record].every(name=>lstatSync(join(out,name),{throwIfNoEntry:false})?.isFile()))
     throw Error('缺少本机归档指定的测试安装包、清单或核验回执。请使用完整的原包目录。')
   // 交付和归档必须各自具有匹配的两份记录，任一处缺失就不再复制大包。
-  checkEvidence(out,report)
+  checkEvidence(out,report,trial)
   const actual=fileDigest(join(out,product))
   if(actual.sha256!==hash||actual.size!==report.校验.msiBytes)throw Error('交付内容与归档不同')
   return {report,out,product,hash}

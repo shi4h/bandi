@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {defaultProviderContinuationIdentity,withInstanceIdentity} from './one/identity'
 import type {QuestionDriver} from './questions'
+import type {Client} from './cliSession'
 import type {ReviewInput} from '../reviewSession'
 
 // 开发和补充只交换本次尝试号与受控证明。真正的写入、命令及验收没有对应的引擎端口。
@@ -9,7 +10,8 @@ export type ProposalPort={
   permitted:()=>Promise<unknown>
 }
 export type ReviewPort=(packet:{attemptId:string,input:ReviewInput},current:(candidate:unknown)=>boolean)=>Promise<unknown>
-type Ports={question:QuestionDriver,proposal:ProposalPort,supplement:ProposalPort,review:ReviewPort}
+// 本机任务端口仅供宿主在核对后的尝试中取得客户端，不能从普通问答端或页面升级权限。
+type Ports={question:QuestionDriver,proposal:ProposalPort,supplement:ProposalPort,review:ReviewPort,work:()=>Client}
 type Purpose=keyof Ports
 type Target={scopeId:string,engine:string}
 type Config=Target&{

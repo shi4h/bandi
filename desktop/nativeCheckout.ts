@@ -1,18 +1,13 @@
 import {lstatSync,realpathSync} from 'node:fs'
-import {join,parse,relative,sep} from 'node:path'
+import {relative} from 'node:path'
 import {CheckoutService} from './checkoutService'
 import {directory,resolveLocal} from './projectIndex'
 import type {Records} from './records'
+import type {OrganizationService} from './organization'
 
 /** 只核对已授权的 path 及其目录链，返回和登记 identity 一致的物理对象。父级重定向时不探测其下的文件。 */
 export function checkedProject(path:string,identity:string) {
   if(resolveLocal(path)!==path)throw Error('SOURCE_CHANGED')
-  let parent=parse(path).root
-  for(const part of path.slice(parent.length).split(sep)) {
-    parent=join(parent,part)
-    const stat=lstatSync(parent,{throwIfNoEntry:false})
-    if(!stat?.isDirectory()||stat.isSymbolicLink())throw Error('SOURCE_CHANGED')
-  }
   // 同名目录重建后不能把旧选框的授权或终端输入转给另一个磁盘对象。
   const candidate=directory(path)
   if(candidate.identity!==identity)throw Error('SOURCE_CHANGED')
@@ -56,8 +51,16 @@ export function localGit() {
   return {git:undefined,verifyGit:()=>{}}
 }
 
-/** 仅供 Windows 原生服务注册。records 是当前个人库，项目须已由原生选框登记，不接受目录参数或试验根。 */
-export function nativeCheckout(records:Records):CheckoutService {
+/** 仅由 Windows 服务绑定。新版组织从当前项目取精确资源，旧个人入口只验证聊天，两种授权不能互借。 */
+export function nativeCheckout(records:Records,organization?:OrganizationService):CheckoutService {
   if(process.platform!=='win32')throw Error('SCOPE_DENIED')
+  if(organization)return new CheckoutService({
+    db:records.db,...localGit(),current:(id,revision)=>organization.verifyCheckout(id,revision),
+    // 一项目录被替换不能让整个项目失效。交由查看服务逐项收回旧凭据并单独结束该目录的终端。
+    intact:({path,identity})=>{
+      try {checkedProject(path,identity);return true}
+      catch {return false}
+    }
+  })
   return new CheckoutService({project:(chatId,revision)=>current(records,chatId,revision),...localGit()})
 }

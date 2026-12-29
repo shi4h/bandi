@@ -39,19 +39,22 @@ function Steps({steps}:{steps:Report['steps']}) {
   </section>
 }
 
-/** 分别列出两款客户端的限制。任职与当前对话分开判断，不能把用户正在联系的成员当作负责人。 */
+/** 分别列出两款客户端的安装版本和限制。只有宿主报告了原生客户端状态才展示本机选择，避免套用旧演练结论。 */
 function Findings({report,view}:{report:Report,view:OrgView}) {
   const {scope,posts}=view
   const lead=posts.find(post=>post.id===scope.leadId)
   const time=new Date(report.checked)
   return <div className="choices">
     <div className="engineLead"><b>{scope.name}</b> · 项目负责人　{lead?.name??'待指定'}</div>
-    <p className="small">本机检测　<time dateTime={time.toISOString()}>{time.toLocaleString('zh-CN',{hour12:false})}</time> · 仅检查本机命令入口</p>
-    <p className="explain">两款引擎都暂时无法执行这个项目的任务。{window.queueTrial&&'下方工作状态来自本机演练。'}</p>
+    <p className="small">本机检测　<time dateTime={time.toISOString()}>{time.toLocaleString('zh-CN',{hour12:false})}</time> ·
+      {report.local?' 查看设置中已登记的客户端':' 仅检查本机命令入口'}</p>
+    {report.local?<p className="explain">本机默认 · {report.local.choice||'尚未选择'}。实际执行以各步骤确认的引擎为准。
+      安装版本不能证明已登录或已授权。</p>:
+      <p className="explain">两款引擎都暂时无法执行这个项目的任务。{window.queueTrial&&'下方工作状态来自本机演练。'}</p>}
     {report.clients.map(client=><section key={client.engine} className="source" data-engine={client.engine}>
-      <div className="spread"><b>{client.engine}</b><span className="pill a">{client.status}</span></div>
-      <details><summary>查看 {client.engine} 未通过项</summary>
-        <p>{client.status==='未检测到'?'请检查工具是否已安装，或命令入口是否可见。':'已发现命令入口，登录状态和权限尚未核实。'}</p>
+      <div className="spread"><b>{client.engine} {client.version}</b><span className={client.status==='已检测'?'pill':'pill a'}>{client.status}</span></div>
+      <details open={report.local&&client.status==='未检测到'}><summary>查看 {client.engine} {report.local?'使用限制':'未通过项'}</summary>
+        {!report.local&&<p>{client.status==='未检测到'?'请检查工具是否已安装，或命令入口是否可见。':'已发现命令入口，登录状态和权限尚未核实。'}</p>}
         {client.reasons.map((text,index)=><p className="explain" key={index}>{text}</p>)}
       </details>
     </section>)}
@@ -59,7 +62,8 @@ function Findings({report,view}:{report:Report,view:OrgView}) {
     <div className="scopeNote engineLocal"><ShieldCheck/><div>
       <b>仍可在本机继续</b>
       <p>查看任务与已有记录、保存草稿、调整分工草案。原负责人和已确认分工保持不变。</p>
-      <p>模拟结果不能证明真实引擎可用。检测不启动客户端、不发送项目资料，也不会自动切换账号或模型。</p>
+      <p>{report.local?'这里只复查已登记的程序。安装新客户端后，请先在设置中重新检测。':'模拟结果不能证明真实引擎可用。'}
+        检查不发起问答、不发送项目资料，也不会自动切换账号或模型。</p>
     </div></div>
   </div>
 }
@@ -80,15 +84,20 @@ function CheckDialog({view,close}:{view:OrgView,close:()=>void}) {
       active=false
       show({error:'任务进度可能已变化，请重新检测受影响的步骤。'})
     })
-    // 按原项目和修订读取，不触发切换、自动刷新或保存草稿。通知撤下后迟到的回执不再可用。
-    void window.organization!({op:'engineCheck',requestId,scopeId:scope.id,revision:scope.revision})
-      .then(reply=>{if (active) show(verify(reply,requestId,scope))})
-      .catch(()=>{if (active) show({error:offline})})
+    /** 先等待设置页同一批检测，防止把尚未返回的版本误报为未安装。只读清单不触发额外扫描或切换。 */
+    async function check() {
+      if(window.bandi.nativeRun&&window.bandi.tools)await window.bandi.tools('list')
+      if(!active)return
+      // 仍按原项目和修订请求，检测期间若关窗、离开或队列已变化，旧回执不再可用。
+      const reply=await window.organization!({op:'engineCheck',requestId,scopeId:scope.id,revision:scope.revision})
+      if(active)show(verify(reply,requestId,scope))
+    }
+    void check().catch(()=>{if(active)show({error:offline})})
     // 每次离开、切换或重新检测先使在途结果失效，弹窗关闭不阻塞联系人和草稿的原有交互。
     return ()=>{active=false;release();releaseQueue?.()}
   },[scope.id,scope.revision,query])
   return <DecisionPanel title="项目引擎检查" busy={false} close={close} error={result?.error}>
-    {!result&&<p className="mute" role="status">正在检查本机命令入口和项目分工…</p>}
+    {!result&&<p className="mute" role="status">{window.bandi.nativeRun?'正在核对本机客户端和项目分工，可随时返回项目。':'正在检查本机命令入口和项目分工…'}</p>}
     {result?.report&&<Findings report={result.report} view={view}/>}
     <div className="footer spread">
       <button type="button" className="btn" onClick={close}>返回项目</button>

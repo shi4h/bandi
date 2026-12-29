@@ -4,8 +4,16 @@ import type {LiveCodex} from './providers/liveCodex'
 import type {MacCli} from './providers/macCli'
 import {nativeTools,nativeWindows} from './nativeMode'
 import {nativeCheckout} from './nativeCheckout'
+import {initializeNativeQueue,enableNativeQueue} from './nativeQueue'
+import {initializeNativeRuns} from './nativeRunLog'
+import {initializeNativeHistory} from './history'
+import {NativeRuns} from './nativeRuns'
+import {initializeNativeDelivery} from './nativeDeliveryRecords'
+import {NativeDelivery} from './nativeDelivery'
+import {nativeDeliveryCommand} from '../shared/nativeDelivery'
+import {initializeOrganizationQuestions} from './organizationQuestionStore'
 import {enableNativePersonalSelection} from './memoryInput'
-import {NativeDocument} from './providers/liveDocument'
+import {NativeDocument} from './providers/documentChannel'
 import {ProjectTracking} from './providers/projectTracking'
 import {questionProvider} from './providers/questions'
 import {Channel} from './channel'
@@ -80,7 +88,16 @@ function start() {
     const delivery=approval&&!login&&typeof __DELIVERY_TRIAL__==='boolean'&&__DELIVERY_TRIAL__&&typeof __FILE_GIT__==='string'
     let created=false
     // 只有本次全新专用库完成建表才播种。文件存在但缺少样本也不能在重开时补发许可。
-    const records=new Records(process.argv[2],approval?{approval:true,delivery:delivery||undefined,
+    const records=new Records(process.argv[2],nativeWindows?{nativeWork:true,chatIsolation:true,initialize(db,scope){
+      // 新工作区在一笔事务内装配所有业务表。历史应用、演练授权和用户原件不进入新版库。
+      initializeOrg(db,scope)
+      initializeOrganizationQuestions(db)
+      initializeNativeQueue(db)
+      initializeNativeDelivery(db)
+      initializeNativeRuns(db)
+      initializeNativeHistory(db)
+      created=true
+    }}:approval?{approval:true,delivery:delivery||undefined,
       // 仅普通工作区的新库支持本人新建强隔离要求。专用夹具、原平台与历史库不推测权限。
       chatIsolation:desk?true:undefined,initialize(db,scope) {
       // 复核试验独立建库。不能读入旧审批申请并假定另一任职也取得了服务端检出权限。
@@ -106,8 +123,8 @@ function start() {
     // 只读总览与队列共用既有本机事实。普通应用都没有跨范围汇总服务。
     const inbox=queue?new InboxService(records):undefined
     const organization=trial?new OrganizationService(records.db,false,queue,inbox):undefined
-    // Windows 本机目录只能来自已关联的当前聊天。旧验收的虚构根、组织任职和固定程序不会扩展到本机项目。
-    const checkout=nativeWindows?nativeCheckout(records):organization&&typeof __FILE_ROOT__==='string'?new CheckoutService({
+    // 目录来自当前已核验的项目绑定。个人对话、旧演练根与任意页面路径均不能作为检出凭据。
+    const checkout=nativeWindows?nativeCheckout(records,organization):organization&&typeof __FILE_ROOT__==='string'?new CheckoutService({
       db:records.db,home:__FILE_ROOT__,git:typeof __FILE_GIT__==='string'?__FILE_GIT__:undefined,
       current:(id,revision)=>organization.verifyCheckout(id,revision)
     }):undefined
@@ -147,7 +164,10 @@ function start() {
     if(nativeTools&&typeof __LOCAL_CLI__!=='function')throw Error('CLIENT')
     const tools=nativeTools?new __LOCAL_CLI__(records,providers,process.argv[2]):undefined
     // 本机个人问答只接受本人选中的一条有效记忆。不能从旧工作台、组织问答或项目任务取得通用开关。
-    if(nativeWindows&&tools)enableNativePersonalSelection(records)
+    if(nativeWindows&&tools&&organization){
+      enableNativePersonalSelection(records)
+      organization.bindNativeTools(()=>tools.settings('list'))
+    }
     const codex=nativeTools?undefined:candidate?candidate.codex:live||workbench?new __LIVE_SETUP__(records,providers):undefined
     // 本机文档使用独立目标和领取票。旧版四证、模拟器和普通问答本身均不能直接签发文档动作。
     const nativeDocument=nativeWindows&&tools?new NativeDocument(records,providers):undefined
@@ -157,9 +177,27 @@ function start() {
     const reading=queue&&auth&&(desk||w20==='qread')
       ?enableQueueReading({db:records.db,created,notify:scope=>auth.changed(scope)}):undefined
     // 重开只回查原任期已受理的结果，旧库不补表、旧资格不复用。首次外发始终要本人再核对。
-    const organizationQuestion=organization&&workbench&&(desk||w20==='org')
-      ?new OrganizationQuestion(organization,records,created):undefined
-    return {records,providers,channel,organization,organizationQuestion,checkout,auth,reviews,handoff,codex,tracking,reading,tools,document:candidate?.document}
+    const organizationQuestion=organization&&workbench&&(nativeWindows||desk||w20==='org')
+      ?new OrganizationQuestion(organization,records,created&&!nativeWindows,undefined,tools):undefined
+    // 队列仍是唯一的领取与恢复入口，真实端只处理已经核对的尝试。通知仅包含变更范围，回报原文须按原号核权。
+    const notify=(scope:string)=>{
+      // 总管等待名额时只接收资源变更信号，不读取项目原文。唤醒后另在短事务内核实是否能领取。
+      records.agents?.wakeChat()
+      process.parentPort.postMessage({actionChanged:scope})
+    }
+    const nativeDelivery=nativeWindows&&tools&&organization?new NativeDelivery(records.db,notify):undefined
+    const runs=tools&&nativeDelivery?new NativeRuns(records.db,{tools,delivery:nativeDelivery,notify}):undefined
+    const nativeQueue=runs?enableNativeQueue(records.db,{notify,bind:item=>runs.bind(item),
+      preview:item=>runs.preview(item),run:ctx=>runs.run(ctx)}):undefined
+    if(nativeWindows&&!nativeQueue)throw Error('CAPABILITY_UNVERIFIED')
+    if(nativeQueue)records.agents?.bindQueue(()=>{
+      // 问答释放名额后只驱动已由本人授权的项，不能恢复撤销、过期或尚未确认的申请。
+      nativeQueue.capacityChanged()
+      process.parentPort.postMessage({actionChanged:''})
+    })
+    if(runs)tools?.watchWorkspace(()=>runs.busy||!!organizationQuestion?.busy)
+    return {records,providers,channel,organization,organizationQuestion,checkout,auth,reviews,handoff,codex,tracking,reading,
+      tools,runs,nativeQueue,nativeDelivery,document:candidate?.document}
   } catch (error) {
     if (error instanceof Error && error.message==='DATABASE_CONFLICT') return
     throw error
@@ -182,6 +220,30 @@ process.parentPort.on('message',async({data:{seq,cmd}})=>{
     process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,organizationQuestion}})
     return
   }
+  if(cmd.op==='nativeRun'&&service?.runs){
+    const nativeRun=service.runs.handle(cmd.command)
+    process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,nativeRun}})
+    return
+  }
+  if(cmd.op==='nativeDelivery'&&service?.nativeDelivery&&service.organization){
+    const {requestId}=cmd
+    try {
+      const command=nativeDeliveryCommand.parse(cmd.command)
+      const owner=service.organization.nativeOwner(command.scopeId)
+      // 撤销要重新核对写入程序所在代次。普通查看、验收仍可在原件和权限有效时离线完成。
+      const client=command.op==='prepareUndo'||command.op==='undo'?service.tools?.workspace('Codex'):undefined
+      if((command.op==='prepareUndo'||command.op==='undo')&&!client)throw Error('CLIENT')
+      const current=()=>service.organization?.nativeOwner(command.scopeId)===owner&&(!client||client.current())
+      const nativeDelivery=await service.nativeDelivery.handle(command,current)
+      if(!current())throw Error('SCOPE_DENIED')
+      if(command.op!=='read')service.nativeQueue?.check()
+      process.parentPort.postMessage({seq,value:{requestId,nativeDelivery}})
+    }catch(error){
+      const issue=error instanceof Error&&error.message==='CLIENT'?'请重新检测本机 Codex，再核对撤销。':'请在原项目中重新核对本版任务和交付权限。'
+      process.parentPort.postMessage({seq,value:{requestId,nativeDelivery:{requestId,error:issue}}})
+    }
+    return
+  }
   // 文档与聊天的核验相互独立，未配置的窗口不能靠请求某个动作激活宿主。
   if(cmd.op==='document.status'||cmd.op==='document.verify'){
     // 受限会话虽没有可转为文档的回答，独立预检仍曾接受窗口请求。绑定与问答同一条对话限制，
@@ -193,7 +255,12 @@ process.parentPort.on('message',async({data:{seq,cmd}})=>{
   }
   if(cmd.op==='tools') {
     try {
-      const tools=service?.tools?.settings(cmd.choice)
+      // Windows 版本检查只等待本条设置请求，其他项目与草稿消息继续办理。因占用而被拒绝的变更不能撤销现有许可。
+      const tools=await service?.tools?.windowSettings(cmd.choice)
+      if(cmd.choice!=='list'&&tools&&!tools.busy){
+        service?.nativeDelivery?.clear()
+        service?.nativeQueue?.check()
+      }
       process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,tools}})
     } catch {process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,error:'OFFLINE'}})}
     return
@@ -211,7 +278,10 @@ process.parentPort.on('message',async({data:{seq,cmd}})=>{
     const {requestId}=cmd
     try {
       const impact=service&&exitImpact(service.records)
-      if(impact)impact.running+=service?.records.agents?.running??0
+      if(impact){
+        impact.running+=service?.records.agents?.running??0
+        impact.approvals+=service?.runs?.approvals??0
+      }
       process.parentPort.postMessage({seq,value:{requestId,impact}})
     } catch {process.parentPort.postMessage({seq,value:{requestId,error:'OUTCOME_UNKNOWN'}})}
     return
@@ -225,7 +295,10 @@ process.parentPort.on('message',async({data:{seq,cmd}})=>{
     service?.reviews?.close()
     service?.auth?.close()
     service?.channel.close()
-    await service?.records.agents?.close()
+    // 个人问答与原生队列分别停止，各自按真实终态结算。先收回待决操作，再关数据库。
+    // 异步检测也拥有本轮独立的版本进程。先按原句柄限时回收，避免关窗后留进程或重新注册已退出的实例。
+    await Promise.all([service?.nativeQueue?.close(),service?.records.agents?.close(),service?.tools?.closeDetection()])
+    service?.runs?.close()
     service?.providers.close()
     service?.records.db.close()
     process.parentPort.postMessage({seq})
@@ -242,6 +315,9 @@ process.parentPort.on('message',async({data:{seq,cmd}})=>{
   // 主窗重载时组件清理未必执行。重新打开工作空间必须先撤销上一页的按次查看，不继承旧按钮。
   if (intent.op==='workspace.open') {
     service?.organizationQuestion?.detach()
+    service?.nativeQueue?.detach()
+    service?.runs?.detach()
+    service?.nativeDelivery?.clear()
     service?.organization?.resetBrief()
     // 重载后不续用前一页面的在途核验。已发步骤仍由本次独立接收方结算。
     service?.reading?.detach()
@@ -288,18 +364,24 @@ process.parentPort.on('message',async({data:{seq,cmd}})=>{
     if(!organization.error&&['open','select','visit'].includes(request.op)){
       service.organizationQuestion?.detach()
       service.reading?.detach()
+      service.runs?.detach()
+      service.nativeDelivery?.clear()
+      service.nativeQueue?.detach()
     }
     // 原工作冻结可在组织事务中同步作废旧许可。仅变更需要通知，读视图不触发新的读循环。
-    if (service.auth&&!organization.error) {
-      const mutation=organization.plan?.changed||request.op==='queue'&&!['list','reading'].includes(request.command.kind)||
-        ['leadChange','remove','appoint','configure','withdraw','bind','refresh'].includes(request.op)
+    if ((service.auth||service.nativeQueue)&&!organization.error) {
+      const mutation=organization.plan?.changed||request.op==='queue'&&!['list','reading','nativePreview'].includes(request.command.kind)||
+        ['leadChange','remove','appoint','configure','withdraw','bind','refresh','remember','forget'].includes(request.op)
       if (mutation) {
+        service.nativeQueue?.check()
+        if(request.op==='queue'&&request.command.kind==='capacity')service.records.agents?.wakeChat()
         // 主窗可从全局队列打断任务，输入不一定有项目号。以服务确认的变更范围撤下旧许可，不遍历无关项目。
         const affected=organization.queue?.changed??[organization.plan?.changed??target]
         for (const scope of affected) {
           if (!scope) continue
-          service.auth.sweep(scope)
-          service.auth.changed(scope)
+          service.auth?.sweep(scope)
+          service.auth?.changed(scope)
+          if(service.nativeQueue)process.parentPort.postMessage({actionChanged:scope})
         }
       }
     }

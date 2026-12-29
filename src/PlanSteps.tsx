@@ -1,16 +1,10 @@
 import type {PlanContext,PlanForm,PlanStep} from '../shared/planRules'
 import {Plus} from 'lucide-react'
+import {orgLabel as identity,orgSourceLabel} from '../shared/orgLabels'
 
-type Member=PlanContext['posts'][number]
 type Skill=PlanStep['skill']
 type Controls={context:PlanContext,form:PlanForm,change:(form:PlanForm)=>void}
 type Assignment={name:string,context:PlanContext,postId:string,skill:Skill,set:(postId:string,skill:Skill)=>void}
-
-/** 只在有重名时展示标识尾号，选项值始终使用精确任职，不能靠显示名决定接手人。 */
-function identity(person:Member,posts:Member[]){
-  return posts.some(item=>item.name===person.name&&item.id!==person.id)?
-    person.name+' · '+person.id.slice(-6):person.name
-}
 
 /** 负责人提议绑定当前任期。同一个 Bot 以普通成员身份提议时不具有负责人权限。 */
 function proposers({scope,posts,chiefBotId}:PlanContext){
@@ -79,8 +73,13 @@ export function PlanFields({form,context,change}:Controls){
           placeholder={key==='basis'||key==='feedback'?'选填，仅填写接手人可见的内容':'请填写'+name}
           onChange={e=>change({...form,[key]:e.target.value})}/></label>)}
     </div>
+    {/* 历史意见复制到普通草案后会丢失来源。原文只在本任务核权展示，手写交接和本步输入仍各自保留。 */}
+    {context.native&&context.returned&&<div className="source"><b>本版退回意见</b><p className="excerpt">{context.returned}</p>
+      <p className="explain">代码开发和独立复核会在核对权限后列出这些意见，请在发送前检查。其他步骤需要转交的内容，请核对后写入本步要求。</p>
+    </div>}
+    {context.native&&<p className="explain">核对前仅保存草案。确认分工后，仍需在执行队列中核对本次输入、客户端、模型与额度。</p>}
     {/* 明示约定后才允许逐行比对，不把一般验收条件或程序需求自动解释成原文交付。 */}
-    {form.steps.length===1&&context.scope.kind==='project'&&<details className="source">
+    {!context.native&&form.steps.length===1&&context.scope.kind==='project'&&<details className="source">
       <summary>只交付规则原文时，如何核对补充？</summary>
       <p>首版验收条件第一行写“逐行原文”，从第二行起每行一条。步骤输入先写仅逐行回复的要求，再换行列出同样的原文。</p>
       <p>未启动前记录补充，在执行队列单独核对只读签收。将补充按行追加到验收条件，核对并确认新版后另发本步。
@@ -105,13 +104,39 @@ function Directories({context,index,steps,update}:StepFields){
   if(!options.length&&!removed.length) return <p className="small">本步骤没有可用的授权目录</p>
   return <div className="planOptions">
     <span>目录</span>
+    {/* 索引版本在刷新后会变化，不能代替稳定目录号。即使任职只获授一份同名仓，也要能对照回原项目。 */}
     {options.map(item=><label key={item.id}>
-      <input type="checkbox" checked={step.resourceIds.includes(item.id)} aria-label={'步骤'+(index+1)+'目录'+item.name}
+      <input type="checkbox" checked={step.resourceIds.includes(item.id)} aria-label={'步骤'+(index+1)+'目录'+identity(item,context.resources)}
         onChange={e=>update({resourceIds:toggle(step.resourceIds,item.id,e.target.checked)})}/>
-      {item.name} · {item.version.slice(0,8)}
+      {orgSourceLabel(item,context.resources)}
     </label>)}
     {removed.length>0&&<button className="link" onClick={()=>update({resourceIds:step.resourceIds.filter(id=>!removed.includes(id))})}>
       移除 {removed.length} 个失效目录</button>}
+  </div>
+}
+
+/** 只列本步任职可用的已确认规则。冲突时用户明确选择采用或本次忽略，不自动覆盖项目默认值。 */
+function StepRules({context,index,steps,update}:StepFields){
+  const step=steps[index]
+  const rules=context.rules?.filter(r=>r.postId===step.postId)??[]
+  const selected=step.rules??[]
+  const missing=selected.filter(r=>!rules.some(item=>r.id===item.id))
+  if(!rules.length&&!missing.length)return null
+  // 变更只影响当前步骤；空选项等同不选入，忽略还会在当版核对页留下注明。
+  function choose(id:string,value:string){
+    const next=selected.filter(r=>r.id!==id)
+    if(value==='apply'||value==='skip')next.push({id,choice:value})
+    update({rules:next})
+  }
+  return <div className="source">
+    <b>本步项目规则</b><p className="small">本步输入只在本次生效。与规则冲突时选“本次忽略”，该条不会发给执行者。</p>
+    {rules.map((r,i)=><label key={r.id} className="spread"><span className="flex excerpt">{r.body}</span>
+      <select aria-label={'步骤'+(index+1)+'规则'+(i+1)} value={selected.find(s=>s.id===r.id)?.choice??''}
+        onChange={e=>choose(r.id,e.target.value)}>
+        <option value="">不选入</option><option value="apply">本次采用</option><option value="skip">本次忽略</option>
+      </select></label>)}
+    {!!missing.length&&<button className="link" onClick={()=>update({rules:selected.filter(r=>!missing.includes(r))})}>
+      移除 {missing.length} 条已失效或不属于本任职的规则</button>}
   </div>
 }
 
@@ -135,6 +160,12 @@ function Execution(props:StepFields){
     <label>本步输入<textarea aria-label={name+'输入'} value={step.input} rows={2} maxLength={8000}
       placeholder="选填，仅限本步骤获准使用的内容" onChange={e=>update({input:e.target.value})}/></label>
     <Directories {...props}/>
+    {context.native&&<>
+      <p className="small">{step.skill==='代码开发'?'开发需使用 Codex，选一个已授权的 Git 工作目录，写入与测试分开确认。':
+        step.skill==='代码复核'?'独立复核开发成果时请选择另一位任职、Antigravity 和同一目录，并等待开发步骤。':
+        '本步只读。选目录后会预览相应文件摘录，未选目录只处理文字。'}</p>
+      <StepRules {...props}/>
+    </>}
     {steps.length>1&&<div className="planOptions"><span>等待</span>
       {steps.map((other,i)=>other.key!==step.key&&<label key={other.key} title={other.title}>
         <input type="checkbox" checked={step.dependsOn.includes(other.key)} aria-label={name+'依赖步骤'+(i+1)}
@@ -216,6 +247,8 @@ export function planProblem(form:PlanForm,context:PlanContext){
     const label='步骤 '+(index+1)
     if(!step.title.trim()) return label+' 需要填写名称。'
     if(!person?.skills.includes(step.skill)) return label+' 需要重新选择执行者和能力。'
+    if(step.rules?.some(r=>!context.rules?.some(item=>item.postId===step.postId&&r.id===item.id)))
+      return label+' 有失效的项目规则，请移除后重新核对。'
     if(step.resourceIds.some(id=>!person.resources.includes(id)||!context.resources.some(row=>row.id===id&&row.available)))
       return label+' 存在失效目录，请核对本步范围。'
     // 独立复核要有明确的上游对象。执行者的传递关系由服务验证。

@@ -264,7 +264,8 @@ export function useWorkspace() {
   /** 创建空白个人对话。isolation 来自用户点选，只有明确要求才附加系统限制，失联不重试、不改建普通对话。 */
   async function createChat(isolation:'personal'|'system') {
     const view=active.current
-    if (!view||!memorySelection||error) throw Error('请重新连接')
+    // 原入口把可选记忆当成建会话的许可，未选引擎或隔离模式下点击后误报断线。新库独立核验创建权。
+    if (!view||!memorySelection&&!window.bandi.nativeRun||error) throw Error('请重新连接')
     const requestId=crypto.randomUUID()
     const policy=isolation==='system'?{requireSystemIsolation:true as const}:{}
     const result=await window.bandi.request({...view,op:'chat.create',requestId,...policy})
@@ -277,7 +278,8 @@ export function useWorkspace() {
   /** 首开和重连先读取有效范围。切换或新建均先保存原对话，只有本人主动新建才请求新的聊天编号。 */
   async function open(target?:Snapshot,chatId=target?.chatId,create?:'personal'|'system') {
     if (creating.current) return
-    if (create&&(!target||!memorySelection||busy||error)) return
+    // 独立工作区允许在离线或受限对话旁建空白个人对话，不继承上一题、规则、选段或系统隔离决定。
+    if (create&&(!target||!memorySelection&&!window.bandi.nativeRun||busy||error)) return
     creating.current=!!create
     setReview(undefined)
     setSwitching(true)

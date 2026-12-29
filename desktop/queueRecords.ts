@@ -1,7 +1,9 @@
 import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
-import {queueMeterSchema,type MeterTarget} from './queueMeter'
+import type {MeterTarget} from './queueMeter'
+import {queueMeterSchema} from './queueMeterSchema'
 import {stepSources,type QueueSource} from './queueSource'
+import {isNativeWorkStore} from './records'
 
 // 会话与执行尝试分开。序号只决定本会话先后，其他会话可跳过被阻塞的队首。
 export const queueSchema=queueMeterSchema+`
@@ -68,8 +70,9 @@ function decode(row:Stored):Item {
 
 /** 主会话可汇总个人与项目。限定入口在查询时就过滤，不能向项目窗口回传其他范围正文。 */
 export function items(db:DatabaseSync,scope?:string):Item[] {
-  const rows=db.prepare('SELECT * FROM queue_live WHERE (? IS NULL OR scope=?) ORDER BY ordinal')
-    .all(scope??null,scope??null) as Stored[]
+  // 指定项目时显式走范围索引，避免每进入一个项目都从头扫描全库的任务与私有追问。
+  const rows=(scope===undefined?db.prepare('SELECT * FROM queue_live ORDER BY ordinal').all():
+    db.prepare('SELECT * FROM queue_live WHERE scope=? ORDER BY ordinal').all(scope)) as Stored[]
   return rows.map(decode)
 }
 
@@ -114,7 +117,9 @@ export function enqueue(db:DatabaseSync,source:QueueSource,body:string,lane:stri
     .run(id,scope,taskId,step,lane,JSON.stringify(source),body)
   // 把本地受理与后续的原子预留、已启动证据分开，不能用等待时间推断执行结果。
   const item=itemOf(db,id)
-  logEvent(db,item,'已排队',taskId?'等待本步骤的执行条件':'普通问题，不创建任务')
+  // 原入列事件是等待起点。正式窗口须明确尚未同意发送，避免把分工受理误解为已交给客户端。
+  const message=isNativeWorkStore(db)?'本步已登记，发送前仍需单独核对和确认。':'等待本步骤的执行条件'
+  logEvent(db,item,'已排队',taskId?message:'普通问题，不创建任务')
   return item
 }
 

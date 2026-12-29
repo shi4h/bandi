@@ -5,6 +5,8 @@ import {mergeEvent,observeAttempt,type AttemptEvent,type AttemptView} from './ev
 import type {PreparedInput} from './input'
 import {readAnswer} from './readonly'
 import type {Address,Records} from './records'
+import {personalUsagePage,type PersonalUsage} from './nativePersonalUsage'
+export {initializeNativeHistory} from './nativePersonalUsage'
 
 // 仅留本次配置的引用与版本。账号、原生线程和启动参数都不属于聊天历史。
 export type Configuration={profileRef:string;policyRevision:string;clientVersion:string;model:string}
@@ -17,6 +19,7 @@ export type HistoryItem={
   engine:PreparedInput['engine']; requestedModel?:string; sources:Citation[]; projectFiles?:string[]
   pendingReceipt?:{claimed:boolean;deltas:number}
   nativeDocument?:true
+  usage?:PersonalUsage
 }
 
 // 旧的来源入口只看完成标志，遇到序号缺口时可能把半条回答用作草案。所有引用入口都须同时确认正文与事件连续性。
@@ -211,6 +214,8 @@ export function historyPage(db:DatabaseSync,address:Address,before?:number,activ
     // 只有持有本次投递的服务能证明仍在处理，重启和其他连接一律待核实。
     state:(row.state==='running'&&!active?.has(String(row.attemptId))?'unknown':row.state) as HistoryItem['state']
   }))
+  // 长历史仍按原游标翻页。计量只随本页可见问题返回，旧库没有本机观测表时保持原投影。
+  if(nativeWindows)personalUsagePage(db,items)
   return rows.length>20?{items,before:items[0].cursor}:{items}
 }
 

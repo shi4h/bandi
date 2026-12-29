@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto'
 import {join} from 'node:path'
-import {DatabaseSync} from 'node:sqlite'
+import {createRequire} from 'node:module'
 import {enter,isolated,owner} from './native-materials-check.mjs'
 import {button} from './native-project-check.mjs'
 
@@ -31,6 +31,8 @@ function sample() {
 /** 只从已验证的新库统计个人决定。stage 对应提议前、取消后、确认后、撤销后，未知状态不能当空清单。 */
 function decisions(scope,stage) {
   scope.verify()
+  // 仅旧版自查在控制器本地读取旧库。新版复用纯界面方法并从 Electron 只读核账，兼容系统 Node 20。
+  const {DatabaseSync}=createRequire(import.meta.url)('node:sqlite')
   const db=new DatabaseSync(join(scope.profile,'bandi-p2.sqlite'),{readOnly:true})
   try {
     const row=db.prepare(`SELECT COUNT(*) total,COUNT(*) FILTER (WHERE state='canceled') canceled,
@@ -67,9 +69,10 @@ async function entry(panel,fixture,body,confirmed) {
 }
 
 /** 在第一题的定稿上手填两次不同的虚构偏好。accept 为假时只取消提议，不接触发送按钮。 */
-async function propose(page,fixture,accept) {
-  const card=page.locator('.history article')
-  check(await card.count()===1,'ORIGIN')
+async function propose(page,fixture,accept,synthetic=false) {
+  // 零外发练习只在刚生成的十条合成记录中选最后一条；普通问答仍须是唯一首题。
+  const entries=page.locator('.history article'),card=entries.last()
+  check(await entries.count()===(synthetic?10:1),'ORIGIN')
   await button(card,'提议记忆').click()
   const modal=page.getByRole('dialog',{name:'提议记忆',exact:true})
   check(await modal.locator('.source .excerpt').textContent()===fixture.expected[0],'SOURCE')
@@ -122,6 +125,9 @@ async function inspect(page,fixture,index,selected) {
   check(await button(panel,'确认发送').isEnabled()&&!await button(page,'发送').count(),'CONFIRM')
   return panel
 }
+
+// 新库复用旧窗口已核实的交互和独立题面。这里没有发送、读取历史配置或代选客户端的入口。
+export const memoryWidgets={field,sample,answered,propose,list,inspect}
 
 /** 在当前个人页写入本批第 index 题，先等同步。显式选择与按回车核对沿用产品的两条入口。 */
 async function review(session,index,selected) {

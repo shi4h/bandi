@@ -1,5 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite'
 import type {EngineCheck,Scope} from '../shared/org'
+import type {ToolSettings} from '../shared/local'
 import {assess,engineName,type Engine} from './admission'
 import {checkTools} from './tools'
 import {workLabels} from './orgWork'
@@ -54,10 +55,30 @@ function pendingSteps(db:DatabaseSync,scope:string):EngineCheck['steps'] {
   return steps
 }
 
-/** 在已绑定窗口的项目修订上生成本次诊断。只查本机命令入口，P1 的问答证据和队列演练均不授予项目研发资格。 */
-export function projectEngineCheck(db:DatabaseSync,scope:Scope):EngineCheck {
+/** 只报告原生服务当前核实的安装版本和默认选择。客户端入口存在无法证明登录、余额、权限或每一步已获准执行。 */
+function nativeClients(settings:ToolSettings):EngineCheck['clients'] {
+  return engines.map(engine=>{
+    const version=settings.versions[engine]
+    const reasons:string[]=[]
+    if(!version)reasons.push('没有核实到当前程序，请在设置中重新检测。')
+    if(!settings.choice)reasons.push('请先在设置中选择本机默认引擎。')
+    // 每款引擎独立列出实际控制边界，同名模型或其他引擎的版本均不是权限依据。
+    reasons.push(engine==='Codex'?'本机 app-server 仅可回查本次临时线程，停止需等待原回执。':
+      '独立 ACP 以取消回执核实停止，断开后无法查询上游终态。')
+    return {engine,status:version?'已检测':'未检测到',version,reasons}
+  })
+}
+
+/** 在已绑定窗口的项目修订上生成本次诊断。Windows 只读宿主已核实的状态，演练包仍按原命令入口检查。 */
+export function projectEngineCheck(db:DatabaseSync,scope:Scope,read?:()=>ToolSettings):EngineCheck {
   if (scope.kind!=='project') throw Error('SCOPE_DENIED')
   const steps=pendingSteps(db,scope.id)
+  // Windows 安装版使用受限搜索路径。另扫 PATH 会与主窗检测矛盾，不能据此错误地报告两款引擎都不可用。
+  if(read){
+    const settings=read(),clients=nativeClients(settings)
+    if(scopeOf(db,scope.id).revision!==scope.revision)throw Error('REVISION_CONFLICT')
+    return {scopeId:scope.id,revision:scope.revision,checked:Date.now(),local:{choice:settings.choice},clients,steps}
+  }
   const tools=checkTools()
   // 入口探测期间另一窗口可能改了项目或任职。仅读取前核权会把旧步骤交回新修订，返回前按同一项目再核对，不自动重试。
   if (scopeOf(db,scope.id).revision!==scope.revision) throw Error('REVISION_CONFLICT')

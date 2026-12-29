@@ -121,6 +121,16 @@ export function updatePost(db:DatabaseSync,a:Change) {
     .run(scopeId,postId,a.memoryId).changes) throw Error('SCOPE_DENIED')
 }
 
+/** 仅在用户确认的任职事务中登记所勾选的目录。目录号须仍属于本项目，不能按别名或同一 Bot 的其他授权代入。 */
+export function grantResources(db:DatabaseSync,scopeId:string,postId:string,resources:string[]) {
+  if(!resources.length)return
+  if(!db.isTransaction)throw Error('INVALID_REQUEST')
+  checkPost(db,scopeId,postId)
+  // 任职新增与后续配置沿用相同的范围条件。任何一项失效即交给事务回滚，避免部分授权。
+  const add=db.prepare('INSERT INTO org_grants SELECT scope,?,id FROM org_resources WHERE scope=? AND id=? AND active=1')
+  for(const id of resources)if(!add.run(postId,scopeId,id).changes)throw Error('SCOPE_DENIED')
+}
+
 /** 显式调整本范围目录授权，缩减时仅冻结依赖该成员和该目录的步骤，不覆盖已派发的引擎。 */
 function configure(db:DatabaseSync,a:Extract<OrgAction,{op:'configure'}>) {
   const {skills,engine,resources,scopeId,postId}=a
@@ -132,10 +142,7 @@ function configure(db:DatabaseSync,a:Extract<OrgAction,{op:'configure'}>) {
     db.prepare('DELETE FROM org_grants WHERE scope=? AND postId=? AND resource=?').run(scopeId,postId,resourceId)
   }
   // 目录既要在本范围可用，又要由用户选中，不能靠同名或同路径推导。
-  for (const id of resources.filter(id=>!current.includes(id))) {
-    if (!db.prepare(`INSERT INTO org_grants SELECT scope,?,id FROM org_resources
-      WHERE scope=? AND id=? AND active=1`).run(postId,scopeId,id).changes) throw Error('SCOPE_DENIED')
-  }
+  grantResources(db,scopeId,postId,resources.filter(id=>!current.includes(id)))
   db.prepare('UPDATE org_posts SET skills=?,engine=?,permission=permission+1 WHERE scope=? AND id=?')
     .run(JSON.stringify(skills),engine,scopeId,postId)
 }

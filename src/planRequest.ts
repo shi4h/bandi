@@ -17,6 +17,7 @@ function intentKey(command:PlanCommand){
 /** 空回执不能证明写入成功。重查时服务只返回原受理摘要，不会再签一次核对号或恢复旧编辑模型。 */
 function complete(command:PlanCommand,answer:PlanAnswer){
   if(answer.problem||command.kind==='close')return true
+  if(command.kind==='original')return !!answer.original
   if(command.kind==='list')return !!answer.list
   // 验证不是打开草案，必须收到给原任务的版本回执，不能借通用提示解除未决状态。
   if(command.kind==='checkLoginForm')return answer.taskId===command.taskId&&answer.version===command.version&&!!answer.notice

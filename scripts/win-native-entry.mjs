@@ -8,8 +8,8 @@ import {installedProfile,nativeEnvironment} from './live-runtime.mjs'
 /** Windows 当前用户直接启动本机工作台。只允许本产品目录和已核实的数据区，不接受演练票据或代理配置。
  * 初始化返回成功后才载入会打开数据库的主进程，边界错误只用退出码报告。 */
 function activate() {
-  if(process.platform!=='win32'||!app.isPackaged||app.getName()!=='Bandi Native Workbench')return false
-  const root=join(process.env.LOCALAPPDATA,'BandiNativeWorkbench'),folder=join(root,'resources','app')
+  if(process.platform!=='win32'||!app.isPackaged||app.getName()!=='Bandi Workspace'||app.getVersion()!=='0.2.1')return false
+  const root=join(process.env.LOCALAPPDATA,'BandiWorkspace'),folder=join(root,'resources','app')
   if(relative(process.execPath,join(root,'Bandi.exe'))||relative(folder,app.getAppPath()))return false
   for(const name of [root,folder,process.execPath])if(relative(name,realpathSync.native(name))||lstatSync(name).isSymbolicLink())return false
   // 初次正常启动使用专有目录。脚本只能从独占的已标记新库进入相同产品，传错目录无权回退。

@@ -6,7 +6,7 @@ export type Controls={scopeId?:string,disabled:boolean,submit:(command:Mutation,
 export type Choice={action:QueueAction|'follow',row:QueueRow,group:QueueGroup}|{action:'taskPause',group:QueueGroup}
 type GroupProps=Controls&{group:QueueGroup,choose:(choice:Choice)=>void,selected?:Choice,
   hasDraft:(scopeId:string|undefined,lane:string)=>boolean,read?:(itemId:string)=>void,opened?:string}
-export const actionNames={pause:'暂停',stop:'打断',resume:'恢复',retry:'重试',withdraw:'撤回',taskPause:'暂停任务'}
+export const actionNames={pause:'暂停',stop:'打断',resume:'恢复',retry:'重试',withdraw:'撤回',taskPause:'暂停任务',reconcile:'核对本机回执'}
 const results:Record<QueueSignal,string>={done:'模拟完成',failed:'模拟失败',stopped:'模拟已停止',unknown:'模拟待核实',
   received:'模拟已接收',started:'模拟已启动',notStarted:'模拟未启动'}
 
@@ -58,6 +58,15 @@ function draftAnchors({group,scopeId,hasDraft}:GroupProps){
   return targets
 }
 
+/** 入口随服务核验后的本步状态变化。等待名额时只查看已排队信息，审批和提问仍须进入实际回合。 */
+function nativeLabel(row:QueueRow){
+  if(row.native==='preview')return '核对执行'
+  if(row.native==='armed')return '查看排队'
+  if(row.status==='等待授权')return '核对授权'
+  if(row.status==='等待用户')return '回答问题'
+  return '查看回报'
+}
+
 /** 依照 row 的实际位置和可用动作展示回合。saved 只决定旧稿入口，可否续发仍由服务核定。 */
 function QueueItem(props:GroupProps&{row:QueueRow,saved:boolean}){
   const {row,group,disabled,choose,selected,saved}=props
@@ -75,6 +84,8 @@ function QueueItem(props:GroupProps&{row:QueueRow,saved:boolean}){
     <div className="spread">
       <small>{row.since&&new Date(row.since).toLocaleString('zh-CN')}</small>
       <div className="row queueButtons">
+        {row.native&&props.read&&<button className="link" disabled={disabled}
+          onClick={()=>props.read!(row.itemId)}>{nativeLabel(row)}</button>}
         {row.reading&&props.read&&<button className="link" disabled={disabled}
           onClick={()=>props.read!(row.itemId)}>{row.reading==='receipt'?'核对只读签收':row.reading==='result'?'查看答复':group.taskId?'核对只读步骤':'核对普通问题'}</button>}
         {row.canFollow&&<button className="link" disabled={disabled}

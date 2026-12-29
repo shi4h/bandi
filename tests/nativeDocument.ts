@@ -9,12 +9,12 @@ import {CliSelection,type Profile} from '../desktop/admission'
 import {Channel} from '../desktop/channel'
 import type {Transport} from '../desktop/delivery'
 import {inspectTask} from '../desktop/dispatch'
-import {historyPage} from '../desktop/history'
+import {historyPage,initializeNativeHistory} from '../desktop/history'
 import {LocalProjects} from '../desktop/localProjects'
 import {enableNativePersonalSelection,enablePersonalSelection} from '../desktop/memoryInput'
 import {nativePolicy,nativeWindows} from '../desktop/nativeMode'
 import {directory} from '../desktop/projectIndex'
-import {NativeDocument,checkDocumentSource,documentKey} from '../desktop/providers/liveDocument'
+import {NativeDocument,checkDocumentSource,documentKey} from '../desktop/providers/documentChannel'
 import {questionProvider,type QuestionDriver} from '../desktop/providers/questions'
 import {ProviderInstances} from '../desktop/providers/registry'
 import {Records} from '../desktop/records'
@@ -28,11 +28,12 @@ const first='2,1\n'+note
 const revised='1,2\n'+note+'\n1|1|已将初始安排放在第一段'
 
 /** 每个用例创建全新 Windows 本机库。只以手写端口代替客户端传输，复用实际实例选择、受理、任务和反馈服务。 */
-function fixture(t:TestContext,isolation=false) {
+function fixture(t:TestContext,isolation=false,workspace=false) {
   assert.equal(nativeWindows,true,'此文件必须使用独立的 Windows 原生工作台构建常量编译')
   const parent=realpathSync.native(tmpdir()),root=mkdtempSync(join(parent,'bandi-native-paper-'))
   const identity=directory(root).identity,instances=new ProviderInstances()
-  const records=new Records(root,isolation?{initialize:()=>{},chatIsolation:true}:undefined)
+  const records=new Records(root,workspace?{nativeWork:true,chatIsolation:true,initialize:initializeNativeHistory}:
+    isolation?{initialize:()=>{},chatIsolation:true}:undefined)
   const paper=new NativeDocument(records,instances)
   const api=new Channel(records,questionProvider(instances,records),{document:paper,quick:paper.quick})
   t.after(()=>{
@@ -63,7 +64,7 @@ function fixture(t:TestContext,isolation=false) {
   const controls={available:true,selection:new CliSelection(profile,()=>true),guarded:0,before:()=>{},after:()=>{}}
   const driver:QuestionDriver={excerpts:true,maxBytes:256000,probe:()=>({
     current:profile,evidence:controls.selection,recipient:'本例客户端',notice:'仅限内存验证',
-    async transport(packet,_emit,_signal,canSend) {
+    async transport(packet,_emit,_signal,canSend,stats) {
       await Promise.resolve()
       controls.guarded++
       controls.before()
@@ -72,6 +73,14 @@ function fixture(t:TestContext,isolation=false) {
       packets.push(structuredClone(packet))
       const text=answers.shift()
       if(!text)throw Error('OUTCOME_UNKNOWN')
+      // 工作区模拟客户端回报累计数字，用于核实任务和来源问题分账；旧版试验不得额外取得观测回调。
+      if(workspace) {
+        assert.ok(stats)
+        stats.submitted()
+        stats.started()
+        stats.reportTokens(10*packets.length)
+        stats.ended('completed')
+      } else assert.equal(stats,undefined)
       controls.after()
       return {text,citations:packet.excerpts.map(item=>item.number)}
     }
@@ -113,8 +122,8 @@ function fixture(t:TestContext,isolation=false) {
 }
 
 /** 用快捷摘要的可编辑字段建正式草案。重复重选原件会取得不同票，不能由本机收件端替用户确认。 */
-async function prepare(t:TestContext) {
-  const h=fixture(t),item=await h.ask()
+async function prepare(t:TestContext,workspace=false) {
+  const h=fixture(t,false,workspace),item=await h.ask()
   assert.equal(item.nativeDocument,true)
   const {attemptId}=item
   const status=()=>h.invoke('task.status',{attemptId}).status
@@ -146,11 +155,15 @@ function work(answer:Answer) {
 }
 
 test('本机原题定稿只提供核对权，重选原件并确认一次才可成文，重查不生成第二次',async t=>{
-  const h=await prepare(t),submit=h.ticket()
+  const h=await prepare(t,true),submit=h.ticket()
   assert.equal(h.packets.length,1)
   h.answers.push(first)
   const result=work(await h.api.receive(submit))
   assert.equal(result.document.body,[facts[1]+' [2]',facts[0]+' [1]',note].join('\n'))
+  assert.equal(result.documentUsage?.tokens,20)
+  assert.equal(result.documentUsage?.firstFromFinal,true)
+  assert.equal(result.documentUsage?.packetBytes,Buffer.byteLength(JSON.stringify(h.packets[1])))
+  assert.equal(h.invoke('chat.history').history?.items[0].usage?.tokens,10)
   assert.deepEqual(h.packets[1].excerpts,facts.map((text,i)=>({number:i+1,text})))
   assert.doesNotMatch(JSON.stringify(h.packets[1]),/不在选区|本例原件|虚构身份|attemptId|scopeId/)
   // 同一个确认号只读原回执，另换编号也不能重复领取同一张票。
@@ -294,7 +307,7 @@ test('同一视图和相同公开目标下模拟入口与原生入口不能对�
 })
 
 test('退回后本人单独追加一次，只认本版新票，迟到的旧票既不能投递也不能冲掉新票',async t=>{
-  const h=await prepare(t),submit=h.ticket(),confirmationId=submit.requestId
+  const h=await prepare(t,true),submit=h.ticket(),confirmationId=submit.requestId
   h.answers.push(first)
   work(await h.api.receive(submit))
   const base={confirmationId,version:1},items=[{text:'先列初始安排',required:true}]
@@ -316,6 +329,8 @@ test('退回后本人单独追加一次，只认本版新票，迟到的旧票�
   h.answers.push(revised)
   const result=work(await h.api.receive(redo(current.reviewId),h.paths))
   assert.equal(result.document.version,2)
+  assert.equal(result.documentUsage?.tokens,30)
+  assert.equal(h.records.db.prepare('SELECT count(*) n FROM native_document_usage').get()?.n,2)
   assert.equal(result.history.remaining,0)
   assert.equal((await h.api.receive(redo(current.reviewId),h.paths)).error,'REVISION_CONFLICT')
   assert.equal(h.packets.length,3)

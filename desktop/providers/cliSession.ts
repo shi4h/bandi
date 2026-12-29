@@ -7,6 +7,7 @@ import type {CliEngine} from '../../shared/local'
 import type {textInput} from '../readonly'
 import {collectAcp,openPersonalAcp,type AcpConnection} from './acp'
 import {startCli} from './cliProcess'
+import type {TurnEvents} from './projectAgent'
 
 export type Client={engine:CliEngine;file:string;prefix?:string[];version:string;env:NodeJS.ProcessEnv;current:()=>boolean}
 const args={
@@ -62,12 +63,18 @@ async function codexAnswer(pipe:AcpConnection,threadId:string,prompt:string,prev
   pipe.send({id:3,method:'turn/start',params:{threadId,approvalPolicy:'on-request',approvalsReviewer:'user',
     sandboxPolicy:{type:'readOnly',networkAccess:false},input:[{type:'text',text:prompt,text_elements:[]}]}})
   const turnId=z.object({id:key}).parse((await response(pipe,3)).turn).id
+  pipe.started?.()
   let text='',body='',messageId='',commentary=false
   for(let i=0;i<8192;i++) {
     const {method,params,id}=message.parse(await pipe.receive())
     if(id!==undefined||!params||!method)throw Error('OUTCOME_UNKNOWN')
     if(params.threadId!==undefined&&params.threadId!==threadId||params.turnId!==undefined&&params.turnId!==turnId)
       throw Error('OUTCOME_UNKNOWN')
+    // 只认本次原号的累计用量。新建临时线程不可复用旧账，重复事件由接收方覆盖，缺报仍为未知。
+    if(method==='thread/tokenUsage/updated'&&params.threadId===threadId&&params.turnId===turnId){
+      const usage=z.object({total:z.object({totalTokens:z.int().nonnegative()})}).safeParse(params.tokenUsage)
+      if(usage.success)pipe.reportTokens?.(usage.data.total.totalTokens)
+    }
     if(method==='item/started'||method==='item/completed') {
       const item=z.object({type:z.enum(['userMessage','agentMessage','reasoning']),id:key,text:z.string().optional(),
         phase:z.string().nullish()}).parse(params.item)
@@ -96,6 +103,7 @@ async function codexAnswer(pipe:AcpConnection,threadId:string,prompt:string,prev
     if(method==='turn/completed') {
       const turn=z.object({id:z.literal(turnId),status:z.string()}).parse(params.turn)
       if(params.threadId!==threadId)throw Error('OUTCOME_UNKNOWN')
+      pipe.ended?.(turn.status)
       if(turn.status!=='completed')throw Error('MODEL_FAILED')
       if(messageId)throw Error('OUTCOME_UNKNOWN')
       return text
@@ -118,7 +126,7 @@ function citedPreview(raw:string):string {
   return match?JSON.parse('"'+match[1]+'"'):''
 }
 
-type PersonalQuestion={client:Client;packet:ReturnType<typeof textInput>;emit:(text:string)=>void;signal:AbortSignal;
+type PersonalQuestion=TurnEvents&{client:Client;packet:ReturnType<typeof textInput>;emit:(text:string)=>void;signal:AbortSignal;
   canSend:()=>boolean;model?:string;beforeSend?:()=>Promise<boolean>;reportTokens?:(count:number)=>void}
 
 /** 用 question 的 client 和本题 packet 建立隔离问答，已取消或失权不启动。返回回答及引用，启动失败也只清理新建目录。 */
@@ -140,7 +148,7 @@ export async function askCli(question:PersonalQuestion) {
 
 /** 在 root（本题独占临时目录）打开原生会话，emit 追加正文，signal 负责停止，canSend 复核发送，model 仅对本轮生效。
  * beforeSend 可在握手后重新核对材料，reportTokens 接收 ACP 本轮实际用量。返回回答与核实的片段编号，失联不另开线程。 */
-async function askInDirectory({client,packet,emit,signal,canSend,model,beforeSend,reportTokens}:PersonalQuestion,root:string) {
+async function askInDirectory({client,packet,emit,signal,canSend,model,beforeSend,reportTokens,submitted,started,ended}:PersonalQuestion,root:string) {
   const {engine}=client
   // 每次只启动一个固定程序，正文只经管道发送，不复用历史会话或绑定项目目录。
   const {child,exited,stop}=startCli(client,args[engine],root,true)
@@ -160,7 +168,14 @@ async function askInDirectory({client,packet,emit,signal,canSend,model,beforeSen
   child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes>8*1024*1024)close()})
   const timeout=setTimeout(close,120000)
   signal.addEventListener('abort',close,{once:true})
-  const pipe:AcpConnection={cwd:root,close,reportTokens,
+  let acknowledged=false
+  const pipe:AcpConnection={cwd:root,close,reportTokens,ended,
+    /** 同一次 ACP 原生回合可能只回终态，也可能有多条增量。只确认一次，不能按消息数扣费。 */
+    started(){
+      if(acknowledged)return
+      acknowledged=true
+      started?.()
+    },
     send(frame) {
       if(closed||signal.aborted)throw Error('OUTCOME_UNKNOWN')
       child.stdin.write(JSON.stringify(frame)+'\n')
@@ -195,6 +210,8 @@ async function askInDirectory({client,packet,emit,signal,canSend,model,beforeSen
     // 客户端握手期间原件可能已改，先核本批原件，再同步检查撤权和停止，二者任一变化都不能投题。
     if(beforeSend&&!await beforeSend())throw Error('MODEL_FAILED')
     if(!canSend()||!client.current()||signal.aborted)throw Error('MODEL_FAILED')
+    // 到达管道边界后才可能产生实际消耗；此前握手失败可确认本题未送出。
+    submitted?.()
     sent=true
     let raw:string
     if(engine==='Codex')raw=await codexAnswer(pipe,session,prompt,preview)

@@ -9,8 +9,10 @@ import {meterView} from './queueMeter'
 import {descendants} from './queueImpact'
 import {fingerprint,items,type Item} from './queueRecords'
 import {checkSource} from './queueSource'
-import {barrier,frozen,isIsolatedProject,options,stepWithdrawn} from './queueState'
-import {isReviewStore} from './records'
+import {barrier,frozen,isIsolatedProject,nativeReady,options,stepWithdrawn} from './queueState'
+import {isNativeWorkStore,isReviewStore} from './records'
+import {nativeQueuePorts} from './nativeQueueBridge'
+import {nativeQueueSummary} from './nativeQueueSummary'
 
 type Meter=ReturnType<typeof meterView>
 type Status={kind:InboxKind,reason:string,decision:string}
@@ -88,6 +90,12 @@ function waiting(db:DatabaseSync,item:Item,meter:Meter):Status|undefined {
   const block=barrier(db,item)
   const decision='queue:'+item.id
   if (block==='approval'||block==='held'||block==='session') return
+  // 本机工作须逐步核对完整输入，不能合并多步为一次授权。首次确认可同时设定额度，耗尽后则须另行追加。
+  if(isNativeWorkStore(db)&&!item.armed&&block!=='dependency'){
+    if(meter.limit>0&&meter.used+meter.held>=meter.limit)return {kind:'budget',
+      decision:'budget:'+item.taskId+':'+meter.revision,reason:'本任务调用次数已用完或已预留，请核对后按需追加。'}
+    return {kind:'dispatch',decision:'dispatch:'+item.id,reason:'请逐步核对执行者、客户端、输入和所需权限。'}
+  }
   // 调度先查名额，满员时会遮住已经耗尽的任务额度。只在此处补出这份用户决定，不能越过前序、授权或暂停。
   const exhausted=block==='capacity'&&item.taskId&&meter.limit>0&&meter.used+meter.held>=meter.limit
   if (block==='budget'||exhausted) return {kind:'budget',decision:'budget:'+item.taskId+':'+meter.revision,
@@ -96,6 +104,9 @@ function waiting(db:DatabaseSync,item:Item,meter:Meter):Status|undefined {
   if (block==='capacity') return {kind:'running',decision,reason:meter.capacity?'等待空闲并发名额。':'等待设置并发名额。'}
   if (block==='directory') return {kind:'running',decision,reason:'等待共用目录释放。'}
   if (block==='dependency') return {kind:'running',decision,reason:'等待前置步骤完成。'}
+  // 待核实项已补结时不替别项触发调度。给出同一条目可用的重核入口，不让总览把未领取描述成运行中。
+  if(isNativeWorkStore(db)&&item.armed&&(!block||block==='ready'))
+    return {kind:'dispatch',decision:'dispatch:'+item.id,reason:nativeReady}
   if (block==='ready') return {kind:'dispatch',decision:'dispatch:'+item.taskId,reason:'已确认分工，等待主动调度。'}
   return {kind:'running',decision,reason:'已排队，尚未启动。'}
 }
@@ -105,7 +116,15 @@ function state(db:DatabaseSync,item:Item,meter:Meter):Status|undefined {
   if (frozen(item)||stepWithdrawn(item)||item.state==='withdrawn') return
   if (item.state==='queued') return waiting(db,item,meter)
   const decision='attempt:'+item.id+':'+item.attemptId
-  if (item.state==='unknown') return {kind:'unknown',decision,reason:'原尝试待核实，保留占用，不自动重试。'}
+  if (item.state==='unknown') return {kind:'unknown',decision,reason:isNativeWorkStore(db)&&options(db,item).actions.includes('reconcile')?
+    '可回原队列核对本机回执。未核实前保留占用，不重发。':'原尝试待核实，保留占用，不自动重试。'}
+  if((item.state==='running'||item.state==='claimed')&&isNativeWorkStore(db)){
+    // 只投影宿主仍在等待的当前问题或申请。多次连续审批以条目修订区分，旧提醒不能代替本次授权。
+    const stage=nativeQueuePorts.get(db)?.stage(item)
+    if(stage==='approval')return {kind:'approval',decision,reason:'本步等待操作授权，请核对本次请求。'}
+    if(stage==='question')return {kind:'answer',decision,reason:'本步有问题待回答，请查看原回合。'}
+    if(item.state==='running')return {kind:'running',decision,reason:'本机客户端已启动，正在等待回报。'}
+  }
   // 在途或请求停止均不构成新的授权、失败或验收决定。
   // 同一展示函数也用于受控提议。以当前连接的调度来源区分，不能把在途提议写成模拟执行。
   if (item.state==='running') return {kind:'running',decision,reason:isIsolatedProject(db)?'受控步骤执行中。':'模拟执行中。'}
@@ -132,10 +151,10 @@ function source(db:DatabaseSync,area:Area,task:Task,item:Item,status:Status):Inb
   const actor=area.context.posts.find(p=>p.id===item.source.postId)!
   const group=kind==='recent'?'recent':kind==='running'?'running':'pending'
   // 普通问题不归任何任务。任务重试和换版共用本机额度，未知预留与已用次数分列。
-  const counter=isIsolatedProject(db)?'本机计量已用 ':'本机模拟已用 '
+  const counter=isIsolatedProject(db)||isNativeWorkStore(db)?'本机计量已用 ':'本机模拟已用 '
   const progress=taskId?counter+meter.used+' / '+meter.limit+' 次，预留 '+meter.held+' 次，剩余 '+
     (meter.limit-meter.used-meter.held)+' 次。真实用量和费用未知。':undefined
-  const common=kind==='budget'||kind==='dispatch'||kind==='recent'
+  const common=kind==='budget'||kind==='dispatch'&&!isNativeWorkStore(db)||kind==='recent'
   const title=common||!taskId?task.title:task.title+' · '+titleOf(item.source.title,'任务步骤',[item.source])
   // 旁支消耗不使其他项的通知失效。预算判断才绑定本次额度修订与占用。
   const budget=kind==='budget'?[meter.revision,meter.used,meter.held]:undefined
@@ -143,8 +162,11 @@ function source(db:DatabaseSync,area:Area,task:Task,item:Item,status:Status):Inb
   const revision=kind==='dispatch'?dispatchRevision(item,version,Number(db.prepare(
     "SELECT max(seq) AS seq FROM queue_events WHERE itemId=? AND label<>'用户追加额度'").get(item.id)?.seq)):
     fingerprint([version,item.id,item.revision,item.source.stamp,kind,reason,budget])
-  // 排队时点并不等于额度不足或等待调度的起点。无法证明的时间不参与排序。
-  const at=kind==='budget'||kind==='dispatch'?'':item.at
+  // 本机首次无依赖的分工在用户确认后即等本人核对。后续追问、追加额度、暂停或重派都不能借用旧入列时间。
+  const initial=kind==='dispatch'&&isNativeWorkStore(db)&&item.revision===1&&!item.attemptId&&
+    !item.source.follow&&item.source.version===version&&meter.revision===0&&
+    !db.prepare('SELECT 1 FROM org_work_edges WHERE scope=? AND child=? LIMIT 1').get(item.scope,item.step)
+  const at=kind==='budget'||kind==='dispatch'&&!initial?'':item.at
   return {scopeId,scopeName,botId:actor.botId,botName:shortName(actor.name,'执行者'),title,at,version,displayRevision:item.revision,
     decision:projectKey(scopeId,decision),revision,group,kind,reason,progress,target:{page:'queue',itemId:item.id,...(taskId?{taskId}:{})}}
 }
@@ -190,6 +212,33 @@ function stoppedReason(db:DatabaseSync,item:Item,paused:Item[]) {
   return '已停止，'+held+'已暂停。请回原队列核对。'
 }
 
+/** 正式交付的提醒绑定本版、阶段和封存号。姓名相同、改派或再次送验都不能用旧通知决定。 */
+function deliveryDecision(taskId:string,version:number,kind:InboxKind,edition?:string){
+  return 'delivery:'+fingerprint([taskId,version,kind,edition])
+}
+
+/** 已结束的本机回合按本版交付归并。待核对、已提交、退回、已验收均指向有权回看的原队列，不传原件内容。 */
+function nativeResult(db:DatabaseSync,area:Area,task:Task,last:Item):InboxSource[] {
+  const {card}=task
+  if(!card||!card.delivery.active)return []
+  const {scopeId,taskId,version,delivery}=card
+  const owner=area.context.posts.find(post=>post.id===delivery.postId&&post.permission===delivery.permission)
+  if(!owner)return []
+  // 已结束后仍可登记补充。变更尚未决定时由原草案负责提醒，不能同时诱导验收已经过期的旧要求。
+  if(db.prepare(`SELECT 1 FROM plan_events e WHERE e.scope=? AND e.taskId=? AND e.kind='recorded' AND NOT EXISTS
+    (SELECT 1 FROM plan_events x WHERE x.scope=e.scope AND x.taskId=e.taskId AND x.draftId=e.draftId
+      AND x.kind IN ('included','rejected'))`).get(scopeId,taskId))return []
+  const summary=nativeQueueSummary(db,scopeId,taskId,version)
+  if(!summary)return []
+  const {kind,reason,at,edition,seal}=summary
+  const decision=deliveryDecision(taskId,version,kind,edition)
+  const row=source(db,area,task,last,{kind,reason,decision})
+  // 用交付任职署名，定位仍回到具体执行记录。退回、验收和提交的时点不能借最后一个客户端的结束时间。
+  const revision=fingerprint([row.revision,seal,owner.id,owner.permission])
+  return [{...row,title:task.title,botId:owner.botId,botName:shortName(owner.name,'交付人'),revision,
+    wholeTask:true,at:at??(kind==='collect'?last.at:''),briefWait:kind==='recent'?undefined:'user'}]
+}
+
 /** 每组只读取一次额度，按实际工作与尝试区分决定。整项结束后仅展示一条近期结果，不能充当成果验收。 */
 function projectTask(db:DatabaseSync,area:Area,entries:Item[],denied:Set<string>) {
   const {taskId,scope}=entries[0]
@@ -228,6 +277,8 @@ function projectTask(db:DatabaseSync,area:Area,entries:Item[],denied:Set<string>
     }
     sources.set(status.decision,output)
   }
+  // 所有原生回合结束后再查本版交付。仅准备好材料时提示提交，不得把准备、执行完成或退回当成本人验收。
+  if(complete&&last&&isNativeWorkStore(db))return nativeResult(db,area,task,last)
   // 所有项均撤回时没有可核对的成果；仅发生模拟完成也不意味着用户验收通过。
   if (complete&&last) return [source(db,area,task,last,{kind:'recent',decision:'result:'+taskId+':'+task.version,
     reason:isIsolatedProject(db)?'受控步骤已完成，成果仍待核对。':'模拟步骤已完成，成果仍待核对。'})]
@@ -300,12 +351,18 @@ export function queueSources(db:DatabaseSync,area:Area) {
 
 /** 旧调度没有预先绑定尝试号，直接查当前尝试会错认重试。只取该次排队紧接的原预留，是否启动仍由尝试表判定。 */
 function dispatchedAttempt(db:DatabaseSync,item:Item,prior:InboxSource) {
-  if (!item.taskId||prior.decision!==projectKey(item.scope,'dispatch:'+item.taskId)) return
+  const native=isNativeWorkStore(db)
+  if (!item.taskId||prior.decision!==projectKey(item.scope,'dispatch:'+(native?item.id:item.taskId))) return
   // 仅额度登记不改变排队状态。中间发生过暂停或撤回时，不跳过它去找后续恢复或重试。
   const events=db.prepare(`SELECT seq,lead(attemptId) OVER (ORDER BY seq) AS attempt,
-    lead(label) OVER (ORDER BY seq) AS action FROM queue_events WHERE itemId=? AND label<>'用户追加额度'`).all(item.id)
+    lead(label) OVER (ORDER BY seq) AS action FROM queue_events WHERE itemId=? AND label<>'用户追加额度'
+      AND (?=0 OR label<>'已确认执行')`).all(item.id,Number(native))
   const event=events.find(row=>dispatchRevision(item,prior.version,Number(row.seq))===prior.revision)
   if (event?.action!=='已预留'||!event.attempt) return
+  // 正式工作只查原队列和实际预留，不借用演练端的签收记录。跳过本次确认事件，但绝不跨越暂停和重试。
+  if(native)return db.prepare(`SELECT a.state,a.startedAt,a.endedAt FROM queue_attempts a
+    JOIN queue_calls c ON c.attemptId=a.id AND c.scope=? AND c.taskId=? AND c.sessionId=?
+    WHERE a.itemId=? AND a.id=?`).get(item.scope,item.taskId,item.lane,item.id,event.attempt)
   // 实际工作可能沿用旧编号。先核实当前版，再按该步骤的确认来源核对执行端绑定的原尝试。
   return db.prepare(`SELECT a.state,a.startedAt,a.endedAt FROM queue_attempts a JOIN plan_sample_attempts p
     ON p.attemptId=a.id AND p.threadId=a.threadId AND p.turnId=a.turnId
@@ -320,6 +377,22 @@ export function queueOutcome(db:DatabaseSync,area:Area,prior:InboxSource):string
   const item=items(db,scopeId).find(row=>row.id===target.itemId)
   if (!item||item.taskId!==(target.taskId??null)||!authorized(db,item)||frozen(item)) return
   if (item.taskId&&area.cards.get(item.taskId)?.version!==prior.version) return
+  // 旧交付提醒只允许在原任务、当前版、同一交付和全部步骤仍获准时回查，不能横跨退回后的另一次提交。
+  if(isNativeWorkStore(db)&&item.taskId&&prior.version&&['submit','accept','collect'].includes(prior.kind)){
+    const card=area.cards.get(item.taskId)
+    if(!card?.delivery.active||!area.context.posts.some(post=>post.id===card.delivery.postId))return
+    if(items(db,scopeId).some(row=>row.taskId===item.taskId&&!authorized(db,row)))return
+    const now=nativeQueueSummary(db,scopeId,item.taskId,prior.version)
+    if(!now?.edition)return
+    const key=deliveryDecision(item.taskId,prior.version,prior.kind,prior.kind==='collect'?undefined:now.edition)
+    if(prior.decision!==projectKey(scopeId,key))return
+    // 已处理的旧提醒只说明实际结果，不再签发可操作的目标。
+    if(now.kind==='recent')return '本人已验收原版成果。'
+    if(now.kind==='returned')return '本人已退回原版成果。'
+    if(now.kind==='accept'&&prior.kind!=='accept')return '原版成果已提交验收。'
+    if(now.kind==='submit'&&prior.kind==='collect')return '原版回报已整理，尚未提交验收。'
+    return
+  }
   // 每次追加只有一条持久化预算记录。仅因原预留证实未启动而恢复额度时，不得谎报追加。
   if (prior.kind==='budget'&&item.taskId) {
     const rows=db.prepare('SELECT revision FROM queue_budgets WHERE scope=? AND taskId=?').all(scopeId,item.taskId)
@@ -332,7 +405,7 @@ export function queueOutcome(db:DatabaseSync,area:Area,prior:InboxSource):string
     db.prepare('SELECT state,startedAt,endedAt FROM queue_attempts WHERE itemId=? AND id=?').get(item.id,item.attemptId)
   // 预留不算启动；未核实终态时只能证明原调度启动过，其他未知提醒不能提前给出处理结论。
   if (!attempt?.startedAt) return !dispatch&&attempt?.endedAt&&attempt.state==='notStarted'?'原尝试已核实未启动。':undefined
-  const label=isIsolatedProject(db)?'受控':'模拟'
+  const label=isNativeWorkStore(db)?'本机':isIsolatedProject(db)?'受控':'模拟'
   if (!attempt.endedAt) return dispatch?'原调度对应的'+label+'回合已启动，尚未核实结束。':undefined
   if (attempt.state==='done') return '原尝试已完成，仍需核对成果。'
   if (attempt.state==='stopped') return '原尝试已停止。'

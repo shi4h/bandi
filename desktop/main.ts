@@ -9,13 +9,19 @@ import {trusted,type HostAnswer} from './channel'
 import {orgActions,type OrgAction,type OrgAnswer} from '../shared/org'
 import {CheckoutHost,type CheckoutWire} from './checkoutHost'
 import {organizationQuestionCommand,type OrganizationQuestionCommand,type OrganizationQuestionResult} from '../shared/organizationQuestion'
+import {nativeRunCommand,type NativeRunAnswer,type NativeRunCommand} from '../shared/nativeRun'
+import {nativeDeliveryCommand,type NativeDeliveryAnswer,type NativeDeliveryCommand} from '../shared/nativeDelivery'
 import type {CheckoutResponse} from './checkoutService'
 import {authCommand,type AuthCommand,type AuthAnswer} from '../shared/auth'
 import {reviewCommand,type ReviewCommand,type ReviewAnswer} from '../shared/review'
 import {ExitWindow} from './exitWindow'
 import type {ExitImpact} from './exitImpact'
 
-// 只在隔离实窗的独立构建中注入新建目录。普通应用和页面参数均不能启用试验。
+// Windows 工作台以文本、代码、终端和多层审批为主。多次打开模态框曾积留较大的图形工作集，
+// 使用软件合成保留原主题和透明效果，减少与并行本地客户端争用。只在应用就绪前选择，Mac 和旧包不变。
+if(nativeWindows)app.disableHardwareAcceleration()
+
+// 由构建入口注入已核实的工作区。页面参数不能启用演练能力或改选资料目录。
 declare const __ORG_PROFILE__:string
 declare const __FILE_ROOT__:string
 declare const __AUTH_TRIAL__:boolean
@@ -52,7 +58,8 @@ let win:BrowserWindow
 let worker:Electron.UtilityProcess|undefined
 let files:CheckoutHost|undefined
 let next=0, exiting=false
-type Reply=HostAnswer&Partial<CheckoutResponse>&{organization?:OrgAnswer,organizationQuestion?:OrganizationQuestionResult,action?:AuthAnswer,delivery?:ReviewAnswer,impact?:ExitImpact,codex?:CodexStatus,projectRun?:ProjectStatus,tools?:ToolSettings}
+type Reply=HostAnswer&Partial<CheckoutResponse>&{organization?:OrgAnswer,organizationQuestion?:OrganizationQuestionResult,action?:AuthAnswer,delivery?:ReviewAnswer,impact?:ExitImpact,codex?:CodexStatus,projectRun?:ProjectStatus,tools?:ToolSettings,
+  nativeRun?:NativeRunAnswer,nativeDelivery?:NativeDeliveryAnswer}
 const replies=new Map<number,(value:Reply)=>void>()
 
 /** 核对发件窗口、主框架和打包入口；失效框架不能重新获得权限。 */
@@ -62,7 +69,7 @@ function check(event:IpcMainInvokeEvent) {
 }
 
 /** 通信序号只关联本次应答。文件核权专用消息不含键盘输入，超时后不重发任何操作。 */
-function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organization?:unknown;query?:OrganizationQuestionCommand;selection?:ProjectSelection;choice?:ToolOperation;command?:AuthCommand|ReviewCommand|AgentCommand}) {
+function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organization?:unknown;query?:OrganizationQuestionCommand;selection?:ProjectSelection;choice?:ToolOperation;command?:AuthCommand|ReviewCommand|AgentCommand|NativeRunCommand|NativeDeliveryCommand}) {
   const seq=++next
   return new Promise<Reply>(resolve=>{
     const fail=()=>{replies.delete(seq);resolve({requestId:cmd.requestId??'',error:'OFFLINE'})}
@@ -95,7 +102,7 @@ function startService() {
       files?.revokeLocal(msg.localRemoved)
       return
     }
-    if (approval&&typeof msg.actionChanged==='string') {
+    if ((approval||nativeWindows)&&worker===source&&typeof msg.actionChanged==='string') {
       // 工作台只收范围和重读提示，执行回执仍须从原项目核权读取。
       if (!win.isDestroyed()) {
         win.webContents.send('action-change',msg.actionChanged)
@@ -253,7 +260,10 @@ async function organization(event:IpcMainInvokeEvent,raw:unknown) {
   if (op==='open'||op==='visit') startService()
   let paths:string[]=[]
   if (op==='pick') {
-    const result=await dialog.showOpenDialog(win,{title:'选择虚构项目父目录',properties:['openDirectory','dontAddToRecent']})
+    // 本人可直接选中一个或多个工作目录，也可先看父目录的子项。只有可信选框结果能进入服务。
+    const direct=nativeWindows&&parsed.data.direct===true
+    const result=await dialog.showOpenDialog(win,{title:direct?'选择项目目录或仓库':nativeWindows?'选择父目录':'选择虚构项目父目录',
+      properties:direct?['openDirectory','multiSelections','dontAddToRecent']:['openDirectory','dontAddToRecent']})
     // 选择期间页面可能已经重载，重新验证窗口后才允许枚举首层候选。
     check(event)
     if (!result.canceled) paths=result.filePaths
@@ -282,6 +292,20 @@ async function organizationQuestion(event:IpcMainInvokeEvent,raw:unknown):Promis
   check(event)
   if(reply.requestId!==requestId||!reply.organizationQuestion)return {state:'unknown'}
   return reply.organizationQuestion
+}
+
+/** 仅可信的当前主框架可读取本次执行或提交一次决定。回包前再次核窗，失联时按原任务查证，绝不重发。 */
+async function nativeDecision(event:IpcMainInvokeEvent,raw:unknown,op:'nativeRun'|'nativeDelivery') {
+  check(event)
+  const parsed=(op==='nativeRun'?nativeRunCommand:nativeDeliveryCommand).safeParse(raw)
+  if(!nativeWindows||!parsed.success)return {requestId:'',error:'参数不完整，请回原任务重新核对。'}
+  const {requestId}=parsed.data
+  const reply=await ask({op,requestId,command:parsed.data})
+  check(event)
+  // 回执号不匹配时不能把任意成功消息展示在正在核对的任务中。
+  if(reply.requestId!==requestId||reply[op]?.requestId!==requestId)
+    return {requestId,error:'本机服务未确认，请回原任务查看结果。'}
+  return reply[op]
 }
 
 /** 窗口只能提交受限意图，来源由主进程判断。失联、错号与重载后均不把答复交给下一页，更不能重发。 */
@@ -369,6 +393,8 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else app.whenReady().then(()=>{
   if(nativeTools&&process.platform==='darwin'&&!app.isPackaged)app.dock?.setIcon(join(__dirname,'oncue.png'))
   win=workspaceWindow()
+  // 工作台首次订阅曾串行等待页面和业务服务。取得单实例锁后与页面并行初始化本机库，不提前投递或恢复未决工作。
+  if(nativeWindows)startService()
   ipcMain.handle('intent',intent)
   // 同窗项目只接受固定意图，题号、投递次数和进度都由宿主持有。
   if(projectWorkbench)ipcMain.handle('project-run',async(event,op)=>{
@@ -410,10 +436,14 @@ else app.whenReady().then(()=>{
   })
   if (trial) {
     ipcMain.handle('organization',organization)
-    if(workbench&&typeof __W20_CANDIDATE__==='boolean'&&__W20_CANDIDATE__)
+    if(nativeWindows||workbench&&typeof __W20_CANDIDATE__==='boolean'&&__W20_CANDIDATE__)
       ipcMain.handle('organization-question',organizationQuestion)
     if (approval) ipcMain.handle('action-approval',actionApproval)
     if (delivery) ipcMain.handle('review-delivery',reviewDelivery)
+    if(nativeWindows){
+      ipcMain.handle('native-run',(event,raw)=>nativeDecision(event,raw,'nativeRun'))
+      ipcMain.handle('native-delivery',(event,raw)=>nativeDecision(event,raw,'nativeDelivery'))
+    }
     // 旧演练包和普通应用都不能启用真实手动终端。终端与主窗同寿命。
     if (typeof __FILE_ROOT__==='string'||nativeWindows) files=new CheckoutHost({profile:__ORG_PROFILE__,window:win,check,ask,ipc:ipcMain})
   }
@@ -432,6 +462,9 @@ else app.whenReady().then(()=>{
   })
   app.on('second-instance',focusWorkspace)
   if (process.platform==='darwin') app.on('activate',focusWorkspace)
+  // Windows 最后一个窗口关闭后若交给 Electron 自动退出，主进程可能早于服务回执结束，遗留检测目录和在途清理。
+  // 仍由原关窗流程决定是否离开。两处关闭通知共用幂等 shutdown，等本机服务完成或超时后才真正退出。
+  if(nativeWindows)app.on('window-all-closed',()=>void shutdown())
   win.once('closed',()=>void shutdown())
   void win.loadFile(entry)
 })

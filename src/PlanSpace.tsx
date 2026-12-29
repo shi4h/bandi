@@ -15,12 +15,22 @@ import './planSpace.css'
 
 type Request=(cmd:PlanCommand)=>Promise<PlanAnswer|undefined>
 type Target=Pick<PlanTask,'scopeId'|'taskId'|'version'>
-type Panel={kind:'split',body:string}|{kind:'append',body:string,target?:Target}|{kind:'queue',focusId?:string,view?:QueueView}
+type Panel={kind:'split',body:string,composer?:boolean,originJob?:string}|{kind:'append',body:string,target?:Target}|{kind:'queue',focusId?:string,view?:QueueView,
+  focusTask?:Pick<Target,'scopeId'|'taskId'>}
+type Hub={cards:TaskCard[],taskPosition:{current:{chat:string,task:string,offset:number}|undefined},enter:(card:TaskCard)=>void,overview:()=>void}
 type Tools={
+  hub?:Hub
+  converted:string
   list:PlanList,entry:PlanEntry,busy:boolean,submitting:boolean,scopeId?:string,notice:string,error?:string,
   request:Request,show:(panel:Panel)=>void
 }
 const Desk=createContext<Tools|undefined>(undefined)
+
+/** 只有主会话能用总管输入框打开分工、队列与全局进度；项目页始终保持自己的范围。 */
+export function useHub(){
+  const desk=useContext(Desk)
+  return desk?.entry==='hub'&&desk.hub?{...desk,...desk.hub}:undefined
+}
 const empty:PlanList={drafts:[],scopes:[],tasks:[]}
 const entries={hub:'主会话',project:'项目会话',detail:'任务详情'}
 const messages:Record<string,string>={
@@ -150,7 +160,7 @@ function useList(scopeId:string|undefined,epoch:number) {
 
 export type Destination={target:InboxTarget,plan?:PlanModel,queue?:QueueView}
 type Props={children:ReactNode,entry:PlanEntry,scopeId?:string,changed:()=>void,disabled:boolean,jump?:Destination,
-  ruleSource?:RuleSource}
+  ruleSource?:RuleSource,hub?:Hub}
 
 /** 只释放指定的本窗分工核对。旧响应晚到或已退出时不补发，不能取消用户此前已保存、已确认的工作。 */
 function releasePlan(sessionId:string) {
@@ -158,7 +168,7 @@ function releasePlan(sessionId:string) {
 }
 
 /** 每次会话只保留当前范围的一份编辑现场。以实际入口限定可用规则，入口改变后丢弃在途响应。 */
-export function PlanSpace({children,entry,scopeId,changed,disabled,jump,ruleSource}:Props) {
+export function PlanSpace({children,entry,scopeId,changed,disabled,jump,ruleSource,hub}:Props) {
   // 仅在首次到达时使用随原引用核准的快照。关闭后即使后台刷新，也不会重新打开或替换用户的决定。
   const [panel,setPanel]=useState<Panel|undefined>(()=>jump?.target.page==='queue'&&jump.queue?
     {kind:'queue',focusId:jump.target.itemId,view:jump.queue}:undefined)
@@ -166,6 +176,7 @@ export function PlanSpace({children,entry,scopeId,changed,disabled,jump,ruleSour
   const [epoch,advance]=useState(0)
   const [error,fail]=useState('')
   const [notice,report]=useState('')
+  const [converted,markConverted]=useState('')
   const [busy,lock]=useState(false)
   const active=useRef('')
   const requesting=useRef<string|undefined>(undefined)
@@ -265,7 +276,7 @@ export function PlanSpace({children,entry,scopeId,changed,disabled,jump,ruleSour
     const {sessionId,draftId,revision,baseVersion,context}=model
     return !!await request({kind:'edit',sessionId,draftId,revision,baseVersion,scopeId:context.scope.id,edit})
   }
-  const tools={list,entry,busy:busy||disabled,submitting:busy,scopeId,notice,error,request,
+  const tools={list,entry,hub,busy:busy||disabled,submitting:busy,scopeId,notice,error,request,converted,
     show:(value:Panel)=>{fail('');report('');setPanel(value)}}
   // 已保存稿可能从主会话转到项目，按本次页面而非最初建稿入口判断。列表已出现新版时撤下旧对照。
   const currentRules=model&&ruleSource&&entry!=='hub'&&!disabled&&!revoked&&scopeId===ruleSource.scope.id&&
@@ -274,9 +285,10 @@ export function PlanSpace({children,entry,scopeId,changed,disabled,jump,ruleSour
     ruleSource:undefined
   return <Desk.Provider value={tools}>
     {children}
-    {panel?.kind==='queue'&&<QueuePanel scopeId={scopeId} focusId={panel.focusId} initial={panel.view}
+    {panel?.kind==='queue'&&<QueuePanel scopeId={scopeId} focusId={panel.focusId} focusTask={panel.focusTask} initial={panel.view}
       onClose={close} onChanged={changed}/>}
-    {panel?.kind==='split'&&<PlanSplit initial={panel.body} busy={busy} error={error} request={request} close={close}
+    {panel?.kind==='split'&&<PlanSplit initial={panel.body} originJob={panel.originJob} busy={busy} error={error} request={request} close={close}
+      converted={panel.composer?markConverted:undefined}
       followUp={list.tasks.length?body=>tools.show({kind:'append',body}):undefined}/>}
     {panel?.kind==='append'&&<Append panel={panel} tools={tools} close={close}/>}
     {model&&<PlanEditor key={model.sessionId} model={{...model,error}} busy={busy} close={close} send={send}
@@ -315,7 +327,7 @@ export function PlanTools({body=''}:{body?:string}) {
     <div className="spread">
       <div className="row"><GitBranch/><b>任务分工</b><small>{list.drafts.length} 份待确认</small></div>
       <div className="row">
-        {entry==='hub'?<button className="btn" disabled={busy} onClick={()=>show({kind:'split',body})}>拆分任务</button>:
+        {entry==='hub'?<button className="btn" disabled={busy} onClick={()=>show({kind:'split',body,composer:true})}>拆分任务</button>:
           scopeId&&<button className="btn" disabled={busy} onClick={()=>request({kind:'new',entry,scopeId,body:''})}>拟定分工</button>}
         {!!list.tasks.length&&<button className="btn" disabled={busy} onClick={()=>show({kind:'append',body})}>追加要求</button>}
         {window.queueTrial&&<button className="btn" disabled={busy} onClick={()=>show({kind:'queue'})}>执行队列</button>}
@@ -368,7 +380,7 @@ function Progress({value}:{value:PlanProgress}){
   if(rejected)labels.push('补充已拒绝')
   // 文字逐行一致不验证程序行为、审批状态或交付完成，卡片也须保留这一边界。
   if(included)labels.push('已纳入计划 v'+included,verified==='sample'?'已验证（仅模拟）':
-    verified==='readonly'?'已验证（仅规则原文）':'尚未验证')
+    verified==='readonly'?'已验证（仅规则原文）':verified==='native'?'本版已验收':'尚未验证')
   return <div className="small planProgress" aria-label="最新补充进度">
     最新补充 · {entries[entry]} · 原 v{version} · {labels.join(' · ')}
   </div>
@@ -393,6 +405,8 @@ export function PlanLinks({card}:{card:TaskCard}) {
     </details>}
     {trial?.passed&&<span className="small">本版表单与验证码 {trial.passed} 项模拟检查通过，未发送短信。</span>}
     <button className="link" disabled={tools.busy} onClick={()=>tools.request({kind:'inspect',entry:tools.entry,scopeId,taskId})}>查看分工</button>
+    {window.bandi?.nativeRun&&<button className="link" disabled={tools.busy}
+      onClick={()=>tools.show({kind:'queue',focusTask:{scopeId,taskId}})}>执行与回报</button>}
     <button className="link" disabled={tools.busy} onClick={()=>tools.show({kind:'append',target:card,body:''})}>
       <MessageSquarePlus/>回复任务</button>
   </div>

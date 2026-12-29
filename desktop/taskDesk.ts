@@ -7,7 +7,8 @@ import type {Action,Answer,TaskStatus} from '../shared/local'
 import type {Records,Address} from './records'
 import {confirmTask,inspectTask,replayConfirmation,simulationKey,taskRecord,taskTargetKey,type Simulation,type TaskTarget} from './dispatch'
 import {documentStep,simulateStep,trialStep,type Simulator} from './step'
-import {checkDocumentSource,documentDeadline,documentKey,type LiveDocument,type NativeDocument,type DocumentTarget} from './providers/liveDocument'
+import {checkDocumentSource,documentDeadline,documentKey,type NativeDocument,type DocumentTarget} from './providers/documentChannel'
+import {documentUsage} from './nativePersonalUsage'
 import {bindTaskTrial,checkTrial,trialSource,type TaskTrialHarness,type TrialTarget} from './taskTrial'
 import {checkTask,confirmedInput,taskStatus,type QuickSuggestion,type TaskDraft} from './task'
 import {verifyTaskSources} from './taskSources'
@@ -20,7 +21,7 @@ type PrepareExport=Extract<Action,{op:'task.exportPrepare'}>
 type Confirm=Extract<Action,{op:'task.confirm'}>
 type Ticket={key:string;target:string;paths:string[];reviewId:string}
 type SimulationHarness={target:(scopeId:string)=>Simulation;simulate:Simulator;revise?:Reviser;quick?:QuickSuggestion}
-type DocumentHarness={document:LiveDocument|NativeDocument;quick:QuickSuggestion;revise?:never}
+type DocumentHarness={document:Pick<NativeDocument,'target'>;quick:QuickSuggestion;revise?:never}
 export type TaskHarness=SimulationHarness|TaskTrialHarness|DocumentHarness
 
 // 一次确认只允许生成首版一次。重做额度须在原文档退回后另行追加，不能由页面自行填入。
@@ -170,7 +171,9 @@ export class TaskDesk {
     // 重交是新的一次真实投递。只有本人可见的当前退回版本才签新票，旧单不引入新增字段。
     this.returnedTicket=undefined
     const reissue=view.target.native&&history?.canRedo&&document?this.returnedOffer(address,confirmationId,document.version):undefined
-    const local=view.target.native?{model:view.target.model,...reissue}:{}
+    // 切换版本时重新核本版尝试，人工修改不得照抄父版本的模型用量。
+    const usage=this.records.nativeWork&&view.target.native&&document?documentUsage(this.records.db,document):undefined
+    const local=view.target.native?{model:view.target.model,...reissue,...usage?{documentUsage:usage}:{}}:{}
     return {revision:revision+1,work:{...route(view.target),...selected,...local,confirmationId,goal,criteria,owner,state:view.state,reason,document,history,review,lastExport}}
   }
 

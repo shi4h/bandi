@@ -1,4 +1,4 @@
-/* AI 组织、项目与团队页：沿用 Mira 冷灰水晶卡与 Apple 冰蓝操作体系 */
+/* AI 组织、项目与团队页沿用 Mira 单窗的中性色阶、按钮和选中态 */
 .organization .side .nav{text-align:left;overflow-wrap:anywhere}
 .organization .side p{padding:5px 10px}
 .organization .top h2{white-space:nowrap}
@@ -79,3 +79,7 @@
 .organization .orgCompare{margin-bottom:14px;border-radius:11px;border:1px solid var(--amber-border)}
 .organization .compose .decision{color:var(--ink)}
 .organization .orgChoices .btn{font-size:12.5px}
+.organization .orgPickerActions,.organization .orgResourceActions{flex-wrap:wrap;gap:8px}
+.organization .orgResourceActions b{min-width:72px;overflow-wrap:anywhere}
+.organization .orgResourceActions button,.organization .orgGrantRow button{white-space:nowrap}
+.organization .orgGrantRow input[type=text]{flex:1}

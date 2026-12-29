@@ -1,19 +1,38 @@
 import {randomUUID} from 'node:crypto'
-import {relative,isAbsolute,sep} from 'node:path'
+import {relative,isAbsolute,resolve,sep} from 'node:path'
 import type {DatabaseSync} from 'node:sqlite'
 import type {OrgAction,Resource,Scope} from '../shared/org'
 import type {Candidate,DirectoryIndex} from '../shared/projectIndex'
-import {directorySelection,sameDirectory,scanDirectory} from './projectIndex'
+import {directory,directorySelection,resolveLocal,sameDirectory,scanDirectory} from './projectIndex'
 import {impactWork} from './orgWork'
 
 type Bound={id:string,alias:string,index:DirectoryIndex}
 type Selection=Extract<OrgAction,{op:'project'|'bind'}>['selection']
 type Choice={candidate:Candidate,overlap:boolean,index?:DirectoryIndex}
 
+/** 原生多选只登记用户实际选中的目录，不为列出候选而枚举父目录。重名不同位置允许，同一物理位置只准选一次。 */
+function directChoices(paths:string[]) {
+  if(paths.length>24)throw Error('SOURCE_LIMIT')
+  const candidates:Candidate[]=[]
+  for(const path of paths) {
+    // 操作系统选择框只应产生规范的真实位置。禁止设备名、重定向或相对段经路径规整后伪装成合法目标。
+    if(!path||path.length>4096||resolve(path)!==path)throw Error('SOURCE_CHANGED')
+    if(candidates.some(row=>relative(row.path,path)===''))throw Error('INVALID_REQUEST')
+    // 文件系统拒绝访问或目标已移走均视为本次选择过期，不将系统路径和错误细节暴露给页面。
+    try{candidates.push(directory(resolveLocal(path)))}
+    catch{throw Error('SOURCE_CHANGED')}
+  }
+  return candidates
+}
+
 /** 组织管理读取本范围有效绑定。构造单个任职的输入时，在读取索引之前先按实际授权过滤。 */
 export function bindings(db:DatabaseSync,scope:string,postId?:string):Bound[] {
+  // 撤任保留原授权记录供历史核对，过去单查 grants 会把这份记录当成有效许可。按当前项目、任职和身份重新核权。
   return db.prepare(`SELECT id,alias,catalog FROM org_resources r WHERE scope=? AND active=1
-    AND (? IS NULL OR EXISTS (SELECT 1 FROM org_grants g WHERE g.scope=r.scope AND g.postId=? AND g.resource=r.id))
+    AND (? IS NULL OR EXISTS (SELECT 1 FROM org_grants g
+      JOIN org_posts p ON p.scope=g.scope AND p.id=g.postId AND p.active=1
+      JOIN org_bots b ON b.id=p.botId AND (b.home IS NULL OR b.home=p.scope)
+      WHERE g.scope=r.scope AND g.postId=? AND g.resource=r.id))
     ORDER BY rowid`).all(scope,postId??null,postId??null)
     .map(row=>({id:String(row.id),alias:String(row.alias),index:JSON.parse(String(row.catalog))}))
 }
@@ -38,31 +57,37 @@ export class FolderChoice {
   private owner=''
   private revision=0
 
-  /** 选择器返回空列表即取消，同时清除上次选择。重叠只对当前项目计算，不透露其他范围。 */
-  pick(scope:Scope,paths:string[],existing:Bound[]) {
+  /** 选择器返回空列表即取消。direct 逐个登记，普通模式仅展开父目录一层。重叠只对本项目和本批候选计算。 */
+  pick(scope:Scope,paths:string[],existing:Bound[],direct=false) {
     this.choices.clear()
     this.parent=undefined
     this.owner=scope.id
     this.revision=scope.revision
-    if (paths.length>1) throw Error('INVALID_REQUEST')
-    // 仅原生选择的父目录可列出候选，不接受窗口提供的路径。
     if(!paths.length)return []
-    const {root,candidates}=directorySelection(paths[0])
-    this.parent=root
+    if (!direct&&paths.length>1) throw Error('INVALID_REQUEST')
+    // 用户选择根目录时不读取同级；子目录模式需额外保留父目录身份，直至本轮提交或取消。
+    const group=direct?undefined:directorySelection(paths[0])
+    const candidates=group?.candidates??directChoices(paths)
+    this.parent=group?.root
     return candidates.map(candidate=>{
       const {path,name}=candidate
-      const overlap=existing.some(({index})=>contains(index.candidate.path,path)||contains(path,index.candidate.path))
+      const overlap=existing.some(({index})=>contains(index.candidate.path,path)||contains(path,index.candidate.path))||
+        direct&&candidates.some(item=>item!==candidate&&(contains(item.path,path)||contains(path,item.path)))
       const id=randomUUID()
       this.choices.set(id,{candidate,overlap})
       return {id,path,name,overlap}
     })
   }
 
-  /** 父目录同名重建后，即使原子目录已移回原路径也不能沿用旧预览。失效即撤销本批编号，须本人重新选择。 */
-  private verifyParent(){
-    // 从未选择、已取消及被撤销的编号都没有授权，保持原拒绝语义，不对外披露原目录状态。
-    if(!this.parent)throw Error('SCOPE_DENIED')
-    if(sameDirectory(this.parent))return
+  /** 选框根被同名重建后，不能沿用旧预览。多选时取消勾选的项不再访问，也不妨碍其余合法目录。 */
+  private verifyRoots(scope:Scope,ids:string[]){
+    // 先逐个核对范围及修订，再接触磁盘，避免通过跨项目临时编号探测其他目录状态。
+    const selected=ids.map(id=>this.get(scope,id).candidate)
+    // 父目录模式只需核验父级，直接选择则只查当前所选原件，不因其他目录移除阻碍整批确认。
+    const roots=this.parent?[this.parent]:selected
+    try {
+      if(roots.every(root=>resolveLocal(root.path)===root.path&&sameDirectory(root)))return
+    } catch { /* 身份不明时整批作废，不能沿用其他项的成功结果。 */ }
     this.choices.clear()
     this.parent=undefined
     throw Error('SOURCE_CHANGED')
@@ -72,12 +97,12 @@ export class FolderChoice {
   preview(scope:Scope,ids:string[]) {
     for (const choice of this.choices.values()) choice.index=undefined
     // 取消勾选发送空清单，仅清除旧预览。无需目录仍可访问，也不据此产生新令牌。
-    if(ids.length)this.verifyParent()
+    if(ids.length)this.verifyRoots(scope,ids)
     const rows=ids.map(id=>{
       const choice=this.get(scope,id)
       return {id,alias:choice.candidate.name,index:scanDirectory(choice.candidate),overlap:choice.overlap}
     })
-    if(rows.length)this.verifyParent()
+    if(rows.length)this.verifyRoots(scope,ids)
     for (const row of rows) this.get(scope,row.id).index=row.index
     return rows.map(row=>describe(row,true,row.overlap))
   }
@@ -94,7 +119,8 @@ export class FolderChoice {
     if (new Set(selection.map(item=>item.id)).size!==selection.length) throw Error('INVALID_REQUEST')
     if (existing.length+selection.length>24) throw Error('SOURCE_LIMIT')
     // 零目录项目没有原生选择。含目录时须在重扫前后分别验证原父目录，不能把异地原件当成重新授权。
-    if(selection.length)this.verifyParent()
+    const ids=selection.map(item=>item.id)
+    if(selection.length)this.verifyRoots(scope,ids)
     const verified=selection.map(({id,alias})=>{
       const {index,candidate}=this.get(scope,id)
       if (!index || scanDirectory(candidate,index).version!==index.version) throw Error('SOURCE_CHANGED')
@@ -102,7 +128,7 @@ export class FolderChoice {
       if (existing.some(row=>relative(row.index.candidate.path,candidate.path)==='')) throw Error('REVISION_CONFLICT')
       return {id:randomUUID(),alias,index}
     })
-    if(verified.length)this.verifyParent()
+    if(verified.length)this.verifyRoots(scope,ids)
     return verified
   }
 }
@@ -122,8 +148,10 @@ export function inspect(rows:Bound[]) {
     const overlap=rows.some(({id,index})=>id!==row.id&&(contains(path,index.candidate.path)||contains(index.candidate.path,path)))
     try {
       const index=scanDirectory(row.index.candidate,row.index)
-      if (index.version!==row.index.version) changed.push({...row,index})
-      return describe(row,index.version===row.index.version,overlap)
+      if (index.version===row.index.version)return describe(row,true,overlap)
+      // 原件仍在但内容有变。个人可核对实时文件，Bot 必须等用户单独刷新后再核实新分工。
+      changed.push({...row,index})
+      return {...describe(row,false,overlap),needsRefresh:true as const}
     } catch {
       // 不按名称重新定位，不返回旧模块。用户可解绑再选择正确检出位置。
       unavailable.push(row.id)

@@ -7,7 +7,10 @@ import './inboxPage.css'
 const groups={pending:'待我处理',running:'进行中',recent:'近期交付'} as const
 const empty={pending:'暂无待处理事项',running:'暂无进行中的工作',recent:'暂无近期交付'}
 const kinds=Object.keys(inboxLabels) as InboxKind[]
-const pendingKinds=kinds.filter(kind=>kind!=='running'&&kind!=='recent')
+// 旧专用服务没有正式提交或退回入口，筛选项按当前宿主能力展示，结果始终以服务重新核权为准。
+const native=typeof window!=='undefined'&&!!window.bandi?.tools&&!window.bandi.nativeWindowControls
+const pendingKinds=kinds.filter(kind=>kind!=='running'&&kind!=='recent'&&
+  (native||!['confirm','collect','submit','returned'].includes(kind)))
 
 // 每个窗口只有一个总览。离开时只记筛选标识和位置，失权后不能靠历史缓存取回标题或说明。
 type Place={filter:string,key?:string,index:number,offset:number,focus:boolean}

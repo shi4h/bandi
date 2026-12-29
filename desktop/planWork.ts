@@ -7,6 +7,9 @@ import {registerWork} from './orgWork'
 import {consumeProjectDraft} from './projectPublication'
 import {registerQueue} from './queueRecords'
 import {isIsolatedProject} from './queueState'
+import {isNativeWorkStore} from './records'
+import {requireNativeStop} from './nativeQueueChanges'
+import {nativeDeliveryStatus} from './nativeDeliverySource'
 
 // 版本保存完整核对依据。逻辑步骤键只在任务内复用，实际等待项用独立标识，历史映射不可改写。
 export const planWorkSchema=`
@@ -54,6 +57,9 @@ function baseline(db:DatabaseSync,scope:string,{taskId,baseVersion}:Decision):Cu
   if ((row?.version??0)!==baseVersion) throw Error('REVISION_CONFLICT')
   // 每版映射单独存储，旧键永远不能仅凭同名定位到新版的等待项。
   if (!row) return
+  // 本人验收已锁定这份交付。不能用同一任务号改版或追加来悄悄换掉已验收成果。
+  if(isNativeWorkStore(db)&&nativeDeliveryStatus(db,scope,taskId,baseVersion)==='accepted')
+    throw Error('REVISION_CONFLICT')
   return {version:baseVersion,workGroup:String(row.workGroup),review:JSON.parse(String(row.review)),
     ids:new Map(JSON.parse(String(row.mapping)))}
 }
@@ -104,7 +110,13 @@ export function recordChange(db:DatabaseSync,scope:string,d:Change):void {
   const affected=closure(current.review,d.affected)
   freeze(db,scope,current,affected)
   // 仅按本版查找会漏掉沿用前版的执行项。按当前实际工作号固定最后一次尝试及其原版，不能沿用被替换项。
-  const unknown=db.prepare(`SELECT w.id AS step,a.attemptId,a.version AS attemptVersion FROM org_work w
+  // 正式工作取最后一笔尚未结算的实际尝试，后续排队的只读问题无权覆盖原回合。独立演练仍核对其测试凭据。
+  const unknown=db.prepare(isNativeWorkStore(db)?`SELECT w.id AS step,q.attemptId,
+    json_extract(q.source,'$.version') AS attemptVersion FROM org_work w
+    LEFT JOIN queue_items q ON q.scope=w.scope AND q.taskId=? AND q.step=w.id
+      AND q.state IN ('claimed','running','stopping','unknown')
+    WHERE w.scope=? AND w.plan=? AND w.id=? AND w.active=1 AND w.state='unknown'`:
+    `SELECT w.id AS step,a.attemptId,a.version AS attemptVersion FROM org_work w
     LEFT JOIN plan_sample_attempts a ON a.rowid=(SELECT rowid FROM plan_sample_attempts
       WHERE scope=w.scope AND taskId=? AND step=w.id ORDER BY rowid DESC LIMIT 1)
     WHERE w.scope=? AND w.plan=? AND w.id=? AND w.active=1 AND w.state='unknown'`)
@@ -201,8 +213,9 @@ export function requiredStarts(db:DatabaseSync,scope:string,taskId:string,proof:
   return started.filter(row=>!idle.get(scope,taskId,row.step,row.attemptId))
 }
 
-/** 已有执行尝试必须同时取得执行者明确接收和独立停止依据。未启动工作仅由用户核对新版。 */
+/** 先核实同一批旧尝试是否均已结束。正式工作只在用户纳入后才将补充交给新版执行者，签收单独记账。 */
 function requireReceipts(db:DatabaseSync,scope:string,d:Publish,change:Recorded) {
+  if(isNativeWorkStore(db))return requireNativeStop(db,scope,d.taskId,change)
   // 未启动的文字任务曾可在独立签收失联时直接换版，导致同一补充重复外发。仅限已主动预留的签收，
   // 保留原占用和冻结等待核实，不改变无此功能的旧库、没有发起签收的草案及已有项目停止证明。
   if(isIsolatedProject(db)&&db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='queue_read_receipts'").get()&&
@@ -318,6 +331,8 @@ function confirmStopped(db:DatabaseSync,scope:string,d:SampleSignal,started:Star
 
 /** 只供隔离模拟端核对事实。窗口不能指定或替换尝试、线程、回合和原始回执编号。 */
 export function observeSampleSignal(db:DatabaseSync,scope:string,d:SampleSignal) {
+  // 不能用旧测试端的线程号或模拟回执补齐正式工作中的停止、接收事实。
+  if(isNativeWorkStore(db))throw Error('SCOPE_DENIED')
   const current=baseline(db,scope,d)
   const change=outstanding(db,scope,d.taskId).find(row=>row.requestId===d.original && row.draftId===d.draftId)
   if (!current || !change || change.version>current.version) throw Error('REVISION_CONFLICT')
@@ -368,6 +383,8 @@ type SampleCheck=Decision & {
 
 /** 只核对已登记的模拟成果。验收文字、实际变更、成果版本和逐项证据全部吻合才标记模拟验证。 */
 export function verifySampleChange(db:DatabaseSync,scope:string,d:SampleCheck) {
+  // 正式资料只能由本人验收已核实的本版交付，不能凭演练成果表标为通过。
+  if(isNativeWorkStore(db))throw Error('SCOPE_DENIED')
   const current=baseline(db,scope,d)
   if (!current || current.review.snapshot.form.acceptance!==d.acceptance) throw Error('REVISION_CONFLICT')
   const target=db.prepare(`SELECT e.proof FROM plan_events e JOIN plan_sample_artifacts a

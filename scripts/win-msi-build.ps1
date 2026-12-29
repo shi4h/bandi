@@ -12,13 +12,17 @@ foreach ($key in $PSBoundParameters.Keys) {
 }
 # 单一用途只认完整开关；重复、未知及显式传假的候选不能回退到另一产品。
 if ($Purpose.Count -gt 1 -or ($Purpose.Count -eq 1 -and ($PSBoundParameters.ContainsKey('Trial') -or
-    $Purpose[0] -cnotin @('-Accept','-Candidate','-Candidate2','-Candidate3','-Candidate4','-Candidate5','-Candidate6','-Candidate7','-Candidate8','-Native')))) {
+    $Purpose[0] -cnotin @('-Accept','-Candidate','-Candidate2','-Candidate3','-Candidate4','-Candidate5','-Candidate6','-Candidate7','-Candidate8','-Native','-Workspace')))) {
     throw '安装包用途不明或混用。'
 }
 $ProductMode = if ($Trial) { '-Trial' } elseif ($Purpose.Count) { $Purpose[0] } else { 'preview' }
 # 所有产品的固定长短名独立列出，未知代次没有可推算的升级号或回退位置。
 $script:packageSpec = @{
     # 原生工作台独占当前用户的程序目录和组件标记。升级号仅作身份核对，不添加替换其他产品的安装动作。
+    # 第三阶段独立产品，短名、目录、组件标记和升级号均与原工作台分离。
+    '-Workspace' = @{File='Bandi-Workspace.msi'; Name='Bandi Workspace'; Feature='BandiWorkspace'; Folder='BandiWorkspaceFolder'
+        Destination='BANDIS03|BandiWorkspace'; Registry='Software\Bandi\Workspace\Components'
+        UpgradeCode='{6B6E27FB-1215-4A30-B7E3-63968BD328F8}'}
     '-Native' = @{File='Bandi-Native.msi'; Name='Bandi Native Workbench'; Feature='BandiNative'; Folder='BandiNativeFolder'
         Destination='BANDIN01|BandiNativeWorkbench'; Registry='Software\Bandi\Native\Components'
         UpgradeCode='{A59021D4-30E5-493E-BB63-72EBD6A54DDE}'}
@@ -51,6 +55,8 @@ $script:packageSpec = @{
     'preview' = @{File='Bandi-W19-preview.msi'; Name='Bandi W19 Preview'; Feature='BandiPreview'; Folder='BandiPreviewFolder'
         Destination='BANDIW19|BandiW19Preview'; Registry='Software\Bandi\W19Preview\Components'}
 }[$ProductMode]
+# 查表和写入均从选定的固定产品取得版本，不从待核验的清单反推。
+$script:productVersion = if ($ProductMode -ceq '-Workspace') { '0.2.1' } else { '0.1.0' }
 
 # 核对单个普通目录或单链接文件，拒绝重解析点。逐级检查后再打开本次目录中的下一项。
 function Get-BandiInputItem([string]$Path, [bool]$Directory) {
@@ -93,7 +99,7 @@ function Read-BandiManifest([string]$Path) {
     try {
         $root = $doc.RootElement
         $files = $root.GetProperty('files')
-        if (@($root.EnumerateObject()).Count -ne 2 -or !$root.GetProperty('version').GetString().Equals('0.1.0') -or
+        if (@($root.EnumerateObject()).Count -ne 2 -or !$root.GetProperty('version').GetString().Equals($script:productVersion) -or
             $files.GetArrayLength() -notin (1..1024)) { throw '安装清单版本或数量错误。' }
         $rows = foreach ($file in $files.EnumerateArray()) {
             if (@($file.EnumerateObject()).Count -ne 3) { throw '安装清单字段不符。' }
@@ -228,6 +234,10 @@ function New-BandiTables($Database) {
         'CREATE TABLE `LaunchCondition` (`Condition` CHAR(255) NOT NULL, `Description` CHAR(255) NOT NULL LOCALIZABLE PRIMARY KEY `Condition`)'
         'CREATE TABLE `InstallExecuteSequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT PRIMARY KEY `Action`)'
     )
+    # 只有新工作台提供开始菜单入口。标准快捷方式表由安装器负责增删，不引入安装后执行命令。
+    if ($ProductMode -ceq '-Workspace') {
+        $queries += 'CREATE TABLE `Shortcut` (`Shortcut` CHAR(72) NOT NULL, `Directory_` CHAR(72) NOT NULL, `Name` CHAR(128) NOT NULL LOCALIZABLE, `Component_` CHAR(72) NOT NULL, `Target` CHAR(72) NOT NULL, `Arguments` CHAR(255), `Description` CHAR(255) LOCALIZABLE, `Hotkey` SHORT, `Icon_` CHAR(72), `IconIndex` SHORT, `ShowCmd` SHORT, `WkDir` CHAR(72), `DisplayResourceDLL` CHAR(255), `DisplayResourceId` LONG, `DescriptionResourceDLL` CHAR(255), `DescriptionResourceId` LONG PRIMARY KEY `Shortcut`)'
+    }
     foreach ($sql in $queries) {
         $view = Invoke-BandiDatabaseMember $Database OpenView @($sql)
         try { $null = Invoke-BandiDatabaseMember $view Execute } finally { Close-BandiDatabaseMember $view }
@@ -272,7 +282,7 @@ function New-BandiIdentity {
 # 在本次 x64 数据库摘要中固定所选产品、长文件名、压缩和无需提升权限。版本指 Windows Installer 5.0。
 function Set-BandiPackageSummary($Database) {
     $values = [ordered]@{1=1252; 2='Installation Database'; 3=$script:packageSpec.Name; 4='Bandi'
-        7='x64;1033'; 9=(New-BandiIdentity); 14=500; 15=10; 18=$(if ($ProductMode.StartsWith('-Candidate',[StringComparison]::Ordinal)) { 'Bandi W20' } else { 'Bandi W19' }); 19=2}
+        7='x64;1033'; 9=(New-BandiIdentity); 14=500; 15=10; 18=$(if ($ProductMode -ceq '-Workspace') { 'Bandi Workspace' } elseif ($ProductMode.StartsWith('-Candidate',[StringComparison]::Ordinal)) { 'Bandi W20' } else { 'Bandi W19' }); 19=2}
     $summary = Invoke-BandiDatabaseMember $Database SummaryInformation @($values.Count) GetProperty
     try {
         foreach ($key in $values.Keys) {
@@ -288,6 +298,12 @@ function Add-BandiPackageDirectories($Context) {
     Add-BandiTableRow $Context Directory @{Directory='LocalAppDataFolder'; Directory_Parent='TARGETDIR'; DefaultDir='.'}
     Add-BandiTableRow $Context Directory @{Directory=$script:packageSpec.Folder
         Directory_Parent='LocalAppDataFolder'; DefaultDir=$script:packageSpec.Destination}
+    if ($ProductMode -ceq '-Workspace') {
+        # 使用当前用户现有程序菜单，只创建这一个入口。没有额外参数或脚本，也不移除公用目录。
+        Add-BandiTableRow $Context Directory @{Directory='ProgramMenuFolder'; Directory_Parent='TARGETDIR'; DefaultDir='.'}
+        Add-BandiTableRow $Context Shortcut @{Shortcut='BandiWorkspaceMenu'; Directory_='ProgramMenuFolder'
+            Name='BANDIS03|Bandi Workspace'; Component_='C000001'; Target='[#F000001]'; WkDir='BandiWorkspaceFolder'}
+    }
     # ICE64 提醒漫游卸载易残留目录。只给本包使用的目录声明卸载时的空目录回收，不触及 LocalAppDataFolder。
     Add-BandiTableRow $Context RemoveFile @{FileKey='E000000'; Component_='C000001'; DirProperty=$script:packageSpec.Folder; InstallMode=2}
     foreach ($dir in $Context.Layout.Directories) {
@@ -324,7 +340,7 @@ function Add-BandiPackageFiles($Context) {
 
 # 按当前产品给数据库上下文写入固定身份和安装范围。只允许标准动作，不注册服务、不启动应用。
 function Add-BandiPackagePolicy($Context) {
-    $fields = @{ProductCode=(New-BandiIdentity); ProductName=$script:packageSpec.Name; ProductVersion='0.1.0'
+    $fields = @{ProductCode=(New-BandiIdentity); ProductName=$script:packageSpec.Name; ProductVersion=$script:productVersion
         ProductLanguage='1033'; Manufacturer='Bandi'; INSTALLLEVEL='1'; ARPNOMODIFY='1'}
     # 从第三候选起各批独立登记升级号，首两包维持原表结构。产品号仍每次重建，不开放自动升级或卸载。
     if ($script:packageSpec.ContainsKey('UpgradeCode')) { $fields.UpgradeCode = $script:packageSpec.UpgradeCode }
@@ -336,6 +352,10 @@ function Add-BandiPackagePolicy($Context) {
         InstallValidate=1400; InstallInitialize=1500; ProcessComponents=1600; UnpublishFeatures=1800
         RemoveRegistryValues=2600; RemoveFiles=3500; InstallFiles=4000; WriteRegistryValues=5000
         RegisterProduct=6100; PublishFeatures=6300; PublishProduct=6400; InstallFinalize=6600}
+    if ($ProductMode -ceq '-Workspace') {
+        $steps['RemoveShortcuts'] = 3200
+        $steps['CreateShortcuts'] = 4500
+    }
     foreach ($step in $steps.Keys) { Add-BandiTableRow $Context InstallExecuteSequence @{Action=$step; Sequence=$steps[$step]} }
 }
 

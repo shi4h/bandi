@@ -1,7 +1,8 @@
 import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
-import {orgActions,type OrgAction,type OrgAnswer,type OrgView,type Scope} from '../shared/org'
-import {appoint,checkPost,createBot,members,publicBots,revokePost,scopeOf,updatePost} from './orgRecords'
+import {orgActions,samePostConfig,type OrgAction,type OrgAnswer,type OrgView,type Scope} from '../shared/org'
+import type {ToolSettings} from '../shared/local'
+import {appoint,checkPost,createBot,grantResources,members,publicBots,revokePost,scopeOf,updatePost} from './orgRecords'
 import {bindings,disableResource,FolderChoice,inspect,saveBindings} from './orgFolders'
 import {impactWork,listWork,withdrawWork} from './orgWork'
 import {changeLead,leadTerms,readTerm,reviewLead,saveLeadDraft} from './lead'
@@ -24,13 +25,17 @@ function digest(value:unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
-/** 创建新范围时，首任、目录和请求回执一起提交。无目录项目也必须明确负责人。 */
+/** 创建新范围时，首任、目录和请求回执一起提交。授权只按本次另外勾选的候选号核对，不推断负责人拥有全部目录。 */
 function createScope(db:DatabaseSync,a:Extract<Mutation,{op:'team'|'project'}>,files:Files) {
   const id=randomUUID()
   db.prepare('INSERT INTO org_scopes(id,name,kind) VALUES(?,?,?)').run(id,a.name,a.op)
   if (a.op==='project') {
-    appoint(db,scopeOf(db,id),a,true)
+    const postId=appoint(db,scopeOf(db,id),a,true)
     saveBindings(db,id,files)
+    // 候选与本次核实后的绑定一一对应。只把用户单独授权的候选换成持久编号，重名目录也不得混用。
+    const grants=files.filter((_,index)=>a.grants?.includes(a.selection[index].id)).map(row=>row.id)
+    if(grants.length!==(a.grants?.length??0))throw Error('SCOPE_DENIED')
+    grantResources(db,id,postId,grants)
   }
   return id
 }
@@ -88,6 +93,8 @@ export function resolveInput(db:DatabaseSync,key:Address) {
 /** 单个本机窗口只持有当前范围、候选及最近一次撤权核对。窗口无权直接调用登记步骤或传入文件路径。 */
 export class OrganizationService {
   private current=''
+  private visitId=''
+  private nativeTools?:()=>ToolSettings
   private reviewOwner=''
   private choice=new FolderChoice()
   private review?:{id:string,digest:string}
@@ -102,8 +109,21 @@ export class OrganizationService {
     if (!secondary&&inbox) this.briefs=new BriefService(db,inbox)
   }
 
+  /** Windows 普通主窗复用宿主已登记的客户端选择。read 只能查看设置，既不探测用户凭据也不授予任务调用权。 */
+  bindNativeTools(read:()=>ToolSettings) {
+    if(this.secondary||this.nativeTools)throw Error('SCOPE_DENIED')
+    this.nativeTools=read
+  }
+
   /** 本机服务可以跨主窗页面重载存活。清掉按次授权，业务记录和副窗的工作均保持原样。 */
-  resetBrief() {this.briefs?.reset();this.detachReview()}
+  resetBrief() {
+    this.briefs?.reset()
+    this.detachReview()
+    // 窗口重载不能借旧选框或文件查看印记越过重新进入，目录绑定和已确认任职不受影响。
+    this.visitId=''
+    this.choice=new FolderChoice()
+    this.review=undefined
+  }
 
   /** 原生页面已离开时立即撤销本窗按次核对资格。保留业务记录，仅重新进入项目才能获得新的窗口身份。 */
   detachReview() {this.reviewOwner=''}
@@ -116,12 +136,22 @@ export class OrganizationService {
     return this.reviewOwner
   }
 
-  /** 只允许主窗已进入的项目使用本人文件工具。组织查看权与 Bot 任职完全分开，旧项目修订不能续用。 */
+  /** 本机交付只接受主窗刚核对过的个人或项目范围。印记只在服务内比较，任职、权限与任务版本仍需交付端单独重验。 */
+  nativeOwner(scopeId:string) {
+    if(!this.nativeTools||this.secondary||!this.visitId||!scopeId||scopeId!==this.current)throw Error('SCOPE_DENIED')
+    // 切到团队或旧控制器不能继承上次进入项目的交付权，回到同一范围也会换一枚印记。
+    const {kind}=scopeOf(this.db,scopeId)
+    if(kind!=='personal'&&kind!=='project')throw Error('SCOPE_DENIED')
+    return this.visitId
+  }
+
+  /** 只允许明确进入的主窗项目使用本人文件工具。返回本次访问印记，切回原项目后旧页面不得续用。 */
   verifyCheckout(scopeId:string,revision:number) {
-    if (this.secondary||!scopeId||scopeId!==this.current) throw Error('SCOPE_DENIED')
+    if (this.secondary||!this.visitId||!scopeId||scopeId!==this.current) throw Error('SCOPE_DENIED')
     const scope=scopeOf(this.db,scopeId)
     if (scope.kind!=='project') throw Error('SCOPE_DENIED')
     if (scope.revision!==revision) throw Error('REVISION_CONFLICT')
+    return this.visitId
   }
 
   /** 两次校验隔开原生选框和数据服务，失败不把内部异常、文件名或其他范围的详情交给窗口。 */
@@ -131,6 +161,8 @@ export class OrganizationService {
     const a=parsed.data
     try {
       if (paths.length&&a.op!=='pick') throw Error('INVALID_REQUEST')
+      // 只有当前 Windows 主窗可直接选择多仓、在任职时逐项授权。演练宿主不扩大既定父目录与操作范围。
+      if(!this.nativeTools&&('grants' in a||a.op==='pick'&&a.direct||a.op==='refresh'&&a.resourceId))throw Error('SCOPE_DENIED')
       return {requestId:a.requestId,...this.dispatch(a,paths)}
     } catch (error) {
       const code=error instanceof Error?error.message:''
@@ -148,10 +180,13 @@ export class OrganizationService {
   private select(id:string,postId?:string) {
     // 旧联系人失效时仍要能在原范围刷新。先撤销临时决定，核验目标成功后再替换绑定。
     this.choice=new FolderChoice()
+    this.visitId=''
     this.review=undefined
     this.plans.clear()
     if (postId) checkPost(this.db,id,postId)
     const view=viewOf(this.db,id)
+    // 本机个人任务也有交付入口。这里只生成本次访问印记，文件仍须在 verifyCheckout 另验项目和目录权限。
+    this.visitId=view.scope.kind==='project'||this.nativeTools&&view.scope.kind==='personal'?randomUUID():''
     this.reviewOwner=view.scope.kind==='project'?randomUUID():''
     this.current=id
     return {view}
@@ -164,6 +199,9 @@ export class OrganizationService {
     if (row.digest!==digest(a)) throw Error('REQUEST_CONFLICT')
     if (!('scopeId' in a) || (a.scopeId!==this.current && row.target!==this.current)) throw Error('SCOPE_DENIED')
     if ('postId' in a && a.postId) checkPost(this.db,a.scopeId,a.postId)
+    // 原生任职没有实际变化时，回查同一份回执也不应重进项目、作废当前文件或交付查看印记。
+    if(this.nativeTools&&a.op==='configure'&&scopeOf(this.db,a.scopeId).revision===a.revision)
+      return {view:viewOf(this.db,a.scopeId)}
     if (a.op==='draft'&&a.termId) {
       // 旧任期的保存回执不可替代新任对话。普通任职仍在也不能凭回执续用原任期。
       const term=readTerm(this.db,a.scopeId,a.termId)
@@ -274,7 +312,7 @@ export class OrganizationService {
     // 队列只读更新不碰目录、不带走未发文字，也不改变当前会话或核对号。
     if (a.op==='work') return {work:listWork(this.db,scope.id),cards:localCards(this.db,scope)}
     // 检查只在原项目、原修订内读取。不能重选联系人、清空草稿或复用其他窗口的操作决定。
-    if (a.op==='engineCheck') return {engineCheck:projectEngineCheck(this.db,scope)}
+    if (a.op==='engineCheck') return {engineCheck:projectEngineCheck(this.db,scope,this.nativeTools)}
     // 项目和团队只能经个人管理入口建立。团队任职不能直接绑定项目目录。
     if (['team','project','public'].includes(a.op)&&scope.kind!=='personal') throw Error('SCOPE_DENIED')
     if (['pick','preview'].includes(a.op)&&scope.kind==='team') throw Error('SCOPE_DENIED')
@@ -284,7 +322,7 @@ export class OrganizationService {
       this.review=undefined
       return {}
     }
-    if (a.op==='pick') return {candidates:this.choice.pick(scope,paths,bindings(this.db,scope.id))}
+    if (a.op==='pick') return {candidates:this.choice.pick(scope,paths,bindings(this.db,scope.id),a.direct)}
     if (a.op==='preview') return {preview:this.choice.preview(scope,a.ids)}
     if (a.op==='term') return {term:readTerm(this.db,scope.id,a.termId)}
     if (a.op==='taskContact') return {contact:openTaskContact(this.db,scope.id,a.target)}
@@ -303,7 +341,22 @@ export class OrganizationService {
       this.review={id:randomUUID(),digest:hash}
       return {impact,reviewId:this.review.id}
     }
+    // 先经过当前窗口、项目和修订检查。旧窗口即便碰巧提交相同内容，也不能跳过冲突提示。
+    if(this.nativeTools&&a.op==='configure'&&this.unchangedPost(a))return {view:viewOf(this.db,scope.id)}
     return this.commit(scope,a)
+  }
+
+  /** 只在本机工作台识别未变配置。旧逻辑每次保存都会推进权限，导致用户仅查看设置也丢失原工作联系资格。 */
+  private unchangedPost(a:Extract<Mutation,{op:'configure'}>) {
+    const [post]=members(this.db,a.scopeId,a.postId)
+    if(!post)throw Error('SCOPE_DENIED')
+    if(!samePostConfig(post,a))return false
+    // 未变时不发新授权，保留请求回执防止同号改投。用单次条件写入核实这一任职仍有效、期间修订和权限均未被更改。
+    const result=this.db.prepare(`INSERT INTO org_receipts SELECT ?,?,s.id FROM org_scopes s
+      JOIN org_posts p ON p.scope=s.id AND p.id=? AND p.active=1 AND p.permission=?
+      WHERE s.id=? AND s.revision=?`).run(a.requestId,digest(a),a.postId,post.permission,a.scopeId,a.revision)
+    if(!result.changes)throw Error('REVISION_CONFLICT')
+    return true
   }
 
   /** 确认时重新生成相同的候选和已派发工作摘要，防止预览后方案发生改变。 */
@@ -336,14 +389,20 @@ export class OrganizationService {
     const rows=bindings(this.db,scope.id)
     if ((a.op==='bind'||a.op==='refresh')&&scope.kind!=='project') throw Error('SCOPE_DENIED')
     if (a.op==='bind'&&!a.selection.length) throw Error('INVALID_REQUEST')
-    if (a.op==='configure') {
-      const selected=rows.filter(row=>a.resources.includes(row.id))
-      if (selected.length!==a.resources.length) throw Error('SCOPE_DENIED')
+    // 新任职的授权与后续修改一样，先重扫仅本次选中的目录。临时编号和别的项目绑定一律无效。
+    const grants=a.op==='configure'?a.resources:a.op==='appoint'?a.grants:undefined
+    if (grants) {
+      const selected=rows.filter(row=>grants.includes(row.id))
+      if (selected.length!==grants.length) throw Error('SCOPE_DENIED')
       if (inspect(selected).resources.some(row=>!row.available)) throw Error('SOURCE_CHANGED')
     }
     // 明确刷新才更新变化的档案。普通查看发现来源有变时先隐藏旧内容。
     if (a.op==='refresh') {
-      const {changed,unavailable}=inspect(rows)
+      // Windows 本人每次只确认一个原目录，不能因为页面省略编号而顺带重建其他项目材料。
+      if(this.nativeTools&&!a.resourceId)throw Error('INVALID_REQUEST')
+      const selected=a.resourceId?rows.filter(row=>row.id===a.resourceId):rows
+      if(a.resourceId&&!selected.length)throw Error('SCOPE_DENIED')
+      const {changed,unavailable}=inspect(selected)
       return {files:changed,unavailable}
     }
     const files='selection' in a?this.choice.verify(scope,a.selection,rows):[]
@@ -388,10 +447,18 @@ export class OrganizationService {
         break
       case 'project': case 'team': return createScope(db,a,files)
       case 'public': createBot(db,a.name);break
-      case 'appoint':
+      case 'appoint': {
         if (scope.kind==='personal') throw Error('SCOPE_DENIED')
-        appoint(db,scope,a);break
-      case 'bind': case 'refresh': saveBindings(db,scope.id,files);break
+        const id=appoint(db,scope,a)
+        grantResources(db,scope.id,id,a.grants??[])
+        break
+      }
+      case 'refresh':
+        // 刷新会改变分工所依据的档案。只暂停引用实际变化目录的旧工作，原件未变和无关任务均保持原状态。
+        if(this.nativeTools)for(const row of files)impactWork(db,scope.id,{resourceId:row.id,refreshed:true},true)
+        saveBindings(db,scope.id,files)
+        break
+      case 'bind': saveBindings(db,scope.id,files);break
       case 'remove': this.remove(scope,a);break
       case 'withdraw': withdrawWork(db,scope.id,a.workId);break
       default: updatePost(db,a)

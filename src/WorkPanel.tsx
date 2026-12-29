@@ -133,6 +133,9 @@ function DocumentFooter({workspace:w,work,document:doc,revision:r,acceptance:a,c
   return <div className="footer spread docActions">
     <div className="small" title={'任务 '+doc.taskId}>任务 {doc.taskId.slice(0,8)} · 正文摘要 {doc.digest.slice(0,12)}
       {doc.author!=='user'&&<> · 生成尝试 {doc.attemptId.slice(0,8)}</>}
+      {work.native&&doc.author==='user'&&<> · 本版人工修改，未调用模型</>}
+      {work.native&&doc.author!=='user'&&<span aria-label="本版用量"> · {work.documentUsage?.tokens==null?
+        '生成用量未知':work.documentUsage.tokens.toLocaleString('zh-CN')+' Token'}</span>}
       {doc.parentVersion!==null&&<> · 父版 v{doc.parentVersion}</>}
       {work.trial&&<p>虚构资料验证 · 此版仅供核对来源和内容</p>}
       {r.editable&&work.review?.reason&&<p className="warm">{work.review.reason}</p>}

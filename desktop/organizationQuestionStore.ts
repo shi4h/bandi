@@ -24,6 +24,12 @@ const schema=`CREATE TABLE organization_answers(
 const completed=z.strictObject({state:z.literal('completed'),text:z.string().min(1).max(64000),
   citations:z.array(z.int().positive()).max(12),excerpts:z.array(z.string().min(1).max(500)).max(12)})
 
+/** 跟随新工作区一次性建库。任何一个业务表建表失败都回滚，避免重开得到只有项目、没有问答的半成品。 */
+export function initializeOrganizationQuestions(db:DatabaseSync) {
+  if(!db.isTransaction)throw Error('INVALID_REQUEST')
+  db.exec(schema)
+}
+
 /** 仅在原身份、任期与权限修订范围回查。读取时重验回执，缺字段或引用越界不返回部分正文。 */
 export function receipt(raw:unknown):Completed|{state:'unknown'} {
   if (raw===null) return {state:'unknown'}

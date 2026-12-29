@@ -21,13 +21,15 @@ const nativeConnections=new WeakSet<Records>()
 
 /** 仅由 Windows 宿主完成本机项目登记后绑定当前连接。不迁移旧库，也不读取或恢复任何历史选择。 */
 export function enableNativePersonalSelection(records:Records) {
-  if (!nativeWindows||!records.projects||records.chatIsolation||enabled.has(records)) throw Error('CAPABILITY_UNVERIFIED')
+  // 旧版用“存在隔离表”识别中转演练，导致独立工作区首启直接断开。新库按真实用途区分，不能放开旧演练库。
+  if (!nativeWindows||!records.projects||records.chatIsolation&&!records.nativeWork||enabled.has(records))
+    throw Error('CAPABILITY_UNVERIFIED')
   nativeConnections.add(records)
 }
 
 /** 按当前聊天和本人设置判断原生入口能否显示选择。Bot 内置的同名默认值不能代替本机选择。 */
-export function nativePersonalSelectionEnabled(records:Records,chat:{project?:unknown}) {
-  return nativeConnections.has(records)&&!!records.projects&&!chat.project&&records.personalDefault==='Codex'
+export function nativePersonalSelectionEnabled(records:Records,chat:{project?:unknown,isolation?:string}) {
+  return nativeConnections.has(records)&&!!records.projects&&!chat.project&&chat.isolation!=='system'&&records.personalDefault==='Codex'
 }
 
 /** 在受控新工作区首次建立后登记本地选取能力。不会枚举记忆、自动提议、获得原生资格或写入旧库。 */
@@ -46,16 +48,23 @@ const tickets=new WeakMap<Records,WeakMap<Snapshot,Ticket>>()
 /** 用输入的有效任职与选中标识精确查询，不读取其他个人记忆或原回答摘要。跨聊天仍要求同范围、同 Bot。 */
 function selected(records:Records,input:PreparedInput,refs:Ref[]) {
   if (!refs.length) return []
+  // 独立工作区也可创建系统隔离对话。早期离线入口只查过项目目录，若直接交入同 Bot 的受限地址就会读出偏好。
+  // 在查询正文前重新核实当前对话；即便旧快照声称允许，也不能越过用户对本对话的隔离要求。
+  if(records.nativeWork&&(!nativePersonalSelectionEnabled(records,records.locate(input))||input.requireSystemIsolation||
+    input.engine!=='Codex'||input.questionRole&&input.questionRole!=='general'))throw Error('CAPABILITY_UNVERIFIED')
   // Windows 个人与项目聊天可能共用 Bot。单看任职会把项目记忆送进个人题，解绑目录仍须排除其来源。
   // 只读查询本次指定的标识；旧验收连接没有本机目录表，沿用原口径。
   const boundary=nativeConnections.has(records)?`AND NOT EXISTS (SELECT 1 FROM local_projects.folders f
     WHERE f.scope=m.scopeId AND f.chat IN (m.chatId,?))`:''
   const target=boundary?[input.chatId]:[]
+  // 两个个人聊天可共享已确认偏好，但永远只读独立工作区明确登记为个人的有效来源。
+  const personal=records.nativeWork?`AND EXISTS(SELECT 1 FROM chat_isolation i
+    WHERE i.scope=m.scopeId AND i.chat=m.chatId AND i.mode='personal')`:''
   // 一个只读语句取得同一时点的已确认版本。来源须为有效任职下的定稿，撤销和同文合并项均排除。
   const rows=records.db.prepare(`SELECT m.id,m.revision,m.attemptId,m.decidedAt,m.kind,m.body
     FROM json_each(?) choice JOIN visible_memory m ON m.id=json_extract(choice.value,'$.id')
     WHERE m.scopeId=? AND m.botId=? AND m.permission=? AND m.state='confirmed'
-      AND m.decidedAt IS NOT NULL AND m.duplicateOf IS NULL ${boundary} ORDER BY choice.key`)
+      AND m.decidedAt IS NOT NULL AND m.duplicateOf IS NULL ${boundary} ${personal} ORDER BY choice.key`)
     .all(JSON.stringify(refs),input.scopeId,input.botId,input.permission,...target)
   // 不可用的标识与越权标识给出相同错误。整批失效，不把剩余条目当成用户同意的另一份输入。
   if (rows.length!==refs.length) throw Error('SCOPE_DENIED')

@@ -24,6 +24,14 @@ import {join} from 'node:path'
 const personalFile={name:'bandi-p1.sqlite',appId:0x42445031,version:7}
 // W13 新建演练库才有原任务期限、影响与交接凭据。旧库缺少依据，只读拒绝，不能推断旧等待段。
 const trialFile={name:'bandi-p2.sqlite',appId:0x42445032,version:5}
+// 第三阶段按本人决定独立建库。旧模拟成功记录与个人目录聊天均无真实分工凭据，不可成为新队列的执行依据。
+const nativeFile={name:'bandi-workspace.sqlite',appId:0x42445731,version:1}
+const nativeConnections=new WeakSet<DatabaseSync>()
+
+/** 仅认可服务亲自核过的本机工作区连接，未装配客户端时也必须禁止模拟领取与伪造回执。 */
+export function isNativeWorkStore(db:DatabaseSync):boolean {
+  return nativeConnections.has(db)
+}
 // 操作许可与原任务同库提交。使用独立文件和应用号，避免把以往只读的模拟待批编号变成可执行许可。
 const approvalFile={name:'bandi-p3-auth.sqlite',appId:0x42445033,version:1}
 const approvalConnections=new WeakSet<DatabaseSync>()
@@ -71,10 +79,15 @@ const schema = `
 `
 
 // 隔离试验使用独立文件和标记，只有创建新库时允许在同一事务建立组织表。
-type Extension={initialize:(db:DatabaseSync,scope:string)=>void,approval?:true,delivery?:true,chatIsolation?:true}
+type Extension={initialize:(db:DatabaseSync,scope:string)=>void,approval?:true,delivery?:true,chatIsolation?:true,nativeWork?:true}
 
 /** 构造与初始化共用本地服务选定的试验类别。旧入口仍查原文件，页面不能自行传入库名或路径。 */
 function storage(extension?:Extension) {
+  // 同一连接只有一个用途。新产品不能用演练审批或旧复核库初始化，也不能降级到无隔离标志的会话。
+  if(extension?.nativeWork){
+    if(extension.approval||extension.delivery||!extension.chatIsolation)throw Error('DATABASE_CONFLICT')
+    return nativeFile
+  }
   if (extension?.delivery) return deliveryFile
   if (extension?.approval) return approvalFile
   return extension?trialFile:personalFile
@@ -138,6 +151,7 @@ function checkVersion(path:string,appId:number,version:number,chatIsolation:bool
 export class Records {
   readonly db:DatabaseSync
   readonly chatIsolation:boolean
+  readonly nativeWork:boolean
   // 原生问答仅覆盖当前客户端的默认引擎。组织成员、分工和项目权限各自独立。
   personalDefault?:CliEngine
   personalRoles?:RoleSettings
@@ -145,16 +159,20 @@ export class Records {
   agents?:AgentManager
   readonly sources:Sources
 
-  /** directory 由本地服务提供，只有独立测试入口指定扩展，窗口不能选择库名或版本。 */
+  /** directory 由本地服务提供。仅宿主可选工作区种类，版本或隔离约束不符时不补表、不打开旧库。 */
   constructor(directory:string,extension?:Extension) {
     const {name,appId,version}=storage(extension)
     const path = join(directory,name)
     const exists = existsSync(path)
     this.chatIsolation=extension?.chatIsolation===true
+    this.nativeWork=extension?.nativeWork===true
     if (exists) checkVersion(path,appId,version,this.chatIsolation)
     this.db = new DatabaseSync(path)
     this.sources=new Sources(this.db)
     try {
+      // 短暂的只读盘点曾与原生回报提交相撞，SQLite 默认立即拒写会让已经受理的回合断线。
+      // 本机新库仅等待短读事务退出。超时仍中止并保留未决，不重做回调、操作或投递。
+      if(this.nativeWork)this.db.exec('PRAGMA busy_timeout=120')
       // 新建和重启严格分离，启动过程中不更新任何已有尝试。
       if (!exists) initialize(this.db,extension)
       if (this.db.prepare('PRAGMA application_id').get()?.application_id !== appId ||
@@ -162,6 +180,7 @@ export class Records {
       // 逐卡查库标识会在旧简报的受限读取中引入额外查询。只复用建连时已核实的结论，不对旧库探表。
       if (extension?.approval||extension?.delivery) approvalConnections.add(this.db)
       if (extension?.delivery) deliveryConnections.add(this.db)
+      if (this.nativeWork) nativeConnections.add(this.db)
     } catch (error) {
       // 关闭连接同时回滚未完成初始化，禁止自动重建。
       this.db.close()

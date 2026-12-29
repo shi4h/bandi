@@ -7,6 +7,9 @@ import {DecisionPanel} from './DecisionPanel'
 import {AnswerPlan} from './PlanSpace'
 import {permitOpen,usePermitDeadline} from './usePermitDeadline'
 
+// 只在已由预加载注册本机任务端的工作区显示原生说明，旧版验收入口保留原提示。
+function usesClient(){return typeof window!=='undefined'&&!!window.bandi?.nativeRun}
+
 type Props={post:Post;scope:Scope;term?:LeadTerm;request:Bridge;busy:boolean}
 type Session={post:Post;scope:Scope;address:Address;request:Bridge;result:Result;close:()=>void}
 
@@ -23,7 +26,7 @@ type ReviewState=Result|{state:'expired'}
 /** 只在同一有效核对单的原问题、原顺序和原引用都未变化时保留勾选。轮询返回的新对象不能仅按真值继承。 */
 export function sameQuestionPermit(confirmed:Ready|undefined,current:ReviewState,now=Date.now()) {
   return !!confirmed&&current.state==='ready'&&permitOpen(current.expiresAt,now)&&
-    confirmed.ticket===current.ticket&&confirmed.expiresAt===current.expiresAt&&confirmed.question===current.question&&
+    confirmed.recipient===current.recipient&&confirmed.ticket===current.ticket&&confirmed.expiresAt===current.expiresAt&&confirmed.question===current.question&&
     confirmed.excerpts.length===current.excerpts.length&&confirmed.excerpts.every((text,i)=>text===current.excerpts[i])
 }
 
@@ -113,10 +116,10 @@ function Review({post,scope,address,request,result,close}:Session) {
   const choosing=state==='idle'||state==='blocked'||state==='expired'
   return <DecisionPanel title="任职问答" busy={waiting} close={()=>void leave()}>
     <div className="choices">
-      <b>{scope.name} · {post.name} · Codex</b>
+      <b>{scope.name} · {post.name} · {post.override||post.engine}</b>
       <p className="small">任职 v{post.permission} · {address.termId?'负责人任期 v'+address.leadRevision:'成员对话'} · {post.skills.join('、')}</p>
-      <p className="explain">本机已选第三方中转。仅限虚构文字，原生只读，无写入、命令和外部操作。
-        不含历史、目录或文件，原生跨会话记忆关闭。未验证系统级目录与网络隔离。</p>
+      {usesClient()?<p className="explain">使用这个任职指定的本机客户端和默认模型。班底只传本题和勾选的规则，不带入其他对话、目录和文件。客户端仍可加载自身配置，本轮不授权工具操作。</p>:<p className="explain">本机已选第三方中转。仅限虚构文字，原生只读，无写入、命令和外部操作。
+        不含历史、目录或文件，原生跨会话记忆关闭。未验证系统级目录与网络隔离。</p>}
       <div className="line"/>
       {current.state==='history'?<>
         <h3>本任职的问答记录</h3>
@@ -144,7 +147,7 @@ function Review({post,scope,address,request,result,close}:Session) {
       </fieldset>}
       {current.state==='ready'&&<>
         <Sources values={current.excerpts}/>
-        <p className="small">身份与目标、资料范围、记忆隔离、问答权限均已核实。有效至 {new Date(current.expiresAt).toLocaleTimeString()}。</p>
+        <p className="small">{current.recipient??'身份与目标、资料范围、记忆隔离、问答权限均已核实。'} 有效至 {new Date(current.expiresAt).toLocaleTimeString()}。</p>
         <label><input type="checkbox" checked={checked} disabled={waiting||!permitOpen(deadline)}
           onChange={event=>confirm(event.target.checked&&currentPermit()?current:undefined)}/> 我已核对接收方、问题和资料，内容均为虚构</label>
       </>}
@@ -153,12 +156,12 @@ function Review({post,scope,address,request,result,close}:Session) {
         <Sources values={current.excerpts} citations={current.citations}/>
       </>}
       {state==='checking'&&<p role="status">正在验证当前任职，尚未发送问题。</p>}
-      {state==='busy'&&<p role="status">已受理，等待回执。关闭后停止本机跟踪，中转仍可能继续处理。</p>}
+      {state==='busy'&&<p role="status">已受理，等待回执。关闭后停止本机跟踪，原请求仍可能继续处理。</p>}
       {state==='unknown'&&<p className="warm">原请求待核实。已保留草稿，不会自动补发。</p>}
       {state==='expired'&&<p role="status" className="warm">本次核对已到期，草稿仍在。请重新选择资料并验证，再确认本次内容。</p>}
-      {state==='blocked'&&<p className="warm">未通过验证，请检查原任职、配置或本次资料，草稿仍在。</p>}
+      {state==='blocked'&&<p className="warm">{usesClient()?'请在设置中检查所选客户端，再检查任职和勾选的规则。已保留草稿。':'未通过验证，请检查原任职、配置或本次资料，草稿仍在。'}</p>}
       {state==='unavailable'&&<p className="warm">当前入口不可用，仅保留本地草稿。</p>}
-      {(choosing||state==='ready')&&<p className="warm">验证向第三方发送 4 道虚构题，不自动续期。验证和问答可能计费，HTTP 明文可能泄露密钥和内容。</p>}
+      {(choosing||state==='ready')&&<p className="warm">{usesClient()?'核对不发送问题。确认后客户端会按本机登录访问模型，可能计费并保留记录。':'验证向第三方发送 4 道虚构题，不自动续期。验证和问答可能计费，HTTP 明文可能泄露密钥和内容。'}</p>}
       <p className="small">答复与当时引用保存在本机，仅限原任职查看。再次提问须重新选择资料和验证，不会自动带入历史。</p>
     </div>
     <div className="row">
@@ -168,7 +171,7 @@ function Review({post,scope,address,request,result,close}:Session) {
         choose([]);confirm(undefined);repeat(true);setCurrent({state:'idle'})
       }}>重新核对本题</button>}
       {choosing&&<button className="btn" disabled={waiting}
-        onClick={()=>void submit({op:'verify',address,selected,...(again?{again:true as const}:{})})}>验证本次任职</button>}
+        onClick={()=>void submit({op:'verify',address,selected,...(again?{again:true as const}:{})})}>{usesClient()?'预览本次发送':'验证本次任职'}</button>}
       {current.state==='ready'&&<button className="btn primary" disabled={waiting||!checked}
         onClick={()=>void submit({op:'send',address,ticket:current.ticket,fictional:true})}>确认发送本题</button>}
     </div>
@@ -201,9 +204,9 @@ export function OrganizationQuestion({post,scope,term,request,busy}:Props) {
   if (!result||result.state==='unavailable') return null
   return <div className="decisions row">
     <button className="link" disabled={busy||history} onClick={()=>void browse()}>任职问答记录</button>
-    {post.draft.trim()&&(post.override||post.engine)==='Codex'&&<>
+    {post.draft.trim()&&(usesClient()||(post.override||post.engine)==='Codex')&&<>
       <button className="btn" disabled={busy||history} onClick={()=>show(true)}>核对任职问答</button>
-      <span className="small">本机已选第三方 Codex · 仅限虚构文字</span>
+      <span className="small">{usesClient()?'指定 '+(post.override||post.engine)+' · 发送前核对本机可用性':'本机已选第三方 Codex'} · 仅限虚构文字</span>
     </>}
     {open&&<Review post={post} scope={scope} address={address} result={result} request={request} close={()=>show(false)}/>}
   </div>

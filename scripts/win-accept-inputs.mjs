@@ -26,12 +26,14 @@ export function acceptanceInputs(trial='accept') {
   const native=['win-native-build.mjs','win-native-entry.mjs','win-native-profile.mjs','live-build.mjs','live-runtime.mjs',
     'win-accept-inputs.mjs','win-msi.mjs','win-msi-files.mjs','win-msi-verify.ps1','win-msi-build.ps1','win-portable.mjs',
     'terminal-runtime.mjs','file-tools.mjs','win-report.mjs','win-trial-build.mjs']
-  const names=trial==='native'?[...standalone,...native.map(name=>'scripts/'+name)]:
+  const names=trial==='native'||trial==='workspace'?[...standalone,...native.map(name=>'scripts/'+name)]:
     [...standalone,...fixtures.map(name=>'tests/'+name+'.ts'),...drivers.map(name=>'scripts/'+name)]
   // 两个产品有共同的入口，只有候选额外注入出站观测，不能用 W19 的清单替代。
   if(trial==='w20')names.push('scripts/w20-setup.ts','tests/w20ContextSeed.ts','tests/w20ContextMemory.ts','tests/w20ExitPipe.ts','tests/w20DeliveryPair.ts','tests/w20DeliveryChoice.ts','scripts/w20-roles.mjs',
     'scripts/w20-brief-probe.mjs','scripts/w20-delivery-witness.mjs','scripts/w20-dialogs.mjs',
     'scripts/w20-roots-native.mjs','scripts/w20-history-probe.mjs','scripts/samples.mjs')
+  else if(trial==='workspace')names.push('scripts/win-accept-state.mjs','scripts/win-installed-files.mjs',
+    'scripts/win-installed-state.ps1','scripts/open-workspace.mjs','scripts/start.mjs','scripts/live-codex.mjs','启动班底.cmd')
   else if(trial!=='accept'&&trial!=='native')throw Error('构建输入用途不明')
   for(const folder of ['desktop','shared','src'])collect(folder,names)
   const rows={}

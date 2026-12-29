@@ -1,0 +1,90 @@
+{
+  "日期": "2026-12-29",
+  "范围": "Windows 本机当前用户，第三阶段独立新库，已脱敏。全部为脚本代操作，未作本人验收或正式发布。",
+  "版本": "0.2.1",
+  "首装": "0.2.0",
+  "入口": "Bandi Workspace",
+  "评审": "67-P4-第三阶段Windows发布评审.md",
+  "分组": {
+    "构建": "构建与安装.json",
+    "实装": "实装零发送.json",
+    "实测": "真实调用.json",
+    "开发及失败": "离线与故障.json",
+    "采样": "负载复算.json"
+  },
+  "驻留样本": "CzuUBW",
+  "精选遮罩图": {
+    "LvH1fD": [
+      "首次深色-1024.png"
+    ],
+    "1CEkzp": [
+      "总管与任务-1440.png",
+      "六项模型分工-1024.png"
+    ],
+    "9dcRzs": [
+      "同名目录与任职核对-1280.png",
+      "按次简报与优先级-1440.png"
+    ],
+    "zmPZyM": [
+      "同名单步独立暂停-1024.png"
+    ],
+    "xwnnGO": [
+      "深色任职问答核对-1024.png"
+    ],
+    "csSNdV": [
+      "成文冷启回查-1024.png"
+    ],
+    "wAwVeC": [
+      "缺任未知与仅调整展示顺序-1280.png"
+    ]
+  },
+  "说明": "截图列表为复核后选取的子集，摘要中的其余截图仅留在本机。复核不发题。",
+  "原件": {
+    "构建与安装.json": "bf59cda4a6d00fc8bd4923a4cb62cf3fd7778efa0f0a0cba33efffa71f21aa4c",
+    "真实调用.json": "29178e2aa34fa1b5ed88d29a405fd396279ff87f5ba5d3deab875916e5129530",
+    "离线与故障.json": "28d0742cfd8ac5280093150523314c155ac197743b84fe2ad9e382b04cd08d4d",
+    "性能/native-check-HGNMmC/summary.json": "85e0b669281c124f4708faedbc748ef97c88cefbe8a28a8b52cf4dbfc0017551",
+    "性能/native-check-HGNMmC/workspace-metrics.json": "b768df30547f0c25b29418fd9d4e42702056f73d06d69c5bcd17a46f647c3311",
+    "性能/native-check-7XlRBr/summary.json": "fcf52647264ec3f79e2713f2f35f55b3bae7c35ba539be6dc9f8aad349ffcecc",
+    "性能/native-check-7XlRBr/workspace-metrics.json": "e4d5bb67e2cee3f0499267f428f6cb6027462276100fb0d26abcefdeeaccb00d",
+    "性能/native-check-h2HLnV/summary.json": "a9c65c2632feb71be8bbe24a1180ec016c58597bb0bd05f3b540b307a09c9187",
+    "性能/native-check-h2HLnV/workspace-metrics.json": "5b66381a2f3cd6630f0267ce08e0010be02c85c2549b4f19d18e2012314de675",
+    "性能/native-check-AHU6lP/summary.json": "5055abc13ed19211c1eb33da43af797544951b9acfe18432b07323f09e680a2c",
+    "性能/native-check-AHU6lP/workspace-metrics.json": "08b0b1cbd3017ee993d6a0314faeb13889d99d4944886c06f9cf6c27b00e4ed2",
+    "性能/native-check-G0yCu0/summary.json": "65b18280e145b57fefe179ee9ad1c050f0c5c6700a27a96b5846cd6e178fe7bd",
+    "性能/native-check-G0yCu0/workspace-metrics.json": "ddb50fea05b44a8c726b06f084dc2b4efd083a3bf41089ab9e12b9732af21466",
+    "性能/native-check-3eyqkM/summary.json": "466038088b8fd41ac6266689c0e88dbc25bbcae1bcffb047c9c946ff799766e8",
+    "性能/native-check-3eyqkM/workspace-metrics.json": "9485dae14ee7616af6600588c41b57bdcc7d27cfc03ab6cd5a69a183a80d2e44",
+    "性能/native-check-8ydV4o/summary.json": "0477e069f8454c6eb198ceb306240074fdb7932daa9e44002206247b0f6cef10",
+    "性能/native-check-8ydV4o/workspace-metrics.json": "bdeed578f82264aa07e54c38e40e10cb24c280942226738d3cc7fdb89a36c52c",
+    "性能/native-check-voCKOF/summary.json": "9d13873cf895b47cef33171bac34a52961a8ba7b5067ca91e021b20db608cd5f",
+    "性能/native-check-voCKOF/workspace-metrics.json": "a98da40fa03ed6ec189207c32a11130a1f7282dcfcb1bdb83174830695cf553b",
+    "性能/native-check-IyioGW/summary.json": "98766bb95bf978c6885e5d96f2e271ec2878ca5b674bf0fe29442fadec5be556",
+    "性能/native-check-IyioGW/workspace-metrics.json": "c059bf5a679c469a37ac1e1558bc6ab59f9ee87bcc6a0100062600f7357cdda1",
+    "性能/native-check-Xpr1zu/summary.json": "4477ae2600e9a6cf6944b7ef37b7fdfe390c83bf0197292c19b7d901575fb41f",
+    "性能/native-check-Xpr1zu/workspace-metrics.json": "76e5ead584e8275f4b945e6b4dd1c7a8eb4757b2aea4b05f561c1031e3356f27",
+    "性能/native-check-G1elr5/summary.json": "0178228a9aa42cee391d6fd47dc210797b7a30443eab087cb8e886641c3d2a9e",
+    "性能/native-check-G1elr5/workspace-metrics.json": "0968e54779ad7c512d6710e907c18d206c4192db5e5955e80dfd3608e6d42319",
+    "性能/native-check-hg4ENE/summary.json": "ec0aad67c8f29e59308ac400e53d15513f7d3184eab26c143b140475c8074543",
+    "性能/native-check-hg4ENE/workspace-metrics.json": "b5d6a312b3d5b8b52c9a8e6f7270d81cf24aaae7b76c1483fd90c41b03b556da",
+    "性能/native-check-zbxR3h/summary.json": "46fe6e713da695990800eb79868fa874b2ad4f68afdc69d726c9ebe78ce4acfa",
+    "性能/native-check-zbxR3h/workspace-metrics.json": "aa2faac79f0548e036ea630df91db08e5ffee656bcb2a550f1d2cc74a3b9d320",
+    "性能/native-check-cSYuYc/summary.json": "ec00cd331be8b9f80e61280c698020f4cb82500986aaae5693a8293a3bf8413f",
+    "性能/native-check-cSYuYc/workspace-metrics.json": "236efc39acc1b6975ffe86d5a9744a2c9087b8e1e0a388165929a8cd24c214a4",
+    "性能/native-check-Bwzx9t/summary.json": "3ed756d02fc5189e844369a68d809e4a1adc8a2b44988ed8bb1112afc3653769",
+    "性能/native-check-Bwzx9t/workspace-metrics.json": "7de325af208c12b42ee74b990d3e0f5a6ccd896bf002330a213e6f49e6caa61b",
+    "性能/native-check-HIcyl3/summary.json": "111caad35767697ddd691d936441c678af0e3d9b19e85783d0ff95217fb19a84",
+    "性能/native-check-HIcyl3/workspace-metrics.json": "9593dec225f3f7c247591d52a0c98c8ab39364b006d841e34cb434b2828bf9d5",
+    "负载复算.json": "6c816489eddcfe7c83495d1c926af3f08980bf2afbd3476d45393f3bd106d0cc",
+    "截图/首次深色-1024.png": "588a3b6b6a79da9db38836f0b0ce76f3cd578bf108c006b96fa4dbf12ffee71f",
+    "截图/总管与任务-1440.png": "2b7e9918fbe66e972426d211d1c4b1bbf672a4a6ca9f49a5e93c3ef05be5f460",
+    "截图/六项模型分工-1024.png": "7a45c60ae77f2db0022b0a4d3eeb715066b70be8ab390fc1703a17fdef019ccf",
+    "截图/同名目录与任职核对-1280.png": "45a1ab5d23c2486681d807c9e3731bc780bcf0db423a20761b82f5aeaef95b2b",
+    "截图/按次简报与优先级-1440.png": "aba257e51eeba4fdfdfb45914ba2eda65628dc9214bfa889b73ada8ba6891166",
+    "截图/同名单步独立暂停-1024.png": "ec37274cc112fb9abcc8608918985e95d7426228d5ca2d2ca309d34f126ecf7c",
+    "截图/深色任职问答核对-1024.png": "709183ff644d23668cb92564fc734f5b047722a1f3391a4129f7cbba3ec3963b",
+    "截图/成文冷启回查-1024.png": "7e88d15bde93e3cd4edb99cf8803c6d1ced7d2f9e9fa37a380238bade748627b",
+    "截图/缺任未知与仅调整展示顺序-1280.png": "d23d9626a4eb3c277fb66cad2941c735b54808e46d8597d8ae77c48792fce7f7",
+    "实装零发送.json": "c1604941bede627cfada7cfd2812ae247600708e8ced96d20087e68c742fb89c"
+  }
+}

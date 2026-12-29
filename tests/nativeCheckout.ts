@@ -9,6 +9,7 @@ import {nativeCheckout} from '../desktop/nativeCheckout'
 import {directory} from '../desktop/projectIndex'
 import {Records} from '../desktop/records'
 import type {CheckoutOrigin} from '../shared/checkout'
+import './nativeOrganization'
 
 const windows={skip:process.platform!=='win32'}
 const name='字段说明.txt'

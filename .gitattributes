@@ -1,6 +1,9 @@
 # 核验回执与截图按原始字节计算摘要。不同批次的 LF、CRLF 均须保留，避免跨平台检出后失配。
 docs/evidence/p4-native-msi-checked/** -text
 docs/evidence/p4-native-workbench/** -text
+docs/evidence/p4-workspace/** -text
+docs/evidence/p4-workspace-msi-checked/** -text
+docs/evidence/p4-workspace-021-msi-checked/** -text
 docs/evidence/p4-w20/** -text
 docs/evidence/p4-w20-msi-checked/** -text
 docs/evidence/p4-w20-r[2-8]/** -text

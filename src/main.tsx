@@ -1,5 +1,6 @@
 import {lazy,Suspense,useEffect,useRef,useState,type ReactNode} from 'react'
 import {useEngineSettings} from './EngineSettings'
+import {useDraftLineBreak} from './useDraftLineBreak'
 import {AgentBoard,mainProject} from './AgentBoard'
 import {turnHint,type AgentStart} from '../shared/agent'
 import {chatTarget,cliEngines,roleLabels,workRoles,type ToolSettings,type CliEngine} from '../shared/local'
@@ -135,6 +136,11 @@ function Details({workspace:w,close,local,target}:{workspace:Workspace;close?:()
         {(['Codex','Antigravity'] as const).map(name=><div className="pair spread" key={name}>{name}
           <span className="pill a">{w.busy?'检查中':d?.tools[name]??'未知'}</span></div>)}
         <p className="explain">{d&&new Date(d.tools.checked).toLocaleTimeString()} · 仅检查本机命令入口</p></>}
+        {/* 两种隔离等级不能挤成同一行链接。先交代当前等级，再按独立按钮明确新建范围。 */}
+        {nativeWindows&&d&&<div className="detailMeta chatActions">
+          <button className="link" disabled={w.busy||!!w.error||w.running} onClick={()=>{close?.();void w.newChat()}}>新建空白对话</button>
+          {!protectedChat&&<button className="link" disabled={w.busy||!!w.error||w.running} onClick={requireIsolation}>新建对话并要求系统级隔离</button>}
+        </div>}
         {w.delivery?<div className="reference"><b>本题接收方</b><div>{w.delivery.recipient}</div>
           <div className="small">{w.delivery.model} · {w.delivery.version}</div></div>:
           !local&&!window.bandi.codex&&<details><summary>如何核对发送条件？</summary>未检测到工具时，请检查安装和 PATH。核对发送内容时会检查当前目标、范围权限和记忆隔离。</details>}
@@ -148,8 +154,8 @@ function useTaskCards(visible:boolean,epoch:number) {
   const [cards,setCards]=useState<TaskCard[]>([])
   useEffect(()=>{
     const query=window.organization
-    setCards([])
-    if (!visible||!query) return
+    // 后台刷新时先清空整列会让下方按钮在按下和松开间移位。离开、授权变化及读取失败仍立即撤下旧卡。
+    if (!visible||!query) {setCards([]);return}
     let active=''
     /** 用请求号区分失效通知前后的结果，失败时保留个人聊天，不显示过时的联系人。 */
     function load(background=false){
@@ -161,9 +167,9 @@ function useTaskCards(visible:boolean,epoch:number) {
         if (active===requestId) setCards(reply.requestId===requestId&&!reply.error?reply.cards??[]:[])
       }).catch(()=>{if (active===requestId) setCards([])})
     }
-    const release=window.onOrgChange?.(()=>load())
+    const release=window.onOrgChange?.((_id,keepPlan)=>load(keepPlan===true))
     const releaseQueue=window.onQueueChange?.(()=>load(true))
-    load()
+    load(true)
     return ()=>{active='';release?.();releaseQueue?.()}
   },[visible,epoch])
   return visible?cards:[]
@@ -236,10 +242,16 @@ function App() {
   const shell=useWorkbench(w)
   const {org,overview,nav,overlay}=shell
   const disabled=!!w.error||w.busy
-  // 分工只在隔离入口开放，个人问题仍走原聊天。新方案落库后才刷新任务卡。
+  // 主会话清稿约半秒后会自动保存，原先连带禁用已入库草案，恰好按下按钮会丢失点击。
+  // 仅允许独立的分工操作与个人草稿保存并行。切换、断线、主动发送及分工自身的在途保护保留。
+  const planBusy=disabled&&!(nativeWindows&&w.saving&&!w.error&&!w.sending&&!w.switching)
+  // 选好客户端后原来切换到另一套空项目列表，导致主会话无法跟进组织任务。两个视图订阅同一批工作卡。
   const [epoch,advance]=useState(0)
-  const hub=!agent&&!!window.organization&&!org&&!overview&&!shell.briefing&&!w.error&&!w.review&&!d?.project&&d?.title==='主会话'
+  const hub=(!agent||nativeWindows)&&!!window.organization&&!org&&!overview&&!shell.briefing&&!w.error&&!w.review&&
+    !d?.project&&d?.title==='主会话'&&d.isolation!=='system'
   const cards=useTaskCards(hub,epoch)
+  // 侧栏位置只在当前主窗内生效，重开或换聊天不恢复其他范围的记录。
+  const taskPosition=useRef<{chat:string,task:string,offset:number}|undefined>(undefined)
   // 本地待办数含运行中的回答。失联后无法继续确认进度，才把这些尝试一并提示为待核实。
   const unknown=(d?.pending??0)-(w.running&&!w.error?1:0)
   // 视口回到三栏时关闭模态层，避免隐藏抽屉继续截获键盘。
@@ -259,7 +271,7 @@ function App() {
   // 切换时移除原范围的全部详情，保留个人聊天的保存状态，避免跨范围复用草稿或附件。
   if (org&&window.organization) return <><div className="ambientBg" aria-hidden="true"/><div className="page">
     {header(shell.orgTitle)}
-    <Organization key={shell.visit} entry={org.entry} initialScope={org.scopeId} restore={org.restore}
+    <Organization key={shell.visit} entry={org.entry} initialScope={org.scopeId} restore={org.restore} createProject={org.createProject} tools={settings.tools}
       jump={org.jump} proof={org.proof} drafts={shell.drafts} nav={nav} back={shell.back} onScope={shell.setOrgTitle}/>{overlay}</div></>
   if (shell.briefing&&window.onInboxChange) return <><div className="ambientBg" aria-hidden="true"/><div className="page">
     {header('项目简报')}
@@ -267,8 +279,12 @@ function App() {
   if (overview&&window.onInboxChange) return <><div className="ambientBg" aria-hidden="true"/><div className="page">
     {header('工作总览')}
     <InboxPage nav={nav()} desk={shell.desk} compare={shell.showBrief}/>{overlay}</div></>
-  if(agent&&d&&settings.tools)return <><div className="ambientBg" aria-hidden="true"/><div className="page">
-    {header(scope)}<AgentFrame key={d.chatId} workspace={w} tools={settings.tools} navigation={nav()}/>{overlay}</div></>
+  if(agent&&d&&settings.tools){
+    const board=<AgentFrame key={d.chatId} workspace={w} tools={settings.tools} navigation={nav()}/>
+    return <><div className="ambientBg" aria-hidden="true"/><div className="page">
+      {header(scope)}{hub?<PlanSpace entry="hub" hub={{cards,taskPosition,enter:shell.openTask,overview:shell.showHome}}
+        changed={()=>advance(n=>n+1)} disabled={planBusy}>{board}</PlanSpace>:board}{overlay}</div></>
+  }
   return <><div className="ambientBg" aria-hidden="true"/><div className={'page'+(collapsed?' collapsed':'')}>
     {header(scope)}
     <div className="frame">{window.organization?nav():<nav className="side col">
@@ -325,7 +341,7 @@ function App() {
           <CodexVerification request={window.bandi.codex} running={w.running} disabled={disabled||w.running}
             reviewExpiry={w.delivery?.expiresAt} closeReview={w.closeReview}/>)}
         <div className="compose">
-        <Materials key={d.chatId} workspace={w} projectEnabled={local&&!!settings.tools&&w.mainChat&&!d.project}/>
+        <Materials key={d.chatId} workspace={w} projectEnabled={!nativeWindows&&local&&!!settings.tools&&w.mainChat&&!d.project}/>
         <Composer workspace={w} tools={settings.tools} unavailable={local?!!blocked||d.isolation==='system'||!destination&&!version:!!d.project} command={command}/>
       </div><div className="center hint" role="status">{w.reason||(d.isolation==='system'?'仅核对本机原稿和选区':w.running&&!w.error?
         '回答中，可继续编辑下一题':local?(blocked?'当前只保存草稿':nativeWindows?'Enter 核对 · Alt + Enter 换行':'Enter 发送 · Option / Alt + Enter 换行'):'发送前请核对资料、接收方和本次权限')}</div></div>}
@@ -347,6 +363,7 @@ function App() {
 /** 用 workspace（Workspace）和 tools（可选 ToolSettings）渲染输入区。unavailable（boolean）标记引擎缺失，command（可选 AgentStart）派发主会话任务。 */
 function Composer({workspace:w,tools,unavailable,command}:{workspace:Workspace;tools?:ToolSettings;unavailable:boolean;command?:AgentStart}) {
   const d=w.data!,draft=w.draft!
+  const lineBreak=useDraftLineBreak(w.update)
   const disabled=!!w.error||w.busy
   const direct=!!window.bandi.tools
   const role=workRoles.find(name=>name===draft.engine)
@@ -368,12 +385,9 @@ function Composer({workspace:w,tools,unavailable,command}:{workspace:Workspace;t
         if (direct && event.key==='Enter' && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
           event.preventDefault()
           if (locked || event.repeat) return
-          if (event.altKey) {
-            const input=event.currentTarget
-            if (input.value.length-(input.selectionEnd-input.selectionStart)>=input.maxLength) return
-            input.setRangeText('\n',input.selectionStart,input.selectionEnd,'end')
-            w.update({body:input.value})
-          } else if (canSend) {
+          // 受控草稿在重绘后恢复选区，避免撤掉换行再切换客户端时带回已删除的换行。
+          if (event.altKey) lineBreak(event.currentTarget)
+          else if (canSend) {
             // 资料页按 Enter 只展示原稿与实际选段，防止绕过既有确认按钮或刷新刚过期的查验。
             if(nativeWindows){if(!w.busy&&!w.review)check()}
             else void w.send(command)

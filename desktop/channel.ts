@@ -108,6 +108,9 @@ export class Channel {
     // 下方仍核视图、修订和项目归属。未注册管理器的旧问答及验收包不能借共享协议创建任务。
     if(action.op==='agent'&&(!this.records.projects||!this.records.agents))throw Error('INVALID_REQUEST')
     const local=nativeTools&&!!this.records.projects
+    // 新工作区的项目只能经组织事务登记。旧个人目录通道会绕过负责人、分工和任务授权，故在服务边界拒绝。
+    if(this.records.nativeWork&&(action.op==='project.add'||action.op==='project.remove'||action.op==='source.pick'&&action.project))
+      throw Error('SCOPE_DENIED')
     if(!local&&(action.op==='project.add'||action.op==='project.remove'||action.op==='source.pick'&&action.project||
       action.op==='draft.save'&&['Gemini','development','review'].includes(action.engine)))throw Error('INVALID_REQUEST')
     if (action.op==='workspace.open') {
@@ -142,7 +145,7 @@ export class Channel {
          WHERE r.id=? AND r.scope=? AND r.chat=? AND (h.requestId IS NULL OR
            (h.scope=r.scope AND h.chat=r.chat AND h.bot=? AND h.permission=? AND h.skill=? AND h.skillRevision=?))`)
         .get(action.lookup,scopeId,chatId,current.botId,current.permission,current.skill,current.skillRevision):undefined
-      // Windows 仅在个人问答显示本题选择，不能据此借用下方 chat.create 的验收入口。
+      // 能否勾选本题记忆单独判断。普通新库的空白会话无需引擎，专用验收仍沿用原创建范围。
       const selectable=personalSelectionEnabled(this.records)||nativePersonalSelectionEnabled(this.records,current)
       const capability=selectable?{memorySelection:true as const}:{}
       const answer:Answer={...capability,requestId,viewId,history,snapshot:this.records.snapshot(action),accepted:found?Number(found.revision):undefined}
@@ -171,7 +174,8 @@ export class Channel {
       return {requestId,viewId,agent}
     }
     if (action.op==='chat.create') {
-      if (paths.length||!personalSelectionEnabled(this.records)) throw Error('SCOPE_DENIED')
+      // 创建空对话是本机操作，与是否选中了 Codex 或某条个人记忆无关。旧版仍只认原来的能力。
+      if (paths.length||!this.records.nativeWork&&!personalSelectionEnabled(this.records)) throw Error('SCOPE_DENIED')
       this.questions.reset()
       return this.createChat(action)
     }

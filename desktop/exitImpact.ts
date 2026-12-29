@@ -222,7 +222,7 @@ export function exitImpact(records:Records):ExitImpact {
     const {db}=records
     const appId=db.prepare('PRAGMA application_id').get()?.application_id
     // 个人预览没有组织表。拒绝未登记类型，不能捕获缺表错误后用零掩盖无法确定的退出影响。
-    if (appId!==0x42445031&&appId!==0x42445032&&!isApprovalStore(db)) throw Error('DATABASE_CONFLICT')
+    if (appId!==0x42445031&&appId!==0x42445032&&!isApprovalStore(db)&&!records.nativeWork) throw Error('DATABASE_CONFLICT')
     personal(db,impact)
     if (appId===0x42445031) return impact
     // 任职提问不在个人尝试或项目队列中，原先退出时会漏报。只计独立登记且未收到定稿的本任期提问。

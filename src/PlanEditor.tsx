@@ -167,7 +167,7 @@ export function PlanEditor({model,send,close,busy,onSupplement,revoked,countedRe
     </>
     if(review)return <>
       {history&&current&&<Versions versions={versions} value={current} set={setVersion}/>}
-      <Snapshot review={review} base={base} rules={!approved&&!busy&&!revoked&&!dirty&&!abandon&&!supplement?
+      <Snapshot review={review} context={model.context} base={base} rules={!approved&&!busy&&!revoked&&!dirty&&!abandon&&!supplement?
         rulesForPreview(model,ruleSource):undefined}/>
     </>
     // 记录始终绑定原版步骤，版本冲突后必须重核并再次勾选，不能沿用过期的序号。

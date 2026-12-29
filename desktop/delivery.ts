@@ -4,10 +4,12 @@ import {claimHistory,finishHistory,historyPage,pendingReceipt,recordEvent} from 
 import type {PreparedInput} from './input'
 import {textInput} from './readonly'
 import type {Address,Records} from './records'
+import {trackPersonalUsage,type UsageCallbacks} from './nativePersonalUsage'
 
 export type Job={scopeId:string;chatId:string;attemptId:string;requestId:string}
-export type Transport=(packet:ReturnType<typeof textInput>,emit:(text:string)=>void,stop?:AbortSignal)=>Promise<{text:string;citations:number[]}>
-type Flight={job:Job;seq:number;stop:AbortController}
+export type Transport=(packet:ReturnType<typeof textInput>,emit:(text:string)=>void,stop?:AbortSignal,
+  stats?:UsageCallbacks)=>Promise<{text:string;citations:number[]}>
+type Flight={job:Job;seq:number;stop:AbortController;usage?:ReturnType<typeof trackPersonalUsage>}
 
 // 适配器只能报告文本与引用。先拒绝额外动作，再交给历史模块按受理时的资料编号核对。
 const answer=z.strictObject({text:z.string(),citations:z.array(z.int().positive())})
@@ -37,7 +39,9 @@ export class Delivery {
     // 在同步边界投影，后续切换聊天或修改调用参数不能影响归属和发送内容。
     const packet=textInput(input)
     if (!claimHistory(this.records,job,input,expiresAt)) return
-    const flight={job,seq:0,stop:new AbortController()}
+    // 原问答领取才允许建立观测。旧演练、单纯预览和已经领取过的重放不创建当前工作库的调用记录。
+    const usage=this.records.nativeWork?trackPersonalUsage(this.records.db,job,packet):undefined
+    const flight={job,seq:0,stop:new AbortController(),usage}
     this.active.set(attemptId,flight)
     void this.run(flight,packet,transport)
   }
@@ -84,6 +88,7 @@ export class Delivery {
     if (this.active.get(job.attemptId)!==flight || flight.stop.signal.aborted) return
     try {
       if (recordEvent(this.records,{...job,kind:'delta',seq:seq+1,text})) {
+        if(text.trim())flight.usage?.first()
         flight.seq++
         return
       }
@@ -98,7 +103,7 @@ export class Delivery {
     const {job}=flight
     let raw:unknown
     try {
-      raw=await transport(packet,text=>this.append(flight,text),flight.stop.signal)
+      raw=await transport(packet,text=>this.append(flight,text),flight.stop.signal,flight.usage?.callbacks)
     } catch (error) {
       // 仅识别约定错误，客户端异常原文不写入历史。
       const code=error instanceof Error?error.message:''
@@ -115,6 +120,9 @@ export class Delivery {
       // 规范化回执必须覆盖所有已接收片段，来源仅从原选区反查。
       const output=[{type:'message',state:'completed',...answer.parse(raw)}]
       if (finishHistory(this.records,job,flight.seq+1,{...job,output})) {
+        // 无增量而只有定稿时，首段时间只能标为收到终稿的时刻。封存后忽略已结束调用的迟到观测。
+        flight.usage?.first(true)
+        flight.usage?.close()
         this.active.delete(job.attemptId)
         return
       }
@@ -129,6 +137,7 @@ export class Delivery {
     const {job,seq}=flight
     if (this.active.get(job.attemptId)!==flight) return
     this.active.delete(job.attemptId)
+    flight.usage?.close()
     // 仍在跟踪且信号已撤销，说明用户主动停止了本机问答。仅证明本地已停止收件。
     if (flight.stop.signal.aborted) state='stopped'
     flight.stop.abort()

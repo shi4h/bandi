@@ -43,8 +43,8 @@ export function userProfile(workbench) {
   if (mac&&relative(base,realpathSync.native(base))) throw Error('PROFILE')
   // Windows 原生工作台首次启用单独目录。绝不打开原实装验收、过往中转或用户其他应用的库。
   const native=workbench&&process.platform==='win32'
-  const profile=join(base,native?'Bandi-Native-Workbench-v1':workbench?'Bandi-Workbench-Fiction-v1':'Bandi-Codex-Fiction-v1')
-  const scope=native?'bandi-native-workbench-1':workbench?'bandi-workbench-fiction-1':'bandi-codex-fiction-1'
+  const profile=join(base,native?'Bandi-Workspace-Dev-v1':workbench?'Bandi-Workbench-Fiction-v1':'Bandi-Codex-Fiction-v1')
+  const scope=native?'bandi-workspace-dev-1':workbench?'bandi-workbench-fiction-1':'bandi-codex-fiction-1'
   return checkedProfile({profile,scope,workbench,create:true})
 }
 
@@ -54,19 +54,20 @@ export function installedProfile(requested,create=false) {
   const base=process.env.LOCALAPPDATA
   if(process.platform!=='win32'||!base||!isAbsolute(base)||!lstatSync(base).isDirectory()||
     relative(base,realpathSync.native(base)))throw Error('PROFILE')
-  const fixed=join(base,'Bandi-Native-Desktop-v1')
+  const fixed=join(base,'Bandi-Workspace-Desktop-v1')
   if(requested===fixed||create&&requested===undefined)
-    return checkedProfile({profile:fixed,scope:'bandi-native-desktop-1',workbench:true,create})
+    return checkedProfile({profile:fixed,scope:'bandi-workspace-desktop-1',workbench:true,create})
   // 同一个安装件接受 Electron 的隔离资料目录，核实本批目录名、物理根和标记。不能把任意历史库作为临时资料。
   const root=tmpdir(),profile=join(root,'profile')
   if(!/^native-check-[a-zA-Z0-9]{6}$/.test(basename(root))||requested!==profile||
     !lstatSync(root).isDirectory()||relative(root,realpathSync.native(root)))throw Error('PROFILE')
-  return checkedProfile({profile,scope:'bandi-native-isolated-1',workbench:true,create:false})
+  return checkedProfile({profile,scope:'bandi-workspace-isolated-1',workbench:true,create:false})
 }
 
 /** 仅在已核定的 profile 上绑定本产品 scope。create 表示首次正常启动，隔离测试须预建标记，不接受其他工作区。 */
 function checkedProfile({profile,scope,workbench,create}) {
-  const db=workbench?'bandi-p2.sqlite':'bandi-p1.sqlite'
+  // 新旧版标记、库名和物理目录各自独立，不能通过替换主库或 SQLite 辅助文件读入旧资料。
+  const db=scope.startsWith('bandi-workspace-')?'bandi-workspace.sqlite':workbench?'bandi-p2.sqlite':'bandi-p1.sqlite'
   const marker=join(profile,'fiction.scope')
   if (create&&!existsSync(profile)) {
     mkdirSync(profile,{mode:0o700})

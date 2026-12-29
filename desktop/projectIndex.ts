@@ -93,12 +93,24 @@ export function listCandidates(parent:string):Candidate[]{
   return directorySelection(parent).candidates
 }
 
-/** 拒绝相对目录和被排除的祖先，避免直接选择目录时绕过父层过滤。 */
+/** 只核对此次选择在 Windows 上经过的路径。先查上级再查末级，防止旧仓被移走后沿目录联接探测替身。 */
+function checkAncestors(local:string){
+  let current=parse(local).root
+  for(const part of local.slice(current.length).split(sep)) {
+    current=join(current,part)
+    const info=lstatSync(current,{throwIfNoEntry:false})
+    if(!info?.isDirectory()||info.isSymbolicLink())throw Error('SOURCE_CHANGED')
+  }
+}
+
+/** 拒绝相对目录和被排除的祖先。Windows 原生选择与索引重扫共用逐级检查，返回经核对的本地绝对路径。 */
 export function resolveLocal(path:string){
   if(!isAbsolute(path)||(process.platform==='win32'&&!/^[a-z]:[\\/][^:]+$/i.test(path)))throw Error('SOURCE_CHANGED')
   const local=resolve(path)
   const names=local.slice(parse(local).root.length).split(sep)
   if(names.some(excludedName))throw Error('SOURCE_CHANGED')
+  // 旧逻辑在 realpath 前先读取末级；上级被换成联接时，即使最终拒绝也已越过选定范围。
+  if(process.platform==='win32')checkAncestors(local)
   return local
 }
 

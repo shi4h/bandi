@@ -6,7 +6,7 @@ import {isDeepStrictEqual} from 'node:util'
 import {verifyInstalledFiles} from './win-installed-files.mjs'
 import {acceptanceArchive} from './win-msi.mjs'
 import {msiFolder,msiSwitch} from './win-msi-files.mjs'
-import {acceptanceApp,acceptanceRoles} from './win-portable.mjs'
+import {acceptanceApp,acceptanceRoles,productVersion} from './win-portable.mjs'
 
 const here=dirname(fileURLToPath(import.meta.url))
 
@@ -19,7 +19,7 @@ export function validateAcceptanceRegistration(registration,{report,manifest},tr
   const {msiSha256,version}=proof,components=manifest.files.length
   const expected={product,version,msiSha256,productState:5,featureState:3,perUser:true,components}
   // 同版号的试用包不能凭件数一致借用登记。版本、目录、完整摘要和实际组件标记须同时对应。
-  if(version!=='0.1.0'||version!==manifest.version||proof.root!=='LocalAppDataFolder/'+folder||
+  if(version!==productVersion(trial)||version!==manifest.version||proof.root!=='LocalAppDataFolder/'+folder||
      typeof msiSha256!=='string'||!/^[a-f0-9]{64}$/.test(msiSha256)||components<1||components>1024||
      proof.files!==components||proof.verified!==components||!isDeepStrictEqual(registration,expected))
     throw Error('当前用户验收登记与原包不符')
@@ -135,11 +135,18 @@ export function inspectNativeWorkbench() {
   return inspectProduct('native')
 }
 
+/** 第三阶段只接受当前用户并排安装的本件产品。旧登记、清单或历史启动参数均不能代替。 */
+export function inspectWorkspace(){
+  if(arguments.length)throw Error('工作台核验不接受外部参数')
+  return inspectProduct('workspace')
+}
+
 // 只读命令的目标固定绑定到各自入口，新增代次不能通过数组次序改变已有核验对象。
 const inspections=new Map([
   ['--w20',inspectFirstCandidate],['--w20-r2',inspectCandidate],['--w20-r3',inspectThirdCandidate],
   ['--w20-r4',inspectFourthCandidate],['--w20-r5',inspectFifthCandidate],['--w20-r6',inspectSixthCandidate],
-  ['--w20-r7',inspectSeventhCandidate],['--w20-r8',inspectEighthCandidate],['--native',inspectNativeWorkbench]
+  ['--w20-r7',inspectSeventhCandidate],['--w20-r8',inspectEighthCandidate],['--native',inspectNativeWorkbench],
+  ['--workspace',inspectWorkspace]
 ])
 
 /** 只解析命令行用途 flags，返回固定核验函数。无参保留 W19，任何不明或混合用途都在查登记前拒绝。 */

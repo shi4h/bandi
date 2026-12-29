@@ -1,8 +1,8 @@
-import {spawnSync} from 'node:child_process'
+import {spawn,spawnSync,type ChildProcess} from 'node:child_process'
 import {lstatSync,mkdtempSync,readlinkSync,realpathSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {basename,dirname,join} from 'node:path'
-import type {CliEngine} from '../../shared/local'
+import {cliEngines,type CliEngine} from '../../shared/local'
 import type {Client} from './cliSession'
 
 type Site={root:string;alias?:string}
@@ -102,52 +102,167 @@ function programs(env:ReturnType<typeof environment>) {
   return [...all,...native]
 }
 
-/** 在临时目录 root 运行绝对路径 file 的唯一版本命令。前缀 prefix 仅供固定 JS，拒绝超时、警告和非单行结果。 */
-function probe(file:string,prefix:string[],root:string,system:ReturnType<typeof environment>) {
-  const env={...system,USERPROFILE:root,HOME:root,APPDATA:root,LOCALAPPDATA:root,TMP:root,TEMP:root,TMPDIR:root,
-    GEMINI_CLI_NO_RELAUNCH:'1',NO_UPDATE_NOTIFIER:'1',CI:'1'}
-  const run=spawnSync(file,[...prefix,'--version'],{cwd:root,env,windowsHide:true,shell:false,encoding:'utf8',
-    timeout:6000,maxBuffer:8192,stdio:['ignore','pipe','pipe']})
-  if(run.status!==0||run.signal||run.error||run.stderr||!run.stdout||run.stdout.length>128)throw Error('CLIENT')
-  return run.stdout.replace(/\r?\n$/,'')
+type Probe={file:string;args:string[];cwd:string;env:NodeJS.ProcessEnv}
+type Batch={until:number;cancel?:AbortSignal}
+const probeLimit=6000
+
+/** Windows 同步核验和工作台共用同一套候选。按原安装优先级分组，不因更快的次选程序先返回就改用它。 */
+function candidates() {
+  if(process.platform!=='win32')return []
+  try {
+    const system=environment(),all=programs(system)
+    return cliEngines.map(engine=>({engine,system,choices:all.filter(program=>program.engine===engine)}))
+  } catch {return []} // 启动环境无法核实，不从当前工作目录或其他配置推测程序。
 }
 
-/** 在新空目录核对 program 的宿主及引擎版本。只保留本机身份和固定前缀，任何输出或目录异常均不向窗口回显。 */
-function inspect(program:Program,system:ReturnType<typeof environment>):Client {
+/** 建立本次 program 的受限版本查询。两个入口共用临时目录、固定参数、版本规则和不可跨次复用的文件身份。 */
+function inspection(program:Program,system:ReturnType<typeof environment>) {
   const {engine,file,entry}=program,original=stamp(program)
-  const root=mkdtempSync(join(directory(tmpdir()),'bandi-client-version-'))
-  try {
-    const prefix=entry?[entry]:[]
-    if(entry) {
-      const node=probe(file,[],root,system)
-      // 宿主和脚本必须同时有效，不能把 Node 版本当成 Gemini 的安装证明。
-      if(!node.startsWith('v')||!version.test(node.slice(1))||stamp(program)!==original)throw Error('CLIENT')
-    }
-    const raw=probe(file,prefix,root,system)
+  const parent=directory(tmpdir()),cwd=mkdtempSync(join(parent,'bandi-client-version-'))
+  const created=lstatSync(cwd,{bigint:true})
+  const env={...system,USERPROFILE:cwd,HOME:cwd,APPDATA:cwd,LOCALAPPDATA:cwd,TMP:cwd,TEMP:cwd,TMPDIR:cwd,
+    GEMINI_CLI_NO_RELAUNCH:'1',NO_UPDATE_NOTIFIER:'1',CI:'1'}
+  const prefix=entry?[entry]:[]
+  const host:Probe|undefined=entry?{file,cwd,env,args:['--version']}:undefined
+  const command:Probe={file,cwd,env,args:[...prefix,'--version']}
+
+  /** Node 版本必须带 v 且宿主、脚本仍是原件，才能继续核对固定的 Gemini 入口。 */
+  function verifyHost(raw:string) {
+    if(!raw.startsWith('v')||!version.test(raw.slice(1))||stamp(program)!==original)throw Error('CLIENT')
+  }
+  /** 取回引擎自身的版本，并提供可继续核对原安装身份的只读客户端。任何警告、附加行或替换都不能视作成功。 */
+  function client(raw:string):Client {
     const value=engine==='Codex'?raw.match(/^codex-cli (.+)$/)?.[1]:raw
     if(!value||!version.test(value)||stamp(program)!==original)throw Error('CLIENT')
-    // 只给业务通道最小环境。握手、出站及接收时复查身份，程序被替换、移动或卸载时原核对失效。
+    // 业务通道只继承受限登录环境。握手、出站及接收继续核对程序、脚本和 NVM 活动版本。
     const env=entry?{...system,GEMINI_CLI_NO_RELAUNCH:'1'}:{...system}
     const current=()=>{try{return stamp(program)===original}catch{return false}}
     Object.freeze(prefix)
     return Object.freeze({engine,file,version:value,env:Object.freeze(env),current,...(entry?{prefix}:{})})
-  } finally {
-    rmSync(root,{recursive:true,force:true})
+  }
+  /** 清理只属于本次候选的空白登录区。等待版本回执期间不写真实用户目录。 */
+  function close() {
+    // 子进程退出后再查原目录。遇到连接点、换盘或同名替换时不能递归删除新位置。
+    if(dirname(directory(cwd)).toLowerCase()!==parent.toLowerCase())throw Error('CLIENT')
+    const current=lstatSync(cwd,{bigint:true})
+    if(!created.ino||current.dev!==created.dev||current.ino!==created.ino)throw Error('CLIENT')
+    rmSync(cwd,{recursive:true,force:true})
+  }
+  return {host,command,verifyHost,client,close}
+}
+
+/** 仅去除结尾一个换行。拒绝空输出、长输出或多余文本，不能把包装脚本的日志误认成有效版本。 */
+function line(raw:string) {
+  if(!raw||raw.length>128)throw Error('CLIENT')
+  return raw.replace(/\r?\n$/,'')
+}
+
+/** 离线同步核验沿用原返回形状。工作台的首次读取和手动检测统一走下方带批次期限的异步入口。 */
+function probeSync({file,args,cwd,env}:Probe) {
+  const run=spawnSync(file,args,{cwd,env,windowsHide:true,shell:false,encoding:'utf8',
+    timeout:probeLimit,maxBuffer:8192,stdio:['ignore','pipe','pipe']})
+  if(run.status!==0||run.signal||run.error||run.stderr)throw Error('CLIENT')
+  return line(run.stdout)
+}
+
+/** 仅通过本次查询取得的子进程句柄停止。Windows 退出通知可能迟到，有限等待后放弃回执，不按名称或进程号补杀。 */
+function stopProbe(child:ChildProcess,closed:()=>void) {
+  if(child.exitCode!==null||child.signalCode!==null)return closed()
+  let finished=false
+  const timer=setTimeout(release,300)
+  /** 原进程已退出或短暂收尾期已过。无论先收到哪种通知，都只释放本次探测一次。 */
+  function release() {
+    if(finished)return
+    finished=true
+    clearTimeout(timer)
+    closed()
+  }
+  child.once('close',release)
+  try {child.kill()} catch { /* 原句柄已不可用，不能重新查找其他同名进程。 */ }
+  child.stdout?.destroy()
+  child.stderr?.destroy()
+}
+
+/** 在截止时间前等一个只读版本回执。原先逐个 spawnSync 占住服务，冷启或重扫时连本地项目列表也要等客户端退出。 */
+function probe({file,args,cwd,env}:Probe,{until,cancel}:Batch):Promise<string> {
+  return new Promise((resolve,reject)=>{
+    if(cancel?.aborted||performance.now()>=until)throw Error('CLIENT')
+    // 不执行 shell 或包装命令，不打开输入管道。所有候选、Node 和固定入口共享本批剩余时间。
+    const child=spawn(file,args,{cwd,env,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe']})
+    const timer=setTimeout(fail,Math.max(1,until-performance.now()))
+    let done=false,raw=''
+    /** 非法输出或超时即放弃当前候选。迟到的退出事件不能再注册客户端，也不回显外部诊断内容。 */
+    function fail() {
+      if(done)return
+      done=true
+      clearTimeout(timer)
+      cancel?.removeEventListener('abort',fail)
+      stopProbe(child,()=>reject(Error('CLIENT')))
+    }
+    cancel?.addEventListener('abort',fail,{once:true})
+    child.on('error',fail)
+    child.stderr.on('error',fail).on('data',fail)
+    child.stdout.on('error',fail).on('data',chunk=>{
+      // 版本只接受短单行，超过长度即终止，防止不可控输出一直占用内存。
+      if(done)return
+      if(raw.length+chunk.length>128)return fail()
+      raw+=chunk.toString('utf8')
+    })
+    child.once('close',(status,signal)=>{
+      // close 已收到完整输出。即使计时器还在队列里，也不能接受本批期限以外的回执。
+      if(done)return
+      if(status!==0||signal||!raw||cancel?.aborted||performance.now()>=until)return fail()
+      done=true
+      clearTimeout(timer)
+      cancel?.removeEventListener('abort',fail)
+      resolve(line(raw))
+    })
+  })
+}
+
+/** 保留同步版本核验入口供独立检查使用。同类安装只取优先顺序中的第一项合格结果。 */
+export function discoverWindowsClients():Map<CliEngine,Client> {
+  const clients=new Map<CliEngine,Client>()
+  for(const {engine,choices,system} of candidates()) {
+    for(const program of choices) {
+      try {
+        const check=inspection(program,system)
+        let client:Client
+        try {
+          if(check.host)check.verifyHost(probeSync(check.host))
+          client=check.client(probeSync(check.command))
+        } finally {check.close()}
+        // 清理时才发现目录被替换，同样不能把该候选交给调用方。
+        clients.set(engine,client)
+        break
+      } catch { /* 未经核验的文件、版本和错误详情不离开宿主。 */ }
+    }
+  }
+  return clients
+}
+
+/** 对一个引擎按原顺序核验。并发只发生在不同引擎间，单一安装的程序和脚本仍须逐项通过。 */
+async function detect({system,choices}:ReturnType<typeof candidates>[number],batch:Batch) {
+  for(const program of choices) {
+    if(batch.cancel?.aborted||performance.now()>=batch.until)break
+    try {
+      const check=inspection(program,system)
+      try {
+        if(check.host)check.verifyHost(await probe(check.host,batch))
+        return check.client(await probe(check.command,batch))
+      } finally {check.close()}
+    } catch { /* 缺失、超时、版本异常或被替换时只跳过该候选，不影响其他引擎。 */ }
   }
 }
 
-/** 按 Windows 启动环境检测本机 CLI，返回引擎到客户端的映射。缺失或身份不明时不提供入口，不尝试登录。 */
-export function discoverWindowsClients():Map<CliEngine,Client> {
+/** Windows 工作台在一次本地请求的期限内并行查版本，不读取客户端账号。返回前重验先完成的原件，拒绝等待中的替换。 */
+export async function discoverWindowsClientsAsync(cancel?:AbortSignal):Promise<Map<CliEngine,Client>> {
   const clients=new Map<CliEngine,Client>()
-  if(process.platform!=='win32')return clients
-  try {
-    const system=environment(),candidates=programs(system)
-    for(const engine of ['Codex','Antigravity','Gemini'] as const) {
-      for(const program of candidates) {
-        if(program.engine!==engine)continue
-        try {clients.set(engine,inspect(program,system));break} catch { /* 路径、错误和版本原文不得离开宿主。 */ }
-      }
-    }
-  } catch { /* 启动目录不完整时保留草稿，不从工作目录或中转配置推测其他程序。 */ }
+  if(cancel?.aborted)return clients
+  const batch={until:performance.now()+probeLimit,cancel}
+  const results=await Promise.all(candidates().map(group=>detect(group,batch)))
+  // 关窗后不能将先到的部分结果注册进已释放的服务。
+  if(cancel?.aborted)return clients
+  for(const client of results)if(client?.current())clients.set(client.engine,client)
   return clients
 }

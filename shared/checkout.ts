@@ -26,8 +26,8 @@ export type CheckoutAnswer={
   preview?:CheckoutText,git?:CheckoutGit,patch?:CheckoutPatch,invalidRoot?:boolean
 }
 
-// 原生项目不需要组织索引与任职。页面只使用同一套目录显示字段，实际根和授权由服务重新取得。
-export type CheckoutResource=Pick<import('./org').Resource,'id'|'name'|'path'|'overlap'|'available'>
+// 索引过期与物理根失效分开。本人可看已绑定原件的即时变更，任务和任职不能将这一资格当作新索引。
+export type CheckoutResource=Pick<import('./org').Resource,'id'|'name'|'path'|'overlap'|'available'|'needsRefresh'>
 
 // Windows 本机项目和旧文件演练共用三个固定入口。终端键盘输入不经过工作服务、组织请求或 Bot 消息。
 declare global {interface Window {

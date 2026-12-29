@@ -31,7 +31,7 @@ type WorkInput = {
   requiresDeliveryPostId?:string; approvalId?:string; resourceIds?:string[]; dependsOn?:string[]
   preserveBlock?:boolean
 }
-type Loss = {postId:string}|{resourceId:string;postId?:string}
+type Loss = {postId:string}|{resourceId:string;postId?:string;refreshed?:true}
 type Cause = Loss|{withdraw:string}
 export const workLabels={waiting:'等待中',running:'执行中',done:'已完成',paused:'已暂停',unknown:'待核实',withdrawn:'已撤回'} as const
 type Step = Pick<WorkView,'id'|'title'|'postId'|'reason'> & {
@@ -116,7 +116,8 @@ function stop(step:Step & {directLoss:number},cause:Cause):Step {
   if (step.state==='running'||step.state==='unknown')
     return {...step,state:'unknown',reason:'执行结果待核实，不能自动重试。'}
   // 组织页不能替用户确认新方案。只说明当前阻碍及重开前需要的决定。
-  const lost='resourceId' in cause?'所需目录不可用':'所需任职已撤销'
+  // 更新后的目录仍然可用，受影响的是按旧档案确认的分工。明确区分原件失效与用户主动重扫，避免误导用户解绑。
+  const lost='resourceId' in cause?(cause.refreshed?'所需目录索引已更新':'所需目录不可用'):'所需任职已撤销'
   const reason=step.directLoss?lost:'前序已受阻或撤回'
   return {...step,state:'paused',reason:reason+'，可撤回或重新核对分工并确认。'}
 }

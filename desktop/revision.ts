@@ -8,7 +8,7 @@ import {exportResult} from './exportLedger'
 import {appendDocument,compareDocuments,readDocument} from './document'
 import {decideFeedback,feedbackStatus,respondToFeedback,returnDocument} from './feedback'
 import {documentStep,simulateStep,type Simulator} from './step'
-import type {DocumentTarget} from './providers/liveDocument'
+import type {DocumentTarget} from './providers/documentChannel'
 
 export type RevisionAction=Extract<Action,{op:'task.version'|'task.edit'|'task.return'|'task.decide'|'task.allow'|'task.store'}>
 type Redo=Extract<Action,{op:'task.redo'}>

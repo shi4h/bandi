@@ -1,8 +1,10 @@
 import {planForm,type PlanContext,type PlanForm,type PlanReview,type PlanSnapshot,type PlanStep} from '../shared/planRules'
+import {orgLabel,orgSourceLabel} from '../shared/orgLabels'
 
 type Member=PlanContext['posts'][number]
 type Post=PlanSnapshot['posts'][number]
 type ChangeSet={changes:string[],affected:string[]}
+type PlanNames=Pick<PlanSnapshot,'posts'|'resources'>
 
 // 只允许向窗口传回这里的固定业务提示，底层异常或来自其他范围的数据不得拼接到原因中。
 export class PlanRuleError extends Error {}
@@ -77,6 +79,38 @@ function stepOrder(steps:PlanStep[],actors:Map<string,string>){
   return [...completed.keys()]
 }
 
+/** 规则只能由该任职主动选择。确认快照记录当时的正文和时间，撤销后不得用旧文本继续出站。 */
+function selectedRules(context:PlanContext,form:PlanForm) {
+  const selected:NonNullable<PlanSnapshot['rules']>=[]
+  for(const step of form.steps){
+    const used=new Set<string>()
+    for(const choice of step.rules??[]){
+      const rule=context.rules?.find(r=>r.id===choice.id&&r.postId===step.postId)
+      if(!context.native||!rule||used.has(choice.id))throw new PlanRuleError('项目规则已失效、重复或不属于执行者，请重新选择。')
+      used.add(choice.id)
+      selected.push({...choice,key:step.key,body:rule.body,confirmed:rule.confirmed})
+    }
+  }
+  return selected
+}
+
+/** 开发许可仅对现有原件生效。提前拒绝不能履行的研发组合，避免排队或计费后才知道需要另一任职或目录。 */
+function validateDevelopment(context:PlanContext,form:PlanForm){
+  if(!context.native)return
+  const developers=form.steps.filter(s=>s.skill==='代码开发')
+  if(!developers.length)return
+  const writer=developers[0]
+  if(context.scope.kind!=='project'||developers.length!==1||writer.resourceIds.length!==1||
+    (writer.override||member(context,writer.postId).engine)!=='Codex')
+    throw new PlanRuleError('每项研发交付需要一名 Codex 开发者和一个已授权的项目目录。多目录分析请选择只读能力。')
+  // 复核不沿用开发者的客户端、聊天或权限。实际材料投递时再由用户核对一次。
+  const reviewers=form.steps.filter(s=>s.skill==='代码复核'||s.independent)
+  if(reviewers.length>1||reviewers.some(step=>!step.independent||!step.dependsOn.includes(writer.key)||
+    step.resourceIds.length!==1||step.resourceIds[0]!==writer.resourceIds[0]||
+    (step.override||member(context,step.postId).engine)!=='Antigravity'))
+    throw new PlanRuleError('请让一位不同的 Antigravity 复核人勾选独立复核，等待代码开发，并选取同一目录。')
+}
+
 /** 保存、预览和确认共同使用本次权限。只投影被选中的任职和来源，不复制成员对象或对话。 */
 function inspectPlan(context:PlanContext,input:PlanForm){
   if(!context.scope.id||!['project','personal'].includes(context.scope.kind))
@@ -101,6 +135,9 @@ function inspectPlan(context:PlanContext,input:PlanForm){
   const posts=context.posts.filter(p=>participants.has(p.id)).map(({id,name,permission,engine})=>({id,name,permission,engine}))
   const resources=context.resources.filter(r=>selected.has(r.id)).map(({id,name,version})=>({id,name,version}))
   const snapshot:PlanSnapshot={form,proposer,delivery:owner.name,posts,resources}
+  const rules=selectedRules(context,form)
+  if(rules.length)snapshot.rules=rules
+  validateDevelopment(context,form)
   return {snapshot,order:stepOrder(form.steps,actors),owner}
 }
 
@@ -109,14 +146,15 @@ export function validateDraft(context:PlanContext,form:PlanForm):void{
   inspectPlan(context,form)
 }
 
-/** 接手预览是明确的允许清单，获授且本版选中的目录只显示名称与版本，不带原步骤的私有输入。 */
-function handover(snapshot:PlanSnapshot,owner:Member){
+/** 接手预览仅显示本版选中且接手人获授的来源。全项目清单只用来核对同名，不能把未授权条目带入预览。 */
+function handover(snapshot:PlanSnapshot,owner:Member,names?:PlanNames){
   const {form,resources}=snapshot
-  const sources=resources.filter(item=>owner.resources.includes(item.id))
-    .map(item=>item.name+' · '+item.version.slice(0,8))
+  // 过去只写目录名和索引前缀，同名项目仓在右侧对不上步骤或授权列表。先筛选可见范围，再沿用列表短号。
+  const visible=resources.filter(item=>owner.resources.includes(item.id))
+  const sources=directoryNames(visible,names)
   // 依据和意见仅来自用户单独填写的交接字段，空值绝不以任职记忆、聊天或执行历史填充。
   return ['任务目标　'+form.goal,'验收条件　'+form.acceptance,'交接依据　'+(form.basis||'未指定'),
-    '待解决意见　'+(form.feedback||'未指定'),'可见目录　'+(sources.join('、')||'无'),
+    '待解决意见　'+(form.feedback||'未指定'),'可见目录　'+(sources||'无'),
     '排除前任私聊、私人记忆、执行线程、未授权目录和原操作许可。']
 }
 
@@ -137,17 +175,18 @@ function directories(snapshot:PlanSnapshot,step:PlanStep){
 }
 
 /** 目录变更按版本定位，同名位置在确认页仍须核对各自的授权来源。 */
-function directoryNames(rows:PlanSnapshot['resources']){
-  return rows.map(row=>row.name+' · '+row.version.slice(0,8)).join('、')
+function directoryNames(rows:PlanSnapshot['resources'],names?:PlanNames){
+  return rows.map(row=>names?orgSourceLabel(row,names.resources):row.name+' · '+row.version.slice(0,8)).join('、')
 }
 
 /** 同名成员换任时显示任职尾号，避免两处姓名相同让用户误以为没有改派。 */
-function distinguish(person:Post,other:Post){
+function distinguish(person:Post,other:Post,names?:PlanNames){
+  if(names)return orgLabel(person,names.posts)
   return person.name===other.name&&person.id!==other.id?person.name+' · '+person.id.slice(-6):person.name
 }
 
 /** 同键步骤核对原值与新值，只有本步或其前序变动才需要使原证据失效。 */
-function stepChanges(base:PlanSnapshot,next:PlanSnapshot,old:PlanStep,step:PlanStep){
+function stepChanges(base:PlanSnapshot,next:PlanSnapshot,old:PlanStep,step:PlanStep,names?:PlanNames){
   const previous=base.posts.find(p=>p.id===old.postId)!,current=next.posts.find(p=>p.id===step.postId)!
   const changes:string[]=[]
   /** 字段的显示文本可能同名，涉及身份和范围时以稳定编号比较。 */
@@ -156,13 +195,17 @@ function stepChanges(base:PlanSnapshot,next:PlanSnapshot,old:PlanStep,step:PlanS
   }
   compare('名称',old.title,step.title)
   compare('输入',old.input,step.input)
-  compare('执行者',distinguish(previous,current),distinguish(current,previous),old.postId!==step.postId)
+  compare('执行者',distinguish(previous,current,names),distinguish(current,previous,names),old.postId!==step.postId)
   compare('能力',old.skill,step.skill)
   compare('引擎',engine(old,previous),engine(step,current))
   // 同一执行者授权发生变化也必须重新核对，不因默认值名称相同沿用旧批准。
   if(previous.id===current.id)compare('任职权限','v'+previous.permission,'v'+current.permission)
   compare('交付人参与',old.requiresDelivery?'需要':'无需',step.requiresDelivery?'需要':'无需')
   compare('独立复核',old.independent?'是':'否',step.independent?'是':'否')
+  // 忽略冲突和改用项目规则都是本次任务决定，必须让对应执行者及其下游按新版重新核对。
+  const beforeRules=base.rules?.filter(r=>r.key===old.key)??[]
+  const afterRules=next.rules?.filter(r=>r.key===step.key)??[]
+  compare('本次项目规则',beforeRules.length+' 条',afterRules.length+' 条',JSON.stringify(beforeRules)!==JSON.stringify(afterRules))
   // 依赖只按逻辑步骤键比较，界面顺序变化不影响依赖图。
   if(!sameItems(old.dependsOn,step.dependsOn)){
     const from=base.form.steps.filter(s=>old.dependsOn.includes(s.key)).map(s=>s.title)
@@ -173,7 +216,7 @@ function stepChanges(base:PlanSnapshot,next:PlanSnapshot,old:PlanStep,step:PlanS
   // 原目录同路径更新也会产生新来源版本，不能只比较资源编号。
   const changed=!sameItems(old.resourceIds,step.resourceIds)||
     before.some(a=>!after.some(b=>a.id===b.id&&a.version===b.version))
-  compare('目录或来源版本',directoryNames(before),directoryNames(after),changed)
+  compare('目录或来源版本',directoryNames(before,names),directoryNames(after,names),changed)
   return changes
 }
 
@@ -192,18 +235,18 @@ function downstream(steps:PlanStep[],direct:Set<string>){
 }
 
 /** 单独比较交付身份、能力和权限依据，交付人不执行具体步骤时也要重新核对。 */
-function deliveryChange(base:PlanSnapshot,next:PlanSnapshot){
+function deliveryChange(base:PlanSnapshot,next:PlanSnapshot,names?:PlanNames){
   const previous=base.posts.find(p=>p.id===base.form.deliveryId)!,current=next.posts.find(p=>p.id===next.form.deliveryId)!
   if(previous.id===current.id&&previous.permission===current.permission&&previous.engine===current.engine&&
     base.form.deliverySkill===next.form.deliverySkill)return
   // 新旧任职即使姓名一致也不能继承旧权限，展示本版采用的实际配置。
-  const before=[distinguish(previous,current),base.form.deliverySkill,previous.engine,'权限 v'+previous.permission]
-  const after=[distinguish(current,previous),next.form.deliverySkill,current.engine,'权限 v'+current.permission]
+  const before=[distinguish(previous,current,names),base.form.deliverySkill,previous.engine,'权限 v'+previous.permission]
+  const after=[distinguish(current,previous,names),next.form.deliverySkill,current.engine,'权限 v'+current.permission]
   return '交付人及配置 '+before.join(' · ')+' → '+after.join(' · ')
 }
 
 /** 任务目标适用于全部步骤。交付安排和交接资料只直接约束显式需要交付人参与的步骤。 */
-function differences(base:PlanSnapshot,next:PlanSnapshot):ChangeSet{
+function differences(base:PlanSnapshot,next:PlanSnapshot,names?:PlanNames):ChangeSet{
   const before=base.form,after=next.form
   const changes:string[]=[],direct=new Set<string>()
   const all=[...before.steps,...after.steps]
@@ -213,7 +256,7 @@ function differences(base:PlanSnapshot,next:PlanSnapshot):ChangeSet{
     changes.push(label+' '+(before[key]||'无')+' → '+(after[key]||'无'))
     for(const step of all)if(key==='goal'||key==='acceptance'||step.requiresDelivery)direct.add(step.key)
   }
-  const delivery=deliveryChange(base,next)
+  const delivery=deliveryChange(base,next,names)
   if(delivery){
     changes.push(delivery)
     for(const step of all)if(step.requiresDelivery)direct.add(step.key)
@@ -222,7 +265,9 @@ function differences(base:PlanSnapshot,next:PlanSnapshot):ChangeSet{
   const prior=new Map(before.steps.map(s=>[s.key,s]))
   for(const step of after.steps){
     const old=prior.get(step.key)
-    const edits=old?stepChanges(base,next,old,step):['新增步骤，由 '+next.posts.find(p=>p.id===step.postId)!.name+' 执行']
+    const actor=next.posts.find(p=>p.id===step.postId)!
+    const name=names?orgLabel(actor,names.posts):actor.name
+    const edits=old?stepChanges(base,next,old,step,names):['新增步骤，由 '+name+' 执行']
     prior.delete(step.key)
     if(!edits.length)continue
     // 本步变化只向下游传递，另一个项目与不相关分支均不受影响。
@@ -240,6 +285,9 @@ function differences(base:PlanSnapshot,next:PlanSnapshot):ChangeSet{
 /** 首次核对或以已确认原版为基线重算，返回登记顺序、差异、受影响步骤与最小接手清单。 */
 export function reviewPlan(context:PlanContext,form:PlanForm,base?:PlanSnapshot):PlanReview{
   const {snapshot,order,owner}=inspectPlan(context,form)
-  const change=base?differences(base,snapshot):{changes:['首次分工'],affected:[...order]}
-  return {snapshot,order,handover:handover(snapshot,owner),...change}
+  // 本机同名短号只辅助核对。把上版已撤任的署名也纳入辨重，避免改派前后看起来是同一人；快照仍保存原名。
+  const names=context.native?{posts:[...context.posts,...(base?.posts??[])],
+    resources:[...context.resources,...(base?.resources??[])]}:undefined
+  const change=base?differences(base,snapshot,names):{changes:['首次分工'],affected:[...order]}
+  return {snapshot,order,handover:handover(snapshot,owner,names),...change}
 }

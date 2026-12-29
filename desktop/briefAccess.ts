@@ -1,6 +1,8 @@
 import type {DatabaseSync} from 'node:sqlite'
 import type {InboxSource} from './inboxSource'
 import {fingerprint} from './queueRecords'
+import {isNativeWorkStore} from './records'
+import {nativeDeliveryStatus} from './nativeDeliverySource'
 
 type Lead={leadRevision:number,postId:string|null,termId:string|null,botId:string|null,permission:number|null}
 type Task={version:number,all:boolean,steps:Set<string>}
@@ -50,18 +52,23 @@ export function visibleDeadlines(db:DatabaseSync,scopeId:string) {
   const access=briefAccess(db,scopeId)
   if (!access.postId) throw Error('SCOPE_DENIED')
   // 任务最新确认版可以沿用旧工作号。先确定版本再查活动步骤，避免旧方案的在办状态复活已归档期限。
+  const native=isNativeWorkStore(db)
   const rows=db.prepare(`SELECT t.taskId,t.version FROM lead_tasks t WHERE t.scope=?
     AND t.version=(SELECT max(version) FROM lead_tasks WHERE scope=t.scope AND taskId=t.taskId)
     AND EXISTS(SELECT 1 FROM lead_task_steps s JOIN org_work w ON w.scope=s.scope AND w.plan=s.workGroup AND w.id=s.step
-      WHERE s.scope=t.scope AND s.plan=t.plan AND w.active=1 AND w.state NOT IN ('done','withdrawn'))
-    ORDER BY t.rowid`).all(scopeId)
+      WHERE s.scope=t.scope AND s.plan=t.plan AND w.active=1 AND w.state<>'withdrawn' AND (?=1 OR w.state<>'done'))
+    ORDER BY t.rowid`).all(scopeId,Number(native))
   // 没有独立待办的进行中任务也可有明确期限。整项缺权时只报告部分可见，不泄露任务号或隐藏数量。
   const tasks:{taskId:string,version:number}[]=[]
+  let partial=false
   for (const row of rows) {
     const taskId=String(row.taskId),version=Number(row.version)
-    if (taskRights(db,access,taskId,version).all) tasks.push({taskId,version})
+    // 原生任务须待本人验收才退出期限计算。全部步骤结束、准备提交和退回重做仍有待完成事项。
+    if(native&&nativeDeliveryStatus(db,scopeId,taskId,version)==='accepted')continue
+    if(taskRights(db,access,taskId,version).all)tasks.push({taskId,version})
+    else partial=true
   }
-  return {partial:tasks.length!==rows.length,tasks}
+  return {partial,tasks}
 }
 
 /** 只查项目内正式保存的原草案及其修订。现任必须实际参与且有权访问所选目录，不能借项目入口取个人未发稿。 */

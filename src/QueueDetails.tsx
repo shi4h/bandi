@@ -1,9 +1,11 @@
 import {useState} from 'react'
 import type {QueueAnswer,QueueRow,QueueView} from '../shared/queue'
 import {actionNames,type Choice,type Controls} from './QueueCards'
+import {QueueNative} from './QueueNative'
+import {NativeRunPanel} from './NativeRunPanel'
 
 type Restored=NonNullable<QueueAnswer['restored']>
-type Details=Controls&{view:QueueView,choice?:Choice,back:()=>void}
+type Details=Controls&{view:QueueView,choice?:Choice,opened?:string,back:()=>void}
 type Draft={body:string,returned?:string}
 const drafts=new Map<string,Draft>()
 const recovering=new Map<string,Restored>()
@@ -110,6 +112,7 @@ const effects={
   stop:'先请求打断。收到明确的停止回执前仍保留占用，后续工作暂停。',
   pause:'暂停此项，等待它的工作不能提前开始。',
   taskPause:'暂停本任务的等待项，向执行中各项申请停止。未核实前保留占用，其他任务不受影响。',
+  reconcile:'只核对本机保存的原回执。仅有完整终态的只读回合可结算，缺证时仍保留占用。不会联系客户端、重新发送或恢复后续工作。',
   resume:'请核对原配置与权限。恢复后继续等待前序及名额，不自动重发失败的操作。',
   retry:'请核对原配置和已发生的影响。不会自动更换执行者或引擎。新尝试可能重复原操作，启动时另计一次调用。',
   withdraw:'只撤回尚未启动的内容，原文会回到本窗口的对应草稿。'
@@ -154,6 +157,12 @@ function Preview({choice,scopeId,disabled,submit,back,view}:Details&{choice:Choi
       <textarea rows={3} aria-label="本会话未发稿" readOnly value={unsent}/>
     </details>}
     {stale&&<p className="warm">原条目已变化，请返回队列重新选择。</p>}
+    {view.native&&choice.action==='follow'&&!blocked&&<p className="explain">
+      仅登记同一步骤的下一条只读问题。前序完成后，另行核对和确认发送。修改分工请回原任务追加要求。</p>}
+    {view.native&&(choice.action==='resume'||choice.action==='retry')&&<p className="explain">
+      本次只恢复排队，重新核对输入并确认后才会执行。</p>}
+    {view.native&&choice.action==='reconcile'&&<p className="explain">
+      本机并发已占用 {view.occupied} / {view.capacity}。其他独立任务可在主会话的执行队列调整名额，仍需避开占用中的目录。</p>}
     {/* 变更后保留本人正在编辑的文字和焦点，只禁止沿原修订发出。 */}
     {choice.action==='follow'?
       <Compose scopeId={scopeId} row={choice.row} readOnly={blocked} disabled={disabled} submit={submit}/>:!stale&&<>
@@ -167,15 +176,35 @@ function Preview({choice,scopeId,disabled,submit,back,view}:Details&{choice:Choi
 
 /** 右栏优先处理撤回冲突，再显示用户选择的核对页。未选择时按服务序号回看事件，回报不改变收件对象。 */
 export function QueueDetails(props:Details&{finish:(next?:Choice)=>void}){
-  const {choice,scopeId,view,finish}=props
+  const {choice,scopeId,view,finish,opened,back}=props
   const removed=recovery(scopeId)
   if(removed)return <Returned scopeId={scopeId} view={view} item={removed} finish={finish}/>
   if(choice)return <Preview {...props} choice={choice}/>
+  if(view.native&&opened){
+    // 每次都从最新快照按工作号定位。改版、冻结或撤回时撤下正文和许可，不能用同名任务补位。
+    const group=view.groups.find(item=>item.rows.some(row=>row.itemId===opened))
+    const row=group?.rows.find(item=>item.itemId===opened)
+    return <>
+      <div className="spread"><h3>{row?.native==='preview'?'核对执行':'本步执行'}</h3>
+        <button className="link" onClick={back}>返回队列</button></div>
+      {group&&row?<><small>{group.scope} · {group.goal} · v{group.version}</small>
+        {row.actions.includes('reconcile')&&<p className="warm">原回合待核实。可在左侧选择“核对本机回执”。仅刷新回报不会释放名额，请勿重复发送。</p>}
+        {row.native==='activity'?<NativeRunPanel key={row.itemId} group={group} row={row}/>:
+          row.native==='preview'?<QueueNative key={row.token} {...props} group={group} row={row}/>:
+          <div className="queueTarget">
+            <b>{row.title}</b><p>{row.executor} · {row.engine}</p>
+            {row.native==='armed'&&row.status!=='等待调度'&&<p>已确认本步。在核对有效期内，条件满足后会按顺序领取。</p>}
+            <p role="status">{row.status}　{row.reason}</p>
+          </div>}
+      </>:<p className="warm">原工作已变更，请返回队列重新选择。</p>}
+    </>
+  }
   return <>
     {/* 主会话可以单独受理纯文字，项目队列不能替主会话创建普通问题。 */}
-    {!scopeId&&<Compose {...props} reading={view.reading}/>}
+    {!scopeId&&!view.native&&<Compose {...props} reading={view.reading}/>}
+    {view.native&&<p className="explain">选择左侧步骤，核对本次发送或查看实际回报。未确认的工作不会启动。</p>}
     <h3>队列记录</h3>
-    {!view.events.length&&<p className="explain">{view.reading?'暂无执行回执。':'暂无模拟回执。'}</p>}
+    {!view.events.length&&<p className="explain">{view.reading||view.native?'暂无执行回执。':'暂无模拟回执。'}</p>}
     {view.events.slice().sort((a,b)=>b.seq-a.seq).map(event=><div key={event.seq} className="source">
       <b>{event.title} · {event.label}</b>
       <p>{event.detail}</p>

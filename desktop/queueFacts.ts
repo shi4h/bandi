@@ -89,6 +89,9 @@ const names={done:'模拟完成',failed:'模拟失败',stopped:'已核实停止'
 
 /** 按实际来源、结束事实和任务归属生成提示。普通问题不创建任务，不能要求本人验收不存在的成果。 */
 function outcome(origin:CallOrigin,signal:keyof typeof messages,taskId:string|null) {
+  // 原生客户端的回合终态只证明本步已结束。文件、命令、独立复核和整版验收各有自己的证据。
+  if(origin==='native'&&signal==='done')return ['本机回合已结束','已收到本步回报，请核对操作记录及交付依据。']
+  if(origin==='native'&&signal==='failed')return ['本机回合未通过','本次执行未通过，受影响的后续工作已暂停。']
   // 真实开发命令的失败不能沿用模拟标题。只凭原提议服务核实的独立回执进入此分支。
   if (origin==='proposal'&&signal==='failed') return ['开发测试未通过','原列序的虚构空房间号样例中，电话错位。已保留写入，依赖复核暂停。']
   if (origin==='handoff'&&signal==='failed') return ['复核意见未通过','Antigravity 未同时确认列顺序与空房间号用例，不能提交本版。']

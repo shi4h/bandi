@@ -27,9 +27,18 @@ const products=new Map([
   // 沿用本机客户端的工作台有独立目录和构建入口，不得携带原演练的任何许可或启动控制器。
   ['native',{name:'bandi-native-workbench',productName:'Bandi Native Workbench',folder:'BandiNativeWorkbench',
     flag:'-Native',product:'Bandi-Native.msi',prefix:'Bandi-Native-',archive:'p4-native-msi-checked',
-    label:'Windows x64 本机多引擎工作台',source:'native'}]
+    label:'Windows x64 本机多引擎工作台',source:'native'}],
+  // 新程序、安装产品与数据区均独立。旧版只按现有原件复核，不能将本次业务代码封回原产品。
+  ['workspace',{name:'bandi-workspace',productName:'Bandi Workspace',folder:'BandiWorkspace',
+    flag:'-Workspace',product:'Bandi-Workspace.msi',prefix:'Bandi-Workspace-',archive:'p4-workspace-021-msi-checked',
+    label:'Windows x64 班底工作台第三阶段',source:'workspace'}]
 ])
 export const acceptanceRoles=Object.freeze([...products.keys()])
+
+/** 按独立安装身份固定版本。历史包永远用原版号核对，不从当前开发根包继承新版本。 */
+export function productVersion(trial) {
+  return trial==='workspace'?'0.2.1':'0.1.0'
+}
 
 /** 只接受固定 trial 用途。返回独立副本，避免验收工具修改共享身份后影响下一次查验。 */
 export function acceptanceSpec(trial) {
@@ -251,7 +260,8 @@ export function installerTree(trial=false) {
     // W20 各批共用同一组受控编译入口。最终产品元信息仍按实装目标单独确定。
     const {source}=acceptanceSpec(trial)
     // 原生包只从本机工作台和空库入口构建，不能从旧版演练控制器降级启动。
-    if(source==='native')return import('./win-native-build.mjs').then(async module=>installation(await module.nativeSources(),trial))
+    if(source==='native')throw Error('旧版构建已封存。请用 --native --check 复核原包，或用 --workspace 生成新工作台。')
+    if(source==='workspace')return import('./win-native-build.mjs').then(async module=>installation(await module.nativeSources(),trial))
     return import('./win-accept-build.mjs').then(async module=>installation(await module.acceptSources(source),trial))
   }
   if(typeof trial!=='boolean')throw Error('安装包类型不明')
@@ -281,8 +291,9 @@ function buildPackage(stage,mode={}) {
 /** 按内部构建模式组装空白程序。只有文件包与独立实窗包携带手动终端，任何测试数据均不随安装包交付。 */
 function assemble({root,profile,folder,sample},bin,release,{installer,compiled,accept}) {
   const appDir=join(bin,'resources','app'),terminal=!!(sample||compiled)
-  const engine=runtime(bin),dependencies=notices(bin,terminal,accept==='native')
-  const {name,productName,version}=loadJson(resolve('package.json'))
+  const engine=runtime(bin),dependencies=notices(bin,terminal,accept==='native'||accept==='workspace')
+  const {name,productName,version:sourceVersion}=loadJson(resolve('package.json'))
+  const version=accept?productVersion(accept):sourceVersion
   const sha256=application(folder,appDir,compiled,accept)
   // 严格按用途选择入口，路径固定在仓内。两个安装产品的启动条件不同，均不能接触日常用户目录。
   if(terminal)copyTerminalRuntime(appDir)

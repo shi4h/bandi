@@ -3,7 +3,7 @@ import {isDeepStrictEqual} from 'node:util'
 import {z} from 'zod'
 import type {Records,Address} from './records'
 import {checkTask,confirmedInput,type TaskDraft} from './task'
-import {checkDocumentSource,documentKey,type DocumentTarget} from './providers/liveDocument'
+import {checkDocumentSource,documentKey,type DocumentTarget} from './providers/documentChannel'
 import {verifyOriginals} from './taskSources'
 import {checkTrial,trialAdmission,trialKey,trialSource,type TrialTarget} from './taskTrial'
 

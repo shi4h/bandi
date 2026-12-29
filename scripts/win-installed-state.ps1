@@ -71,15 +71,18 @@ function Read-TrialProductCode($Installer, [string]$Path, [string]$Upgrade='') {
 function Get-TrialProduct {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Mode)
-    if ($Mode -cnotin @('Trial','Accept','Candidate','Candidate2','Candidate3','Candidate4','Candidate5','Candidate6','Candidate7','Candidate8','Native')) { throw '核验用途无效' }
+    if ($Mode -cnotin @('Trial','Accept','Candidate','Candidate2','Candidate3','Candidate4','Candidate5','Candidate6','Candidate7','Candidate8','Native','Workspace')) { throw '核验用途无效' }
     if ($Mode -ceq 'Trial') {
-        return @{ Name='Bandi W19 Trial'; Feature='BandiTrial'; Registry='Software\Bandi\W19Trial\Components'
+        return @{ Name='Bandi W19 Trial'; Version='0.1.0'; Feature='BandiTrial'; Registry='Software\Bandi\W19Trial\Components'
             Components=104; Digest='c0580c103a9f1dbdc8ce8879f1d95c710ac72c763a7538b005476190309acc4f'
             Original=[IO.Path]::Combine($Repo,'release','Bandi-W19-Trial-0.1.0-c0580c103a9f','Bandi-W19-trial.msi') }
     }
     # 先按本机固定角色绑定清单与目录。第三候选起各有独立升级号，缺失时不能退至无升级号查验。
     $spec = @{
         # 只从原生工作台自身的静态回执定位交付原件，不回退到其他验收产品或同号安装目录。
+        Workspace = @{ Archive='p4-workspace-021-msi-checked'; App='BandiWorkspace'; Prefix='Bandi-Workspace'
+            File='Bandi-Workspace.msi'; Name='Bandi Workspace'; Feature='BandiWorkspace'
+            Registry='Software\Bandi\Workspace\Components'; UpgradeCode='{6B6E27FB-1215-4A30-B7E3-63968BD328F8}' }
         Native = @{ Archive='p4-native-msi-checked'; App='BandiNativeWorkbench'; Prefix='Bandi-Native'
             File='Bandi-Native.msi'; Name='Bandi Native Workbench'; Feature='BandiNative'
             Registry='Software\Bandi\Native\Components'; UpgradeCode='{A59021D4-30E5-493E-BB63-72EBD6A54DDE}' }
@@ -113,6 +116,8 @@ function Get-TrialProduct {
     }[$Mode]
     # 原件仅从固定归档中取得。调用者不能上传摘要、指定组件数或转向其他产品。
     $expected = 'LocalAppDataFolder/' + $spec.App
+    # 先锁定本用途的版本，避免用旧登记或手工改写的目录冒充本次装机。
+    $expectedVersion = if ($Mode -ceq 'Workspace') { '0.2.1' } else { '0.1.0' }
     $path = [IO.Path]::Combine($Repo,'docs','evidence',$spec.Archive,'静态核验.json')
     $stream = Open-TrialOriginal $path
     try {
@@ -125,12 +130,12 @@ function Get-TrialProduct {
     $digest = $proof.msiSha256
     $count = $proof.verified
     if ($digest -isnot [string] -or $digest -cnotmatch '\A[a-f0-9]{64}\z' -or
-        $proof.root -cne $expected -or $proof.version -cne '0.1.0' -or
+        $proof.root -cne $expected -or $proof.version -cne $expectedVersion -or
         ($count -isnot [int] -and $count -isnot [long]) -or $count -lt 1 -or $count -gt 1024 -or
         $count -ne $proof.files) { throw '验收回执不符' }
     # 位置由固定规格、固定版本和已核实的十六进制摘要前缀组成。后续仍要锁住整份原件核实完整摘要。
-    $folder = $spec.Prefix + '-0.1.0-' + $digest.Substring(0,12)
-    $result = @{ Name=$spec.Name; Feature=$spec.Feature; Registry=$spec.Registry
+    $folder = $spec.Prefix + '-' + $expectedVersion + '-' + $digest.Substring(0,12)
+    $result = @{ Name=$spec.Name; Version=$expectedVersion; Feature=$spec.Feature; Registry=$spec.Registry
         Components=[int]$count; Digest=$digest; Original=[IO.Path]::Combine($Repo,'release',$folder,$spec.File) }
     if ($spec.ContainsKey('UpgradeCode')) { $result.UpgradeCode = $spec.UpgradeCode }
     return $result
@@ -146,7 +151,7 @@ function Read-TrialRegistration($Installer, [string]$Code, $Product) {
     $version = $Installer.ProductInfo($Code,'VersionString')
     # AssignmentType 必须是当前用户登记，不能把同名的计算机级安装计入本次核验。
     $scope = $Installer.ProductInfo($Code,'AssignmentType')
-    if ($name -cne $Product.Name -or $version -cne '0.1.0' -or $scope -cne '0') { throw '已安装产品信息不符' }
+    if ($name -cne $Product.Name -or $version -cne $Product.Version -or $scope -cne '0') { throw '已安装产品信息不符' }
     return [ordered]@{product=$name; version=$version; productState=[int]$state; featureState=[int]$feature; perUser=$true}
 }
 
@@ -208,7 +213,7 @@ try {
     $script:registrationMode = 'Trial'
     if ($PSBoundParameters.Count) {
         if ($PSBoundParameters.Count -ne 1 -or !$PSBoundParameters.ContainsKey('Purpose') -or $Purpose.Count -ne 1 -or
-            $Purpose[0] -cnotin @('-Accept','-Candidate','-Candidate2','-Candidate3','-Candidate4','-Candidate5','-Candidate6','-Candidate7','-Candidate8','-Native')) {
+            $Purpose[0] -cnotin @('-Accept','-Candidate','-Candidate2','-Candidate3','-Candidate4','-Candidate5','-Candidate6','-Candidate7','-Candidate8','-Native','-Workspace')) {
             throw '核验用途无效'
         }
         $script:registrationMode = $Purpose[0].Substring(1)

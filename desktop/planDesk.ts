@@ -7,11 +7,20 @@ import {bindings,inspect} from './orgFolders'
 import {PlanRuleError} from './planRules'
 import {readPlanHistory} from './planWork'
 import {lastBatch,withProgress} from './planProgress'
+import {isNativeWorkStore} from './records'
+import {projectStepRules} from './queueSource'
+import {nativeDeliveryFeedback} from './nativeDeliverySource'
+import {namedScopes,taskParts,workIntent} from '../shared/workIntent'
+import {originTasks,recordManagerAnswer} from './nativePlanSource'
+import {suggestPlan} from './nativePlan'
 
 // 混合原文只属于用户的个人视图。项目草案只关联批次和分句位置，不拼入相邻原文或完整个人聊天。
 export const planDeskSchema=`
   CREATE TABLE plan_batches(
     requestId TEXT PRIMARY KEY,personal TEXT NOT NULL REFERENCES org_scopes,message TEXT NOT NULL);
+  -- 原问答只存一份。关联仅保留当前本机回合编号和摘要，不能进入执行材料或恢复外部线程。
+  CREATE TABLE plan_manager_sources(batch TEXT PRIMARY KEY REFERENCES plan_batches,
+    job TEXT NOT NULL,proof TEXT NOT NULL);
   CREATE TABLE plan_drafts(
     draftId TEXT PRIMARY KEY,scope TEXT NOT NULL REFERENCES org_scopes,taskId TEXT NOT NULL,
     baseVersion INTEGER NOT NULL,revision INTEGER NOT NULL,entry TEXT NOT NULL,body TEXT NOT NULL,
@@ -47,7 +56,8 @@ export function planList(db:DatabaseSync,scopeId?:string):PlanList {
     WHERE scope=v.scope AND taskId=v.taskId) ORDER BY v.rowid DESC`).all(scopeId??null,scopeId??null) as Omit<PlanTask,'progress'>[]
   // 只有主会话回查整批去向。项目和详情入口仍只返回本范围的进度，不读主会话的其他分句。
   const batch=scopeId?undefined:lastBatch(db)
-  return {scopes:options,tasks:withProgress(db,tasks,scopeId),...(batch?{batch}:{}),
+  const linked=originTasks(db,scopeId)
+  return {scopes:options,...(linked?{originTasks:linked}:{}),tasks:withProgress(db,tasks,scopeId),...(batch?{batch}:{}),
     drafts:rows.map(row=>({...row,recorded:!!row.recorded}) as PlanDraft)}
 }
 
@@ -68,7 +78,11 @@ export function planContext(db:DatabaseSync,scopeId:string,checkFiles=true):Plan
   const files=checkFiles?bindings(db,scopeId):[]
   const resources=inspect(files).resources.map(({id,name,available},i)=>({id,name,available,version:files[i].index.version}))
   if (scopeOf(db,scopeId).revision!==scope.revision) throw Error('REVISION_CONFLICT')
-  return {scope,posts,resources,chiefBotId:String(chief?.botId??'')}
+  const result={scope,posts,resources,chiefBotId:String(chief?.botId??'')}
+  if(!isNativeWorkStore(db))return result
+  // 拆单和队列核权不需要读取全部规则；只有打开该范围的分工才提供相应任职可选的本地原文。
+  const rules=checkFiles?posts.flatMap(post=>projectStepRules(db,scope.id,post.id).map(rule=>({...rule,postId:post.id}))):[]
+  return {...result,native:true,rules}
 }
 
 /** 明确的项目名优先使用最长匹配。正文指向多个不同范围须用户分开表述，不用“最近项目”猜测。 */
@@ -85,7 +99,7 @@ function matches(text:string,options:PlanScope[]) {
 
 /** 任务引用与明示的项目不一致时先澄清，不能因窗口选中了 A 就把点名 B 的文字带入 A。 */
 export function checkDestination(db:DatabaseSync,scopeId:string,text:string) {
-  const found=matches(text,scopes(db))
+  const found=(isNativeWorkStore(db)?namedScopes:matches)(text,scopes(db))
   if (found.length&&(!found.some(row=>row.id===scopeId)||new Set(found.map(row=>row.name)).size>1))
     throw new PlanRuleError('文字指向其他范围。请先分开要求，或重新选择对应任务。')
 }
@@ -93,13 +107,16 @@ export function checkDestination(db:DatabaseSync,scopeId:string,text:string) {
 /** 只有本机用户能决定未标明目标的分句去向。疑问和含糊追问保留原话，优先引导去原任务。 */
 export function splitMessage(db:DatabaseSync,message:string):PlanPart[] {
   const options=scopes(db)
-  const parts=message.split(/[，,；;。\r\n]+/u).map(text=>text.trim()).filter(Boolean)
+  const native=isNativeWorkStore(db)
+  const parts=native?taskParts(message,options):message.split(/[，,；;。\r\n]+/u).map(text=>text.trim()).filter(Boolean)
   if (!parts.length||parts.length>24) throw new PlanRuleError('请分成 1 至 24 条独立要求。')
   return parts.map((text,index)=>{
-    const named=matches(text,options)
+    const named=native?namedScopes(text,options):matches(text,options)
+    // “个人清单”明确指个人，不把无目录的工作投给最近的项目。
+    if(native&&!named.length&&/^个人(?:清单|任务)/.test(text))named.push(...options.filter(s=>s.kind==='personal'))
     // 问答不自动转为任务。要追问时必须在任务列表选择具体卡片。
     if (/[?？]$|(?:吗|呢|么)$/.test(text)) return {index,text,choices:[],reason:'普通问题请留在聊天中。'}
-    if (/(刚才|之前|上次|那个|那项|这项|前面|原任务)/.test(text))
+    if (native?workIntent(text,options)==='append':/(刚才|之前|上次|那个|那项|这项|前面|原任务)/.test(text))
       return {index,text,choices:[],followUp:true,reason:'请点“追加要求”选择具体任务。'}
     if (new Set(named.map(s=>s.name)).size>1) return {index,text,choices:[],reason:'多个范围共用一段，请分开写。'}
     // 同名也要逐项选择，未明确指向时允许从本机目标列表显式指定一个范围。
@@ -122,10 +139,11 @@ function initial(context:PlanContext,text:string,source?:{postId?:string,leadRev
   if (!candidate) throw new PlanRuleError('该范围暂无有效成员，请先添加任职。')
   const {id,skills:[skill]}=candidate
   const role=!source?.postId?'user':leadRevision?'lead':candidate.botId===chiefBotId?'chief':'member'
-  return {goal:text,basis:'',feedback:'',acceptance:'',deliveryId:id,deliverySkill:skill,
+  const form:PlanForm={goal:text,basis:'',feedback:'',acceptance:'',deliveryId:id,deliverySkill:skill,
     proposer:{role,postId:source?.postId??'',leadRevision},
     steps:[{key:randomUUID(),title:text.slice(0,100)||'完成目标',input:text,postId:id,skill,
       override:'',resourceIds:[],dependsOn:[],requiresDelivery:true,independent:false}]}
+  return context.native?suggestPlan(context,form,candidate):form
 }
 
 /** 仅向获选范围写入本段目标。原批次与子项同事务落库，未选择、重复或被篡改的去向不能混入。 */
@@ -133,6 +151,7 @@ export function createBatch(db:DatabaseSync,requestId:string,cmd:Batch) {
   const parts=splitMessage(db,cmd.message)
   const personal=scopes(db).find(s=>s.kind==='personal')!
   db.prepare('INSERT INTO plan_batches VALUES(?,?,?)').run(requestId,personal.id,cmd.message)
+  if(cmd.originJob)recordManagerAnswer(db,requestId,cmd.originJob)
   const selected=new Set<number>()
   const draftIds=cmd.items.map(({index,scopeId})=>{
     const part=parts[index]
@@ -168,6 +187,8 @@ export function startModel(db:DatabaseSync,cmd:Prepare):PlanModel {
   const original=stored?.taskId??taskId
   const history=original?readPlanHistory(db,cmd.scopeId,original):{versions:[],events:[]}
   const latest=history.versions.at(-1)
+  // 退回意见只在当前任务的原范围内供本人重新拟定，不会自动加入别的分工或个人上下文。
+  if(context.native&&latest&&original)context.returned=nativeDeliveryFeedback(db,cmd.scopeId,original,latest.version)
   if (original&&!latest) throw Error('SCOPE_DENIED')
   if (cmd.kind==='append'&&cmd.baseVersion!==latest?.version) throw Error('REVISION_CONFLICT')
   // 会话在本窗口持有，禁止把另一窗口打开的核对号移来确认。只展示用户显式指定的任务。

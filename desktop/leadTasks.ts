@@ -2,8 +2,10 @@ import type {DatabaseSync} from 'node:sqlite'
 import {taskDraft,taskTarget} from '../shared/taskTarget'
 import type {TaskCard,TaskContact,TaskDraft,TaskTarget} from '../shared/leadTasks'
 import {actionProjector} from './authProjection'
+import {isNativeWorkStore,isReviewStore} from './records'
+import {items,type Item} from './queueRecords'
+import {nativeCardReader} from './queueView'
 import {initialReviewStep,reviewSummary} from './reviewSummary'
-import {isReviewStore} from './records'
 
 // 已确认版本固定提议、交付和执行署名。任期只决定项目联系人，换任不更改任何方案版本。
 export const leadTasksSchema=`
@@ -127,9 +129,43 @@ function stepSummary(row:CardRow,actions:ReturnType<typeof actionProjector>,proj
   return {...step,applicant:executor,approval}
 }
 
+/** 一次收集当前可见范围的原队列，任务和步骤都用实际编号关联。工作卡不再根据 org_work 猜测等待方。
+ * 用户撤回一条追发或单步结束时，仍须按整个队列和交付版本判断，不能在其他入口提前报完成。
+ */
+function projectQueue(db:DatabaseSync,cards:TaskCard[],scopeId?:string) {
+  const tasks=new Map<string,Item[]>()
+  const read=nativeCardReader(db)
+  for(const item of items(db,scopeId)) {
+    if(!item.taskId||!item.step)continue
+    const key=JSON.stringify([item.scope,item.taskId])
+    if(!tasks.has(key))tasks.set(key,[])
+    tasks.get(key)!.push(item)
+  }
+  for(const card of cards) {
+    const entries=tasks.get(JSON.stringify([card.scopeId,card.taskId]))
+    if(!entries?.length)continue
+    // 每组仅计算一次。汇总只传文字，不把队列正文、运行核对号或另一个项目的许可带到主会话。
+    const summary=read(entries,card.version)
+    card.queueStatus=summary.status
+    for(const step of card.steps) {
+      const status=summary.steps.get(step.id)
+      if(status)Object.assign(step,status)
+    }
+  }
+}
+
 /** 省略范围仅供本机主会话汇总，空编号没有通配含义。不同项目即使任务号相同也分别生成卡片。 */
 export function taskCards(db:DatabaseSync,scopeId?:string):TaskCard[] {
   if (scopeId!==undefined && !scopeId) throw Error('SCOPE_DENIED')
+  // 本机列表曾对每张工作卡单独取队列与任职，导致反复读取和跨修订拼接。只读快照不持写锁或访问目录。
+  if(!isNativeWorkStore(db)||db.isTransaction)return readCards(db,scopeId)
+  db.exec('BEGIN')
+  try{return readCards(db,scopeId)}
+  finally{db.exec('ROLLBACK')}
+}
+
+/** 按实际确认版与原任职汇总同一帧工作。调用者已有事务时仅借用，不能结束外层任务或授权决定。 */
+function readCards(db:DatabaseSync,scopeId?:string):TaskCard[] {
   const rows=db.prepare(cardsSql).all({$scope:scopeId??null}) as CardRow[]
   const cards:TaskCard[]=[]
   const actions=actionProjector(db)
@@ -155,6 +191,7 @@ export function taskCards(db:DatabaseSync,scopeId?:string):TaskCard[] {
     }
     cards.push(card)
   }
+  if(cards.length&&isNativeWorkStore(db))projectQueue(db,cards,scopeId)
   return cards
 }
 

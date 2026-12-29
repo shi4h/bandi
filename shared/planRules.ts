@@ -10,6 +10,7 @@ const id=z.uuid()
 const step=z.strictObject({
   key,title:z.string().trim().min(1).max(200),input:text,postId:id,skill,
   override:z.enum(['','Codex','Antigravity']),resourceIds:z.array(id).max(24),
+  rules:z.array(z.strictObject({id,choice:z.enum(['apply','skip'])})).max(12).optional(),
   dependsOn:z.array(key).max(64),requiresDelivery:z.boolean(),independent:z.boolean()
 })
 
@@ -27,6 +28,9 @@ export type PlanForm=z.infer<typeof planForm>
 // 上下文由服务按单一范围重新查询，表单不能自报权限、来源版本或成员默认配置。
 export type PlanContext={
   scope:Scope
+  native?:true
+  rules?:{postId:string,id:string,body:string,confirmed:string}[]
+  returned?:string
   chiefBotId:string
   posts:Pick<Post,'id'|'botId'|'name'|'permission'|'skills'|'resources'|'engine'>[]
   resources:{id:string;name:string;version:string;available:boolean}[]
@@ -39,6 +43,7 @@ export type PlanSnapshot={
   delivery:string
   posts:Pick<Post,'id'|'name'|'permission'|'engine'>[]
   resources:{id:string;name:string;version:string}[]
+  rules?:{key:string,id:string,body:string,confirmed:string,choice:'apply'|'skip'}[]
 }
 export type PlanReview={
   snapshot:PlanSnapshot

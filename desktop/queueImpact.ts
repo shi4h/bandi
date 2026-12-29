@@ -48,7 +48,8 @@ export function impacts(db:DatabaseSync,entries:Item[]) {
   const groups=[...lanes.values()].map(rows=>({rows,...suffix(rows)}))
   const steps=new Map(groups.map(group=>[group.rows[0].step,group.tail]))
   for (const {rows,result} of groups) {
-    const related=Array.from(descendants(db,rows[0])).flatMap(id=>{
+    // 只有一个会话时，同会话后续已由 suffix 计算，无需为每张独立卡重复建立递归查询。
+    const related=groups.length===1?[]:Array.from(descendants(db,rows[0])).flatMap(id=>{
       const summary=steps.get(id)
       return summary?.count?[summary]:[]
     })

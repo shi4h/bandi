@@ -141,3 +141,17 @@ test('只接受独立核验过的本轮 x64 当前用户包，拒绝换包、漏
     {msiSha256:'3'.repeat(64)},{cabinetBytes:0},{cabinetSha256:'字串'},{tables:9,actions:14},{tables:10},{actions:15},{customActions:1},
     {path:'虚构目录'}])assert.throws(()=>verifySummary({ok:{...ok,...change},files,digest}))
 })
+
+test('第三阶段独立标识并严格核对开始菜单及两个标准动作，不得借用旧程序目录或免核验安装',t=>{
+  const {bin}=sample(t),files=manifestOf(bin),trial='workspace'
+  const digest={msiBytes:1000,msiSha256:'1'.repeat(64)}
+  const ok={ok:true,version:'0.2.1',arch:'x64',scope:'per-user',root:'LocalAppDataFolder/BandiWorkspace',
+    files:3,bytes:6,verified:3,cabinetBytes:600,cabinetSha256:'2'.repeat(64),...digest,tables:12,actions:18,customActions:0}
+  assert.deepEqual(verifySummary({ok,files,digest,trial}),ok)
+  assert.equal(installer.msiOptions(['--workspace','--check']).trial,trial)
+  assert.throws(()=>installer.msiOptions(['--workspace','--native']))
+  // 入口、版本和快捷方式不可各取不同产品的值。旧产品继续按其原始核验契约处理。
+  for(const change of [{version:'0.1.0'},{version:'0.2.0'},{root:'LocalAppDataFolder/BandiNative'},{tables:11},{actions:16},{customActions:1}])
+    assert.throws(()=>verifySummary({ok:{...ok,...change},files,digest,trial}))
+  assert.throws(()=>verifySummary({ok,files,digest,trial:'native'}))
+})

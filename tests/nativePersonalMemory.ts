@@ -8,6 +8,7 @@ import {setImmediate} from 'node:timers/promises'
 import type {Profile} from '../desktop/admission'
 import type {QuestionDriver} from '../desktop/providers/questions'
 import type {Transport} from '../desktop/delivery'
+import type {UsageCallbacks} from '../desktop/nativePersonalUsage'
 
 const body='希望例子使用“灯塔”。\n只写两句。'
 const question='虚构灯会有哪些安排？'
@@ -24,17 +25,19 @@ async function runtime() {
     return {mode,...await import('../desktop/channel'),...await import('../desktop/records'),
       ...await import('../desktop/localProjects'),...await import('../desktop/providers/questions'),
       ...await import('../desktop/providers/registry'),...await import('../desktop/admission'),
-      ...await import('../desktop/memoryInput')}
+      ...await import('../desktop/memoryInput'),...await import('../desktop/history')}
   } finally {
     for(const key of Object.keys(flags))Reflect.deleteProperty(globalThis,key)
   }
 }
 
 /** 每例创建独占新库，按 Windows 本机问答的同一入口订阅。t 只负责回收本次新目录。 */
-async function fixture(t:TestContext) {
+async function fixture(t:TestContext,workspace?:{observe?:(callbacks:UsageCallbacks,emit:(text:string)=>void)=>void}) {
   const local=await runtime(),parent=realpathSync.native(tmpdir())
   const root=mkdtempSync(join(parent,'bandi-native-memory-'))
-  const records=new local.Records(root),providers=new local.ProviderInstances()
+  // 旧版夹具与正式工作区使用各自独立的新库。两者共用原生端口与守卫，只有后者初始化实际用量记录。
+  const records=new local.Records(root,workspace?{nativeWork:true,chatIsolation:true,initialize:local.initializeNativeHistory}:undefined)
+  const providers=new local.ProviderInstances()
   const api=new local.Channel(records,local.questionProvider(providers,records))
   t.after(()=>{
     api.close()
@@ -56,10 +59,14 @@ async function fixture(t:TestContext) {
   const evidence=new local.CliSelection(current,()=>true)
   const port:QuestionDriver={maxBytes:256000,excerpts:true,probe:()=>({
     current,evidence,recipient:'虚构本机客户端',notice:'本例不出站',
-    async transport(packet,_emit,_signal,canSend) {
+    async transport(packet,emit,_signal,canSend,callbacks) {
       await Promise.resolve()
       if(!canSend())throw Error('MODEL_FAILED')
       packets.push(structuredClone(packet))
+      if(workspace) {
+        assert.ok(callbacks)
+        workspace.observe?.(callbacks,emit)
+      } else assert.equal(callbacks,undefined)
       return {text:'虚构答复原文',citations:packet.excerpts.length?[1]:[]}
     }
   })}
@@ -230,4 +237,82 @@ test('Windows 同 Bot 的项目来源即使已经移除也不得带入个人题�
   assert.equal(check(fromProject).review,undefined)
   assert.ok(check(reference).review?.delivery?.cli)
   assert.equal(packets.length,2)
+})
+
+test('工作区问答仅保存当前尝试的累计终值，迟报和同名其他对话不能改写',async t=>{
+  let last:UsageCallbacks|undefined
+  const {invoke,check,open,chatId,packets,records,reference}=await fixture(t,{observe(stats,emit) {
+    stats.submitted()
+    stats.started()
+    emit('虚构')
+    // 模拟累计通报和重复尾帧。不能把三次事件当作不同调用，不能以终稿覆盖先到的真实可见文字。
+    stats.reportTokens(5)
+    stats.reportTokens(12)
+    stats.reportTokens(12)
+    stats.ended('completed')
+    last=stats
+  }})
+  assert.equal(invoke('chat.history').history?.items.length,0)
+  const preview=check(reference).review
+  assert.equal(records.db.prepare('SELECT count(*) n FROM native_personal_usage').get()?.n,1)
+  assert.ok(invoke('chat.send',{reviewId:preview?.delivery?.id}).accepted)
+  await setImmediate()
+  last!.reportTokens(700)
+  const item=invoke('chat.history').history!.items[0],usage=item.usage!
+  assert.equal(usage.tokens,12)
+  assert.equal(usage.packetBytes,Buffer.byteLength(JSON.stringify(packets[1])))
+  assert.equal(usage.firstFromFinal,false)
+  assert.ok([usage.firstMs,usage.submittedMs,usage.startedMs,usage.endedMs].every(v=>v!==null&&v>=0))
+  // 重新订阅同一身份依然逐条核计，占用和回传不共享。回到第一题只可查到原始输入长度。
+  const first=open(chatId).history!.items[0]
+  assert.notEqual(first.attemptId,item.attemptId)
+  assert.equal(first.usage?.packetBytes,Buffer.byteLength(JSON.stringify(packets[0])))
+  assert.equal(records.db.prepare('SELECT count(*) n FROM native_personal_usage').get()?.n,2)
+})
+
+test('工作区终态后到的真实零与缺报、倒退、缺终态分开，终稿不会冒充流式首段',async t=>{
+  let turn=0
+  const {invoke,check,open,chatId,records}=await fixture(t,{observe(stats) {
+    stats.submitted()
+    stats.started()
+    // ACP 可以先见终态再报精确计量。无终态只见阶段值，必须保留未知。
+    if(turn===1||turn===2)stats.reportTokens(11)
+    if(turn===1)stats.reportTokens(9)
+    if(turn!==2)stats.ended('completed')
+    if(turn===0)stats.reportTokens(0)
+    turn++
+  }})
+  for(let i=0;i<3;i++) {
+    if(i)assert.ok(invoke('draft.save',{body:question+i,engine:''}).accepted)
+    assert.ok(invoke('chat.send',{reviewId:check().review!.delivery!.id}).accepted)
+    await setImmediate()
+    const item=invoke('chat.history').history!.items.at(-1)!
+    assert.equal(item.usage?.tokens,null)
+    assert.equal(item.usage?.firstFromFinal,true)
+  }
+  assert.equal(open(chatId).history!.items[0].usage?.tokens,0)
+  assert.equal(records.db.prepare('SELECT count(*) n FROM native_personal_usage WHERE ended_ms IS NULL').get()?.n,1)
+})
+
+test('工作区个人偏好只在新题选中时可见，系统隔离对话连本地投影和原确认号也不可借用',async t=>{
+  const {records,scopeId,invoke,open,packets,reference,check}=await fixture(t,{})
+  const local=await runtime()
+  const fresh=invoke('chat.create').createdChatId!
+  const state=open(fresh)
+  assert.equal(state.memorySelection,true)
+  assert.equal(state.history?.items.length,0)
+  assert.equal(state.snapshot?.draft.body,'')
+  assert.ok(invoke('draft.save',{body:question,engine:''}).accepted)
+  assert.equal(check().review?.memory,undefined)
+  const picked=check(reference).review!
+  assert.equal(picked.memory?.body,body)
+  // 不能把同一个人已同意的普通范围扩大到需要系统隔离的聊天中，明确选中也不允许。
+  const id=invoke('chat.create',{requireSystemIsolation:true}).createdChatId!
+  assert.equal(open(id).memorySelection,undefined)
+  assert.ok(invoke('draft.save',{body:question,engine:''}).accepted)
+  assert.equal(invoke('chat.send',{reviewId:picked.delivery!.id}).accepted,undefined)
+  assert.equal(check(reference).review,undefined)
+  assert.throws(()=>local.memoryInput(records,{scopeId,chatId:id},[reference]),/CAPABILITY_UNVERIFIED/)
+  assert.equal(invoke('chat.history').history?.items.length,0)
+  assert.equal(packets.length,1)
 })

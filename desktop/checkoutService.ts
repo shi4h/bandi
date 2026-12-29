@@ -10,14 +10,16 @@ import {directory,sameDirectory} from './projectIndex'
 import type {Candidate} from '../shared/projectIndex'
 import {fingerprint} from './queueRecords'
 
-type Trial={db:DatabaseSync,home:string,git?:string,current:(scopeId:string,revision:number)=>void}
+type Organization={db:DatabaseSync,git?:string,current:(scopeId:string,revision:number)=>string}
+type Trial=Organization&{home:string}
+type Native=Organization&{intact:(candidate:Candidate)=>boolean,verifyGit:()=>void}
 type PersonalRoot={candidate:Candidate,scopeId:string,botId:string,permission:number}
 type Personal={project:(chatId:string,revision:number)=>PersonalRoot,git?:string,verifyGit:()=>void}
-type Options=Trial|Personal
+type Options=Trial|Personal|Native
 type Action=Extract<CheckoutCommand,{resourceId:string}>
 type Proof={token:string,version:string}
 type View=CheckoutOrigin&{files:Map<string,Proof>,git:Map<string,Proof&{paths:Set<string>}>,refresh:Map<string,symbol>,nonce:string,
-  personal?:PersonalRoot,invalidRoot?:boolean}
+  personal?:PersonalRoot,invalidRoot?:boolean,visit?:string,invalid:Set<string>}
 export type GrantRequest=CheckoutOrigin&{resourceId?:string}
 export type CheckoutResponse={checkout:CheckoutAnswer,binding?:TerminalBinding,resources?:string[]}
 
@@ -45,9 +47,9 @@ export class CheckoutService {
   private page?:View
   private readonly root?:Candidate
 
-  /** 宿主 options 只选一个来源。演练固定父根，原生项目在进入时绑定当前聊天的单个根，不能从两者间回退。 */
+  /** 来源由宿主编译入口固定。演练另限父根，Windows 组织使用手选的各自原件，旧个人入口只认聊天目录。 */
   constructor(private options:Options) {
-    if(!('project' in options))this.root=directory(options.home)
+    if('home' in options)this.root=directory(options.home)
   }
 
   /** 关闭只清理本次签发的查看印记。手动终端由主进程独立管理，切换面板不应结束进程。 */
@@ -69,7 +71,8 @@ export class CheckoutService {
     const page=this.page
     if (!page||key.scopeId!==page.scopeId||key.viewId!==page.viewId||key.revision!==page.revision) throw Error('SCOPE_DENIED')
     if('project' in this.options)this.verifyPersonal(page,this.options)
-    else this.options.current(key.scopeId,key.revision)
+    // 项目 A 切到 B 再回 A 时修订可能未变，旧查看与迟到回执还须匹配本次进入项目的凭据。
+    else if(this.options.current(key.scopeId,key.revision)!==page.visit)throw Error('SCOPE_DENIED')
     return page
   }
 
@@ -91,8 +94,9 @@ export class CheckoutService {
     }
   }
 
-  /** 校验旧档案指向的实际对象。移动后又在原位置建立同名目录也必须重新选择，不能复用旧目录身份。 */
+  /** 校验已绑定的实际对象。原生多仓没有共同父根，不得把同盘、同名或相邻路径当作用户选中的目录。 */
   private intact(candidate:Candidate) {
+    if('intact' in this.options)return this.options.intact(candidate)
     // 同一路径下的子目录若被搬回替换后的父根，子目录号仍相同。查看印记和终端许可也必须认原根。
     return !!this.root&&within(this.root.path,candidate.path)&&sameDirectory(this.root)&&sameDirectory(candidate)
   }
@@ -111,7 +115,11 @@ export class CheckoutService {
       .get(key.scopeId,key.resourceId??'')
     if (!row) throw Error('SCOPE_DENIED')
     const candidate=JSON.parse(String(row.candidate)) as Candidate
-    if (!this.intact(candidate)) throw Error('SOURCE_CHANGED')
+    // 同名位置被替换后即使再搬回原件，旧页也不得恢复终端和文件权限。只停用这一项，其他仓仍可看。
+    if(page.invalid.has(key.resourceId!)||!this.intact(candidate)){
+      page.invalid.add(key.resourceId!)
+      throw Error('SOURCE_CHANGED')
+    }
     return {scopeId:key.scopeId,resourceId:key.resourceId!,path:candidate.path,identity:candidate.identity}
   }
 
@@ -125,22 +133,24 @@ export class CheckoutService {
     } catch (error) {return {checkout:{...checkout,error:failure(error)}}}
   }
 
-  /** 进入 key 指定的主窗查看。个人入口只登记当前聊天，演练仍按原组织清单返回可供主进程对账的资源。 */
+  /** 按原组织清单返回主进程可对账的有效资源。进入失败也先收回旧页，个人聊天只登记当前目录。 */
   private begin(key:CheckoutOrigin) {
-    let personal:PersonalRoot|undefined,resources:string[]
+    let personal:PersonalRoot|undefined,resources:string[],visit:string|undefined
+    const invalid=new Set<string>()
+    this.reset()
     if('project' in this.options) {
-      // 即使新项目进入失败也不能保留上一页的文件印记和旧终端交互资格。
-      this.reset()
       personal=this.options.project(key.scopeId,key.revision)
       resources=[key.scopeId]
     } else {
-      this.options.current(key.scopeId,key.revision)
+      visit=this.options.current(key.scopeId,key.revision)
       const rows=bindings(this.options.db,key.scopeId)
-      resources=rows.filter(row=>this.intact(row.index.candidate)).map(row=>row.id)
+      // 进入时已失效的绑定也封存到本次查看，防止原位置再次出现后无须重开即可查看。
+      for(const row of rows)if(!this.intact(row.index.candidate))invalid.add(row.id)
+      resources=rows.filter(row=>!invalid.has(row.id)).map(row=>row.id)
       // 解绑回执可能随服务中断而丢失。重开时按实际有效资源核实原终端，不凭项目号恢复输出。
-      this.options.current(key.scopeId,key.revision)
+      if(this.options.current(key.scopeId,key.revision)!==visit)throw Error('SCOPE_DENIED')
     }
-    this.page={...key,personal,files:new Map(),git:new Map(),refresh:new Map(),nonce:randomUUID()}
+    this.page={...key,personal,visit,invalid,files:new Map(),git:new Map(),refresh:new Map(),nonce:randomUUID()}
     return resources
   }
 
@@ -197,12 +207,13 @@ export class CheckoutService {
     const {scopeId,resourceId,path:root}=binding
     // 个人项目只有一个根，即使另一个聊天已单独添加主仓，也不能凭工作树指针读取它。
     const peers='project' in this.options?[]:bindings(this.options.db,scopeId)
-      .filter(row=>row.id!==resourceId&&this.intact(row.index.candidate))
+      .filter(row=>row.id!==resourceId&&!page.invalid.has(row.id)&&this.intact(row.index.candidate))
     /** 在外部只读操作前后确认根与关联根均未替换。移动的工作树不能沿用之前的分支、索引和差异。 */
     const verify=()=>{
       if (page!==this.check(command)||this.resolve(command).identity!==binding.identity||peers.some(row=>!this.intact(row.index.candidate)))
         throw Error('SOURCE_CHANGED')
-      if('project' in this.options)this.options.verifyGit()
+      // 原生多仓和单仓共用同一份 Git 程序身份，工具变化时不降级借用项目内的程序。
+      if('verifyGit' in this.options)this.options.verifyGit()
     }
     const input={root,verify,allow:(path:string)=>permittedPath(root,path),git:this.options.git,
       allowedRoots:peers.map(row=>row.index.candidate.path)}

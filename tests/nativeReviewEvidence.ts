@@ -68,6 +68,16 @@ test('无仓只给明确点名的完整原件和起始行，不携带其他目�
   assert.equal(await result.current(),false)
 })
 
+test('用户指定文件并给出表达式时，成员调用不是另一个文件，真正的缺件和未点名情况仍不得扩大范围',async t=>{
+  const {root,project}=fixture(t)
+  writeFileSync(join(root,'row.mjs'),'旧列序')
+  writeFileSync(join(root,'other.mjs'),'其他资料')
+  const expression="export const row = (a, b) => [a, b].join(',');"
+  assert.deepEqual((await reviewEvidence(project,'仅修改 row.mjs 为 '+expression)).files,['row.mjs'])
+  for(const prefix of ['','请改 row.mjs 和 lost.mjs','请改 row.mjs 和 .env'])
+    await assert.rejects(reviewEvidence(project,prefix+' '+expression),denied)
+})
+
 test('项目问题可复用正文选材；依赖清单不外送，点名缺件、敏感、重名或截断时不回退',async t=>{
   const {root,project}=fixture(t)
   writeFileSync(join(root,'package.json'),'{"name":"本机专用"}')

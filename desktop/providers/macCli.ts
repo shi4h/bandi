@@ -9,7 +9,7 @@ import type {Records} from '../records'
 import {LocalProjects} from '../localProjects'
 import {AgentManager} from '../agentManager'
 import {nativePolicy,nativeTools,nativeWindows} from '../nativeMode'
-import {discoverWindowsClients} from './windowsClients'
+import {discoverWindowsClientsAsync} from './windowsClients'
 import type {ProviderInstances} from './registry'
 import type {QuestionDriver} from './questions'
 import {askCli,type Client} from './cliSession'
@@ -25,10 +25,9 @@ function identity(file:string) {
   return [path,info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].join(':')
 }
 
-/** 在专用构建检测固定入口。home 仅供 Mac 寻找程序，Windows 由受限环境定位。返回引擎映射，只执行版本查询。 */
-function discover(home:string) {
-  // Windows 的原生入口不支持 POSIX 包装脚本。单独按安装目录核准 Windows 可执行文件再注册。
-  if(nativeWindows)return discoverWindowsClients()
+/** 仅在 Mac 专用构建按 home 检测固定入口。Windows 不得从这条路径启动命令或包装脚本。 */
+function discoverMac(home:string) {
+  if(nativeWindows)throw Error('CLIENT')
   const bins=macBins(home),clients=new Map<CliEngine,Client>()
   for(const engine of cliEngines) {
     for(const dir of bins) {
@@ -67,7 +66,8 @@ function questions(client:Client):QuestionDriver {
     return {current:selected.profile,evidence:selected,recipient:'本机 '+engine+' CLI',
       notice:'客户端按自己的登录和配置访问模型，可能计费并保留记录。仅限虚构问题和资料。',
       // 投递守卫延续到正文写入前。检测、切换或过期都要重新核对，不复用旧的实例代次。
-      transport:(packet,emit,signal,canSend)=>askCli({client,packet,emit,signal,
+      // 问答与组织收件共用同一个协议。仅受理本条问答的服务持有计量回调，不从模型文字推算用量。
+      transport:(packet,emit,signal,canSend,stats)=>askCli({...stats,client,packet,emit,signal,
         canSend:()=>canSend()&&Date.now()<selected.expiresAt,model:requestedModel})}
   }}
 }
@@ -80,6 +80,11 @@ export class MacCli {
   private readonly preferences:string
   private readonly home:string
   private readonly scopeId:string
+  private generation=randomUUID()
+  private occupied?:()=>boolean
+  private initialized=!nativeWindows
+  private detecting?:Promise<boolean>
+  private readonly probes=new AbortController()
 
   /** 在专属 directory 中恢复本机偏好，向 providers 注册问答实例和 records 的项目管理器。旧中转偏好不自动改投。 */
   constructor(private records:Records,private providers:ProviderInstances,directory:string) {
@@ -89,7 +94,8 @@ export class MacCli {
     this.home=nativeWindows?'':resolve(directory,'../../..')
     records.projects=new LocalProjects(records.db,directory,this.home)
     this.preferences=join(directory,'personal-engine.json')
-    this.clients=discover(this.home)
+    // 启动时逐个同步取版本会卡住本地服务。Windows 首次读取设置再异步核验，期间不注册任何引擎入口。
+    this.clients=nativeWindows?new Map():discoverMac(this.home)
     const info=lstatSync(this.preferences,{throwIfNoEntry:false})
     if(info?.isFile()&&info.nlink===1&&info.size<8192) {
       try {
@@ -108,6 +114,7 @@ export class MacCli {
 
   /** 按当前模式重建实例。撤销原选择代次，旧的确认按钮不能把请求投给新客户端。 */
   private register() {
+    this.generation=randomUUID()
     // 重扫或改分工时，按 One 实例代次同时收回旧问答引用。重选同名客户端也不能沿用之前的许可。
     if(nativeWindows)this.records.agents?.revokeReply()
     const scopeId=this.scopeId
@@ -124,12 +131,71 @@ export class MacCli {
     }
   }
 
-  /** 处理 operation（ToolOperation，查询、检测、默认引擎或角色分工），返回 ToolSettings。执行中拒绝切换，分工原子保存。 */
+  /** 订阅工作区真实占用，防止已开始的项目任务或任职问答被切换到另一代本机客户端。 */
+  watchWorkspace(occupied:()=>boolean) {
+    if(this.records.nativeWork)this.occupied=occupied
+  }
+
+  /** 仅匹配点名的客户端。每次设置变更都撤销旧代次，即使随后切回同一引擎也必须重新确认。 */
+  workspace(engine:CliEngine) {
+    const client=this.clients.get(engine),generation=this.generation
+    if(!nativeWindows||!this.records.nativeWork||!this.choice||!client?.current())return
+    const current=()=>generation===this.generation&&this.clients.get(engine)===client&&client.current()
+    const driverKind=engine==='Codex'?'codex-app-server':'acp'
+    // 每个确认过的任务尝试有独立实例。并发上限和目录占用只由原队列裁决，不能借另一任务的会话。
+    function register(registry:ProviderInstances,scopeId:string,purpose:'work'|'question') {
+      const instanceId='cli-'+engine
+      if(!current())throw Error('CLIENT')
+      registry.register({scopeId,engine,instanceId,driverKind,available:current,
+        ports:purpose==='question'?{question:questions({...client!,current})}:{work:()=>({...client!,current})}})
+      registry.select(scopeId,instanceId,purpose)
+    }
+    return {generation,version:client.version,current,register,roles:structuredClone(this.roles),choice:this.choice}
+  }
+
+  /** 同时核对个人与组织任务。探测进行期间也能开始已有的合法工作，回执落地时必须再查一遍。 */
+  private working() {
+    return !!this.occupied?.()||!!this.records.agents?.running||this.providers.list(this.scopeId).some(row=>row.busy)
+  }
+
+  /** 一批客户端全部核对后才整体替换。等待期间已开始工作或旧代次被撤销时丢弃整批，不让迟到的版本覆盖当前任务。 */
+  private async refresh() {
+    const previous=this.generation
+    const clients=await discoverWindowsClientsAsync(this.probes.signal)
+    if(this.probes.signal.aborted||previous!==this.generation||this.working())return false
+    this.clients=clients
+    this.register()
+    this.initialized=true
+    return true
+  }
+
+  /** 退出服务时撤销版本检测。只等待本服务正在核对的程序回收，不影响用户自行打开的客户端或终端。 */
+  async closeDetection() {
+    this.probes.abort()
+    await this.detecting?.catch(()=>false)
+  }
+
+  /** 仅 Windows 窗口的首次清单和手动重扫等待检测。并发读取共享一次核验，其他本地操作可继续，Mac 沿用原流程。 */
+  async windowSettings(operation:ToolOperation):Promise<ToolSettings> {
+    const op=toolOperation.parse(operation)
+    if(this.probes.signal.aborted)throw Error('CLIENT')
+    if(!nativeWindows||op!=='list'&&op!=='scan')return this.settings(op)
+    // 启动或重连可能同时请求清单。重复查看不撤销已在使用的客户端，只有显式重扫才重新发现安装。
+    if(!this.detecting&&(!this.initialized||op==='scan')&&!this.working()) {
+      this.detecting=this.refresh().finally(()=>{this.detecting=undefined})
+    }
+    const accepted=this.detecting?await this.detecting:true
+    if(this.probes.signal.aborted)throw Error('CLIENT')
+    const current=this.settings('list')
+    return accepted?current:{...current,busy:true}
+  }
+
+  /** 按当前代次返回本地设置或保存用户的明确选择。项目检查仅读取，不等待版本命令，检测和执行期间不改变偏好。 */
   settings(operation:ToolOperation):ToolSettings {
     const op=toolOperation.parse(operation)
-    const busy=!!this.records.agents?.running||this.providers.list(this.scopeId).some(row=>row.busy)
+    const busy=!!this.detecting||this.working()
     if(!busy&&op!=='list') {
-      if(op==='scan')this.clients=discover(this.home)
+      if(op==='scan')this.clients=discoverMac(this.home)
       else {
         const choice=typeof op==='string'?op:this.choice
         const roles=typeof op==='string'?this.roles:op

@@ -1,4 +1,5 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
+import {useDraftLineBreak} from './useDraftLineBreak'
 import {ArrowUp,CheckCircle2,ChevronRight,FileCode2,Folder,GitBranch,ListChecks,Settings2,Square,X} from 'lucide-react'
 import {adjacentTask,containsWindowsPath,mentionsProject,requestedProject,defaultPolicy,folderRequest,resolveRole,permissions,cliEngines,turnChoice,turnHint,newTaskBody,type AgentTask,type AgentPolicy,type AgentStart,type AgentView,type Approval,type Job} from '../shared/agent'
 import type {ToolSettings} from '../shared/local'
@@ -8,6 +9,9 @@ import {CodeBlock,MessageBody} from './MessageBody'
 import oncueLogo from './logo.svg'
 import bandiLogo from './bandi.svg'
 import './agent.css'
+import {PlanTools,useHub} from './PlanSpace'
+import {canAskInstead,workIntent} from '../shared/workIntent'
+import {HubTasks} from './LeadTasks'
 
 type AgentProps={workspace:Workspace;tools:ToolSettings;questions:()=>void;files?:()=>void}
 const states={running:'执行中',ended:'回合结束',failed:'执行异常',attention:'待处理',stopped:'已停止',interrupted:'待核实'}
@@ -124,8 +128,8 @@ function ProjectSettings({policy,save,close}:{policy:AgentPolicy;save:(value:Age
 
 /** 展示 job（任务详情），由 dispatch（分工编号回调）派发。file、answer、stop、resume 和 retry 分别查看文件、审批、停止、续接与重填。
  * reply 仅用于本机服务指定的一条纯问答。按钮只选中引用，不能直接发题。 */
-function TaskRow({job,file,answer,stop,retry,resume,dispatch,reply}:{job:Job;file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;
-  stop:()=>void;retry:()=>void;resume:()=>void;reply?:()=>void}) {
+function TaskRow({job,file,answer,stop,retry,resume,dispatch,reply,plan}:{job:Job;file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;
+  stop:()=>void;retry:()=>void;resume:()=>void;reply?:()=>void;plan?:()=>void}) {
   const running=job.state==='running'
   // 任务面板的停止状态只指本地调度，确认回执必须来自同一引擎回合。缺证时保留首段供核对。
   const receipt=nativeWindows&&job.state==='stopped'?job.stopReceipt:undefined
@@ -136,7 +140,8 @@ function TaskRow({job,file,answer,stop,retry,resume,dispatch,reply}:{job:Job;fil
     <div className="row agent"><img src={logo} className="avatar" alt=""/><div className="flex">
       <div className="row agentMeta"><b>{brand}</b>{!job.manager&&<span>{job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
         {job.scheduled&&<small>定时检查</small>}{job.tree&&!nativeWindows&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
-        <span className={'pill '+job.state}>{job.approvals.length?'待确认':states[job.state]}</span>
+        <span className={'pill '+job.state}>{job.approvals.length?'待确认':
+          running&&job.meter?.state==='waiting'?'排队中':states[job.state]}</span>
         {running&&<button className="link row" onClick={stop}><Square/>停止</button>}</div>
       {!!job.steps.length&&<details className="jobSteps"><summary>{job.steps.length} 项操作 · {job.steps.at(-1)?.title}</summary>
         {job.steps.map(step=><details key={step.id}><summary>{({active:'执行中',done:'完成',failed:'失败',pending:'待核实'})[step.state]} · {step.title}</summary>
@@ -147,7 +152,9 @@ function TaskRow({job,file,answer,stop,retry,resume,dispatch,reply}:{job:Job;fil
           {task.started?'已派发':'派发任务'}</button></div><p>{task.request}</p>
         {task.phase&&<small>{task.phase}{task.result?' · '+task.result:''}</small>}</section>)}
       {job.approvals.map(a=><ApprovalForm key={a.id} approval={a} answer={value=>answer(a.id,value)}/>)}
-      {receipt&&<p className="small" role="status" data-stop={receipt.end} data-query={receipt.query}>
+      {job.meter?.state==='unknown'&&<p role="status" className="warm">缺少本轮结束回执，保留名额。不会自动重发。</p>}
+      {job.meter?.state==='notStarted'&&<p role="status" className="small">本题未投递给客户端，可重新编辑。</p>}
+      {receipt&&job.meter?.state!=='notStarted'&&<p className="small" role="status" data-stop={receipt.end} data-query={receipt.query}>
         {receipt.query==='active'?'已核对当前线程 · ':''}{receiptText[receipt.end]}，费用以服务方为准。</p>}
       {job.error&&<p role="alert" className="warm">{job.error==='ACP 回合未正常结束，请检查客户端。'?
         '这次 ACP 调用未完成，旧记录未保存具体原因。':job.error}</p>}
@@ -155,6 +162,7 @@ function TaskRow({job,file,answer,stop,retry,resume,dispatch,reply}:{job:Job;fil
       {job.git&&<details className="jobSteps"><summary>Git 状态 · {job.git.split('\n')[0]}</summary><pre>{job.cwd+'\n'+job.git}</pre></details>}
       {!running&&<div className="row jobFoot"><small>{job.model||job.engine} · {new Date(job.created).toLocaleString()} · {usageLabel(job)}</small>
         {reply&&<button className="link" onClick={reply}>接着问</button>}
+        {plan&&<button className="link" onClick={plan}>用这条答复拟定分工</button>}
         {nativeWindows&&job.replyTo&&<small>已引用上一轮问答</small>}
         {!job.manager&&!job.tree&&<button className="link" onClick={resume}>{job.taskId?'继续任务':'在此项目继续'}</button>}
         {nativeWindows&&job.tree?<small>独立工作树仅可查看原记录</small>:<button className="link" onClick={retry}>重新编辑</button>}</div>}
@@ -165,6 +173,16 @@ function TaskRow({job,file,answer,stop,retry,resume,dispatch,reply}:{job:Job;fil
 /** 项目与主会话共用执行界面。workspace 为当前绑定，tools 为本机设置，questions 和可选 files 只切换同窗面板。 */
 export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
   const d=w.data!,draft=w.draft!
+  const lineBreak=useDraftLineBreak(w.update)
+  const hub=useHub()
+  // 编辑区在每次队列回报时都会重绘，只有本人改稿或项目范围实际变化时才重新判断去向。
+  const scopes=hub?.list.scopes
+  const [asQuestion,chooseQuestion]=useState('')
+  const suggestion=useMemo(()=>scopes?workIntent(draft.body,scopes):'chat',[draft.body,scopes])
+  const canAsk=useMemo(()=>!!scopes&&suggestion==='split'&&canAskInstead(draft.body,scopes),[draft.body,scopes,suggestion])
+  const questionOnly=canAsk&&asQuestion===draft.body
+  const action=questionOnly?'chat':suggestion
+  useEffect(()=>{if(asQuestion&&asQuestion!==draft.body)chooseQuestion('')},[draft.body,asQuestion])
   const projects=d.chats.filter(c=>c.project)
   const [picked,pick]=useState(d.project?d.chatId:'')
   const [referenceChoice,refer]=useState<ProjectReference>()
@@ -190,6 +208,7 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
   const visit=useRef(new AgentVisit()).current
   const [stopping,setStopping]=useState('')
   const [drawer,showDrawer]=useState(false)
+  const taskRail=useTaskPosition(hub,d.chatId,drawer)
   const feed=useRef<HTMLElement>(null),follow=useRef(true),editor=useRef<HTMLTextAreaElement>(null)
   const current=useRef(w)
   current.current=w
@@ -330,6 +349,16 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
   }
   /** 派发或追加一份当前草稿。按钮和回车先检查目录与工具，保存中的意图只保留到同一份草稿同步成功。 */
   async function submit() {
+    // 新工作区先判断本地去向。多项目原文、改派或补充绝不能绕到总管问答，尤其不能因已有运行回合而自动追加。
+    if(hub&&!locked&&!visit.pending&&draft.body.trim()&&(overview||action!=='chat')){
+      if(replyTo)return setError('本次引用只用于个人追问，请先移除引用，再单独拟定分工。')
+      if(draft.body.length>8000)return setError('请将任务要求分成每次不超过 8000 字的内容，原稿已保留。')
+      leaveIntent()
+      setError('')
+      if(overview)return hub.overview()
+      if(action==='append'&&!hub.list.tasks.length)return setError('没有可追加的已确认任务，请先拟定分工。')
+      return hub.show(action==='append'?{kind:'append',body:draft.body}:{kind:'split',body:draft.body,composer:true})
+    }
     if(locked||unavailable||visit.pending||!draft.body.trim())return
     if(replyChanged)return setError('引用已失效或本次目标改变，草稿已保留，请先移除引用。')
     if(named)return setError('请在客户端名称后面写下需求。')
@@ -337,8 +366,8 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
     if(folder&&'error' in folder)return setError(folder.error)
     if(manager&&reference&&!overview)return setError('请指定执行项目后再引用其他项目。')
     // 停止指令本身不排队。轮询延迟或草稿正在同步时也不能把“停止”留给下一个回合。
-    const action=project?draft.body.replace(project.title,'').replace(/\s/g,''):draft.body.trim()
-    if(/^(?:请)?(?:停止|取消|中止)(?:当前|这个|本次)?的?(?:任务|执行|回答)?[。！!]*$/.test(action)) {
+    const stopText=project?draft.body.replace(project.title,'').replace(/\s/g,''):draft.body.trim()
+    if(/^(?:请)?(?:停止|取消|中止)(?:当前|这个|本次)?的?(?:任务|执行|回答)?[。！!]*$/.test(stopText)) {
       const target=active??(manager&&working.length===1?working[0]:undefined)
       if(!target)return setError('请在要结束的任务旁点击「停止」。')
       if(await perform({kind:'stop',job:target.id})&&current.current.draft?.body===draft.body)w.update({body:''})
@@ -366,6 +395,7 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
     if(steering)return perform({kind:'steer',job:active.id})
     // Windows 不从文本创建工作树，分析和审核也不沿用上一次开发的写入请求。
     const command:AgentStart={kind:'start',role,project:path?'draft':manager?'manager':selected,engine,worktree:!nativeWindows&&!manager&&worktree,
+      ...(questionOnly&&manager?{questionOnly:true as const}:{}),
       // 页面对上一轮只指定编号。服务按本次总管和实际客户端重新核权，引用内的操作没有执行许可。
       ...(replyTo?{replyTo}:{}),tree:nativeWindows||path||manager?undefined:tree?.tree,taskId:manager||path?undefined:continuing?.id,fresh,reference:reference||undefined,
       permission:nativeWindows?permission:chosen.permission!,review:!!chosen.review,test:!!chosen.test}
@@ -471,7 +501,11 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
     setBefore(result.view.older)
     setOlder([...result.view.jobs,...older])
   }
-  const sidebar=<><div className="tabs spread"><b className="on">任务与项目</b></div>
+  const sidebar=hub?<><div className="tabs spread"><b className="on">任务与项目</b>
+    <button className="link" onClick={hub.overview}>工作总览</button></div>
+    <div className="details"><PlanTools body={draft.body}/>
+      <HubTasks cards={hub.cards} enter={hub.enter} busy={hub.busy}/></div></>:
+    <><div className="tabs spread"><b className="on">任务与项目</b></div>
     <div className="details"><section className="detailCard">
       {!d.project&&<><h3>{managerLabel}</h3><p>{projects.length} 个项目 · {runningCount} 项执行中 · {approvalCount} 项待确认</p>
         <button className="link" onClick={()=>{openTask();setSummary('任务进度')}}>查看全部项目进度</button></>}
@@ -495,7 +529,11 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
     </section>}</div></>
   return <>
     <main className="chat col agentDesk"><div className="top spread"><div className="row flex"><img src={logo} width="24" alt=""/><h2>{d.title}</h2><span className="tag">{d.project?'项目智能体':'总管'}</span></div>
-      <div className="row">{!d.project&&<button className="topAction row" onClick={()=>{openTask();pick(selected);newSession(true)}}>＋ 新任务</button>}
+      <div className="row">{!d.project&&<button className="topAction row" onClick={()=>{
+        if(hub){leaveIntent();hub.show({kind:'split',body:draft.body,composer:true});return}
+        openTask();pick(selected);newSession(true)
+      }}>＋ 新任务</button>}
+        {hub&&<button className="topAction row" onClick={()=>hub.show({kind:'queue'})}>执行队列</button>}
         {nativeWindows&&d.project&&files&&<button className="topAction row" onClick={()=>{leaveIntent();files()}}>文件与终端</button>}
         <button className="topAction row" onClick={()=>{leaveIntent();questions()}}>{d.project?'问答与资料':'资料与历史'}</button>
         {selected&&<button className="topAction row" onClick={()=>{cancelPending();setConfig(true)}} disabled={!policy}><Settings2/>项目设置</button>}
@@ -505,6 +543,11 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
         {jobs.length||summary?<div className="history">
           {(older.length?before:view?.older)&&<button className="link" onClick={()=>void loadOlder()}>加载更早记录</button>}
           {jobs.map(job=><TaskRow key={job.id} job={job} file={path=>void file(job.project,path,job)}
+            plan={hub&&job.manager&&job.state==='ended'&&job.output?.trim()?()=>{
+              // 只带用户点选的这一条答复，不捎带原问题、评价或个人会话历史。
+              if(job.output!.length>8000)return setError('这条答复超过 8000 字，请选取需要的部分后拟定分工。')
+              hub.show({kind:'split',body:job.output!,originJob:job.id})
+            }:undefined}
             dispatch={async assignment=>{
               follow.current=true
               if(await perform({kind:'dispatch',job:job.id,assignment}))setOlder(rows=>rows.map(row=>row.id===job.id?
@@ -531,7 +574,7 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
       </section>
       {/* 即使用户改动后又恢复原值，旧的回车也只针对改动前那次选择。 */}
       <div className="bottom" onChangeCapture={leaveIntent}>
-        {!d.project&&<div className="agentHint taskContext" aria-label="当前任务">
+        {!hub&&!d.project&&<div className="agentHint taskContext" aria-label="当前任务">
           {focused&&<button className="link" onClick={()=>openTask()}>全部记录</button>}
           {currentTask?<><strong title={currentTask.title}>{currentTask.title}</strong><span>{currentTask.status}</span>
             {!active&&<button className="link" onClick={async()=>{
@@ -542,7 +585,7 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
             }}>{currentTask.closed?'重新打开':'标记完成'}</button>}</>:!manager&&<strong>新任务 · {header}</strong>}
           {fresh&&<button className="link" onClick={()=>newSession(false)}>取消新建</button>}
         </div>}
-        <details className="agentTools" open={!!d.project}>
+        {!hub&&<details className="agentTools" open={!!d.project}>
           <summary>{d.project?'执行选项':'项目上下文'}</summary>
           <div className="row">
           {!d.project&&<><select aria-label="执行项目" value={folder?'':picked} disabled={!!folder} onChange={e=>{openTask();pick(e.target.value)}}>
@@ -555,7 +598,7 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
           {d.project&&<><label><input type="checkbox" checked={!!chosen.test} onChange={e=>override({...overrides,test:e.target.checked})}/>测试</label>
           <label><input type="checkbox" checked={!!chosen.review} onChange={e=>override({...overrides,review:e.target.checked})}/>审核</label></>}</>}
           </div>
-        </details>
+        </details>}
         {folder?<p className="agentHint projectPath">{'error' in folder?folder.error:(project?'执行目录 · ':'发送后关联并在此目录执行 · ')+path}</p>:
           manager&&mentions.length>1&&<p className="agentHint">涉及多个项目，总管将先提出分工。</p>}
         {!nativeWindows&&worktree&&!manager&&<p className="agentHint">将在项目旁从 HEAD 创建独立工作树与 oncue 分支。</p>}
@@ -570,7 +613,15 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
         {noticeReview&&!steering&&<p className="agentHint">Antigravity 将在独立空目录复核本次要求、回报和项目文件及差异，仅接收文字。</p>}
         {pending?.after&&<div className="agentHint spread" role="status">本轮结束后发送补充要求<button className="link" onClick={cancelPending}>取消排队</button></div>}
         {/* 总管与项目共用输入框。窄窗也要看得到本次权限和待批准状态，不依赖右侧抽屉。 */}
-        {nativeWindows&&<div className={'agentHint'+(unavailable?' warm':'')} role="status">{unavailable||
+        {hub&&hub.converted&&hub.converted===draft.body&&!replyTo?<div className="agentHint spread" role="status">
+          已生成草案，原稿已保留
+          <button className="link" disabled={locked||!!pending} onClick={()=>{w.update({body:''});editor.current?.focus()}}>清空已处理原稿</button>
+        </div>:hub&&(overview||action!=='chat')?<div className="agentHint spread" role="status">{overview?'打开本机工作总览':
+          action==='append'?'先选择要追加的原任务':'先核对项目和分工，确认前不发送'}
+          {/* 专有名词可能同时是项目名。纠正意图只改变这份草稿的下一步，由本人核对客户端后再发送。 */}
+          {canAsk&&!overview&&manager&&!active&&!pending&&<button className="link" disabled={locked}
+            onClick={()=>{chooseQuestion(draft.body);editor.current?.focus()}}>仅向总管提问</button>}</div>:
+        nativeWindows&&<div className={'agentHint'+(unavailable?' warm':'')} role="status">{unavailable||
           (steering?'当前任务 · '+active.engine+' · '+(active.approvals.length?'有操作待本人确认':active.phase):
           !policy?'正在核对项目权限…':(assigned?.engine||agentName)+' · '+
           (permission==='read'?'只读':'操作申请需本人逐次确认')+' · 调用客户端可能计费')}</div>}
@@ -583,7 +634,8 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
               if(event.key!=='Enter'||event.nativeEvent.isComposing||event.keyCode===229||event.shiftKey||event.metaKey||event.ctrlKey)return
               event.preventDefault()
               if(locked||event.repeat)return
-              if(event.altKey){const input=event.currentTarget;input.setRangeText('\n',input.selectionStart,input.selectionEnd,'end');w.update({body:input.value})}
+              // 直接改原生值会漏记撤销换行，随后切引擎时误恢复旧稿。与资料页共用受控更新。
+              if(event.altKey)lineBreak(event.currentTarget)
               else void submit()
             }}/>
           <div className="spread composeFooter"><div className="row">
@@ -597,14 +649,15 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
               <span className="small">{w.dirty?'尚未保存':'草稿已同步'}</span>}
           </div><div className="row">{steering&&<button className="btn" onClick={()=>void perform({kind:'stop',job:active.id})}><Square/>停止</button>}
             <button className="send" disabled={locked||!!unavailable||!draft.body.trim()||!!pending||stoppingHere||stale||!!(steering&&active.approvals.length)}
-              aria-label={steering?'追加要求':'发送'} onClick={()=>void submit()}><ArrowUp/></button>
+              aria-label={hub&&(overview||action!=='chat')?'核对去向':steering?'追加要求':'发送'} onClick={()=>void submit()}><ArrowUp/></button>
           </div></div>
         </div>
-        <div className="center hint">{unavailable?'当前只保存草稿':stoppingHere?'正在停止，结束后可发送下一条':steering?active.taskId?'执行中 · 补充要求会在本轮结束后发送':'执行中 · Codex 回合可追加要求':
+        <div className="center hint">{hub&&(overview||action!=='chat')?'Enter 本机核对　Alt + Enter 换行':
+          unavailable?'当前只保存草稿':stoppingHere?'正在停止，结束后可发送下一条':steering?active.taskId?'执行中 · 补充要求会在本轮结束后发送':'执行中 · Codex 回合可追加要求':
           <> <GitBranch/>{header}　·　Enter 发送　{nativeWindows?'Alt':'Option'} + Enter 换行</>}</div>
       </div>
     </main>
-    <aside className={'right agentAside'+(drawer?' open':'')}>{drawer&&<button className="link" onClick={()=>showDrawer(false)}>关闭任务</button>}{sidebar}</aside>
+    <aside ref={taskRail} className={'right agentAside'+(drawer?' open':'')}>{drawer&&<button className="link" onClick={()=>showDrawer(false)}>关闭任务</button>}{sidebar}</aside>
     {config&&policy&&<ProjectSettings policy={policy} close={()=>setConfig(false)} save={async value=>{
       if(await perform({kind:'save',project:selected,policy:value})){override({});setConfig(false)}
     }}/>}
@@ -616,4 +669,32 @@ export function AgentBoard({workspace:w,tools,questions,files}:AgentProps) {
       }}><CheckCircle2/>加入问题</button>
     </dialog>}
   </>
+}
+
+/** 从项目返回主会话时，以原任务及其相对位置恢复侧栏。仅保留编号，异步列表到齐后恢复一次，
+ * 避免按固定滚动高度跳到另一个任务，也避免每次收到执行回报都打断用户滚动。 */
+function useTaskPosition(hub:ReturnType<typeof useHub>,chat:string,drawer:boolean) {
+  const container=useRef<HTMLElement>(null)
+  const memory=hub?.taskPosition
+  useLayoutEffect(()=>{
+    const node=container.current
+    if(!memory||!node)return
+    return ()=>{
+      if(!node.clientHeight)return
+      const top=node.getBoundingClientRect().top
+      const cards=node.querySelectorAll<HTMLElement>('.taskList [data-task-id]')
+      const first=Array.from(cards).find(card=>card.getBoundingClientRect().bottom>top)
+      // 顶部是分工工具栏。仍在顶部或没有卡片时沿用初始位置，不让其他页的记录影响新任务。
+      memory.current=first?.dataset.taskId&&node.scrollTop>0?
+        {chat,task:first.dataset.taskId,offset:first.getBoundingClientRect().top-top}:undefined
+    }
+  },[memory,chat])
+  useLayoutEffect(()=>{
+    const node=container.current,stored=memory?.current
+    if(!node?.clientHeight||!stored||!memory||stored.chat!==chat||!hub?.cards.length||!hub.list.scopes.length)return
+    const task=Array.from(node.querySelectorAll<HTMLElement>('.taskList [data-task-id]')).find(card=>card.dataset.taskId===stored.task)
+    if(task)node.scrollTop+=task.getBoundingClientRect().top-node.getBoundingClientRect().top-stored.offset
+    memory.current=undefined
+  },[memory,chat,hub?.cards,hub?.list,drawer])
+  return container
 }

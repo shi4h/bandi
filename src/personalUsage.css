@@ -1,0 +1,4 @@
+/* 与原有历史明细共用主题、密度和强调色。窄窗中保留来源说明，长数字允许换行。 */
+.history .personalUsage{margin:8px 0;overflow-wrap:anywhere;line-height:1.65}
+.history .personalUsage summary{cursor:pointer;color:var(--accent)}
+.history .personalUsage p{margin:4px 0}

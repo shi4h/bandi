@@ -220,3 +220,26 @@ test('系统收尾仅终止本题的 Node 子树，另一同名节点保持活�
   assert.throws(()=>process.kill(descendant,0),{code:'ESRCH'})
   assert.equal(process.kill(other.pid!,0),true)
 })
+
+if(windows)test('系统回收保持原管道且不阻塞其他任务，只在这次收尾工具终止后上报退出',async t=>{
+  const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),pid:321,exitCode:null,signalCode:null})
+  const reaper=new EventEmitter()
+  const env={SystemRoot:process.env.SystemRoot}
+  const launched:string[][]=[]
+  // 两个进程都是内存对象，只有声明的本轮编号可进入回收参数。不得真的启动或终止系统程序。
+  t.mock.method(cp,'spawn',(_path:string,args:string[])=>{launched.push(args);return launched.length===1?child:reaper})
+  t.mock.method(cp,'spawnSync',()=>assert.fail('不得同步阻塞其他原生回执'))
+  const owner=startCli({...client(),env},stdioArgs,tmpdir())
+  owner.stop()
+  owner.stop()
+  assert.deepEqual(launched,[stdioArgs,['/PID','321','/T','/F']])
+  let done=false
+  void owner.exited.then(()=>{done=true})
+  child.emit('close')
+  await new Promise<void>(resolve=>setImmediate(resolve))
+  assert.ok(!done&&!child.stdin.destroyed&&!child.stdout.destroyed)
+  reaper.emit('close',0)
+  await owner.exited
+  assert.ok(child.stdin.destroyed&&child.stdout.destroyed)
+  assert.equal(launched.length,2)
+})

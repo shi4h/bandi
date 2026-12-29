@@ -6,11 +6,13 @@ import type {PreparedInput} from '../input'
 import {textInput} from '../readonly'
 import {memoryCurrent} from '../memoryInput'
 import type {ProviderInstances} from './registry'
+import type {UsageCallbacks} from '../nativePersonalUsage'
 
 type Packet=ReturnType<typeof textInput>
 type Metadata=Pick<PreparedInput,'engine'|'permission'|'scopeId'|'requestedModel'>
 type Inspection=Omit<Route,'transport'|'generation'>&{
-  transport:(packet:Packet,emit:(text:string)=>void,signal:AbortSignal,canSend:()=>boolean)=>ReturnType<Route['transport']>
+  transport:(packet:Packet,emit:(text:string)=>void,signal:AbortSignal,canSend:()=>boolean,
+    stats?:UsageCallbacks)=>ReturnType<Route['transport']>
 }
 export type QuestionDriver={
   maxBytes:number
@@ -55,12 +57,13 @@ export function questionProvider(instances:ProviderInstances,records:Records):Pr
     let used=false
     return {current,evidence,recipient,notice,generation,
       /** 同一受理最多投递一次。按次停止与整实例撤销都必须在最终外发及收件时生效。 */
-      async transport(packet,emit,stop) {
+      async transport(packet,emit,stop,stats) {
         if (used||!canSend()||!isDeepStrictEqual(packet,expected)) throw Error('OUTCOME_UNKNOWN')
         used=true
         return binding.run(revoked=>{
           const signal=stop?AbortSignal.any([revoked,stop]):revoked
-          return transport(packet,text=>{if (!signal.aborted) emit(text)},signal,()=>!signal.aborted&&canSend())
+          // 观测回调只属于这次已领取的原生问答，不进入给客户端的正文，不能改变投递权限。
+          return transport(packet,text=>{if (!signal.aborted) emit(text)},signal,()=>!signal.aborted&&canSend(),stats)
         })
       }}
   }

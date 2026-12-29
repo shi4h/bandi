@@ -12,6 +12,9 @@ export type AcpConnection={
   close:()=>void
   // 仅本机会话可把已核实的终态用量交给所属任务。通知中的上下文占用不代表本轮消耗。
   reportTokens?:(count:number)=>void
+  // 仅绑定当前临时会话的原生事件，供任务调度核算预留；历史协议无需实现这些回调。
+  started?:()=>void
+  ended?:(state:string)=>void
 }
 type Probe=NonNullable<ReturnType<QuestionDriver['probe']>>
 type Setup={
@@ -142,6 +145,9 @@ export async function collectAcp(pipe:AcpConnection,sessionId:string,signal:Abor
       if(local) {
         // 终态通常只带请求号。若客户端额外声明会话归属，不能凭同号采信另一个会话的正文和用量。
         if('sessionId' in end&&end.sessionId!==sessionId)throw Error('OUTCOME_UNKNOWN')
+        if(typeof end.stopReason!=='string')throw Error('OUTCOME_UNKNOWN')
+        pipe.started?.()
+        pipe.ended?.(end.stopReason)
         if(end.stopReason!=='end_turn')throw Error('MODEL_FAILED')
         // 本机审核原先只有文本回执。只认本次答复的整数总量，缺项和异常均保留未知，不能将占用当作费用。
         const usage=z.object({totalTokens:z.int().nonnegative()}).safeParse(end.usage)
@@ -152,6 +158,7 @@ export async function collectAcp(pipe:AcpConnection,sessionId:string,signal:Abor
     if(local&&isLocalMetadata(frame,sessionId))continue
     const {params}=notification.parse(frame)
     if (params.sessionId!==sessionId) throw Error('OUTCOME_UNKNOWN')
+    if(local)pipe.started?.()
     if (params.update.sessionUpdate==='agent_thought_chunk') continue
     // ACP 允许不提供消息号，但一旦提供，后续必须保持同一口径。
     if (started&&message!==params.update.messageId) throw Error('OUTCOME_UNKNOWN')

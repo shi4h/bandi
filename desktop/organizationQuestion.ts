@@ -3,10 +3,11 @@ import {isDeepStrictEqual} from 'node:util'
 import {organizationQuestionCommand,type OrganizationQuestionAddress as Address,
   type OrganizationQuestionResult as Result} from '../shared/organizationQuestion'
 import type {OrgInput} from '../shared/org'
-import {assess} from './admission'
+import {assess,assessQuestion,CliSelection} from './admission'
+import type {MacCli} from './providers/macCli'
 import type {OrganizationService} from './organization'
 import {textInput} from './readonly'
-import {LiveCodex} from './providers/liveCodex'
+import {legacyQuestionHost,type LiveCodex} from './providers/legacyQuestion'
 import {ProviderInstances} from './providers/registry'
 import {OrganizationQuestionStore} from './organizationQuestionStore'
 import {answerChoices,clearAnswerChoices} from './planAnswer'
@@ -14,7 +15,8 @@ import type {Records} from './records'
 
 type Factory=ConstructorParameters<typeof LiveCodex>[2]
 type Submission={address:Address;input:OrgInput;key:string;packet:ReturnType<typeof textInput>}
-type Session=Submission&{ticket:string;instances:ProviderInstances;host:LiveCodex;state:'checking'|'busy'}
+type Session=Submission&{ticket:string;instances:ProviderInstances;host?:LiveCodex;state:'checking'|'busy'
+  native?:{current:()=>boolean;limit:number;recipient:string;proof?:string}}
 
 /** 仅主窗已进入的团队和项目可解析本任职。本人浏览历史不要求已有草稿或可用客户端。 */
 function owner(service:OrganizationService,address:Address) {
@@ -29,7 +31,7 @@ function owner(service:OrganizationService,address:Address) {
 /** 仅对已保存的文字生成本次意图。原任职及任期绑定聊天身份，同题有未决结果时不能凭资料变更再投。 */
 function read(service:OrganizationService,address:Address) {
   const input=owner(service,address)
-  if (input.engine!=='Codex'||!input.draft.trim()) throw Error('CAPABILITY_UNVERIFIED')
+  if (!input.draft.trim()) throw Error('CAPABILITY_UNVERIFIED')
   // 用原任职和问题识别本机已消费的决定。编辑规则、切换项目或重开面板都不能自动再发同一道题。
   const key=createHash('sha256').update(JSON.stringify([input.scopeId,input.postId,input.permission,address.termId,input.draft])).digest('hex')
   return {input,key}
@@ -60,8 +62,17 @@ function route(session:Session) {
   if ((packet.excerpts.length&&!driver.excerpts)||!Number.isSafeInteger(driver.maxBytes)||
     Buffer.byteLength(JSON.stringify(packet))>driver.maxBytes||
     (driver.accepts&&!driver.accepts(structuredClone(packet)))) throw Error('SOURCE_LIMIT')
-  const proof=assess({scopeId,engine,current:probe.current},probe.evidence)
+  // 原生实例只认本机选择对象。旧版验证通道不能被用来给本机工作区放行，反之亦然。
+  const native=session.native
+  if(native&&(!(probe.evidence instanceof CliSelection)||!native.current()||performance.now()>=native.limit))
+    throw Error('CAPABILITY_UNVERIFIED')
+  const proof=(native?assessQuestion:assess)({scopeId,engine,current:probe.current},probe.evidence)
   if (!proof.allowed||!proof.expiresAt) throw Error('CAPABILITY_UNVERIFIED')
+  // 客户端端口能重新签发核对。旧按钮不能因轮询到期自动换票。
+  if(native){
+    if(!proof.proofKey||native.proof&&native.proof!==proof.proofKey)throw Error('CAPABILITY_UNVERIFIED')
+    native.proof=proof.proofKey
+  }
   return {binding,probe,expiresAt:proof.expiresAt}
 }
 
@@ -72,9 +83,13 @@ export class OrganizationQuestion {
   private store:OrganizationQuestionStore
 
   /** 组织服务与宿主连接来自同一主窗。仅首次建库可创建账本，可选管道只供离线内存协议试验。 */
-  constructor(private organization:OrganizationService,private records:Records,created:boolean,private connect?:Factory) {
+  constructor(private organization:OrganizationService,private records:Records,created:boolean,private connect?:Factory,
+    private tools?:MacCli) {
     this.store=new OrganizationQuestionStore(records,created)
   }
+
+  /** 问答真正受理后才占用客户端设置。仅预览时允许更换，但必须重新核对。 */
+  get busy(){return this.active?.state==='busy'}
 
   /** 解绑先解除归属再停本地接收。已受理的摘要继续占用，不推断远端停止、不恢复客户端。 */
   detach() {
@@ -92,15 +107,25 @@ export class OrganizationQuestion {
 
   /** 只有当前地址、权限、草稿、目录状态及所有已确认记忆仍一致才允许继续。任何撤销或版本变化即停用。 */
   private current(session:Session) {
-    if (this.active!==session||this.closed) return false
+    if (this.active!==session||this.closed||session.native&&!session.native.current()) return false
     try {return isDeepStrictEqual(read(this.organization,session.address).input,session.input)}
     catch {return false}
   }
 
-  /** 启动独占的只读实例和四道验证题。整批使用同一身份解析器，预检和出站前均会重验当前原任职。 */
+  /** 按原任职注册本次只读实例。本机版本不创建中转连接或发送验证题，历史专用构建仍沿原许可路径。 */
   private begin(request:Submission) {
     const {input,address}=request
     const instances=new ProviderInstances()
+    if(this.records.nativeWork){
+      const client=this.tools?.workspace(input.engine)
+      if(!client)throw Error('CLIENT')
+      client.register(instances,input.scopeId,'question')
+      // 配置、任职和问题原文一起决定本次投递，不能带入个人问答或别的任期。
+      this.active={...request,instances,state:'checking',ticket:randomUUID(),native:{
+        current:client.current,limit:performance.now()+900_000,recipient:input.engine+' '+client.version+' · 客户端默认模型'}}
+      return
+    }
+    if(input.engine!=='Codex')throw Error('CAPABILITY_UNVERIFIED')
     const identity=()=>{
       if (this.closed||!isDeepStrictEqual(read(this.organization,address).input,input)) throw Error('SCOPE_DENIED')
       // 任职及任期不借用个人资料 Bot 的专业版本，任职修订一并绑定本轮技能。
@@ -108,7 +133,7 @@ export class OrganizationQuestion {
       return {botId,scopeId,permission,skill:JSON.stringify([input.postId,address.termId,input.skills]),
         skillRevision:address.revision}
     }
-    const host=new LiveCodex({identity},instances,this.connect)
+    const host=legacyQuestionHost({identity},instances,this.connect)
     this.active={...request,instances,host,state:'checking',ticket:randomUUID()}
     host.status(true)
   }
@@ -120,7 +145,7 @@ export class OrganizationQuestion {
     try {
       let prefix=''
       const result=await binding.run(signal=>probe.transport(packet,text=>{prefix+=text},signal,
-        ()=>!signal.aborted&&binding.current()&&this.active===session))
+        ()=>!signal.aborted&&binding.current()&&this.current(session)))
       // 不把由引擎拼写的路径或外来编号当作资料，业务引用仅由本次选段序号回查。
       const {text,citations}=result
       if (!this.current(session)||!binding.current()||!text.trim()||!text.startsWith(prefix)||
@@ -140,12 +165,13 @@ export class OrganizationQuestion {
   private status(session:Session,ticket?:string):Result {
     if (!this.current(session)) throw Error('SCOPE_DENIED')
     if (session.state==='busy') return {state:'busy'}
-    const status=session.host.status()
-    if (status.state==='checking'&&!ticket) return {state:'checking'}
-    if (status.state!=='ready') throw Error('CAPABILITY_UNVERIFIED')
+    const status=session.host?.status()
+    if (status?.state==='checking'&&!ticket) return {state:'checking'}
+    if (!session.native&&status?.state!=='ready') throw Error('CAPABILITY_UNVERIFIED')
     const chosen=route(session)
     if (!ticket) return {state:'ready',ticket:session.ticket,expiresAt:chosen.expiresAt,
-      question:session.packet.question,excerpts:session.packet.excerpts.map(item=>item.text)}
+      question:session.packet.question,excerpts:session.packet.excerpts.map(item=>item.text),
+      ...(session.native?{recipient:session.native.recipient}:{})}
     // 先消费核对号再进入异步传输。提交后回执丢失也不能复用验证或自动换模型。
     if (ticket!==session.ticket) throw Error('REQUEST_CONFLICT')
     this.store.reserve(session)

@@ -16,13 +16,17 @@ foreach ($key in $PSBoundParameters.Keys) {
 }
 # 单一用途只认完整开关；重复、未知及显式传假的候选不能回退到另一产品。
 if ($Purpose.Count -gt 1 -or ($Purpose.Count -eq 1 -and ($PSBoundParameters.ContainsKey('Trial') -or
-    $Purpose[0] -cnotin @('-Accept','-Candidate','-Candidate2','-Candidate3','-Candidate4','-Candidate5','-Candidate6','-Candidate7','-Candidate8','-Native')))) {
+    $Purpose[0] -cnotin @('-Accept','-Candidate','-Candidate2','-Candidate3','-Candidate4','-Candidate5','-Candidate6','-Candidate7','-Candidate8','-Native','-Workspace')))) {
     throw '安装包用途不明或混用。'
 }
 $ProductMode = if ($Trial) { '-Trial' } elseif ($Purpose.Count) { $Purpose[0] } else { 'preview' }
 # 所有产品的固定长短名独立列出，未知代次没有可推算的升级号或回退位置。
 $script:expectedPackage = @{
     # 独立核对原生工作台的目录、功能、用户标记与升级号，防止旧候选的同版本号被当成新工作台。
+    # 第三阶段独立产品，短名、目录、组件标记和升级号均与原工作台分离。
+    '-Workspace' = @{File='Bandi-Workspace.msi'; Name='Bandi Workspace'; Feature='BandiWorkspace'; Folder='BandiWorkspaceFolder'
+        Destination='BANDIS03|BandiWorkspace'; Registry='Software\Bandi\Workspace\Components'
+        UpgradeCode='{6B6E27FB-1215-4A30-B7E3-63968BD328F8}'; Root='LocalAppDataFolder/BandiWorkspace'}
     '-Native' = @{File='Bandi-Native.msi'; Name='Bandi Native Workbench'; Feature='BandiNative'; Folder='BandiNativeFolder'
         Destination='BANDIN01|BandiNativeWorkbench'; Registry='Software\Bandi\Native\Components'
         UpgradeCode='{A59021D4-30E5-493E-BB63-72EBD6A54DDE}'; Root='LocalAppDataFolder/BandiNativeWorkbench'}
@@ -55,6 +59,8 @@ $script:expectedPackage = @{
     'preview' = @{File='Bandi-W19-preview.msi'; Name='Bandi W19 Preview'; Feature='BandiPreview'; Folder='BandiPreviewFolder'
         Destination='BANDIW19|BandiW19Preview'; Registry='Software\Bandi\W19Preview\Components'; Root='LocalAppDataFolder/BandiW19Preview'}
 }[$ProductMode]
+# 查表和写入均从选定的固定产品取得版本，不从待核验的清单反推。
+$script:productVersion = if ($ProductMode -ceq '-Workspace') { '0.2.1' } else { '0.1.0' }
 
 # 输入必须是规范绝对路径。先查父级和链接，再打开本次两个固定文件，拒绝通过别名切换测试根。
 function Assert-PreviewStage([string] $Root) {
@@ -102,7 +108,7 @@ function Read-PreviewManifest([IO.Stream] $File) {
         $root = $doc.RootElement
         $items = $root.GetProperty('files')
         # 固定字段数与逐个精确取键共同拒绝重复键、额外字段、缺少字段和错误类型。
-        if (@($root.EnumerateObject()).Count -ne 2 -or !$root.GetProperty('version').GetString().Equals('0.1.0') -or
+        if (@($root.EnumerateObject()).Count -ne 2 -or !$root.GetProperty('version').GetString().Equals($script:productVersion) -or
             $items.GetArrayLength() -notin (1..1024)) { throw '清单头不匹配' }
         $files = [Collections.Generic.List[object]]::new()
         $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -179,14 +185,14 @@ function Assert-PreviewIdentity($Database, $Seen) {
     $summary = $Database.SummaryInformation(0)
     try {
         $expected = @{ 1='1252'; 2='Installation Database'; 3=$script:expectedPackage.Name; 4='Bandi'; 7='x64;1033'
-            14='500'; 15='10'; 18=$(if ($ProductMode.StartsWith('-Candidate',[StringComparison]::Ordinal)) { 'Bandi W20' } else { 'Bandi W19' }); 19='2' }
+            14='500'; 15='10'; 18=$(if ($ProductMode -ceq '-Workspace') { 'Bandi Workspace' } elseif ($ProductMode.StartsWith('-Candidate',[StringComparison]::Ordinal)) { 'Bandi W20' } else { 'Bandi W19' }); 19='2' }
         foreach ($index in $expected.Keys) {
             if (!$expected[$index].Equals([string]$summary.Property($index))) { throw '安装摘要不符' }
         }
         Assert-PreviewGuid $Seen $summary.Property(9)
     } finally { Close-PreviewObject $summary }
     # 仅保留默认按用户安装所需属性。外加 ALLUSERS 或变更目录的属性都会改变实际范围。
-    $fixed = @{ ProductName=$script:expectedPackage.Name; ProductVersion='0.1.0'; ProductLanguage='1033'
+    $fixed = @{ ProductName=$script:expectedPackage.Name; ProductVersion=$script:productVersion; ProductLanguage='1033'
         Manufacturer='Bandi'; INSTALLLEVEL='1'; ARPNOMODIFY='1' }
     # 从第三候选起按本档核对独立升级号。纳入同一个去重集合，拒绝复用为包、产品或组件标识。
     if ($script:expectedPackage.ContainsKey('UpgradeCode')) {
@@ -202,6 +208,15 @@ function Assert-PreviewIdentity($Database, $Seen) {
 function Assert-PreviewActions($Database, [int] $Count) {
     $names = @('Property','Directory','Feature','Component','FeatureComponents','File','Media',
         'LaunchCondition','InstallExecuteSequence','Registry','RemoveFile')
+    if ($ProductMode -ceq '-Workspace') {
+        # 快捷方式仅限本包首个被独立核验为 Bandi.exe 的文件。逐列拒绝附加命令、外部图标或替换目录。
+        $names += 'Shortcut'
+        $fields = @('Shortcut','Directory_','Name','Component_','Target','Arguments','Description','Hotkey','Icon_',
+            'IconIndex','ShowCmd','WkDir','DisplayResourceDLL','DisplayResourceId','DescriptionResourceDLL','DescriptionResourceId')
+        $shortcuts = Read-PreviewRows $Database 'Shortcut' $fields 1 6
+        Assert-PreviewRow $shortcuts @('BandiWorkspaceMenu','ProgramMenuFolder','BANDIS03|Bandi Workspace','C000001',
+            '[#F000001]','','','','','','','BandiWorkspaceFolder','','','','')
+    }
     $tables = Read-PreviewRows $Database '_Tables' @('Name') $names.Length
     foreach ($name in $names) { Assert-PreviewRow $tables @($name) }
     # _Streams 还包括摘要信息。只允许一个命名固定的柜文件，禁止用附加流藏入其他程序。
@@ -223,6 +238,10 @@ function Assert-PreviewActions($Database, [int] $Count) {
         InstallInitialize=1500; ProcessComponents=1600; UnpublishFeatures=1800; RemoveRegistryValues=2600
         RemoveFiles=3500; InstallFiles=4000; WriteRegistryValues=5000
         RegisterProduct=6100; PublishFeatures=6300; PublishProduct=6400; InstallFinalize=6600 }
+    if ($ProductMode -ceq '-Workspace') {
+        $actions.RemoveShortcuts = 3200
+        $actions.CreateShortcuts = 4500
+    }
     $sequence = Read-PreviewRows $Database 'InstallExecuteSequence' @('Action','Condition','Sequence') $actions.Count
     foreach ($key in $actions.Keys) { Assert-PreviewRow $sequence @($key,'',$actions[$key]) }
     return @{ tables = $tables.Count; actions = $sequence.Count }
@@ -261,7 +280,10 @@ function Assert-PreviewRegistry($Database, [int] $Count) {
 
 # 针对 ICE64，只允许移除首个组件时回收本模式已空的目录。逐层核对清单父目录和根的长短名。
 function Assert-PreviewDirectories($Database, $Parents) {
-    $dirs = Read-PreviewRows $Database 'Directory' @('Directory','Directory_Parent','DefaultDir') ($Parents.Count + 3)
+    $count = $Parents.Count + 3
+    if ($ProductMode -ceq '-Workspace') { $count++ }
+    $dirs = Read-PreviewRows $Database 'Directory' @('Directory','Directory_Parent','DefaultDir') $count
+    if ($ProductMode -ceq '-Workspace') { Assert-PreviewRow $dirs @('ProgramMenuFolder','TARGETDIR','.') }
     Assert-PreviewRow $dirs @('TARGETDIR','','SourceDir')
     Assert-PreviewRow $dirs @('LocalAppDataFolder','TARGETDIR','.')
     Assert-PreviewRow $dirs @($script:expectedPackage.Folder,'LocalAppDataFolder',$script:expectedPackage.Destination)
@@ -544,7 +566,7 @@ function Test-PreviewStage {
             # 仅全部表、柜内项和展开字节都通过时，回执才可以声明固定平台和作用域。
             $checks = Test-PreviewContents $path $manifest
             $result = [ordered]@{
-                ok = $true; version = '0.1.0'; arch = 'x64'; scope = 'per-user'; root = $script:expectedPackage.Root
+                ok = $true; version = $script:productVersion; arch = 'x64'; scope = 'per-user'; root = $script:expectedPackage.Root
                 files = $manifest.files.Count; bytes = $manifest.bytes; verified = $checks.verified
                 cabinetBytes = $checks.cabinetBytes; cabinetSha256 = $checks.cabinetSha256
                 msiBytes = $package.Length; msiSha256 = Get-PreviewDigest $package

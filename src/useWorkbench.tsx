@@ -11,7 +11,7 @@ import {useBrief} from './useBrief'
 import {useScopes,WorkspaceNav,type RenderNav} from './WorkspaceNav'
 
 type Route={
-  scopeId:string,entry?:{card:Pick<TaskCard,'scopeId'|'taskId'>,target?:TaskTarget},
+  scopeId:string,createProject?:boolean,entry?:{card:Pick<TaskCard,'scopeId'|'taskId'>,target?:TaskTarget},
   jump?:Extract<InboxLocation,{state:'live'}>|BriefJump,proof?:BriefProof,restore?:ProjectPlace
 }
 
@@ -49,7 +49,7 @@ export function useWorkbench(w:Workspace){
     display(undefined)
   },[w.error])
 
-  /** scopeId 来自服务返回的范围。显式任务、负责人和通知各走自己的通道，不能用名称替代收件人。 */
+  /** scopeId 来自服务返回的范围。建项目从个人组织打开，任务与通知按原编号定位，避免重复创建同名项目。 */
   function project(route:Route){
     if (!route.proof) leaveBrief()
     display(undefined)
@@ -112,6 +112,7 @@ export function useWorkbench(w:Workspace){
   }
   // 个人草稿自动保存会短暂占用聊天通道，曾吞掉恰好落在这段时间的项目点击。仅更换聊天订阅需要等待保存。
   const nav:RenderNav=binding=><WorkspaceNav scopes={binding?.view.scopes??(enabled?scopes:[])}
+    createProject={window.bandi.tools&&!window.bandi.nativeWindowControls?scopeId=>project({scopeId,createProject:true}):undefined}
     changeProject={async id=>{if(await w.changeProject(id))chat()}}
     active={binding?.view.scope.id} busy={!!binding?.busy||w.switching||!!w.error||opening}
     lockedChat={w.busy?w.data?.chatId:undefined}
@@ -121,6 +122,6 @@ export function useWorkbench(w:Workspace){
     reminders={()=>display('notices')} returning={!!org?.jump&&!briefing}
     briefing={briefing} returnBrief={org?.proof?showBrief:undefined}/>
   const overlay=home&&panel?<InboxOverlay panel={panel} desk={desk} notices={notices} close={()=>display(undefined)}/>:null
-  return {org,visit,overview,orgTitle,setOrgTitle,nav,overlay,desk,openTask,drafts,back:()=>chat(),
+  return {org,visit,overview,orgTitle,setOrgTitle,nav,overlay,desk,openTask,drafts,scopes,back:()=>chat(),
     briefing,brief:brief.desk,showBrief,showHome}
 }

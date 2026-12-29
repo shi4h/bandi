@@ -8,6 +8,7 @@ import {projectSources} from './inboxProjects'
 import type {InboxSource} from './inboxSource'
 import {attemptOf,fingerprint,itemOf,type Item} from './queueRecords'
 import {needsParent} from './queueState'
+import {isNativeWorkStore} from './records'
 
 // 任务号和整体可见性只供本机服务回查授权字段。窗口只能使用受控引用，不接收任务、成员或资料正文。
 export type BriefFact={
@@ -26,8 +27,11 @@ function since(at:string) {
 /** 队列组别同时包含排队与在途。只认同一尝试已核实的启动事实，等待前序不等于等待外部协作。 */
 function queueStatus(db:DatabaseSync,source:InboxSource,row:Item):Status {
   const {kind}=source
-  // 排队时间不代表额度或调度的阻塞起点，不能拿已经过去的并发等待时长参与比较。
-  if (kind==='budget'||kind==='dispatch') return {waiter:'user',blocker:kind}
+  // 真实回合虽占用名额，但等待本人批准或补充答案期间不再属于 AI 执行。整版提交也按原决定区分。
+  if(isNativeWorkStore(db)&&(kind==='approval'||kind==='answer'||source.wholeTask&&source.briefWait==='user'))
+    return {waiter:'user',blocker:kind,since:since(source.at)}
+  // 总览只在本机首次无前序无额度时提供待核对的起点，不能把并发等待或追发的旧入列时间参与比较。
+  if (kind==='budget'||kind==='dispatch') return {waiter:'user',blocker:kind,since:since(source.at)}
   if (kind==='failure') {
     if (row.state==='paused') return {waiter:'user',blocker:'paused'}
     // 总览把待处理的停止和失败合在同组，用户主动中止并已核实的回合仍要按原事实区分。
@@ -53,7 +57,7 @@ function status(db:DatabaseSync,source:InboxSource,row?:Item):Status {
   const waiting=briefWait==='user'&&(kind==='accept'||kind==='answer'||kind==='unknown')
   if (target.page==='work'&&(kind==='approval'||waiting))
     return {waiter:'user',blocker:kind,since:since(at)}
-  if (target.page==='plan'&&kind==='dispatch') return {waiter:'user',blocker:'dispatch',since:since(at)}
+  if (target.page==='plan'&&(kind==='dispatch'||kind==='confirm'))return {waiter:'user',blocker:kind,since:since(at)}
   return {waiter:'unknown',blocker:'unknown'}
 }
 
@@ -85,8 +89,10 @@ function collect(db:DatabaseSync,access:BriefAccess) {
     const row=target.page==='queue'?itemOf(db,target.itemId,access.scopeId):undefined
     if (row&&row.taskId!==target.taskId) throw Error('REVISION_CONFLICT')
     // 有独立原件的步骤申请与外部依赖仅指向该步骤。整体验收、任务额度和调度则不能拆分授权。
+    // 正式队列的核对是单步决定，既有演练的调度与所有整版交付则必须查全部步骤的授权。
+    const whole=source.wholeTask||kind==='budget'||kind==='dispatch'&&!isNativeWorkStore(db)
     const step=target.page==='work'&&(kind==='approval'||source.briefWait==='external')?target.stepId:
-      kind==='budget'||kind==='dispatch'?undefined:row?.step??undefined
+      whole?undefined:row?.step??undefined
     // 全任务字段不随单步开放。部分可见时不能传出隐藏数量、名称、资料或原件定位。
     const {visible,taskVisible}=inspect(source,step)
     if (!visible||target.taskId&&!taskVisible) partial=true

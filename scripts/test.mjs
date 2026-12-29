@@ -33,7 +33,7 @@ const recoveryOnly=recoveryReport||process.argv.includes('--recovery')
 const groups=[briefReport&&brief,fileOnly&&checkout,authOnly&&approval,reviewOnly&&reviews,dualOnly&&dual,recoveryOnly&&recovery].filter(Boolean)
 if(groups.length>1)throw Error('请分开运行各专项，避免混合验证范围。')
 // Windows 命名管道专项只在本机全量回归运行，避免影响其他平台与既有专项证据计数。
-const windows=process.platform==='win32'?['windowsClients','cliProcess','agentWorkspaceGit','nativeCheckout','nativeReviewEvidence','nativeReview','nativeReply','nativeControl','nativeFileApproval','nativeApproval','nativePersonalMemory','agentIntent','winParallel.test','w20Roots','w20Delivery.test','w20DeliveryLocal.test',
+const windows=process.platform==='win32'?['windowsClients','cliProcess','agentWorkspaceGit','nativeCheckout','nativeQueue','nativeDelivery','nativeStringCheck','nativeReviewEvidence','nativeReview','nativeReply','nativeControl','nativeFileApproval','nativeApproval','nativePersonalMemory','agentIntent','winParallel.test','w20Roots','w20Delivery.test','w20DeliveryLocal.test',
   'w20DeliveryReading.test','w20DeliveryChoice.test','w20DeskDelivery.test','w20Transfer.test','w20ReceiveDesk.test','w20Platform.test','w20ChatIsolation.test','w20Document.test','w20Exit','w20ReadingPersonal.test','w20LoginForm.test',
   'w20QueueReason.test','w20Permit.test','w20PlanRuleReview.test']:[]
 const selected=groups[0]??[...suites,...brief,...checkout,...approval,...reviews,...dual,...recovery,...windows]
@@ -43,16 +43,16 @@ await build({entryPoints:selected.map(name=>'tests/'+name+'.ts'),platform:'node'
   bundle:true,outdir:'dist/tests',outExtension:{'.js':'.cjs'}})
 // 真实本机策略只能在独立构建中启用。仅全量包含该套离线实例测试，其他套件不可沿用它的能力标记。
 if(process.platform==='win32'&&!groups[0]){
-  await build({entryPoints:['tests/nativeDocument.ts'],platform:'node',target:'node24',bundle:true,
-    outfile:'dist/tests/nativeDocument.cjs',define:windowsWorkbench()})
-  selected.push('nativeDocument')
+  await build({entryPoints:['tests/nativeDocument.ts','tests/nativeRuns.ts','tests/nativeClientScan.ts'],platform:'node',target:'node24',bundle:true,
+    outdir:'dist/tests',outExtension:{'.js':'.cjs'},define:windowsWorkbench()})
+  selected.push('nativeDocument','nativeRuns','nativeClientScan')
 }
 // 文件读取和进程探针会替换内置方法。以文件为单位隔离进程，最多四个并行，不共享库或模拟状态。
 const files=selected.map(name=>'dist/tests/'+name+'.cjs')
 // 版本对照测试只在新建的合成目录内运行，不触碰本机真实客户端。工作线程使用原始模块向临时目录复制测试对象。
 if (selected.includes('dualProject')) files.push('scripts/test-dual-tools.mjs')
 const result=spawnSync(electron,['--test','--test-concurrency=4','--test-reporter=spec',...files],{
-  env:{...process.env,Path:'',PATH:'',BANDI_TEST_GIT:git,ELECTRON_RUN_AS_NODE:'1'},
+  env:{...process.env,Path:'',PATH:'',BANDI_TEST_GIT:git,BANDI_TEST_NODE:process.execPath,ELECTRON_RUN_AS_NODE:'1'},
   stdio:report?'pipe':'inherit',encoding:'utf8'
 })
 process.exitCode=result.status??1

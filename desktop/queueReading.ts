@@ -3,7 +3,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import {isDeepStrictEqual} from 'node:util'
 import type {ReadingCommand,ReadingResult} from '../shared/queue'
 import {assess} from './admission'
-import {LiveCodex} from './providers/liveCodex'
+import {legacyQuestionHost,type LiveCodex} from './providers/legacyQuestion'
 import {ProviderInstances} from './providers/registry'
 import {textInput} from './readonly'
 import {readingPorts} from './queueReadingBridge'
@@ -99,7 +99,7 @@ class StepReader {
     }
     // 构造器只登记本次范围；进入核验前重新核权，此后每次守卫和收件也独立重查。
     let session:Session|undefined
-    const host=new LiveCodex({identity},instances,this.options.connect)
+    const host=legacyQuestionHost({identity},instances,this.options.connect)
     session={...preview,ticket:randomUUID(),host,instances}
     this.sessions.set(command.itemId,session)
     // 未等完验证就离开面板时不得永久遗留原管道。准入本身始终另有更短的两分钟期限。

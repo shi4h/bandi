@@ -3,7 +3,9 @@ import {z} from 'zod'
 // 分类来自同一份业务事实。提醒次数、所在窗口、聊天入口和游标不参与决定身份。
 export const inboxLabels={
   dispatch:'待派发',approval:'待授权',answer:'待回答',accept:'待验收',failure:'执行异常',unknown:'待核实',
-  budget:'等待额度',running:'进行中',recent:'近期交付'
+  budget:'等待额度',running:'进行中',recent:'近期交付',
+  // 正式工作分清确认、整理和验收，避免把已回报、已退回的本版成果计入近期交付。
+  confirm:'待确认分工',collect:'待核对回报',submit:'待提交验收',returned:'已退回'
 } as const
 export type InboxKind=keyof typeof inboxLabels
 export type InboxGroup='pending'|'running'|'recent'

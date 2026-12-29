@@ -3,7 +3,7 @@ import {closeSync,fstatSync,lstatSync,openSync,readSync,readdirSync,realpathSync
 import {tmpdir} from 'node:os'
 import {basename,dirname,join,relative} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
-import {acceptanceApp,acceptanceRoles,acceptanceSpec,markdownModules,previewModules,runtimeFiles} from './win-portable.mjs'
+import {acceptanceApp,acceptanceRoles,acceptanceSpec,markdownModules,previewModules,productVersion,runtimeFiles} from './win-portable.mjs'
 import {terminalFiles} from './terminal-runtime.mjs'
 
 const app='resources/app'
@@ -54,7 +54,7 @@ export function checkDelivery({msi,index,manifest,proof}) {
 
 /** 安装输入限定为普通构建、运行时及其许可证。按整段名称识别语言与页面资源，不从用户目录递归补文件。 */
 function permitted(name,trial) {
-  return allowed.has(name)||trial&&terminal.has(name)||trial==='native'&&nativeNotices.has(name)||/^locales\/[a-z0-9-]+\.pak$/i.test(name)||
+  return allowed.has(name)||trial&&terminal.has(name)||(trial==='native'||trial==='workspace')&&nativeNotices.has(name)||/^locales\/[a-z0-9-]+\.pak$/i.test(name)||
     /^resources\/app\/ui\/assets\/[\w.-]+\.(js|css)$/.test(name)
 }
 
@@ -114,7 +114,7 @@ export function verifyAcceptanceApp(bin,manifest,trial='accept') {
   if(entry?.size!==bytes.length||entry.sha256!==createHash('sha256').update(bytes).digest('hex'))
     throw Error('验收程序入口与原件不符')
   // 不能让主进程名称或依赖解析落回试用产品，非法元信息也不能通过解析错误进入日志。
-  const expected={...acceptanceApp(trial),version:'0.1.0',main:'entry.mjs'}
+  const expected={...acceptanceApp(trial),version:productVersion(trial),main:'entry.mjs'}
   let current
   try {current=JSON.parse(bytes.toString('utf8'))} catch {throw Error('验收程序入口格式不符')}
   if(!isDeepStrictEqual(current,expected))throw Error('验收程序身份不符')
@@ -153,11 +153,11 @@ export function complete(files,trial=false) {
   // 按目标确定是否必须包含终端运行库。额外的命令脚本、未授权运行库或重复文件不能冒充必需项。
   const required=trial?[...allowed,...terminal]:[...allowed]
   // 新工作台的渲染依赖与旧版不同，缺任一许可不可混用旧清单。
-  if(trial==='native')required.push(...nativeNotices)
+  if(trial==='native'||trial==='workspace')required.push(...nativeNotices)
   if(!required.every(name=>found.has(name))||!found.has('locales/zh-CN.pak')||
     !files.some(file=>file.path.startsWith(app+'/ui/assets/')&&file.path.endsWith('.js')))
     throw Error('测试安装包缺少必需的运行文件')
-  return {version:'0.1.0',files}
+  return {version:productVersion(trial),files}
 }
 
 /** 独立只读验包成功后将结果与本次输入及本机重新读取的 MSI 比较。多余字段和额外操作一律拒绝。 */
@@ -167,9 +167,10 @@ export function verifySummary({ok,files,digest,trial=false}) {
   if(!ok||!Number.isSafeInteger(ok.cabinetBytes)||ok.cabinetBytes<=0||ok.cabinetBytes>=digest.msiBytes||
     typeof ok.cabinetSha256!=='string'||!/^([0-9a-f]{64})$/.test(ok.cabinetSha256))throw Error('内嵌压缩柜未核实')
   // 原九表未描述当前用户组件标记或卸载时的空目录。新包须由验包器逐行核对两张新增表及标准动作。
-  const expected={ok:true,version:'0.1.0',arch:'x64',scope:'per-user',root,
+  const expected={ok:true,version:productVersion(trial),arch:'x64',scope:'per-user',root,
     files:files.length,bytes,verified:files.length,cabinetBytes:ok.cabinetBytes,cabinetSha256:ok.cabinetSha256,
-    ...digest,tables:11,actions:16,customActions:0}
+    // 新版额外核实开始菜单表和两个标准动作。其他产品仍按各自原件核对，禁止通过放宽表数量换包。
+    ...digest,tables:trial==='workspace'?12:11,actions:trial==='workspace'?18:16,customActions:0}
   if(!isDeepStrictEqual(ok,expected))throw Error('独立验包结果与本轮原件不匹配')
   return expected
 }

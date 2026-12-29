@@ -1,14 +1,16 @@
-import {useEffect,useRef,useState,type MutableRefObject} from 'react'
+import {Fragment,useEffect,useRef,useState,type MutableRefObject} from 'react'
 import {ChevronRight,MessageSquare} from 'lucide-react'
 import type {OrgAnswer} from '../shared/org'
 import {taskRecipient,type TaskCard,type TaskContact,type TaskDraft,type TaskTarget} from '../shared/leadTasks'
 import {DecisionPanel} from './DecisionPanel'
-import {ContactPlan,PlanLinks} from './PlanSpace'
+import type {PlanAnswer} from '../shared/plan'
+import {ContactPlan,PlanLinks,useHub} from './PlanSpace'
 import {TaskDeadline,type DeadlineIntent} from './TaskDeadline'
 import {ActionPanel} from './ActionPanel'
 import {ReviewPanel} from './DeliveryReviewPanel'
 import {stages} from './ReviewPanelEvidence'
 import './leadTasks.css'
+import {NativeDeliveryPanel} from './NativeDeliveryPanel'
 
 type Intent={op:'taskContact',target:TaskTarget}|{op:'taskDraft',draft:TaskDraft}|DeadlineIntent
 type LocalEdits=MutableRefObject<Map<string,TaskDraft>>
@@ -19,8 +21,8 @@ type Props={
 type Open={scopeId:string,contact:TaskContact}
 const modes={discuss:'仅讨论',new:'拟独立任务',change:'拟原方案变更'} as const
 
-/** 方案生成的长编号只在卡面缩写，鼠标停留可查看完整值。旧任务的可读编号和请求目标保持原样。 */
-function TaskNumber({id}:{id:string}) {
+/** 任务卡和项目详情共用同一种编号缩写，鼠标停留可查看完整值。旧任务的可读编号和请求目标保持原样。 */
+export function TaskNumber({id}:{id:string}) {
   return <span title={id}>{/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)?id.slice(0,8):id}</span>
 }
 
@@ -32,6 +34,7 @@ function draftKey(scopeId:string,target:TaskTarget) {
 
 /** 首屏按当前仍需处理的步骤展示状态，详情逐项列出，避免把单项暂停误报为整项停工。 */
 function currentStep(card:TaskCard) {
+  if(card.queueStatus)return {title:'本版',status:card.queueStatus}
   // 队列中的“已完成”只证明执行已结束。交付阶段在工作卡上须另以用户对具体成果版的决定为准。
   if (card.review) return {title:'交付 v'+card.review.version,status:stages[card.review.stage]}
   return card.steps.find(step=>!['已完成','已撤回'].includes(step.status))??card.steps.at(-1)!
@@ -69,7 +72,44 @@ function Steps({card,busy}:{card:TaskCard,busy:boolean}) {
         target={{scopeId:card.scopeId,taskId:card.taskId,stepId:step.id,version:card.version}} label={step.actionLabel} busy={busy}/>}
       {card.reviewStepId===step.id&&<Delivery key={card.version} card={card} busy={busy}/>}
     </div>)}
+    {window.bandi?.nativeDelivery&&<div className="spread">
+      {/* 状态与单步相同时只保留步骤旁的标识和原因，避免把同一个暂停误读为两处阻塞。 */}
+      <span className="small">{card.queueStatus&&!card.steps.some(step=>step.status===card.queueStatus)?
+        card.queueStatus:'按本版进度核对成果'}</span>
+      <NativeDeliveryPanel key={card.version} scopeId={card.scopeId} taskId={card.taskId} version={card.version} busy={busy}/>
+    </div>}
   </div>
+}
+
+/** 窄侧栏与项目页使用完全相同的工作卡。点选后按任务号回到原项目，不把其他项目资料放进个人聊天。 */
+export function HubTasks({cards,busy,enter}:Required<Pick<Props,'cards'|'busy'|'enter'>>){
+  const hub=useHub()
+  const [original,view]=useState<PlanAnswer['original']>()
+  const sources=new Set(hub?.list.originTasks)
+  /** 回看只向主会话取本机原问答。分工、执行和引用操作仍需另行进入原入口。 */
+  async function openOriginal(taskId:string){
+    if(busy||!hub||hub.busy||!sources.has(taskId))return
+    const result=await hub.request({kind:'original',taskId})
+    if(result?.original)view(result.original)
+  }
+  return <section className="detailCard taskList" aria-label="项目任务">
+    <h3>已确认任务 · {cards.length}</h3>
+    {!cards.length&&<p className="explain">确认分工后，可在这里查看进度、审批操作和接收成果。</p>}
+    {cards.map(card=><Fragment key={card.scopeId+card.taskId}><button className="jobLink" disabled={busy}
+      data-task-id={card.taskId} data-task-status={currentStep(card).status}
+      onClick={()=>enter(card)} title={card.title}>
+      <b>{card.scopeName} · {currentStep(card).status}</b><span>{card.title}</span>
+      <small>交付人 {card.delivery.name} · v{card.version}</small>
+    </button>
+      {sources.has(card.taskId)&&<button className="link" disabled={busy||hub?.busy}
+        onClick={()=>void openOriginal(card.taskId)}>回看原问答</button>}
+    </Fragment>)}
+    {original&&<DecisionPanel title="原问答" busy={false} close={()=>view(undefined)}>
+      <div className="choices"><p className="small">个人主会话 · {original.engine} · 仅供回看</p>
+        <h3>原问题</h3><p className="excerpt">{original.question}</p>
+        <h3>原答复</h3><p className="excerpt">{original.answer}</p></div>
+    </DecisionPanel>}
+  </section>
 }
 
 /** 联系只记本机意图。关闭和切换收件人保留各自的未保存文字，不重开任务或改变分工。 */

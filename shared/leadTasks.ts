@@ -9,6 +9,8 @@ export type TaskContact=TaskDraft & {name:string}
 
 /** 本机主会话只收任务摘要和角色依据，联系草稿必须进入具体项目另取。 */
 export type TaskCard={
+  // 仅由真实队列投影，不在界面重新推断是否已交付。
+  queueStatus?:string
   scopeId:string,scopeName:string,taskId:string,title:string,version:number,leadRevision:number
   lead:TaskPerson|null,delivery:TaskPerson,proposer:string
   // 仅在原项目的任务现场附上本版期限。主会话与跨项目待办不携带这些字段。

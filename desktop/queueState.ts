@@ -3,7 +3,8 @@ import type {QueueAction,QueueSignal} from '../shared/queue'
 import {attemptOf,itemOf,items,logEvent,meterTarget,move,type Item,type QueueState} from './queueRecords'
 import {meterBlock,meterView} from './queueMeter'
 import {descendants} from './queueImpact'
-import {isApprovalStore,isReviewStore} from './records'
+import {isApprovalStore,isNativeWorkStore,isReviewStore} from './records'
+import {nativeQueuePorts} from './nativeQueueBridge'
 import {binding} from './reviewRecords'
 import {readingPorts} from './queueReadingBridge'
 
@@ -33,6 +34,8 @@ const labels:Record<QueueState,string>={
   queued:'等待调度',paused:'已暂停',claimed:'正在启动',running:'执行中',stopping:'停止中',
   unknown:'待核实',failed:'失败',stopped:'已停止',done:'已完成',withdrawn:'已撤回'
 }
+// 手动核对只补结原号，不会调度别项。若暂时没有新的调度通知，告知用户现有的逐项重核办法。
+export const nativeReady='本步已确认，尚未领取。若需立即重新核对，请先暂停本步，再恢复排队。'
 const waits={
   session:['等待前序','同一会话按顺序执行。'],directory:['等待目录','所选目录与运行中的工作重叠。'],
   capacity:['等待名额','并发名额未设置或已占满。'],budget:['等待额度','任务可用调用次数不足。'],
@@ -59,15 +62,21 @@ export function stepWithdrawn(item:Item) {
 /** 同一会话只允许最早的未决条目继续，普通问题可由用户选择跳过已结束的失败回合。 */
 export function before(db:DatabaseSync,item:Item) {
   const ended=item.taskId?"'done','withdrawn'":"'done','withdrawn','failed','stopped'"
-  return Number(db.prepare(`SELECT count(*) AS total FROM queue_items
-    WHERE lane=? AND ordinal<? AND state NOT IN (${ended})`).get(item.lane,item.ordinal)?.total)
+  // 这里只问能否绕过前序。同一会话有上千条等待时，逐条统计全部前件会使读取时间随消息数平方增长。
+  return !!db.prepare(`SELECT 1 FROM queue_items
+    WHERE lane=? AND ordinal<? AND state NOT IN (${ended}) LIMIT 1`).get(item.lane,item.ordinal)
+}
+
+/** 列表共用按子步骤查前序的查询，绝不缓存前序是否完成。每个步骤都只能查询本范围的实际编号。 */
+export function parentReader(db:DatabaseSync) {
+  const query=db.prepare(`SELECT 1 FROM org_work_edges e JOIN org_work w ON w.scope=e.scope AND w.id=e.parent
+    WHERE e.scope=? AND e.child=? AND (w.active=0 OR w.state<>'done') LIMIT 1`)
+  return (item:Item)=>!!item.step&&!!query.get(item.scope,item.step)
 }
 
 /** 依赖必须取本范围的实际工作编号。被替换、撤回或部分完成的前序都不提供有效输入。 */
 export function needsParent(db:DatabaseSync,item:Item) {
-  if (!item.step) return false
-  return !!db.prepare(`SELECT 1 FROM org_work_edges e JOIN org_work w ON w.scope=e.scope AND w.id=e.parent
-    WHERE e.scope=? AND e.child=? AND (w.active=0 OR w.state<>'done')`).get(item.scope,item.step)
+  return !!item.step&&parentReader(db)(item)
 }
 
 /** 专用任务按原本机步骤号限定，避免仅凭标题命中普通工作。沿用的工作在换版后也不能改从普通队列发起。 */
@@ -76,14 +85,21 @@ function reviewOnly(db:DatabaseSync,item:Item) {
     WHERE scope=? AND taskId=? AND (developer=? OR reviewer=?) LIMIT 1`).get(item.scope,item.taskId,item.step,item.step))
 }
 
-/** 先讲清楚必须满足的前序，再看可调配的资源。写事务中依旧重新检查，显示原因不等于预留。 */
-export function barrier(db:DatabaseSync,item:Item):keyof typeof waits|'' {
+/** 先查步骤和权限。列表可提供本次快照的前项判断，写操作始终使用数据库里最新的实际阻碍。 */
+function stepBarrier(db:DatabaseSync,item:Item,reading?:QueueReading):keyof typeof waits|'' {
   if (frozen(item)||item.workState==='withdrawn'||item.workState==='done') return 'held'
-  if (before(db,item)) return 'session'
-  if (needsParent(db,item)) return 'dependency'
+  if (reading?.prior??before(db,item)) return 'session'
+  if (reading?.needsParent?.(item)??needsParent(db,item)) return 'dependency'
   // 队列只调度已确认的输入，不能把额度或恢复决定解释成对待批动作的许可。
   if (item.approvalId) return 'approval'
   if (item.step&&item.workState!=='waiting') return 'held'
+  return ''
+}
+
+/** 先讲清楚必须满足的前序，再看可调配的资源。写事务中依旧重新检查，显示原因不等于预留。 */
+export function barrier(db:DatabaseSync,item:Item):keyof typeof waits|'' {
+  const waiting=stepBarrier(db,item)
+  if(waiting)return waiting
   const blocked=meterBlock(db,meterTarget(item))
   if (blocked) return blocked
   // 专用步骤必须先满足同样的依赖、目录和额度限制。这里只标明还须回原任务确认，不让调度器领取。
@@ -120,6 +136,8 @@ export function options(db:DatabaseSync,item:Item) {
     }
     return {actions,signals,canFollow:false}
   }
+  // 正式队列只能对原生回执结算。启动尚未答复时也能请求停止，但不据此退还次数或释放同目录名额。
+  const native=isNativeWorkStore(db)
   // 旧逻辑仅按占用中的尝试限制模拟按钮。拒绝后先停再重试会换尝试号，导致原回执失联且步骤可被模拟完成。
   // 改按原确认版的实际步骤查专用记录，停止后也不开放通用重试；新工作、个人问题和普通演练保持原规则。
   const controlled=reviewOnly(db,item)||step&&item.attemptId&&isApprovalStore(db)&&db.prepare(
@@ -128,6 +146,13 @@ export function options(db:DatabaseSync,item:Item) {
   // 待核实只允许补查原执行证据。停止中的正常完成回执也可能先于停止回执到达。
   if (occupied(item)) {
     // 进程重开时可能只有预留而无启动回执。不能依据面板操作伪造已经完成的执行。
+    if (native) {
+      if ((state==='claimed'||state==='running')&&!locked) actions.push('stop')
+      // 被暂停、改派或另有独立申请的工作仍由原流程处理。本人只能查原回执，不能手填确认或强制退款。
+      if(state==='unknown'&&item.attemptId&&step&&item.workState==='unknown'&&!locked&&!item.approvalId)
+        actions.push('reconcile')
+      return {actions,signals,canFollow:!!step&&!locked&&state==='running'}
+    }
     if (state==='unknown'&&!attemptOf(db,item).startedAt)
       return {actions,signals:controlled?[]:['started','notStarted'] as QueueSignal[],canFollow:false}
     if (state==='running'&&!locked) actions.push('stop')
@@ -140,22 +165,43 @@ export function options(db:DatabaseSync,item:Item) {
   // 失权时可撤回尚未启动的原等待工作，不能用恢复或重试重新投给其他执行者。
   if (!released&&(state==='paused'||state==='queued')) actions.push('withdraw')
   if (!locked&&state==='queued') actions.push('pause')
-  if (!locked&&!item.approvalId&&!before(db,item)&&!needsParent(db,item)) {
+  if (['paused','failed','stopped'].includes(state)&&!locked&&!item.approvalId&&!before(db,item)&&!needsParent(db,item)) {
     if (state==='paused') actions.push('resume')
     if (state==='failed'||state==='stopped') actions.push('retry')
   }
   return {actions,signals,canFollow:!!step&&!locked&&state==='running'}
 }
 
-/** 展示最新等待理由。撤权和外部冻结优先于排队时留下的旧状态，但不能掩盖已核实的执行事实。 */
-export function describe(db:DatabaseSync,item:Item) {
+export type QueueReading={prior:boolean,meter:Pick<ReturnType<typeof meterView>,'limit'|'used'|'held'>,
+  needsParent?:ReturnType<typeof parentReader>}
+
+/** 展示最新等待理由。撤权和外部冻结优先于旧排队状态，reading 仅是当前只读快照，不能作为领取凭证。 */
+export function describe(db:DatabaseSync,item:Item,reading?:QueueReading) {
   if (item.workState==='withdrawn'&&!item.attemptId) return {status:'已撤回',reason:item.workReason||'未启动。'}
   // 撤权后收到完成回执只能证明原回合结束。任务成果仍待重新核对，不能在列表误标成可交付。
   if (item.state==='done'&&frozen(item)) return {status:'已暂停',reason:item.workReason||waits.held[1]}
   if (frozen(item)&&(occupied(item)||item.state==='queued'||item.state==='paused'))
     return {status:occupied(item)?'待核实':'已暂停',reason:item.workReason||waits.held[1]}
+  // 授权和补问都占用原生尝试，不能将其标为完成或新排一次。仅原回合有权更新本次等候类型。
+  const stage=nativeQueuePorts.get(db)?.stage(item)
+  if (stage==='approval') return {status:'等待授权',reason:item.reason}
+  if (stage==='question') return {status:'等待用户',reason:item.reason}
+  // 本机尝试已取得确定失败时给主会话和队列相同的终态，用原原因区分未启动与执行后失败。
+  if(isNativeWorkStore(db)&&item.state==='failed')return {status:'已失败',reason:item.reason}
   if (item.state!=='queued') return {status:labels[item.state],reason:item.reason}
-  const [status,reason]=waits[barrier(db,item)||'ready']
+  // 本步仍须本人确认时，不消耗名额、目录或调用次数。不能把能核对的待派发步骤误标成已经排队。
+  if (isNativeWorkStore(db)&&!item.armed){
+    const waiting=stepBarrier(db,item,reading)
+    if(waiting)return {status:waits[waiting][0],reason:waits[waiting][1]}
+    // 初次确认允许一并明确新增额度。额度已耗尽时必须先单独追加，不能仍提示可直接投递。
+    const {limit,used,held}=reading?.meter??meterView(db,item.scope,item.taskId)
+    if(limit>0&&used+held>=limit)return {status:waits.budget[0],reason:waits.budget[1]}
+    return {status:'待派发',reason:item.reason||'请先核对本步的输入、引擎和本次调用。'}
+  }
+  const block=barrier(db,item)
+  // 原回执补结或追加新额度后，已确认项可能没有其他阻碍。正式窗口没有“调度”按钮，不能继续提示点击调度。
+  if(isNativeWorkStore(db)&&item.armed&&(!block||block==='ready'))return {status:'等待调度',reason:nativeReady}
+  const [status,reason]=waits[block||'ready']
   return {status,reason}
 }
 

@@ -13,6 +13,9 @@ const change=z.strictObject({path:name,diff:z.string().min(1).max(48000),kind:z.
   z.strictObject({type:z.literal('update'),move_path:name.nullable()})
 ])})
 type Change=z.infer<typeof change>
+// 只有原位文本修改能精确解释写后文件与反向撤销。新增、删除、移动仍只给原先独立工作台核对。
+export type NativeFilePatch={path:string;before:string;after:string;diff:string}
+export type NativeChangeProof={detail:string;current:()=>boolean;patch?:NativeFilePatch}
 const textFile=/\.(?:[cm]?[jt]sx?|vue|svelte|swift|kt|java|py|rb|go|rs|php|cs|[ch](?:pp)?|html|css|scss|md|rst|txt|csv)$/i
 const reserved=/(?:^|[./_ -])(?:configs?|settings?|history|sessions?|auth|cookies?|credentials?|secrets?)(?:[./_ -]|$)|配置|凭据|会话记录/i
 
@@ -126,10 +129,12 @@ function segment(changes:string[],source:string[],start:number,terminated:boolea
   return {old,next}
 }
 
-/** 核对 update 的完整差异和原文。允许无文件头或精确同名的相对文件头，拒绝错行、重叠和截断；不执行或试写补丁。 */
+/** 核对 update 的完整差异和原文，并在内存拼成预期后态。不能只认客户端回传的补丁原文，否则实际写错也会被记成功。 */
 function update(diff:string,original:string,path:string,destination?:string) {
   const rows=lines(diff),source=lines(original)
   let index=0,offset=0,until=0
+  const result:string[]=[]
+  let terminated=original.endsWith('\n')
   if(rows[0]==='--- a/'+path&&rows[1]==='+++ b/'+(destination??path))index=2
   if(index===rows.length)deny()
   while(index<rows.length) {
@@ -138,11 +143,19 @@ function update(diff:string,original:string,path:string,destination?:string) {
     // 前一段的净增量决定下一段的新行号，不能拼接两个未关联的文件或只收到半段差异。
     const from=index
     while(index<rows.length&&!rows[index].startsWith('@@ '))index++
-    const count=segment(rows.slice(from,index),source,span.start,original.endsWith('\n'),index===rows.length)
+    const changes=rows.slice(from,index)
+    const count=segment(changes,source,span.start,original.endsWith('\n'),index===rows.length)
     if(count.old!==span.old||count.next!==span.next)deny()
+    // 段间未显示行必须来自原件，而不是由模型补写。原样保留末行换行语义和旧文件的单一换行格式。
+    for(let i=until;i<span.start;i++)result.push(source[i])
+    for(const line of changes)if(line[0]===' '||line[0]==='+')result.push(line.slice(1))
     until=span.start+span.old
+    if(until===source.length)terminated=changes.at(-1)!=='\\ No newline at end of file'||changes.at(-2)?.[0]==='-'
     offset+=span.next-span.old
   }
+  for(let i=until;i<source.length;i++)result.push(source[i])
+  const newline=original.includes('\r\n')?'\r\n':'\n'
+  return result.join(newline)+(terminated&&result.length?newline:'')
 }
 
 /** 按原始 kind 确定修改、完整新增、整份删除或搬移。seen 跨本次操作共享，返回完整展示和仅留在内存的原件印记。 */
@@ -155,14 +168,19 @@ function inspect(cwd:string,{kind,path:raw,diff}:Change,seen:Set<string>) {
   // 搬移只可写入同根内已存在父目录下的空位置，不允许将两份原件的授权合并成一个修改。
   const target=kind.type==='update'&&kind.move_path!==null?relativeName(cwd,kind.move_path,seen):undefined
   if(target)stamps.push(capture(cwd,target,true).stamp)
-  if(kind.type==='update')update(diff,source.text,path,target)
+  let patch:NativeFilePatch|undefined
+  if(kind.type==='update'){
+    const after=update(diff,source.text,path,target)
+    // 暂不为混合换行、改名和空目标签发可自动撤销凭据。原入口的只读预览规则保持不变。
+    if(!target&&after&&!(source.text.includes('\r\n')&&/(?<!\r)\n/.test(source.text)))patch={path,before:source.text,after,diff}
+  }
   else {
     // 新增与删除仅按全文核对，未知的片段格式不解释成完整操作。删除尤其不得凭文件名或部分旧行批准。
     lines(diff)
     if(kind.type==='delete'&&diff!==source.text||kind.type==='add'&&/^(?:@@ |--- |diff --git )/.test(diff))deny()
   }
   const label=target?'搬移并修改 '+path+' → '+target:({add:'新增 ',delete:'删除 ',update:'修改 '}[kind.type]+path)
-  return {detail:label+'\n'+diff,stamps}
+  return {detail:label+'\n'+diff,stamps,patch}
 }
 
 /** 在同一 cwd、根身份 identity 内整体读取 rows。仅返回原样预览及内存签名，拒绝截断和同一批中的重复目标。 */
@@ -172,12 +190,12 @@ function snapshot(cwd:string,identity:string,rows:Change[]) {
   checkedProject(cwd,identity)
   const detail=results.map(row=>row.detail).join('\n\n')
   if(detail.length>48000)deny()
-  return {detail,stamp:JSON.stringify(results.map(row=>row.stamps))}
+  return {detail,stamp:JSON.stringify(results.map(row=>row.stamps)),patch:results.length===1?results[0].patch:undefined}
 }
 
 /** 核实本次工作目录 cwd 中原生 fileChange.changes 全体操作。current 在本人允许前重验同帧和原件，发现变化后永久失效。
  * 宿主须另外核验会话、操作编号、逐次许可与任务归属；这里只核对本人看到的内容，不能证明客户端已完成写入。 */
-export function inspectNativeChanges(cwd:string,changes:unknown):{detail:string;current:()=>boolean} {
+export function inspectNativeChanges(cwd:string,changes:unknown):NativeChangeProof {
   try {
     if(!Array.isArray(changes)||!changes.length||changes.length>8)deny()
     // map 会跳过稀疏数组中缺失的原件。逐项解析后先核差异总量，再打开获准的本机文件。
@@ -185,7 +203,7 @@ export function inspectNativeChanges(cwd:string,changes:unknown):{detail:string;
     if(rows.reduce((sum,row)=>sum+row.diff.length,0)>48000)deny()
     const identity=project(cwd),proof=snapshot(cwd,identity,rows)
     let valid=true
-    return {detail:proof.detail,current:()=>{
+    return {detail:proof.detail,patch:proof.patch,current:()=>{
       if(!valid)return false
       try {
         // 原帧即使被原位改写，也不能据新地址探测其他文件。核权仅针对最初登记的路径和动作。

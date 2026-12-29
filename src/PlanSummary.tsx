@@ -1,11 +1,18 @@
 import type {PlanModel} from '../shared/plan'
-import type {PlanReview,PlanStep} from '../shared/planRules'
+import type {PlanContext,PlanReview,PlanSnapshot,PlanStep} from '../shared/planRules'
 import {PlanRuleReview,type StepRules} from './PlanRuleReview'
+import {orgLabel,orgSourceLabel} from '../shared/orgLabels'
 
 type Version=PlanModel['history']['versions'][number]
+type Labels=Pick<PlanSnapshot,'posts'|'resources'>
+
+/** 本版只保存入选项。用同范围完整清单判断显示重名，仍只展示原快照中的署名和来源，不借当前任职补充旧内容。 */
+function labels(snapshot:PlanSnapshot,context?:PlanContext):Labels {
+  return {posts:[...snapshot.posts,...(context?.posts??[])],resources:[...snapshot.resources,...(context?.resources??[])]}
+}
 
 /** 按步骤键展示核对时的配置和输入。仅当前预览可附本步对照，历史快照不关联当前任职规则。 */
-function StepSummary({review,step,index,rules}:{review:PlanReview,step:PlanStep,index:number,rules?:StepRules}){
+function StepSummary({review,step,index,rules,names}:{review:PlanReview,step:PlanStep,index:number,rules?:StepRules,names:Labels}){
   const {snapshot}=review
   const executor=snapshot.posts.find(p=>p.id===step.postId)
   const sources=snapshot.resources.filter(r=>step.resourceIds.includes(r.id))
@@ -14,18 +21,21 @@ function StepSummary({review,step,index,rules}:{review:PlanReview,step:PlanStep,
   return <section className="reviewBox">
     <div className="spread"><b>步骤 {index+1} · {step.title}</b>
       {review.affected.includes(step.key)&&<span className="pill a">受影响</span>}</div>
-    <p>{executor?.name} · {step.skill} · {step.override?'本次 '+step.override:'默认 '+executor?.engine}</p>
-    <p>目录　{sources.map(r=>r.name+' · '+r.version.slice(0,8)).join('、')||'无'}</p>
+    <p>{executor&&orgLabel(executor,names.posts)} · {step.skill} · {step.override?'本次 '+step.override:'默认 '+executor?.engine}</p>
+    <p>目录　{sources.map(r=>orgSourceLabel(r,names.resources)).join('、')||'无'}</p>
     <p>前序　{parents.join('、')||'无'}{step.requiresDelivery&&' · 需要交付人参与'}{step.independent&&' · 独立复核'}</p>
+    {snapshot.rules?.filter(r=>r.key===step.key).map(r=><p className="excerpt" key={r.id}>
+      {r.choice==='apply'?'本次采用':'本次忽略，不发送'}　{r.body}</p>)}
     {matching?.length?<PlanRuleReview number={index+1} input={step.input} rules={matching}/>:
       step.input&&<p className="excerpt">输入　{step.input}</p>}
   </section>
 }
 
 /** 变更和接手内容只采用本次服务核对结果。按原方案解析已删除的步骤，本地规则独立传递，不写入快照。 */
-export function Snapshot({review,base,rules}:{review:PlanReview,base?:Version,rules?:StepRules}){
+export function Snapshot({review,base,rules,context}:{review:PlanReview,base?:Version,rules?:StepRules,context?:PlanContext}){
   const {snapshot,affected,changes}=review
   const {form}=snapshot
+  const names=labels(snapshot,context)
   // 历史署名以该版提议身份为准，同一人兼任时也不能按当前联系人推断。
   const role={user:'',chief:'总管 · ',member:'专业 Bot · ',lead:'项目负责人 · '}[form.proposer.role]
   /** 同名步骤按本版序号区分，删除项只取上一版名称，不展示内部编号。 */
@@ -40,15 +50,15 @@ export function Snapshot({review,base,rules}:{review:PlanReview,base?:Version,ru
     .map(s=>title(s.key)+' 等待 '+s.dependsOn.map(key=>title(key)).join('、'))
   return <>
     <h3>{form.goal}</h3>
-    <p>提议人　{role}{snapshot.proposer}</p>
-    <p>交付负责人　{snapshot.delivery} · {form.deliverySkill}</p>
+    <p>提议人　{role}{form.proposer.postId?orgLabel({id:form.proposer.postId,name:snapshot.proposer},names.posts):snapshot.proposer}</p>
+    <p>交付负责人　{orgLabel({id:form.deliveryId,name:snapshot.delivery},names.posts)} · {form.deliverySkill}</p>
     <section className="planGroup">
       <h3>方案差异</h3>
       {changes.map((change,i)=><p className="excerpt" key={i}>{change}</p>)}
       <p>影响范围　{affected.map(key=>title(key,true)).join('、')||'无受影响步骤'}</p>
       <p className="explain">依赖关系　{dependencies.join('　·　')||'无'}</p>
     </section>
-    {form.steps.map((step,index)=><StepSummary key={step.key} review={review} step={step} index={index} rules={rules}/>)}
+    {form.steps.map((step,index)=><StepSummary key={step.key} review={review} step={step} index={index} rules={rules} names={names}/>)}
   </>
 }
 
@@ -73,7 +83,7 @@ export function Summary({model,review,history,impact}:{model:PlanModel,review?:P
   const lead=posts.find(post=>post.id===scope.leadId)
   return <aside className="choices planSummary">
     <h3>{scope.name}</h3>
-    {scope.kind==='project'&&<p>现任项目负责人　{lead?.name??'待指定'}</p>}
+    {scope.kind==='project'&&<p>现任项目负责人　{lead?orgLabel(lead,posts):'待指定'}</p>}
     {/* 来源只供本人回查。改派和接手预览不收到原问答、引用规则或原对话的任何许可。 */}
     {model.source?.state==='available'&&<details className="planGroup" aria-label="首版答复出处">
       <summary>查看首版原答复</summary>
@@ -81,9 +91,9 @@ export function Summary({model,review,history,impact}:{model:PlanModel,review?:P
       <p className="excerpt" aria-label="选中的原答复">{model.source.text}</p>
     </details>}
     {model.source?.state==='unavailable'&&<p className="warm">原答复或任职已变化，无法核实首版出处。</p>}
-    {latest&&<p>第 {latest.version} 版交付人　{latest.review.snapshot.delivery}</p>}
+    {latest&&<p>第 {latest.version} 版交付人　{orgLabel({id:latest.review.snapshot.form.deliveryId,name:latest.review.snapshot.delivery},posts)}</p>}
     {review?<section className="planGroup">
-      <h3>接手预览 · {review.snapshot.delivery}</h3>
+      <h3>接手预览 · {orgLabel({id:review.snapshot.form.deliveryId,name:review.snapshot.delivery},posts)}</h3>
       {review.handover.map((item,i)=><p key={i} className="excerpt">{item}</p>)}
     </section>:impact?<Impact {...impact}/>:<>
       <p className="explain">提议人不能代你确认。每项任务只有一位交付负责人，可同时执行步骤。</p>

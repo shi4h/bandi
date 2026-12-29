@@ -6,8 +6,10 @@ import {asUser,checkDestination,conflict,createBatch,loadDraft,planContext,planL
 import {PlanRuleError,reviewPlan,validateDraft} from './planRules'
 import {publishPlan,readPlanHistory,recordChange,rejectChange} from './planWork'
 import {scopeOf} from './orgRecords'
+import {readManagerAnswer} from './nativePlanSource'
 import {lastBatch} from './planProgress'
 import {prepareLoginCheck} from './loginForm'
+import {nativeDeliveryFeedback,nativeDeliveryStatus} from './nativeDeliverySource'
 import type {OrganizationService} from './organization'
 import {guardSource,recordSource,recoverSource,resolveAnswer,selectedAnswer,type AnswerLink} from './planAnswer'
 
@@ -168,7 +170,7 @@ export class PlanService {
     if(this.secondary||!this.owner)throw Error('SCOPE_DENIED')
     const {view,link,postId}=selectedAnswer(this.db,this.owner,cmd)
     const model=startModel(this.db,{kind:'new',scopeId:cmd.scopeId,entry:cmd.entry,
-      body:view.text,postId,leadRevision:view.leadRevision})
+      body:'',postId,leadRevision:view.leadRevision})
     // 未选的私聊与记录不会成为交付人摘要，所选文字只放进首步输入。多步和本次覆盖仍须逐项选择。
     if(model.context.scope.revision!==cmd.address.revision)throw Error('REVISION_CONFLICT')
     model.form.goal=''
@@ -210,6 +212,8 @@ export class PlanService {
       const prior=this.replay(a,current)
       if (prior) return prior
       if (cmd.kind==='edit') this.check(cmd,current)
+      // 仅主会话按正式任务号回到原问答。只读查阅不改变编辑中的草案，不能续接、重新发送或取得投递授权。
+      if (cmd.kind==='original') return {original:readManagerAnswer(this.db,cmd.taskId)}
       if (cmd.kind==='list') return {list:planList(this.db,cmd.scopeId)}
       if (cmd.kind==='checkLoginForm') {
         // 新版模拟检查必须由主窗口原任务单独发起。原件核查在事务外，证据与防重回执一并提交。
@@ -270,6 +274,7 @@ export class PlanService {
     }
     const context=planContext(this.db,scope)
     const history=m.taskId?readPlanHistory(this.db,scope,m.taskId):m.history
+    if(context.native&&m.taskId)context.returned=nativeDeliveryFeedback(this.db,scope,m.taskId,m.baseVersion)
     return {...m,context,history}
   }
 
@@ -280,6 +285,10 @@ export class PlanService {
     if (previous.draftId!==cmd.draftId||previous.revision!==cmd.revision||previous.baseVersion!==cmd.baseVersion)
       throw Error('REVISION_CONFLICT')
     const m=this.refresh(previous)
+    // 已验收成果的责任与证据固定在原版，后续需求应单独建任务。取消旧草稿仍然允许。
+    if(m.context.native&&m.taskId&&edit.kind!=='cancel'&&
+      nativeDeliveryStatus(this.db,m.context.scope.id,m.taskId,m.baseVersion)==='accepted')
+      throw new PlanRuleError('这项交付已经验收。请另拟一项工作，原分工和依据将保留。')
     if (edit.kind==='rebase') {
       this.active=rebase(this.db,m,edit.form)
       // 已确认的首版历史只读。下一次变更不能以原选择号转入另一份新稿或继承签发资格。
@@ -293,6 +302,9 @@ export class PlanService {
     // 保存和核对分别做身份校验。把预览本身与草案修订绑定，任一后续编辑都会丢弃原号。
     if (m.body&&!m.recorded) throw new PlanRuleError('请先记录补充，或返回任务。')
     const next={...m,form:edit.form,review:undefined as PlanReview|undefined,reviewId:undefined as string|undefined}
+    // 用户可以手工重写拆单后的步骤，必须和初次拆单一样复查去向，避免把另一项目的要求夹进投递。
+    if(next.context.native)for(const text of [next.form.goal,next.form.acceptance,...next.form.steps.map(s=>s.input)])
+      checkDestination(this.db,next.context.scope.id,text)
     if (edit.kind==='review') {
       next.review=compare(this.db,next)
       next.reviewId=randomUUID()
@@ -353,7 +365,8 @@ export class PlanService {
       storeDraft(this.db,m,'confirmed')
       const taskId=m.taskId||randomUUID(),version=m.baseVersion+1
       publishPlan(this.db,scope,{...decision(m,a),taskId,review:m.review!})
-      return {taskId,version,changed:scope,notice:'已确认分工 v'+version+'，仅登记本地工作，未启动引擎。'}
+      const notice='已确认分工 v'+version+(m.context.native?'。请打开执行队列，逐步核对后发送。':'，仅登记本地工作，未启动引擎。')
+      return {taskId,version,changed:scope,notice}
     })
     this.clear()
     return reply

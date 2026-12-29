@@ -4,12 +4,16 @@ import {reserveCall,settleCall} from './queueMeter'
 import {atomic,attemptOf,itemOf,items,logEvent,meterTarget,move,type Attempt,type Item} from './queueRecords'
 import {barrier,frozen,isIsolatedProject,pauseLater,pauseOne,syncStep} from './queueState'
 import {checkSource} from './queueSource'
+import {isNativeWorkStore} from './records'
+import {nativeQueuePorts} from './nativeQueueBridge'
 
 export type Ticket=Pick<Attempt,'id'|'itemId'|'threadId'|'turnId'>
-export type CallOrigin='sample'|'proposal'|'recheck'|'handoff'|'readonly'|'readStep'
+export type CallOrigin='sample'|'proposal'|'recheck'|'handoff'|'readonly'|'readStep'|'native'
 
 /** 仅拒绝专用连接中的演练来源。内部直接调用可能绕过窗口禁令，故在写入原尝试、额度或接收事实前再次分流。 */
 export function requireCallOrigin(db:DatabaseSync,origin:CallOrigin) {
+  // 原生工作台旧入口曾允许模拟终态推进真实工作。按已核准的物理库隔开来源，运行器失联后也不能降级。
+  if (isNativeWorkStore(db)!==(origin==='native')||origin==='native'&&!nativeQueuePorts.has(db)) throw Error('SCOPE_DENIED')
   if (isIsolatedProject(db)&&origin==='sample') throw Error('SCOPE_DENIED')
   // 并发核对只属于受控项目。普通模拟库不能持有此来源，防止把演练写成只读核对。
   if ((origin==='readonly'||origin==='readStep')&&!isIsolatedProject(db)) throw Error('SCOPE_DENIED')
@@ -17,6 +21,7 @@ export function requireCallOrigin(db:DatabaseSync,origin:CallOrigin) {
 
 // 消费同一套额度时也要说明实际端点，避免把本机补测写成外发或把独立引擎写成模拟会话。
 const starts:Record<CallOrigin,[string,string]>={
+  native:['本机客户端已启动','已取得本次启动回执，正在等待客户端回报。'],
   sample:['模拟已启动','隔离模拟端已启动。'],
   readonly:['只读核对已启动','本回合仅核对虚构表头，不授予写入或执行命令的权限。'],
   readStep:['文字核对已启动','仅核对本人选择的虚构文字，不传项目资料、不执行操作。'],
@@ -45,8 +50,8 @@ export function allocate(db:DatabaseSync,item:Item) {
   const threadId=item.attemptId||prior?.state!=='done'?randomUUID():String(prior.threadId)
   db.prepare(`INSERT INTO queue_attempts(id,itemId,threadId,turnId,state) VALUES(?,?,?,?,'claimed')`)
     .run(id,item.id,threadId,turnId)
-  // 追加与交接均需回指领取时的工作号和分工版。共用登记只证明队列归属，真实端点还须另查原生回执。
-  if (item.taskId) db.prepare('INSERT INTO plan_sample_attempts VALUES(?,?,?,?,?,?,?)')
+  // 旧演练另存尝试以核对其原测试协议。正式补充只取真实队列的来源和尝试，避免演练表充当执行依据。
+  if (item.taskId&&!isNativeWorkStore(db)) db.prepare('INSERT INTO plan_sample_attempts VALUES(?,?,?,?,?,?,?)')
     .run(item.scope,item.taskId,item.source.version,item.step,id,threadId,turnId)
   const next=move(db,item,'claimed','已预留，尚未核实启动。',id)
   logEvent(db,next,'已预留','已锁定本次调用与会话，尚未证明已启动。')
@@ -71,10 +76,14 @@ function blockSource(db:DatabaseSync,candidate:Item) {
 }
 
 /** 领取候选条目，仅成功时返回新凭证。批量调度可传入变动范围集合，收集未能启动但已暂停的项目。 */
-export function claim(db:DatabaseSync,candidate:Item,changed?:Set<string>) {
+export function claim(db:DatabaseSync,candidate:Item,changed?:Set<string>,validateNative?:(item:Item)=>void) {
   if (candidate.state!=='queued'||barrier(db,candidate)) return
   try {
-    checkSource(db,candidate.source,true)
+    // 原生连接除分工和原件外还要逐项核对本次模型、客户端以及发送正文。普通调度器不能借领取函数绕过。
+    if(isNativeWorkStore(db)){
+      if(!validateNative||!nativeQueuePorts.has(db))return
+      validateNative(candidate)
+    }else checkSource(db,candidate.source,true)
     // 原件检查不占写锁。取得写权后重查同一修订的前序与额度，以免两个窗口同时通过。
     return atomic(db,()=>{
       const item=itemOf(db,candidate.id)
@@ -100,9 +109,12 @@ function unresolved(db:DatabaseSync,item:Item,why:string) {
   pauseLater(db,next)
 }
 
-/** 仅独立队列演练服务重开时调用一次。新窗口、只读观察者和并发连接不宣告原服务失联。 */
+/** 仅由独占队列服务在重开时调用一次。新窗口、只读观察者和并发连接不宣告原服务失联。 */
 export function recoverQueue(db:DatabaseSync) {
   atomic(db,()=>{
+    // 排队时原页面已核过配置，进程重开后该选择与限时票都不再有效。只撤销未领取的调度权，保留任务和额度。
+    if(isNativeWorkStore(db))db.prepare(`UPDATE queue_items SET armed=0,revision=revision+1,
+      reason='应用已重开，请重新核对执行内容。' WHERE state='queued' AND armed>0`).run()
     // 仅实际重开服务才撤下旧尝试的调度标记。保留名额、预留和已用次数，补到终态也不能连带派发。
     const disarm=db.prepare('UPDATE queue_items SET armed=0 WHERE id=? AND attemptId=? AND armed>0')
     for (const item of items(db)) {
@@ -124,7 +136,9 @@ export function applyStart(db:DatabaseSync,ticket:Ticket,fact:'started'|'notStar
   // 只在调度器拦截会漏掉直接传入原预留号的模拟启动或退款，必须先核对来源再接触预留。
   requireCallOrigin(db,origin)
   const {item,attempt}=original(db,ticket)
-  if (!['claimed','unknown'].includes(item.state)||attempt.startedAt) throw Error('REVISION_CONFLICT')
+  // 用户可能在启动回执到达前已点停止。只有原生同号回执能补记事实，不能把停止中的工作改回运行。
+  const stopping=origin==='native'&&item.state==='stopping'
+  if (!stopping&&!['claimed','unknown'].includes(item.state)||attempt.startedAt) throw Error('REVISION_CONFLICT')
   // 重开后再收到同一次启动失联会重复写事件、使核实按钮无故过期。仅接受新证据，保留原预留和修订。
   if (fact==='unknown'&&item.state==='unknown') throw Error('REVISION_CONFLICT')
   if (fact==='unknown') return unresolved(db,item,'启动结果未知，保留占用，禁止重新投递。')
@@ -133,7 +147,7 @@ export function applyStart(db:DatabaseSync,ticket:Ticket,fact:'started'|'notStar
   if (fact==='notStarted') {
     db.prepare(`UPDATE queue_attempts SET state='notStarted',endedAt=strftime('%Y-%m-%dT%H:%M:%fZ','now')
       WHERE id=?`).run(ticket.id)
-    const next=move(db,item,'failed','已证实未启动，预留已退还。')
+    const next=move(db,item,stopping?'stopped':'failed','已证实未启动，预留已退还。')
     logEvent(db,next,'确定未启动')
     // 预留期间发生撤权时，原工作没有执行效果，仍保留外部冻结，不能交还队列恢复。
     if (frozen(item)) db.prepare(`UPDATE org_work SET state='paused',reason='已核实未启动，需重新确认分工。'
@@ -142,11 +156,12 @@ export function applyStart(db:DatabaseSync,ticket:Ticket,fact:'started'|'notStar
     return pauseLater(db,next)
   }
   // 启动时间指宿主核实本次调用的本机时点，不推算远端实际开始时间、费用或副作用。
-  db.prepare(`UPDATE queue_attempts SET state='running',startedAt=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-    WHERE id=?`).run(ticket.id)
+  const state=stopping?'stopping':'running'
+  db.prepare(`UPDATE queue_attempts SET state=?,startedAt=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    WHERE id=?`).run(state,ticket.id)
   db.prepare('UPDATE org_work SET hasAttempt=1 WHERE scope=? AND id=?').run(item.scope,item.step)
   const [title,reason]=starts[origin]
-  const next=move(db,item,'running',reason)
+  const next=move(db,item,state,stopping?item.reason:reason)
   // 事件和工作卡必须同时承认本次启动，避免已有调用被组织页当成待发工作撤回。
   logEvent(db,next,title,item.source.engine+' · '+item.source.executor)
   syncStep(db,next)
@@ -161,7 +176,7 @@ export function startFact(db:DatabaseSync,ticket:Ticket,fact:'started'|'notStart
 export function schedule(db:DatabaseSync,scope?:string) {
   const changed=new Set<string>()
   // 新项目中的原生回执与模拟调度严格互斥。即使后续补足复核额度，也不能由模拟器替真实引擎领取。
-  if (isIsolatedProject(db)) return changed
+  if (isIsolatedProject(db)||isNativeWorkStore(db)) return changed
   for (const item of items(db,scope)) {
     if (item.state!=='queued'||!item.armed) continue
     const ticket=claim(db,item,changed)

@@ -1,5 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {nativeWindows} from './nativeMode'
+import {canAskInstead,workIntent} from '../shared/workIntent'
+import {NativeChatTurn,restoreChatTurns} from './nativeChatTurn'
 import {reviewNativeProject} from './nativeReview'
 import {NativeReply,replyBinding} from './nativeReply'
 import {checkWindowsCommand,checkWindowsPolicy,checkWindowsStart} from './windowsAgentPolicy'
@@ -25,7 +27,7 @@ type Checks={review?:Target;test?:Target}
 type Phase={item:Active;target:Target;prompt:string;policy:AgentPolicy;permission:AgentPolicy['permission'];slot?:string;fresh?:boolean}
 type Execution={item:Active;cmd:AgentStart;policy:AgentPolicy;reference:string;writer:Target;checks:Checks;task:string;choice?:TurnChoice}
 type Usage={total:number;tokens?:number;tokensIncomplete?:boolean}
-type Active={job:Job;stop:AbortController;answers:Map<string,(answer:string)=>void>;run?:AgentRun;
+type Active={job:Job;stop:AbortController;answers:Map<string,(answer:string)=>void>;run?:AgentRun;meter?:NativeChatTurn;
   task?:Promise<void>;dirty:boolean;reference?:string;root:Candidate;binding?:string;quote?:string}
 const readOnly='只读检查和说明。不要改动项目或执行有副作用的命令。'
 const intervalMs={off:0,hourly:3600000,daily:86400000}
@@ -45,6 +47,7 @@ export class AgentManager {
   private readonly db:Records['db']
   private readonly stacks=new Map<string,{expires:number;labels:string[]}>()
   private readonly totals=new Map<string,Usage>()
+  private slotChanged?:()=>void
   private closed=false
 
   /** records（已挂载项目索引的个人库），client（按引擎查询受信程序）。恢复记录时中断中的操作一律待核实。 */
@@ -70,13 +73,25 @@ export class AgentManager {
       CREATE TRIGGER IF NOT EXISTS local_projects.pause_schedule AFTER UPDATE OF path ON folders WHEN NEW.path IS NULL BEGIN
         UPDATE options SET due=0,settings=json_set(settings,'$.interval','off') WHERE project=NEW.chat;
       END;`)
-    this.db.prepare(`UPDATE local_projects.jobs SET running=0,body=json_set(body,'$.state','interrupted',
+    // 新工作台以同库预留为界。原来等待名额即退出也被显示成已投递待核实，容易让人误以为已经付费。
+    if(records.nativeWork)restoreChatTurns(this.db,this.scope)
+    else this.db.prepare(`UPDATE local_projects.jobs SET running=0,body=json_set(body,'$.state','interrupted',
       '$.phase','上次连接中断，结果待核实','$.approvals',json('[]')) WHERE running=1 AND scope=?`).run(this.scope)
     this.timer=setInterval(()=>this.tick(),1000)
     this.timer.unref()
   }
 
   get running(){return this.active.size}
+
+  /** 新工作区共享队列名额。普通聊天不建工作卡，只在领取和结算后让已有队列重读本机占用。 */
+  bindQueue(notify:()=>void){
+    if(this.records.nativeWork)this.slotChanged=notify
+  }
+
+  /** 其他任务释放名额或本人改变上限时，只唤醒仍由本进程持有的一次等待，历史记录没有重发能力。 */
+  wakeChat(){
+    if(!this.closed)for(const item of this.active.values())item.meter?.wake()
+  }
 
   /** 当前引擎注册代次结束。只撤掉尚未发送的引用，历史问答仍可阅读，不能随重选账号自动移交。 */
   revokeReply() {
@@ -232,6 +247,20 @@ export class AgentManager {
   handle(state:State,cmd:AgentCommand,requestId:string):AgentReply {
     if(this.closed||!this.records.personalDefault||(!state.project&&state.title!=='主会话'))return {error:'请切换到本机项目或主会话。'}
     try {
+      // 新工作区的普通对话仍由本机总管保存。项目任务只能从已确认分工领取，不能经旧派发、目录或任务号绕行。
+      if(this.records.nativeWork){
+        const chat=cmd.kind==='start'&&cmd.project==='manager'&&!cmd.reference&&!cmd.taskId&&!cmd.tree
+        const list=cmd.kind==='list'&&!cmd.project&&!cmd.taskId
+        if(state.project||!list&&!chat&&!['stop','answer','steer'].includes(cmd.kind))
+          return {error:'请在项目分工与执行队列中处理工作。'}
+        // 即使窗口携带旧输入状态，也不将多项目正文或明确的补充提交给个人总管。
+        if(chat||cmd.kind==='steer'){
+          const scopes=this.db.prepare("SELECT name,kind FROM org_scopes WHERE kind<>'team'").all() as {name:string,kind:string}[]
+          // 本人可纠正单项目名词误命中的提问，但跨项目、补充、分工、追加与工具权限仍不接受这条捷径。
+          const ordinary=chat&&cmd.questionOnly&&canAskInstead(state.draft.body,scopes)
+          if(workIntent(state.draft.body,scopes)!=='chat'&&!ordinary)return {error:'请先在任务分工中核对范围，草稿已保留。'}
+        }
+      }
       // Windows 只从系统选框获得项目。保存和追加也走服务端检查，不能利用旧页面直调未开放的操作。
       if(nativeWindows)checkWindowsCommand(cmd,state.draft.body)
       if(cmd.kind==='list')return {view:this.list(state,cmd)}
@@ -401,6 +430,8 @@ export class AgentManager {
     if(cmd.replyTo)job.replyTo=cmd.replyTo
     const item:Active={job,root,stop:new AbortController(),answers:new Map(),dirty:false,reference:cmd.reference,
       binding:nativeWindows&&manager?replyBinding(state):undefined,quote}
+    // 必须在消费原稿前拦截同会话的未决占用。项目任务只由工作队列领取，这里不再创建第二份任务。
+    if(manager&&this.records.nativeWork)item.meter=new NativeChatTurn({db:this.db,scope:this.scope,job,stop:item.stop.signal})
     atomic(this.db,()=>{
       prepared?.attach()
       const inserted=this.db.prepare('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,1)')
@@ -465,6 +496,7 @@ export class AgentManager {
     const phaseId=randomUUID()
     let text='',used:number|undefined
     const run:AgentRun={client,cwd:checkedRoot(root),model,permission,signal:stop.signal,prompt,manager:job.manager,
+      ...item.meter?.events(),
       mcp:policy.mcp&&!job.scheduled&&permission!=='read',session:session?String(session.session):undefined,
       valid:()=>!stop.signal.aborted&&!this.closed&&client.current()&&checkedRoot(root)===job.cwd&&
         (!nativeWindows||this.projectRegistered(item)),
@@ -478,6 +510,7 @@ export class AgentManager {
         if(slot)this.db.prepare('INSERT OR REPLACE INTO local_projects.sessions(project,slot,session) VALUES(?,?,?)').run(job.project,slot,id)
       },
       text:value=>{
+        item.meter?.first(value)
         text=display(value)
         const visible=routing?projectReply(text):text
         if(visible)job.output=prefix+visible
@@ -563,14 +596,25 @@ export class AgentManager {
     let outcome:Job['state']='ended'
     try {
       if(job.manager) {
-        const projects=this.summary(this.records.locate({scopeId:this.scope,chatId:job.origin}),nativeWindows?task:undefined)
+        if(item.meter){
+          // 排队期间不创建客户端，前一项结束也只能执行原已受理问题。主动停止或客户端变化时不得换目标重发。
+          item.dirty=true
+          await item.meter.acquire()
+          if(this.closed||item.stop.signal.aborted||!writer.client.current())throw Error('已停止或客户端已变化，本题未发送。')
+          this.slotChanged?.()
+        }
+        const projects=item.meter?[]:this.summary(this.records.locate({scopeId:this.scope,chatId:job.origin}),nativeWindows?task:undefined)
         // 只有明确点击“接着问”才附一问一答。总管读取过项目时，这条回报不再参与普通聊天引用。
         if(projects.length)item.binding=undefined
-        const prompt=task==='/compact'?task:(item.quote??'')+managerPrompt(projects,task)
+        // 旧总管协议会把无项目的问答引向文件夹路径和不可用的派发按钮。新工作区仅发送这题和显式选中的引用。
+        const current=item.meter?'按用户这次问题直接回答。可以提出分工建议，不创建任务、不执行操作、不查询个人历史。\n本次请求：'+task:
+          managerPrompt(projects,task)
+        const prompt=task==='/compact'?task:(item.quote??'')+current
         item.quote=undefined
         const slot=JSON.stringify(['manager',writer.client.engine,writer.model])
         const answer=await this.phase({item,target:writer,prompt,policy,permission:'read',slot,fresh:cmd.fresh})
-        Object.assign(job,managerPlan(answer,projects))
+        if(item.meter)job.output=answer
+        else Object.assign(job,managerPlan(answer,projects))
         return
       }
       if(cmd.worktree) {
@@ -655,7 +699,11 @@ export class AgentManager {
       job.phase={ended:'回合结束',attention:'需处理验证意见',stopped:'已停止',failed:'执行异常'}[outcome]
       this.active.delete(job.id)
       this.totals.clear()
-      this.persist(item)
+      if(item.meter){
+        // 本地主窗与队列同一连接结算。本机中断缺少客户端终态时，占用和原会话等待核实，不能写成已停止。
+        atomic(this.db,()=>{item.meter!.finish();this.persist(item)})
+        if(!this.closed)this.slotChanged?.()
+      }else this.persist(item)
       // 完整回执持久化之后再提供引用，残片、未核实终态和跨配置的旧回报不进入下一题。
       if(item.binding)this.reply.offer(job,item.binding,writer)
     }

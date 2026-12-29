@@ -6,10 +6,12 @@ import './planSplit.css'
 
 type Props={
   initial:string
+  originJob?:string
   busy:boolean
   error?:string
   request:(command:PlanCommand)=>Promise<PlanAnswer|undefined>
   followUp?:(text:string)=>void
+  converted?:(message:string)=>void
   close:()=>void
 }
 type Choice=Pick<PlanPart,'index'|'text'|'reason'|'followUp'>&{options:PlanScope[],selected:boolean,target:string}
@@ -47,7 +49,7 @@ function Part({row,change}:{row:Choice,change:(row:Choice)=>void}){
 }
 
 /** 在主会话本机预览分句，用户逐条选择后才提交对应位置。生成草案不确认分工，也不带入附件。 */
-export function PlanSplit({initial,busy,error,request,close,followUp}:Props){
+export function PlanSplit({initial,originJob,busy,error,request,close,followUp,converted}:Props){
   const [message,setMessage]=useState(initial)
   const [rows,setRows]=useState<Choice[]>()
   const [abandon,setAbandon]=useState(false)
@@ -84,7 +86,10 @@ export function PlanSplit({initial,busy,error,request,close,followUp}:Props){
       if(kind==='batch'){
         // 原文只提交给主会话本机服务。每个子项仅由范围和分句位置确定，不传附件或其他权限。
         const items=included.map(({index,target})=>({index,scopeId:target}))
-        await request({kind,message,items})
+        // 改写内容按本人输入保存。只有未改动的答复才交给本地服务重验来源，原问题永远不进项目。
+        const result=await request({kind,message,items,...(!dirty&&originJob?{originJob}:{})})
+        // 只有原文全部落成草案，才提示本人清空对应输入。排除部分要求、弹窗改写或回执丢失时原稿要保留。
+        if(result?.draftIds?.length===items.length&&!dirty&&items.length===rows?.length)converted?.(message)
         return
       }
       const answer=await request({kind,message})
@@ -124,6 +129,7 @@ export function PlanSplit({initial,busy,error,request,close,followUp}:Props){
 
   return <DecisionPanel title="拆分任务" busy={busy} error={error} close={dismiss}>
     <div className="choices planSplit" ref={panel} inert={abandon||busy}>
+      {originJob&&<p className="small">{dirty?'已编辑，按新消息建单，不再关联原答复。':'确认后可从主会话任务回看原问答。项目只收到所选文字。'}</p>}
       <label>拆单消息<textarea aria-label="拆单消息" rows={3} maxLength={8000} value={message}
         placeholder="每项写明项目名和目标，用逗号或换行分隔。" onChange={event=>edit(event.target.value)}/></label>
       <div className="spread splitHint">

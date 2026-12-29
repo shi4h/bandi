@@ -32,9 +32,14 @@ function namedFiles(root:Candidate,question:string,paths:string[]) {
     selected.add(path)
     remaining=remaining.replaceAll(path,' ')
   }
+  // 用户把数组拼接函数写在要求里时，已闭合括号后的 .join(...) 曾被当成缺失文件。
+  // 只移除紧随表达式的成员调用，且必须另有明确文件，不允许因此把未点名的目录整批交出。
+  const cleaned=remaining.replace(/(?<=[\])])\.[a-z_$][\w$]*(?=\s*\()/gi,' ')
+  const memberCall=cleaned!==remaining
+  remaining=cleaned
   // 中文名称或缺失的点名项也必须阻止退回整个项目。只写文件名时须查同一目录清单，拒绝跨目录同名歧义。
   const explicit=remaining.match(/(?<![\p{L}\p{N}_$./-])[\p{L}\p{N}_$./-]*(?:\.[a-z][a-z0-9]*|\bREADME\b(?!\.))/giu)??[]
-  if(explicit.length>32)throw Error('REVIEW_SELECTION')
+  if(explicit.length>32||memberCall&&!explicit.length&&!selected.size)throw Error('REVIEW_SELECTION')
   if(!explicit.length)return selected
   const catalog=[...new Set([...projectCatalog(root).paths,...paths])]
   for(const term of new Set(explicit)) {
@@ -68,6 +73,15 @@ function originals(root:Candidate,question:string) {
   }
   if(!rows.size||named.size&&named.size!==rows.size)throw Error('REVIEW_SELECTION')
   return {rows,versions}
+}
+
+/** 开发提议和独立复核用同一选材边界。返回完整相对路径和正文，避免关闭命令工具后用不可见的额外文件补上下文。 */
+export function deliveryFiles(root:Candidate,question:string) {
+  safeText(question)
+  checkedProject(root.path,root.identity)
+  const rows=[...originals(root,question).rows.values()]
+  checkedProject(root.path,root.identity)
+  return rows
 }
 
 /** 固定独立检出及本层 HEAD、索引的物理版本。只取属性，禁止沿工作树指针或链接查询其他位置。 */

@@ -56,6 +56,15 @@ test('发出允许到签收工具结果之间的补丁掉包不能记成功',asy
   assert.throws(()=>approval.verify(),/未核实/)
 })
 
+test('受限开发对象丢失原取证器时不得回退为普通文件和命令审批',async t=>{
+  const {run,calls}=prepare(t)
+  const copy=new NativeApproval({...run,patchOnly:true})
+  copy.observe(item,false)
+  assert.deepEqual(await copy.decide(file,fields,'当轮'),denied)
+  assert.deepEqual(await copy.decide(command,{...fields,itemId:'其他',cwd:run.cwd,command:'本地检查'},'当轮'),denied)
+  assert.equal(calls(),0)
+})
+
 for(const cause of ['原件','权限','差异','拒绝'])test('等待本人决定时发生'+cause+'变化，不放行旧许可',async t=>{
   const {approval,run,path}=prepare(t)
   approval.observe(item,false)

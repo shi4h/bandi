@@ -5,12 +5,49 @@ import type {TaskStatus} from '../shared/local'
 import {DocumentVerification} from './CodexVerification'
 import {TaskPanel} from './TaskPanel'
 import {MemoryPanel} from './MemoryPanel'
+import {DecisionPanel} from './DecisionPanel'
 import {FileText,X} from 'lucide-react'
 import type {Preview} from '../desktop/sources'
 import {nativeDocumentReady,nativeDocumentSource,type useWorkspace} from './useWorkspace'
+import './personalUsage.css'
 
 type Workspace=ReturnType<typeof useWorkspace>
 const states={running:'回答中',unknown:'待核实',completed:window.bandi.tools?'已回答':'已完成',failed:'失败',stopped:'已停止'}
+
+/** 用量只取对应临时线程或 ACP 本回合的整数总量。这里只显示本机收到这些回执的用时，不推算供应商费用。 */
+function QuestionUsage({item}:{item:HistoryItem}) {
+  const data=item.usage
+  if(!data)return null
+  const time=(value:number|null)=>value===null?'未取得':value.toLocaleString('zh-CN')+' 毫秒'
+  const unit=item.engine==='Codex'?'Codex 本次临时线程的累计总量':'ACP 本回合终态总量'
+  // 用量和项目读取明细分开，避免把无项目的个人问答误标为访问过目录。
+  return <details className="personalUsage small" aria-label="本题用量与响应">
+    <summary>{data.tokens===null?'用量未知':data.tokens.toLocaleString('zh-CN')+' Token'} · 首次可见文字 {time(data.firstMs)}</summary>
+    <p>自本机领取后　投递 {time(data.submittedMs)} · 启动 {time(data.startedMs)} · 终态 {time(data.endedMs)}</p>
+    {data.firstFromFinal&&<p>首段取自终稿，未收到更早的文字片段。</p>}
+    <p>本题结构化输入 {data.packetBytes.toLocaleString('zh-CN')} 字节。用量按{unit}记录，费用未知。</p>
+    <p>重开仅回看班底的本地记录。再次提问将使用新的临时会话，停止跟踪无法确认远端是否停止。</p>
+  </details>
+}
+
+/** 本轮可见问答只供本人选取文字。资料页和主会话共用草稿，自动填入会使撤权后的原答被误当成新任务正文。 */
+function Excerpt({item,close}:{item:HistoryItem;close:()=>void}) {
+  const text=useRef<HTMLTextAreaElement>(null)
+  return <DecisionPanel title="摘取本轮原文" busy={false} close={close}>
+    <div className="choices">
+      <p className="explain">可只选取需要的文字，按 Ctrl+C 复制，再粘贴到本次问题中。粘贴的文字会随新草稿保存。</p>
+      <fieldset>
+        <label>本轮提问和回答<textarea readOnly rows={6} ref={text} value={'提问\n'+item.question+'\n\n回答\n'+item.text}/></label>
+      </fieldset>
+      <p className="small">原件和操作许可不会随文字复制。发送前请核对接收方和完整问题。主会话中可在支持追问的答复下点“接着问”。</p>
+    </div>
+    <div className="footer row">
+      <button className="link" onClick={()=>text.current?.select()}>选中全部原文</button>
+      <span className="flex"/>
+      <button className="btn" onClick={close}>返回对话记录</button>
+    </div>
+  </DecisionPanel>
+}
 
 /** 展示 workspace 当前聊天的原始回执和出处。avatar 用于助手头像，原生客户端与旧工作台按桥能力分别提供操作。 */
 export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNode}) {
@@ -25,6 +62,7 @@ export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNo
   const [file,setFile]=useState<Preview>()
   const [task,setTask]=useState<{item:HistoryItem;initial:TaskStatus}>()
   const [memory,setMemory]=useState<HistoryItem>()
+  const [excerpt,setExcerpt]=useState<string>()
   const disabled=w.busy||!!w.error
   // 初次打开定位最新回答，向前翻页时用原首条定位，避免跳回末尾。
   useLayoutEffect(()=>{
@@ -64,7 +102,8 @@ export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNo
   // 断线时撤下旧版本的决定，用户重连后需主动打开。
   useLayoutEffect(()=>{
     if (w.error) {setTask(undefined);setMemory(undefined)}
-  },[w.error])
+    setExcerpt(undefined)
+  },[w.error,last?.attemptId])
 
   /** 只查看本条定稿所对应的草案或已受理任务。重开只查询状态，不能重新确认或启动。 */
   async function openTask(item:HistoryItem) {
@@ -100,6 +139,7 @@ export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNo
         </details>}
         {/* 原生客户端支持代码和表格。旧工作台仍逐字核对答复，避免 Markdown 改写原文。 */}
         {item.text&&(window.bandi.tools?<MessageBody text={item.text}/>:<p className="msg">{item.text}</p>)}
+        {item.state!=='running'&&item.usage&&<QuestionUsage item={item}/>}
         {(window.bandi.tools||window.bandi.codex)&&item.state==='running'&&!w.error&&<div className="row decisions">
           <button className="btn" disabled={disabled}
             onClick={()=>void w.readHistory({op:'chat.stopTracking',attemptId:item.attemptId})}>停止跟踪</button>
@@ -120,6 +160,9 @@ export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNo
         {item.state==='completed'&&<div className="row decisions">
           <button className="btn" disabled={disabled} onClick={()=>openTask(item)}>转为任务</button>
           <button className="link" disabled={disabled} onClick={()=>setMemory(item)}>提议记忆</button>
+          {/* 只取仍可见的最新定稿，绝不将历史摘要、项目文件或旧版记忆自动拼进草稿。 */}
+          {item===last&&item.usage&&w.data?.isolation==='personal'&&!w.data.project&&
+            <button className="link" disabled={disabled} onClick={()=>setExcerpt(item.attemptId)}>摘取本轮原文</button>}
           {/* 只提示原答复的成文路径，不在翻页或点击转任务时启动模型。非本机答复沿用原来的本地草案。 */}
           {nativeDocumentSource(item,w.data)&&<small className="small">{nativeDocumentReady(w.tools,w.data)?
             '转为任务后，可核对引用并用本机 Codex 生成文档。':'可查看文档或保存草案。生成需选用本机 Codex。'}</small>}
@@ -129,6 +172,8 @@ export function History({workspace:w,avatar}:{workspace:Workspace;avatar:ReactNo
     </article>)}
     {task&&!w.error&&<TaskPanel workspace={w} {...task} close={()=>setTask(undefined)}/>}
     {memory&&!w.error&&<MemoryPanel workspace={w} item={memory} close={()=>setMemory(undefined)}/>}
+    {last&&last.attemptId===excerpt&&last.state==='completed'&&last.usage&&!w.error&&w.data?.isolation==='personal'&&
+      !w.data.project&&<Excerpt item={last} close={()=>setExcerpt(undefined)}/>}
     <dialog className="picker" aria-label="历史出处" ref={modal} onClose={()=>setFile(undefined)}>
       <div className="spread"><h2>历史出处</h2><button aria-label="关闭出处" onClick={()=>modal.current?.close()}><X/></button></div>
       {file&&!w.error&&<div className="source"><b>{file.name}</b>

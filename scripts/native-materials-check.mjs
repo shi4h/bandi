@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto'
 import {lstatSync,mkdirSync,readFileSync,readdirSync,realpathSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {basename,dirname,join} from 'node:path'
-import {DatabaseSync} from 'node:sqlite'
+import {createRequire} from 'node:module'
 import {button,stamp} from './native-project-check.mjs'
 
 const name='虚构巡展.txt',where='第 2 段',label=name+' · '+where
@@ -35,6 +35,8 @@ export function isolated(root) {
   /** 对刚核实的两个文件只读计数。expected 为当前应有的已完成次数，不取出原文、标识或凭据。 */
   function count(expected) {
     verify()
+    // 新工作台驱动也复用下面的原生选框，系统 Node 20 没有内置 SQLite。仅旧入口真正读取旧账时才加载它。
+    const {DatabaseSync}=createRequire(import.meta.url)('node:sqlite')
     const chat=new DatabaseSync(db,{readOnly:true})
     try {
       const row=chat.prepare(`SELECT (SELECT COUNT(*) FROM attempts) attempts,(SELECT COUNT(*) FROM chat_history) history,
@@ -129,7 +131,7 @@ async function picker(ui,sample,history,trigger) {
 }
 
 /** 在真实预览里对照两个段落，只引用第二段。确认引用不代表同意外发。 */
-async function choose(ui,sample) {
+export async function choose(ui,sample) {
   const {page}=ui
   const modal=await picker(ui,sample,false,button(page,'选择资料'))
   const rows=modal.locator('.part')
@@ -160,7 +162,9 @@ export async function enter(ui,scope,expected) {
 }
 
 /** 只用回车展示核对。linked 决定是否应有唯一的第二段引用，不允许夹带记忆、其他选区或项目源码。 */
-async function review(page,linked,sample) {
+async function review(page,linked,sample,{history=false,question:prompt=question}={}) {
+  // 长历史实测只放开当前个人列表已有旧记录这一条件，其他核对项与普通选材完全相同。
+  const question=prompt
   const input=field(page)
   await page.locator('.composeFooter').getByText('草稿已同步',{exact:true}).waitFor()
   check(await input.inputValue()===question&&await button(page,'核对发送内容').isEnabled()&&
@@ -182,8 +186,14 @@ async function review(page,linked,sample) {
   const size=linked?sample.parts[1].length:0
   check((await panel.locator('.reviewBox p.explain').textContent())===
     '问题 '+question.length+' 字 · 资料 '+size+' 字 · 仅传入本题与选区','SIZE')
-  check(await button(panel,'确认发送').isEnabled()&&!await page.locator('.agentDesk,.agentJob,.history article').count(),'UNSENT')
+  check(await button(panel,'确认发送').isEnabled()&&
+    !await page.locator(history?'.agentDesk,.agentJob':'.agentDesk,.agentJob,.history article').count(),'UNSENT')
   return panel
+}
+
+/** 复用同一原生资料核对界面。长历史按单独的固定题面检查，点回车只预览，绝不在此确认发送。 */
+export function contextPanel(page,sample,question) {
+  return review(page,true,sample,{history:true,question})
 }
 
 /** 首次与重开读取同一题的真实回执，仅将渲染正文保存在进程内。出处必须由原生选框重新选择当时版本。 */

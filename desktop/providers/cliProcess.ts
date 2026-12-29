@@ -1,4 +1,4 @@
-import {spawn,spawnSync,type ChildProcess} from 'node:child_process'
+import {spawn,type ChildProcess} from 'node:child_process'
 import {isAbsolute,join} from 'node:path'
 import type {Client} from './cliSession'
 
@@ -27,14 +27,19 @@ function launchArgs(client:Client,args:string[]) {
 }
 
 /** 回收尚未退出的 Windows child 及其子树。system 是检测时固定的系统目录，仅按本次子进程号操作，不匹配同名客户端。 */
-function stopWindows(child:ChildProcess,system:string|undefined) {
+async function stopWindows(child:ChildProcess,system:string|undefined) {
   if(!child.pid||!Number.isSafeInteger(child.pid)||child.pid<=0||child.exitCode!==null||child.signalCode!==null)return
   try {
-    // 在本轮句柄仍有效且标准输入尚未关闭时同步执行一次，避免先断管导致父进程退出，再按过期编号追杀。
+    // 多路回报收尾时，同步等待系统工具会阻塞其他回执和卡片刷新。仍在本次原管道打开且活跃时立即启动一次，
+    // 保持原句柄到系统工具退出，期间不再写入，不延迟重试进程号。其他任务无需等待此处的系统调用。
     if(system&&isAbsolute(system)&&system.toLowerCase()===process.env.SystemRoot?.toLowerCase()) {
-      const result=spawnSync(join(system,'System32','taskkill.exe'),['/PID',String(child.pid),'/T','/F'],{
+      const tool=spawn(join(system,'System32','taskkill.exe'),['/PID',String(child.pid),'/T','/F'],{
         windowsHide:true,shell:false,stdio:'ignore',timeout:3000,env:{SystemRoot:system}})
-      if(result.status===0)return
+      const stopped=await new Promise<boolean>(finish=>{
+        tool.once('error',()=>finish(false))
+        tool.once('close',code=>finish(code===0))
+      })
+      if(stopped||child.exitCode!==null||child.signalCode!==null)return
     }
   } catch { /* 系统工具不可用时不改走 shell，也不延迟重试进程号。 */ }
   // 只能通过原始子进程句柄收尾。此时无法证明其后代仍受控，不能扩大到其他客户端或复用原会话。
@@ -68,17 +73,25 @@ export function startCli(client:Client,args:string[],cwd:string,personal=false) 
       return spawn(client.file,argv,{cwd,env,detached:!windows,windowsHide:true,shell:false,stdio:['pipe','pipe','ignore']})
     } catch {throw Error('CLI_START')}
   })()
-  const exited=new Promise<void>(resolve=>child.once('close',()=>resolve()))
+  const closed=new Promise<void>(resolve=>child.once('close',()=>resolve()))
+  // 子进程比系统工具先退出时也要等本次清理结束。避免下一轮误认临时目录和进程树均可复用。
+  let cleanup:Promise<void>|undefined
+  const exited=closed.then(()=>cleanup)
   let stopping=false
   /** 完成、取消、超时和管道错误可能同时到达，仅第一次回收本次独占进程。 */
   function stop() {
     if(stopping)return
     stopping=true
-    if(windows)stopWindows(child,env.SystemRoot)
-    child.stdin.destroy()
-    // 系统工具不可用时，后代可能仍持有输出句柄。关闭本端读口，避免取消后无限等待协议管道。
-    if(windows)child.stdout.destroy()
-    else stopGroup(child,personal,exited)
+    if(windows){
+      // 仅本次清理完成才关闭管道。系统工具不可用时也须关闭本端读口，避免后代持管导致退出卡死。
+      cleanup=stopWindows(child,env.SystemRoot).finally(()=>{
+        child.stdin.destroy()
+        child.stdout.destroy()
+      })
+    }else{
+      child.stdin.destroy()
+      stopGroup(child,personal,closed)
+    }
   }
   return {child,exited,stop}
 }

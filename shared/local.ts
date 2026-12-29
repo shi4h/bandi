@@ -116,6 +116,7 @@ export type TaskStatus=TaskSummary&{
   offer?:{model:string;allowance:number;reviewId?:string;trial?:boolean;live?:boolean;native?:true;excerpts?:string[];expiresAt?:number}
   work?:{confirmationId:string;goal:string;criteria:string;owner:string;trial?:boolean;live?:boolean;native?:true;model?:string;reviewId?:string;expiresAt?:number;message?:string;state:'ready'|'unknown'|'failed'|'submitted'
     reason?:string;document?:DocumentVersion;review?:ReviewStatus;lastExport?:ExportResult
+    documentUsage?:import('../desktop/nativePersonalUsage').PersonalUsage
     history?:{latest:number;returned:boolean;items:FeedbackItem[]
       remaining:number;budgetRevision:number;canRedo:boolean;comparison?:ReturnType<typeof compareDocuments>;retrySave:boolean}}
 }
@@ -147,6 +148,8 @@ export interface LocalBridge {
   tools?:(op:ToolOperation)=>Promise<ToolSettings>
   readonly nativeWindowControls:boolean
   organizationQuestion?:import('./organizationQuestion').OrganizationQuestionBridge
+  nativeRun?:(command:import('./nativeRun').NativeRunCommand)=>Promise<import('./nativeRun').NativeRunAnswer>
+  nativeDelivery?:(command:import('./nativeDelivery').NativeDeliveryCommand)=>Promise<import('./nativeDelivery').NativeDeliveryAnswer>
   projectRun?:(op:'status'|'begin'|'stop'|ProjectSelection)=>Promise<ProjectStatus>
   documentCheck?:(op:'status'|'verify')=>Promise<CodexStatus|undefined>
   codex?:(op:'status'|'verify')=>Promise<CodexStatus>

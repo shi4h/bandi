@@ -13,6 +13,9 @@ export async function nativeSources() {
   const inject=['scripts/win-native-profile.mjs']
   const main=await build({...options,entryPoints:['desktop/main.ts'],inject})
   const service=await build({...options,entryPoints:['desktop/service.ts'],inject:[...inject,'desktop/providers/macCli.ts']})
+  // 避免组织问答、早期只读队列重新带入中转进程。业务代码与预置身份无关，禁止载入旧运行时或四题计量。
+  if(service.outputFiles.some(file=>/BANDI_CODEX_RUNTIME|BANDI_CODEX_MEASURE|codex_selected|CDX-local-projection-http-01/.test(file.text)))
+    throw Error('本机工作台不得包含历史中转运行时')
   const preload=await build({...options,entryPoints:['desktop/preload.ts'],define:{...define,__ORG_PROFILE__:'"active"'}})
   const entry=await build({...options,entryPoints:{entry:'scripts/win-native-entry.mjs'},format:'esm',outExtension:{'.js':'.mjs'}})
   // 不复用可能被并行会话重建的 dist，缺件、同名件与清单以外的文件交给组包端与此处共同拒绝。

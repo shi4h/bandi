@@ -1,9 +1,8 @@
 import {createHash,randomBytes} from 'node:crypto'
 import {closeSync,fstatSync,mkdirSync,openSync,readFileSync,readdirSync,writeFileSync,writeSync} from 'node:fs'
 import {join} from 'node:path'
-import {DatabaseSync} from 'node:sqlite'
+import {createRequire} from 'node:module'
 import {isDeepStrictEqual as same} from 'node:util'
-import {enter,isolated,owner} from './native-materials-check.mjs'
 import {button,stamp} from './native-project-check.mjs'
 
 const names=['虚构周一例会.md','虚构周三评审.md']
@@ -24,6 +23,13 @@ const region=(parent,name)=>parent.getByRole('region',{name,exact:true})
 /** 只允许本脚本的固定短码进入报告，不回显受检文字、工作区路径、原件摘要或模型身份。 */
 function check(ok,code) {
   if(!ok)throw Error('DOC_'+code)
+}
+
+/** 旧专项由原入口核其临时库。本机工作区只使用本轮主控绑定的窗口，避免 Node 20 加载旧专项的 SQLite 入口。 */
+async function owner(session,scope) {
+  if(scope.workspace)return scope.owner(session)
+  const tools=await import('./native-materials-check.mjs')
+  return tools.owner(session,scope)
 }
 
 /** 从刚经主控验证的 root 独占新建本批资料和导出子目录。两路分别生成全新题号，两份原件均不选第一段。 */
@@ -55,7 +61,7 @@ function originals(root,scope) {
   }
   guard()
   check(!readdirSync(output).length,'OCCUPIED')
-  return {paths,texts,file,output,question,answer,guard}
+  return {paths,texts,file,output,question,answer,guard,targets:['',old,altered]}
 }
 
 /** 只在本次独占目录内模拟另一编辑者。先绑定先前创建的短稿，再从同一文件句柄追加；拒绝新建替身或接触外部文件。 */
@@ -131,6 +137,9 @@ function intent(session,step) {
 function ledger(session,{version=0,returned=false,extra=false,decided=0,accepted=false,exports=0}={}) {
   const {scope,sample,state,report}=session
   sample.guard()
+  // 新库核账由同一应用的 Electron 只读执行。旧专项仍用原数据库和旧执行器，不互相探测历史记录。
+  if(scope.workspace)return scope.ledger(session,{version,returned,extra,decided,accepted,exports})
+  const {DatabaseSync}=createRequire(import.meta.url)('node:sqlite')
   const db=new DatabaseSync(join(scope.profile,'bandi-p2.sqlite'),{readOnly:true})
   const tasks=Number(version>0),runs=tasks+Number(version===3)
   try {
@@ -204,6 +213,8 @@ async function select(session) {
   }
   await button(modal,'确认引用').click()
   await modal.waitFor({state:'hidden'})
+  // 实装下写入回执会先关闭弹窗，订阅稍后才绘制选段。等第二枚标签出现，再逐字比对两份位置，不能重按确认。
+  await page.locator('.attachments .chip button:first-child').nth(1).waitFor()
   check(same(await page.locator('.attachments .chip button:first-child').allTextContents(),labels),'CHIPS')
 }
 
@@ -230,8 +241,9 @@ async function answer(session) {
 async function ask(session) {
   const {page,state,scope,sample,shot}=session
   state.阶段='选择两份原件'
-  check(/^虚构晨岚馆有十二个蓝杯子，送走五个。请只回复编号 [0-9A-F]{8}、一个空格和剩余数量，用中文数字及量词“个”表示。$/
-    .test(await field(page).inputValue())&&!await page.locator('.history article').count(),'INITIAL')
+  const prior=await field(page).inputValue()
+  check((scope.workspace?!prior:/^虚构晨岚馆有十二个蓝杯子，送走五个。请只回复编号 [0-9A-F]{8}、一个空格和剩余数量，用中文数字及量词“个”表示。$/
+    .test(prior))&&!await page.locator('.history article').count(),'INITIAL')
   await field(page).fill(sample.question)
   await select(session)
   await page.locator('.composeFooter').getByText('草稿已同步',{exact:true}).waitFor()
@@ -248,17 +260,40 @@ async function ask(session) {
     await panel.locator('p.explain').textContent()==='问题 '+sample.question.length+' 字 · 资料 '+excerpts.join('').length+' 字 · 仅传入本题与选区','READ_ONLY')
   await shot(1440,'文档问答核对')
   await owner(session,scope)
-  scope.count(0)
+  await scope.count(0,session)
   sample.guard()
   state.阶段='只读问答'
   check(await button(panel,'确认发送').isEnabled()&&await field(page).inputValue()===sample.question,'ASK')
+  // 当前工作区默认核对到收件范围即止。未授权真实投递时保留草稿，重开只核对原题、版本与所选两段。
+  if(scope.workspace&&!scope.send) {
+    await button(panel,'关闭核对').click()
+    await panel.waitFor({state:'hidden'})
+    return
+  }
   intent(session,0)
   await button(panel,'确认发送').click()
   const article=await answer(session)
-  scope.count(1)
-  ledger(session)
+  await scope.count(1,session)
+  await ledger(session)
   state.原问题引用两处=true
+  if(scope.workspace)await citedSources(session,article)
   return article
+}
+
+/** 从原问答逐一重选对应原件。核对历史出处而非仅检查引用按钮，确认回查不会追加草稿附件。 */
+async function citedSources(session,article) {
+  const {page,versions,state}=session
+  for(const [i,text] of excerpts.entries()) {
+    await choose(session,'source',article.locator('.citation').nth(i),i)
+    const modal=dialog(page,'历史出处')
+    await modal.waitFor()
+    check(await modal.locator('.source .small').textContent()===location+' · '+versions[i]&&
+      await modal.locator('.source .msg').textContent()===text,'SOURCE_TEXT')
+    await button(modal,'关闭出处').click()
+    await modal.waitFor({state:'hidden'})
+  }
+  check(!await field(page).inputValue()&&!await page.locator('.attachments .chip').count(),'SOURCE_DRAFT')
+  state.原问答逐项回查=2
 }
 
 /** 从本张许可的公开提示读取本地截止秒。验证当前有效和重选没有延期，不模拟经过十五分钟。 */
@@ -305,6 +340,10 @@ async function draftTask(session,article) {
   const draft=dialog(page,'单步任务草案')
   await draft.getByText('快捷核对 · 未保存',{exact:true}).waitFor()
   await summary(session,draft,false)
+  if(scope.workspace) {
+    await shot(1280,'快捷成文提议')
+    state.快捷提议先核对未派发=true
+  }
   if(full) {
     await button(draft,'展开完整草案').click()
     check(await draft.getByLabel('任务引擎').inputValue()==='Codex'&&await draft.getByLabel('交付负责人').inputValue()==='research'&&
@@ -316,7 +355,7 @@ async function draftTask(session,article) {
     Object.assign(session,{goal:complete[0],criteria:complete[1]})
     await summary(session,draft,false)
   }
-  ledger(session)
+  await ledger(session)
   state.阶段='独立重选'
   await choose(session,'review',button(draft,'重选并核实原件'))
   await draft.getByText('原件已核实',{exact:true}).waitFor()
@@ -324,7 +363,7 @@ async function draftTask(session,article) {
   await shot(1280,full?'完整成文核对':'快捷成文核对')
   await owner(session,scope)
   await summary(session,draft,true)
-  ledger(session)
+  await ledger(session)
   Object.assign(state,{核对前未派发:true,重选两件未延期:true,阶段:'首版生成'})
   intent(session,1)
   await button(draft,'确认并生成初稿').click()
@@ -382,7 +421,7 @@ async function edit(session,first) {
   const modal=dialog(page,'文档预览')
   await edition(session,modal,2,'待验收')
   check(bodies[1]===manual,'EDITED')
-  ledger(session,{version:2})
+  await ledger(session,{version:2})
   await button(modal,'与父版比较').click()
   await region(modal,'父版比较').getByText(note,{exact:true}).waitFor()
   await shot(1024,'成文手工比较')
@@ -405,11 +444,11 @@ async function returnForChanges(session,modal) {
   const disclosure=region(modal,'重新交付范围'),redo=button(modal,'重选原件并重新交付')
   await disclosure.getByText('追加额度不会发送。重交前须另行核对原件。',{exact:true}).waitFor()
   check(!await redo.count(),'BEFORE_BUDGET')
-  ledger(session,{version:2,returned:true})
+  await ledger(session,{version:2,returned:true})
   state.阶段='追加一次额度'
   await button(modal,'追加一次额度').click()
   await redo.waitFor()
-  ledger(session,{version:2,returned:true,extra:true})
+  await ledger(session,{version:2,returned:true,extra:true})
   check(!await button(modal,'追加一次额度').count()&&await modal.getByText('资料 Bot · 剩余 1 次',{exact:true}).count()===1,'BUDGET')
   await disclosure.locator('summary').click()
   const text=await disclosure.innerText()
@@ -426,7 +465,7 @@ async function returnForChanges(session,modal) {
   intent(session,2)
   await choose(session,'review',redo)
   await edition(session,modal,3,'待验收')
-  ledger(session,{version:3,returned:true,extra:true})
+  await ledger(session,{version:3,returned:true,extra:true})
   state.退回两项追加一次=true
 }
 
@@ -449,7 +488,7 @@ async function accept(session,modal) {
   await button(rows.first(),'确认已解决').click()
   await opinions.getByText(/意见 01 · 已解决/).waitFor()
   check(await accept.isDisabled()&&await button(rows.last(),'确认已解决').isDisabled()&&!await button(modal,'导出 Markdown').count(),'REMAINING')
-  ledger(session,{version:3,returned:true,extra:true,decided:1})
+  await ledger(session,{version:3,returned:true,extra:true,decided:1})
   await button(rows.last(),'保留待确认').click()
   await opinions.getByText(/意见 02 · 已保留待确认/).waitFor()
   await accept.click()
@@ -458,13 +497,13 @@ async function accept(session,modal) {
   await confirmation.getByText('意见 2 · '+changes[1],{exact:true}).waitFor()
   await button(confirmation,'确认验收').click()
   await edition(session,modal,3,'已验收')
-  finalLedger(session,0)
+  await finalLedger(session,0)
   state.脚本决定={日期调整:'有首段依据',拍板人姓名:'保留待确认',验收版:3}
 }
 
 /** 固定第三版核对后只能增加导出记录。total 为从取消新建到成功覆盖已经取得的本地结果数。 */
-function finalLedger(session,total) {
-  ledger(session,{version:3,returned:true,extra:true,decided:2,accepted:true,exports:total})
+async function finalLedger(session,total) {
+  await ledger(session,{version:3,returned:true,extra:true,decided:2,accepted:true,exports:total})
 }
 
 /** 只检查本批独占目标，before 为空时目录必须仍为空，否则连同先前取得的文件身份一并复查。 */
@@ -497,7 +536,7 @@ async function release(session,modal) {
   await button(empty,'取消导出').click()
   await modal.getByText(/已取消导出，未写入文件/).waitFor()
   verifyTarget(sample,'')
-  finalLedger(session,1)
+  await finalLedger(session,1)
   state.阶段='覆盖前变化拒绝'
   writeFileSync(sample.file,old,{flag:'wx'})
   const id=stamp(sample.file,true,true),before=await target(session,modal,old,id)
@@ -507,7 +546,7 @@ async function release(session,modal) {
   await button(before,'确认覆盖').click()
   await modal.getByText(/目标已变化/).waitFor()
   verifyTarget(sample,altered,changed)
-  finalLedger(session,2)
+  await finalLedger(session,2)
   state.取消及目标漂移未写入=true
   state.阶段='重选覆盖第三版'
   const fresh=await target(session,modal,altered,changed)
@@ -516,7 +555,7 @@ async function release(session,modal) {
   sample.guard()
   session.saved=stamp(sample.file,true,true)
   verifyTarget(sample,bodies[2],session.saved)
-  finalLedger(session,3)
+  await finalLedger(session,3)
   Object.assign(state,{导出版本:3,导出字节:Buffer.byteLength(bodies[2]),逐字节一致:true})
 }
 
@@ -528,8 +567,8 @@ async function reopen(session) {
   const open=button(page,'资料与历史'),back=button(page,'返回主会话')
   await open.or(back).waitFor()
   await page.locator('main.chat .top').getByRole('heading',{name:'主会话',exact:true}).waitFor()
-  if(full)finalLedger(session,3)
-  else ledger(session,{version:1})
+  if(full)await finalLedger(session,3)
+  else await ledger(session,{version:1})
   if(await open.isVisible())await open.click()
   await back.waitFor()
   check(!await page.locator('.agentDesk,.attachments .chip,.localProject,.permissionBox').count(),'COLD')
@@ -565,8 +604,8 @@ async function reread(session) {
     check(await shown.textContent()===text,'ORIGINAL_TEXT')
   }
   await shot(1024,'成文冷启回查')
-  if(full)finalLedger(session,3)
-  else ledger(session,{version:1})
+  if(full)await finalLedger(session,3)
+  else await ledger(session,{version:1})
   check(report.次数===(full?3:2),'RESEND')
   Object.assign(state,{同库原题与逐版一致:true,原件回查:2,项目任务:0,阶段:'完成'})
 }
@@ -578,19 +617,52 @@ function fail(state,error) {
   throw Error(state.故障)
 }
 
+/** 不调用引擎的入口也要核对同一份选段和草稿。重开只能显示原题，不能恢复“确认发送”状态或自动创建任务。 */
+async function restoreDraft(session) {
+  const {scope,sample,page,versions,shot,state}=session
+  sample.guard()
+  await scope.enter(session,true)
+  await page.locator('.attachments .chip').nth(1).waitFor()
+  check(await field(page).inputValue()===sample.question&&
+    same(await page.locator('.attachments .chip button:first-child').allTextContents(),labels),'DRAFT')
+  check(!await page.locator('.history article,.review').count()&&!await button(page,'确认发送').count(),'UNSENT')
+  // 同名文件和重新选过的段落都不能替代初次选材。两条分别打开并核对原版本和实际勾选位置。
+  for(const [index,text] of excerpts.entries()) {
+    await page.locator('.attachments .chip button:first-child').nth(index).click()
+    const modal=dialog(page,'资料预览')
+    await modal.waitFor()
+    check(await modal.locator('.source small').textContent()===versions[index]&&
+      await modal.locator('.part:has(input:checked) p').textContent()===text,'DRAFT_SOURCE')
+    await button(modal,'取消').click()
+    await modal.waitFor({state:'hidden'})
+  }
+  await scope.count(0,session)
+  await shot(1024,'文档选段冷启回查')
+  Object.assign(state,{原选段冷启回查:2,未发送:true,阶段:'完成'})
+}
+
 /** 供主控在全新个人主窗调用。full 只决定是否演练退回及导出，返回的冷启回调绝不发问或重交。 */
-export async function documentCheck({app,page,root,report,shot,full}) {
+export async function documentCheck({app,page,root,report,shot,full,workspace}) {
   const state=report.文档={阶段:'空库',操作:'脚本代点',路径:full?'完整草案':'快捷核对',接收方:'本机 Codex CLI',
     操作记录:[],已核实领取:0,供应商请求数:null,费用:null,本人判断:'未核实'}
   try {
     check(typeof full==='boolean'&&report.次数===0,'ENTRY')
-    const scope=isolated(root)
-    await enter({app,page},scope,0)
+    // 同一套页面核对动作可以验证本机工作区；旧演练的固定库名不能用于新入口，也不从新工作区查旧库。
+    const original=workspace?undefined:await import('./native-materials-check.mjs')
+    const scope=workspace??original.isolated(root)
+    if(workspace)await scope.enter({app,page},false)
+    else await original.enter({app,page},scope,0)
     const session={app,page,scope,full,state,report,shot,sample:originals(root,scope),bodies:[],versions:[],goal:quick[0],criteria:quick[1]}
     const article=await ask(session)
+    if(!article&&workspace&&!scope.send) {
+      Object.assign(state,{阶段:'待重开核对草稿',原件已选:2,未发送:true,路径:'仅核对资料和草稿'})
+      return async({app,page,shot})=>{
+        try {await restoreDraft({...session,app,page,shot})} catch(error) {fail(state,error)}
+      }
+    }
     const first=await draftTask(session,article)
     await edition(session,first,1,'待验收')
-    ledger(session,{version:1})
+    await ledger(session,{version:1})
     state.首版两处引用与冲突待核实=true
     await shot(1440,'文档首版')
     if(full) {

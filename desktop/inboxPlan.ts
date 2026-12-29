@@ -6,6 +6,8 @@ import {planContext} from './planDesk'
 import {PlanRuleError,validateDraft} from './planRules'
 import {requiredStarts} from './planWork'
 import {fingerprint} from './queueRecords'
+import {selectedStepRules} from './queueSource'
+import {isNativeWorkStore} from './records'
 
 type Draft={draftId:string,taskId:string,baseVersion:number,revision:number,form:string,status:string,recorded:number}
 type Receipt={kind:string,version:number,at:string,proof:string}
@@ -42,13 +44,17 @@ export function projectArea(db:DatabaseSync,scopeId:string) {
 }
 
 /** 每次列表与旧回执都按同一原任职复验。只绑定实际选用的成员与目录，旁支配置改变不应使草案失效。 */
-function authority(area:Area,form:PlanForm) {
+function authority(db:DatabaseSync,area:Area,form:PlanForm) {
   const {context}=area
+  let rules=context.rules
   try {
+    // 列表默认不加载任职规则。只取本份草案显式选中的规则核对有效性，避免含规则的真实草案在总览消失。
+    if(context.native)rules=form.steps.flatMap(step=>selectedStepRules(db,area.scopeId,step)
+      .map(rule=>({...rule,postId:step.postId})))
     // 拆单后验收条件可暂空。占位只供只读的结构与权限检查，不回传、不保存、更不产生核对号。
-    validateDraft(context,form.acceptance?form:{...form,acceptance:'待填写'})
+    validateDraft({...context,rules},form.acceptance?form:{...form,acceptance:'待填写'})
   } catch (error) {
-    if (error instanceof PlanRuleError) return
+    if (error instanceof PlanRuleError||error instanceof Error&&error.message==='SCOPE_DENIED') return
     throw error
   }
   const posts=new Set([form.proposer.postId,form.deliveryId,...form.steps.map(step=>step.postId)])
@@ -56,7 +62,7 @@ function authority(area:Area,form:PlanForm) {
   const owner=context.posts.find(p=>p.id===form.deliveryId)!
   // 权限修订与任职编号均入印记。负责人提议的任期由 validateDraft 独立核对，普通用户草案不跟随换任。
   const stamp=fingerprint([context.posts.filter(p=>posts.has(p.id)).map(p=>[p.id,p.permission]),
-    context.resources.filter(r=>resources.has(r.id)).map(r=>[r.id,r.version])])
+    context.resources.filter(r=>resources.has(r.id)).map(r=>[r.id,r.version]),...(rules?.length?[rules]:[])])
   return {stamp,botId:owner.botId,botName:shortName(owner.name,'交付人')}
 }
 
@@ -71,6 +77,13 @@ function changeState(db:DatabaseSync,scope:string,draft:Draft) {
   const wait=requiredStarts(db,scope,draft.taskId,recorded.proof).length>0
   const facts=new Set(rows.filter(r=>r.version===recorded.version).map(r=>r.kind))
   const received=facts.has('received'),stopped=facts.has('stopped')
+  // 正式补充在本人确认新版后才可投递。若仍要求先签收，原回合已核停后总览会一直误报待核实。
+  if(isNativeWorkStore(db)){
+    const unknown=wait&&!stopped
+    const reason=unknown?'补充已记录，原回合尚未核实结束。':
+      stopped?'原回合已核实结束，请核对并确认新版分工。':'补充已记录，请核对并确认新版分工。'
+    return {at:rows.at(-1)!.at,unknown,reason}
+  }
   const unknown=wait&&(!received||!stopped)
   // 即使多项工作一起冻结，所有入口都显示同一条原补充及其已知状态。
   const reason=unknown?(!stopped?'补充已记录，原执行结果待核实。':'已核实停止，补充等待接收。'):
@@ -88,7 +101,7 @@ export function planSources(db:DatabaseSync,area:Area):InboxSource[] {
     if (taskId&&cards.get(taskId)?.version!==baseVersion) return []
     // 用户未确认的新分工不得借用已确认任务的旧任职、权限或来源。
     const form:PlanForm=JSON.parse(draft.form)
-    const auth=authority(area,form)
+    const auth=authority(db,area,form)
     if (!auth) return []
     const change=draft.recorded?changeState(db,scopeId,draft):undefined
     if (draft.recorded&&!change) return []
@@ -97,7 +110,7 @@ export function planSources(db:DatabaseSync,area:Area):InboxSource[] {
     const reason=change?.reason??(taskId?'分工有变，请核对差异并确认。':'草案待核对，尚未派发。')
     const target={page:'plan' as const,draftId,...(taskId?{taskId}:{})}
     return [{scopeId,scopeName,botId:auth.botId,botName:auth.botName,title,reason,target,displayRevision:draft.revision,
-      version:baseVersion||undefined,at:change?.at??'',group:'pending',kind:change?.unknown?'unknown':'dispatch',
+      version:baseVersion||undefined,at:change?.at??'',group:'pending',kind:change?.unknown?'unknown':area.context.native?'confirm':'dispatch',
       decision:projectKey(scopeId,'plan:'+draftId),revision:auth.stamp+':'+fingerprint([draft.revision,baseVersion,reason,change?.at])}]
   })
 }
@@ -110,7 +123,7 @@ export function planOutcome(db:DatabaseSync,area:Area,prior:InboxSource):string|
     .get(scopeId,target.draftId)
   if (!draft||draft.taskId!==(target.taskId??'')||draft.status==='open') return
   // 此处仅核对已落库的原决定，不获取新核对号或调用窗口编辑入口。
-  const auth=authority(area,JSON.parse(String(draft.form)))
+  const auth=authority(db,area,JSON.parse(String(draft.form)))
   if (!auth||!prior.revision.startsWith(auth.stamp+':')) return
   if (draft.status==='cancelled') return draft.recorded?'该补充已拒绝，旧许可未恢复。':'该草案已取消。'
   // 首版草案表中的任务号仍为空，以发布表的唯一草案关联回查原任务，不能按标题猜测。

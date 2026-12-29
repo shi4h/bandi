@@ -24,6 +24,6 @@ export type OrganizationQuestionResult=
   |{state:'unavailable'|'idle'|'checking'|'busy'|'blocked'|'unknown'}
   // 只有本页已完成且可供选入的答复，才附本窗一次性选择号。原项目之外保持只读历史。
   |{state:'history';items:({question:string}&(Complete|{state:'unknown'}))[];before?:number;choices?:(string|null)[]}
-  |{state:'ready';ticket:string;expiresAt:number;question:string;excerpts:string[]}
+  |{state:'ready';ticket:string;expiresAt:number;question:string;excerpts:string[];recipient?:string}
   |Complete
 export type OrganizationQuestionBridge=(command:OrganizationQuestionCommand)=>Promise<OrganizationQuestionResult>

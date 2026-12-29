@@ -147,3 +147,17 @@ export function writeMarkdown(source:ExportTarget,content:string,verify?:()=>voi
   const temp={path:join(dirname(source.path),'.bandi-'+randomUUID()+'.tmp')}
   return commit({source,temp,verify,deadline,digest,size:bytes.length,committed:false},bytes,exportId)
 }
+
+/** 仅供已核准单文件撤销调用。source 是原成功写入的当前完整后态，content 是服务端封存的写前正文。
+ * 复用原件保护及独占提交，避免在末次复查后直接覆盖他人新改动。verify 在移走原件前和占位前都须重验权限。 */
+export function restoreApprovedText(source:ExportTarget,content:string,verify:()=>void,requestId:string) {
+  if(!source.exists||!source.identity||!source.digest||!source.stamp||!content||typeof verify!=='function')
+    throw Error('SOURCE_CHANGED')
+  const bytes=Buffer.from(content,'utf8')
+  if(bytes.toString('utf8')!==content||bytes.length>1048576)throw Error('SOURCE_CHANGED')
+  // 此处不能把项目原件登记成可导出的 Markdown 快照。只向撤销服务返回实际写入的字节数和摘要。
+  const digest=createHash('sha256').update(bytes).digest('hex')
+  const temp={path:join(dirname(source.path),'.bandi-'+randomUUID()+'.tmp')}
+  verify()
+  return {...commit({source,temp,verify,deadline:performance.now()+6000,digest,size:bytes.length,committed:false},bytes,requestId)}
+}

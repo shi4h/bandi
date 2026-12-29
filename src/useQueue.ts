@@ -1,8 +1,8 @@
 import {useEffect,useRef,useState} from 'react'
 import type {OrgAnswer} from '../shared/org'
-import type {QueueAnswer,QueueCommand,QueueView} from '../shared/queue'
+import type {NativeQueueCommand,QueueAnswer,QueueCommand,QueueView} from '../shared/queue'
 
-export type Mutation=Exclude<QueueCommand,{kind:'list'}>
+export type Mutation=Exclude<QueueCommand,{kind:'list'|'nativePreview'}>
 type Ticket={requestId:string,command:QueueCommand,lane?:string}
 type Options={scopeId?:string,initial?:QueueView,onChanged:()=>void,receive:(answer:QueueAnswer,ticket:Ticket)=>void}
 // 每个窗口按入口保留未核实的原请求，关闭面板后仍可同号核对，不把正文写到共享存储。
@@ -17,11 +17,11 @@ const refusal:Record<string,string>={
   SCOPE_DENIED:'请核对原任务、任职及文字指向的范围。未发内容仍在本窗口。',
   REVISION_CONFLICT:'队列或方案已变化，请刷新后重新核对。',
   REQUEST_CONFLICT:'请求与原记录不符，请查阅事件记录。',
-  SOURCE_CHANGED:'目录或来源已变化，请先刷新项目索引并核对授权。',
+  SOURCE_CHANGED:'客户端、输入或目录已变化，请核对设置、授权和项目索引。',
   SOURCE_LIMIT:'目录过大，请缩小范围后核对索引。'
 }
 
-/** 把原编号和命令交给隔离桥，返回待核验的应答。lane 只定位本窗口草稿，不参与服务的执行目标选择。 */
+/** 把原编号和命令交给当前队列桥，返回待核验的应答。lane 只定位本窗口草稿，不参与服务的执行目标选择。 */
 async function ask({requestId,command}:Ticket){
   let timer:ReturnType<typeof setTimeout>|undefined
   const timeout=new Promise<never>((_,reject)=>{
@@ -44,6 +44,20 @@ function verified(result:OrgAnswer,ticket:Ticket){
   if(command.kind==='act'&&command.action==='withdraw'&&!result.queue.restored&&!result.queue.restoreBlocked)
     throw Error('OUTCOME_UNKNOWN')
   return result.queue
+}
+
+/** 原生核对只取当前一条的可发送正文。只读超时不留下写入票，不接受另一条目或另一修订的预览。 */
+export async function readExecution(command:Extract<NativeQueueCommand,{kind:'nativePreview'}>){
+  const ticket={requestId:crypto.randomUUID(),command}
+  const result=await ask(ticket)
+  const answer=verified(result,ticket)
+  if(!answer)return {error:refusal[result.error!]}
+  // 服务只允许可公开的提示到达此处，渲染层不直接展示本机程序异常。
+  if(answer.executionIssue)return {error:answer.executionIssue}
+  const review=answer.execution
+  if(!answer.view.native||review?.itemId!==command.itemId||review.token!==command.token||!review.ticket)
+    throw Error('OUTCOME_UNKNOWN')
+  return {review}
 }
 
 /** 任职、来源或队列变化后先收起上一份短文。失权或刷新失败时不能让缓存正文继续留在列表。 */

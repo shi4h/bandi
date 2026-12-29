@@ -6,7 +6,7 @@ import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
 import {terminalFiles} from './terminal-runtime.mjs'
 import {inspectionFor,inspectAcceptance,inspectFirstCandidate,inspectCandidate,inspectThirdCandidate,inspectFourthCandidate,
-  inspectFifthCandidate,inspectSixthCandidate,inspectSeventhCandidate,inspectEighthCandidate,inspectNativeWorkbench,validateAcceptanceRegistration} from './win-accept-state.mjs'
+  inspectFifthCandidate,inspectSixthCandidate,inspectSeventhCandidate,inspectEighthCandidate,inspectNativeWorkbench,inspectWorkspace,validateAcceptanceRegistration} from './win-accept-state.mjs'
 import {verifyInstalledFiles} from './win-installed-files.mjs'
 import {complete,fileDigest,msiFolder,msiSwitch,verifySummary} from './win-msi-files.mjs'
 import {msiOptions,productOf} from './win-msi.mjs'
@@ -17,14 +17,14 @@ const here=dirname(fileURLToPath(import.meta.url))
 const target='LocalAppDataFolder/BandiW19Acceptance'
 const info={name:'bandi-w19-acceptance',productName:'Bandi W19 Acceptance',version:'0.1.0',main:'entry.mjs'}
 // 固定预期独立于生产角色表，防止新增包遗漏后对应测试也静默消失。
-const roles=['accept','w20','w20-r2','w20-r3','w20-r4','w20-r5','w20-r6','w20-r7','w20-r8','native']
+const roles=['accept','w20','w20-r2','w20-r3','w20-r4','w20-r5','w20-r6','w20-r7','w20-r8','native','workspace']
 
 /** 为指定用途 trial 创建独占文本树。入口 entry 可故意错配，返回虚构清单，不查询登记或生成 MSI。 */
 function sample(t,entry=info,trial='accept') {
   const root=join(testArea(t,'msi').root,msiFolder(trial))
   const names=['Bandi.exe',...runtimeFiles,'locales/zh-CN.pak','licenses/node-pty.txt',
     ...previewModules.map(name=>'licenses/'+name.replace('/','-')+'.txt')]
-  if(trial==='native')names.push('licenses/react-markdown.txt','licenses/remark-gfm.txt','licenses/highlight.js.txt')
+  if(trial==='native'||trial==='workspace')names.push('licenses/react-markdown.txt','licenses/remark-gfm.txt','licenses/highlight.js.txt')
   // 只放一种语言，特意让文件数与旧试用包不相等。完整终端与页面依然必须存在。
   for(const name of ['package.json','entry.mjs','main.cjs','preload.cjs','service.cjs','ui/index.html','ui/assets/app.js'])
     names.push('resources/app/'+name)
@@ -36,7 +36,7 @@ function sample(t,entry=info,trial='accept') {
     writeFileSync(file,path==='resources/app/package.json'?JSON.stringify(entry):'虚构-'+path,{flag:'wx'})
     return {path,...fileDigest(file)}
   })
-  return {root,manifest:{version:'0.1.0',files}}
+  return {root,manifest:{version:entry.version,files}}
 }
 
 test('旧布尔产品保持原目标，验收只允许显式单一模式和一次操作',()=>{
@@ -103,6 +103,19 @@ test('本机工作台独立组包和查验，不能借用旧候选或缺少预�
   assert.throws(()=>complete(manifest.files,'w20-r8'))
 })
 
+test('第三阶段与原本机工作台独立登记，不能以旧版本替换或混合角色',t=>{
+  assert.equal(inspectionFor(['--workspace']),inspectWorkspace)
+  assert.deepEqual(msiOptions(['--workspace','--check']),{trial:'workspace',archive:false,verify:true})
+  assert.equal(msiFolder('workspace'),'BandiWorkspace')
+  assert.equal(msiSwitch('workspace'),'-Workspace')
+  assert.deepEqual(acceptanceApp('workspace'),{name:'bandi-workspace',productName:'Bandi Workspace'})
+  // 即使根和产品名正确，也不得让旧版程序凭自己生成的清单冒充新版本。
+  const {root,manifest}=sample(t,{...info,...acceptanceApp('workspace')},'workspace')
+  assert.throws(()=>verifyInstalledFiles(root,manifest,'workspace'))
+  assert.throws(()=>msiOptions(['--native','--workspace']))
+  assert.throws(()=>inspectionFor(['--workspace','--native']))
+})
+
 test('第四候选独立入口不借其他代次，未知、重复和交叉模式不得执行',()=>{
   const role='w20-r4',flag='--w20-r4'
   assert.deepEqual(msiOptions([flag,'--report']),{trial:role,archive:true,verify:false})
@@ -161,7 +174,7 @@ test('各批验收树可独立逐件复核，拒绝同版跨根、旧登记和�
   assert.deepEqual(acceptanceApp('w20-r3'),{name:'bandi-w20-candidate-3',productName:'Bandi W20 Candidate 3'})
   assert.equal(msiFolder('w20-r3'),'BandiW20Candidate3')
   for(const role of roles){
-    const entry={...info,...acceptanceApp(role)}
+    const entry={...info,...acceptanceApp(role),version:role==='workspace'?'0.2.1':'0.1.0'}
     const {root,manifest}=sample(t,entry,role),files=manifest.files.length
     assert.equal(verifyInstalledFiles(root,manifest,role).files,files)
     // 相同清单件数和版本不能替代用户安装范围、功能名或安装根。
@@ -315,7 +328,7 @@ test('PowerShell 7 文件入口按独立开关核对建包与复验规格，不�
       ['-Candidate5:$false'],['-Candidate6','-Candidate5'],['-Candidate6','-Trial'],['-Candidate6','-Candidate6'],
       ['-Candidate6:$false'],['-Candidate7','-Candidate6'],['-Candidate7','-Candidate7'],
       ['-Candidate7:$false'],['Candidate7'],['-Candidate8','-Candidate7'],['-Candidate8','-Candidate8'],
-      ['-Candidate8:$false'],['Candidate8'],['-Native','-Candidate8'],['-Native','-Native'],['-Native:$false'],['-Candidate9'],['-Verbose']]){
+      ['-Candidate8:$false'],['Candidate8'],['-Native','-Candidate8'],['-Native','-Native'],['-Native:$false'],['-Workspace','-Native'],['-Workspace:$false'],['-Workspace','-Workspace'],['-Candidate9'],['-Verbose']]){
       const result=invoke(flags)
       assert.ok(result.status===1&&!result.stdout.trim(),kind+' '+flags.join(' '))
     }
