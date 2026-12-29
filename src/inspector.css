@@ -1,0 +1,10 @@
+.inspector{min-width:0;min-height:0;background:var(--inspector-bg);border-left:1px solid var(--hairline)}
+.inspectorTop{padding:10px 14px;gap:3px;border-bottom:1px solid var(--hairline);flex-wrap:wrap}
+.inspectorTop button,.closePane{padding:4px 10px;border-radius:7px;color:var(--ink-secondary);font-size:13px;min-height:var(--control-h)}
+.inspectorTop button[aria-pressed=true]{background:var(--seg-thumb);box-shadow:var(--seg-shadow);color:var(--ink);font-weight:600}
+.inspectorBody{padding:16px;overflow:auto;min-height:0;overflow-wrap:anywhere}
+.inspectorBody>pre,.inspectorBody .detailCard pre{white-space:pre-wrap;line-height:1.7;font:inherit}
+.inspectorBody>.details{padding:0}
+.inspectorBody>.mute{text-align:center;margin:18vh auto 0}
+.inspectorBody .codeBlock pre{max-height:none}
+.inspectorBody>.tabs{padding:0;height:36px}

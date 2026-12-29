@@ -8,6 +8,19 @@ const envelope=z.object({id:z.union([z.number(),z.string()]).optional(),method:z
   params:z.record(z.string(),z.unknown()).optional(),result:z.unknown().optional(),error:z.unknown().optional()})
 type Receiver=(method:string,params:Payload,request:boolean)=>Promise<unknown>
 
+export class ContextFullError extends Error {}
+
+/** 将 error（unknown 客户端 RPC 错误）转成固定文案的 Error，仅白名单结构化超窗码允许恢复。 */
+export function rpcFailure(error:unknown):Error {
+  const fields=z.record(z.string(),z.unknown())
+  const payload=fields.safeParse(error).data
+  const data=fields.safeParse(payload?.data).data
+  const codes=[payload?.code,data?.code,data?.type,data?.codexErrorInfo]
+  if(codes.some(code=>code==='contextWindowExceeded'||code==='context_length_exceeded'||code==='context_window_exceeded'))
+    return new ContextFullError('客户端上下文已满，请压缩或选择新会话。')
+  return Error('客户端拒绝请求，请核对登录、模型、权限或新建会话。')
+}
+
 /** 启动 client（已检测客户端），参数 args（string[]）由宿主固定，cwd（项目目录）由服务复核。
  * receive（协议事件回调）处理通知和反向请求。返回单进程 RPC 通道，失败会终止所有在途等待。 */
 export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver) {
@@ -69,7 +82,7 @@ export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver
       if(typeof id!=='number')return
       const waiter=pending.get(id)
       if(!waiter)return
-      if(error)waiter.reject(Error('客户端拒绝请求，请核对登录、模型、权限或新建会话。'))
+      if(error)waiter.reject(rpcFailure(error))
       else waiter.resolve(z.record(z.string(),z.unknown()).parse(result??{}))
       // 畸形回包也必须由 close 拒绝本次等待，解析成功后才移除。
       pending.delete(id)

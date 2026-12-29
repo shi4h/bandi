@@ -1,18 +1,22 @@
+import type {PolicySnapshot} from './policy'
+import type {VerificationState} from './verification'
+import type {Action,Authorization,Quotes} from './authorization'
 import {z} from 'zod'
 
 export const cliEngines=['Codex','Antigravity','Gemini'] as const
 export const permissions={read:'分析',ask:'开发 · 按需确认',edit:'自主 · 工作区可写'}
-export const agentRoles={lead:'总管',analysis:'需求分析',development:'主力开发',review:'代码审核',test:'测试验证',docs:'文档整理'}
+export const agentRoles={lead:'总管',analysis:'需求分析',development:'主力开发',architect:'架构设计',release:'发布核查',review:'代码审核',test:'测试验证',docs:'文档整理'}
+export const dispatchRoles=['analysis','development','architect','release','review','test','docs'] as const
 export const modelRoute=z.strictObject({engine:z.enum(['',...cliEngines]),
   model:z.string().trim().max(100).regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]*)*)?$/)})
   .refine(route=>!!route.engine||!route.model)
 export const agentPolicy=z.strictObject({
   permission:z.enum(['read','ask','edit']),memory:z.string().max(6000),review:z.boolean(),test:z.boolean(),
   fixes:z.int().min(0).max(2),interval:z.enum(['off','hourly','daily']),schedule:z.string().trim().max(2000),
-  skill:z.string().max(2000),mcp:z.boolean(),parallel:z.boolean().optional(),handoff:z.boolean().optional()
+  skill:z.string().max(2000),mcp:z.boolean(),compact:z.boolean().optional(),parallel:z.boolean().optional(),handoff:z.boolean().optional()
 })
 export type AgentPolicy=z.infer<typeof agentPolicy>
-export const defaultPolicy:AgentPolicy={permission:'ask',memory:'',review:true,test:true,fixes:1,interval:'off',schedule:'',skill:'',mcp:false,parallel:true,handoff:true}
+export const defaultPolicy:AgentPolicy={permission:'ask',memory:'',review:true,test:true,fixes:1,interval:'off',schedule:'',skill:'',mcp:false,compact:true,parallel:true,handoff:true}
 const project=z.uuid(),job=z.uuid()
 export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional()}),
@@ -21,7 +25,7 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('forget'),project}),
   z.strictObject({kind:z.literal('dispatch'),job,assignment:z.uuid()}),
   z.strictObject({kind:z.literal('save'),project,policy:agentPolicy}),
-  z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto','analysis','development','review','test','docs']),
+  z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto',...dispatchRoles]),
     reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
     permission:agentPolicy.shape.permission,review:z.boolean(),test:z.boolean()}),
   z.strictObject({kind:z.literal('stop'),job}),
@@ -33,20 +37,39 @@ export type AgentCommand=z.infer<typeof agentCommand>
 export type AgentStart=Extract<AgentCommand,{kind:'start'}>
 type Engine=typeof cliEngines[number]
 export type TurnChoice={role:AgentStart['role'];engine?:Engine;review?:Engine;test?:Engine}
-export type Step={id:string;title:string;detail?:string;state:'active'|'done'|'failed'|'pending'}
+export type Step={id:string;title:string;detail?:string;state:'active'|'done'|'failed'|'pending';source?:'tool'|'approval'|'answer'|'host'}
+// 宿主生成的验证步骤使用独立编号前缀。客户端工具步骤始终以宿主的阶段 UUID 开头。
+export const verificationStepPrefix='verification:'
 export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean}
-export type Assignment={id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
-export type ProjectSummary={project:string;name:string;count:number;question?:string;phase?:string;result?:string;progress?:Pick<AgentTask,'id'|'title'|'status'|'closed'|'tree'>[]}
-export type Job={id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
-  manager?:boolean;assignments?:Assignment[];
+export type Assignment={delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;
+  id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
+export type LedgerTask={index:number;id:string;title:string;status:string;closed:boolean;goal?:string;phase:string;
+  pending?:number;risk?:'low'|'medium'|'high';openQuestions?:number;lastResult?:string}
+export type ProjectSummary={tasks?:LedgerTask[];project:string;name:string;count:number;question?:string;phase?:string;result?:string;progress?:Pick<AgentTask,'id'|'title'|'status'|'closed'|'tree'>[]}
+export type Job={authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
+  manager?:boolean;sourceQuestion?:string;assignments?:Assignment[];source?:'user'|'assignment'|'schedule';
   engine:string;model:string;state:'queued'|'paused'|'cancelled'|'running'|'ended'|'failed'|'stopped'|'interrupted'|'attention';phase:string;
-  priority?:boolean;finished?:number;replayable?:boolean;resumed?:boolean;
+  priority?:boolean;finished?:number;replayable?:boolean;resumed?:boolean;clarificationCount?:number;usedReference?:boolean;deliveryUnclear?:boolean;
+  policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
 export type AgentTask={id:string;project:string;title:string;tree?:string;choice?:TurnChoice;latest:string;rounds:number;
   status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
-export type AgentView={jobs:Job[];tasks?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;
+export type AgentView={jobs:Job[];tasks?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
   next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
-export type AgentReply={view?:AgentView;error?:string;file?:string;accepted?:boolean;target?:string;project?:string}
+export type AgentReply={view?:AgentView;replacement?:Assignment;error?:string;file?:string;accepted?:boolean;target?:string;project?:string}
+
+/** 按 jobs（回合快照数组）的顺序返回回合与审批配对列表。merge（boolean）只合并同一回合内同一请求的重复提醒。 */
+export function approvalNotices<T extends Pick<Job,'id'|'approvals'>>(jobs:T[],merge:boolean) {
+  const seen=new Set<string>()
+  const notices:{job:T;approval:Approval}[]=[]
+  for(const job of jobs)for(const approval of job.approvals) {
+    const key=job.id+':'+approval.id
+    if(merge&&seen.has(key))continue
+    seen.add(key)
+    notices.push({job,approval})
+  }
+  return notices
+}
 
 /** 从 text（string，需求）开头移除 project（string，可选项目名），返回用于识别任务的正文。 */
 function afterProject(text:string,project?:string) {
@@ -94,6 +117,8 @@ export function turnChoice(task:string,project?:string):TurnChoice|{error:string
     else if(/^(?:分析|解释|看看|查看)/.test(rest))role='analysis'
     else if(/^(?:开发|实现|修复|修改|新增|重构|写代码|编程)/.test(rest))role='development'
     else if(/^(?:写文档|整理文档|更新文档)/.test(rest))role='docs'
+    else if(/^(?:架构|设计方案|技术方案)/.test(rest))role='architect'
+    else if(/^(?:发布核查|发布前核查|上线核查|release)/i.test(rest))role='release'
     if(!match[1]&&role==='auto')continue
     if(!choice&&implementation&&(role==='review'||role==='test'))choice={role:'auto',[role]:engine}
     else if(!choice)choice={role,engine}
@@ -142,5 +167,9 @@ export function resolveRole(question:string,mode:AgentStart['role']):Exclude<Age
   if(/^(?:帮我|请|先|再|\s)*(?:执行测试|运行测试|跑测试|测试一下)/.test(question))return 'test'
   if(/(?:写|更新|整理|生成)(?:一份|一下)?(?:文档|README|说明书)/i.test(question))return 'docs'
   if(/(?:分析|介绍|做什么|怎么用|如何使用|解释|看一下|看看|查看)/.test(question)&&!/(?:修改|实现|改造|修复|推送|提交|开发|新增|添加|删除|更新|调整|重构|优化|适配)/.test(question))return 'analysis'
+  if(!/实现|修复|修改|新增代码/.test(question)) {
+    if(/架构|技术方案|模块设计/.test(question))return 'architect'
+    if(/发布|上线|版本说明|发版/.test(question))return 'release'
+  }
   return 'development'
 }

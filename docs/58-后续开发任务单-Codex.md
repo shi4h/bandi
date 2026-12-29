@@ -2,7 +2,7 @@
 
 [任务索引](tickets/README.md) · [开发工作计划](08-开发工作计划.md) · [macOS 重设计原型](macOS-工作台重设计原型.html) · [共享契约](specs/共享契约.md)
 
-**状态**　2026-12-29 整理，待实施。本单只给实施范围、接口和验收口径；与既有规格冲突处以本单为准，并在交付记录中写明。
+**状态**　2026-12-29 整理，四批 18/18 已完成逐卡验收，实机范围和预算例外见交付记录。本单只给实施范围、接口和验收口径；与既有规格冲突处以本单为准，并在交付记录中写明。
 
 **基线**　仓库 `/Users/gaohuaqing/gptPro/bandi`，分支 `test/w20-brief-lead`，HEAD `10134bb`。工作区已有 17 个修改文件和 2 个未跟踪文件（`desktop/agentQueue.ts`、`docs/macOS-工作台重设计原型.html`）。这些改动是 W20 进行中的总管路由、持久队列、工作树并行和界面工作，**是本单的起点，不得回滚、清理或重排**；新改动直接叠加在其上。
 
@@ -33,6 +33,24 @@ npm run build
   - 新增测试文件必须加入 `scripts/test.mjs` 的 `suites`（第 7–11 行的 `suites.push(...)` 之一）；属于离线范围的还要加进 `scripts/w20-offline.mjs` 的 `suites` 数组（第 13–16 行）。纯函数测试优先追加到已在两个脚本中的 `tests/local.ts`。
 - **不要运行** `pack:*`、`smoke:*`、`live:*`、`verify:*`、`preview:*`、`test:codex`、`test:project`、`test:win*` 等脚本（`npm run pack`、`npm run pack:mac`、`npm run pack:msi` 同）——它们会调用真实引擎、真实登录、打包或弹窗。本单一律用 `pnpm exec tsc --noEmit`、`node scripts/w20-offline.mjs`、`npm test`、`npm run build` 验收。
 - 不要主动 `git commit`、`git push`、`git reset`、切分支或 stash；提交由用户决定。
+
+### 本机基线记录（2026-12-29）
+
+- 实际起点为 `test/w20-brief-lead` 的 `0ade504`，任务单原标注为 `10134bb`。按当前函数定位。初始 `git status --short` 仅有 `?? .DS_Store`。
+- `pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 137/137（实际 19 个套件），`npm run build` 1/1。
+- **基线既有**：默认临时目录下 `npm test` 400/693，失败 210、跳过 83，含 `SOURCE_CHANGED`。参照离线脚本在仓内新建独立临时目录，仅对子进程设置 `TMPDIR/TMP/TEMP` 后复跑 `npm test` 610/693，失败 0、跳过 83，目录已回收。后续全量验收沿用此隔离方式。
+
+**审查修复基线（2026-12-29，R01–R03）**　同分支 `0ade504` 上的 18 卡工作区，23 个已修改文件、21 个新增文件，另有基线既有 `.DS_Store`。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 171/171，按上文隔离运行 `npm test` 644/727（失败 0、跳过 83），`npm run build` 1/1。临时目录已回收。
+
+**审查修复基线（2026-12-29，R04–R07）**　同分支 `0ade504` 第一批修复后的工作区，另有基线既有 `.DS_Store`。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 186/186，按上文隔离运行 `npm test` 659/742（失败 0、跳过 83），`npm run build` 1/1，`git diff --check` 1/1。临时目录已回收。
+
+**审查修复基线（2026-12-29，R08–R10）**　同分支 `0ade504` 第二批修复后的工作区，另有基线既有 `.DS_Store`。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 204/204，按上文隔离运行 `npm test` 677/760（失败 0、跳过 83），`npm run build` 1/1，`git diff --check` 1/1。临时目录已回收。
+
+**审查修复基线（2026-12-29，R11–R15）**　同分支 `0ade504` 第三批修复后的工作区，另有基线既有 `.DS_Store`。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 222/222，按上文隔离运行 `npm test` 695/778（失败 0、跳过 83），`npm run build` 1/1，`git diff --check` 1/1。临时目录已回收。
+
+**独立复审修复基线（2026-12-29，S01–S02）**　同分支 `0ade504` 四批修复后的工作区，25 个已修改文件、21 个新增交付文件，另有基线既有 `.DS_Store`。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 235/235，沿用 0.1 隔离运行 `npm test` 708/791（失败 0、跳过 83），`npm run build` 和 `git diff --check` 各 1/1。临时目录已回收。
+
+**独立复审修复基线（2026-12-29，S03–S09）**　同分支 `0ade504` 第一批后的工作区，25 个已修改文件、21 个新增交付文件及基线既有 `.DS_Store`。`pnpm exec tsc --noEmit`、`git diff --check`、`npm run build` 各 1/1，`node scripts/w20-offline.mjs` 255/255，依 0.1 隔离 `npm test` 728/811（失败 0、跳过 83）。
 
 ### 0.2 代码与数据约定
 
@@ -143,7 +161,12 @@ npm run build
 
 **不做**　不改派发按钮 UI；不改 `summary()` 的截断长度（C05 统一）。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`desktop/managerPlan.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：对照 AGENTS.md 中 Alma 主会话派发职责（文档描述），沿用 managerPlan 的 strict 校验与宿主绑定（源码观察）。同项目可多项，进度只认本轮前 8 条，失效引用新建，现存任务重复则整份退回。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 137/137，`pnpm exec tsc --noEmit` 1/1。
+- 未验证/边界：按 0.4 改写分工用例。基线既有全量失败见 0.1。未调用真实引擎或点击派发。
 
 ---
 
@@ -193,7 +216,12 @@ npm run build
 
 **不做**　不改 `routingTarget` 协议；不把归属判断改成通用对话；不在离线测试里启动真实 Codex。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`desktop/managerPlan.ts`、`desktop/main.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：对照 AGENTS.md 的 Alma 跟进职责（文档描述），复用 Channel.receive 绑定复核、routes 中止登记及 display（源码观察）。队尾以 Promise 容器传给 serializeRouting，失败只回传本轮；仅调用失败回落，非法输出保留草稿。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 138/138，`pnpm exec tsc --noEmit` 1/1。
+- 未验证/边界：模拟并发、拒绝和兜底，未实测客户端超时或窗口连续发送。当前按最新 job 批量读取摘要，C04 后改用上下文目标。
 
 ---
 
@@ -280,7 +308,12 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　本卡不接入 `AgentManager`、不建表、不改提示词（C04 做）。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`shared/context.ts`、`tests/context.ts`、`scripts/test.mjs`、`scripts/w20-offline.mjs`、本任务单。
+- 复用/对照：对照 AGENTS.md 中 One 会话交接（文档描述）、shared/agent.ts 的 strict 契约与 desktop/projectContext.ts 的有限选段（源码观察）。角色可见范围、裁剪和合并使用纯函数，14 个用例注册到两个入口。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 152/152（context 14/14），`pnpm exec tsc --noEmit` 1/1，`npm run build` 1/1。
+- 未验证/边界：仅验证纯函数。极小预算下裁完问题仍放不下证据标签时，从旧到新移除证据，保留核心段落和指定页脚；持久化及执行链在 C04 验收。
 
 ---
 
@@ -347,7 +380,19 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不做上下文压缩（C10）；不改 `AgentBoard` 展示；不删 `handoffs` 表。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`desktop/contextStore.ts`、`desktop/contextPrompt.ts`、`desktop/agentManager.ts`、`tests/context.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：对照 One 会话交接（AGENTS.md 文档描述），复用受理事务、任务范围、角色投影及旧交接只读入口（源码观察）。构造时调用统一建表函数，按最新三问和当前角色组装阶段资料。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 155/155，`pnpm exec tsc --noEmit` 1/1，`npm run build` 1/1，隔离 `npm test` 628/711（0 失败，83 跳过）。
+- 未验证/边界：内存库和隔离目录实测受理、写库、四阶段投影与证据回写，客户端为模拟。默认临时目录全量失败为基线既有，见 0.1。
+
+**R09 审查修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`shared/agent.ts`、`tests/local.ts`、`docs/product/04-上下文与交接协议.md`、`docs/product/06-安全与隐私.md`、本任务单。
+- 复用/对照：沿用 One 会话交接与 Alma 项目记忆对照（AGENTS.md 文档描述），复用 C04 投影、R08 线程读写和 Job 历史（源码观察）。引用回合的线程映射和派生资料只存 Active，汇报过滤引用结果及错误，保留原话和本机回合记录。
+- 验证：本机实测净增 5 例。按引用仅限当轮的确认口径，将 R06 无会话用例扩为普通与引用两组，普通组保留两条决定落库断言，两组均核对当轮决定正文和长度，引用组另断言落库决定为空。`pnpm exec tsc --noEmit` 1/1、`node scripts/w20-offline.mjs` 219/219、隔离 `npm test` 692/775（失败 0、跳过 83）、`npm run build` 1/1、`git diff --check` 1/1。
+- 未验证/边界：模拟完成、停止、失败、重复引用、普通续接和旧回合重启。历史任务包中缺失来源的片段无法追溯，未清理历史或验证真实客户端留存。
 
 ---
 
@@ -400,7 +445,19 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不改 `ProjectSummary` 的 `question/result` 截断长度；不改 UI 汇总卡片。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`desktop/ledger.ts`、`desktop/agentManager.ts`、`desktop/managerPlan.ts`、`shared/agent.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：对照 Alma 任务跟进（AGENTS.md 文档描述），复用 C01 编号上限和 C04 上下文解析（源码观察）。共享类型放 shared/agent.ts，台账按范围批读，项目与任务编号仅在快照内有效。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 156/156，`pnpm exec tsc --noEmit` 1/1。
+- 未验证/边界：仅离线模拟；旧任务尚未补建上下文时无目标字段。按卡片约定使用项目最近回报作为条目摘要。
+
+**R10 审查修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`desktop/ledger.ts`、`tests/local.ts`、`docs/product/04-上下文与交接协议.md`、本任务单。
+- 复用/对照：对照 Alma 任务跟进（AGENTS.md 文档描述），复用 C05 编号快照、任务 latest 与 R09 回报过滤（源码观察）。按范围、项目和任务批量读取最新回合，按回合编号取实时输出。项目 280 字与任务 200 字分开，排队、缺失、错配及引用结果留空。归属判断跳过回报查询。
+- 验证：本机实测新增 3 例。C05 夹具补充最新回合结果映射，保留原断言并增验跨项目和缺项。`pnpm exec tsc --noEmit` 1/1、`node scripts/w20-offline.mjs` 222/222、隔离 `npm test` 695/778（失败 0、跳过 83）、`npm run build` 1/1、`git diff --check` 1/1。
+- 未验证/边界：临时项目和模拟客户端覆盖多任务成功与失败、项目页独立回报、实时和排队、脱敏及汇报投影，未实测真实总管回答或大规模历史库性能。
 
 ---
 
@@ -464,7 +521,19 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不改直接答复的流式展示；不改总管简报的 UI。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`desktop/managerPlan.ts`、`desktop/agentManager.ts`、`shared/context.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：对照 Alma 分工（AGENTS.md 文档描述），复用项目角色白名单、流式过滤和 C03 mergeContext（源码观察）。只接收两行以内的分工，目标解读入决定。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 156/156，`pnpm exec tsc --noEmit` 1/1。
+- 未验证/边界：按 0.4 扩展旧断言，覆盖非法简报、半截流和目标保留，未调用真实模型。
+
+**R05 审查修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`tests/local.ts`、`docs/product/04-上下文与交接协议.md`、本任务单。
+- 复用/对照：沿用 C06 的 Alma 分工对照（文档描述），复用 C01、C06、C09 原有 strict 解析及客户端 256000 字符上限（源码观察）。完整回复经校验后按字段脱敏，展示限 64000 字符，提问能力由宿主阶段控制。
+- 验证：本机实测新增 8 例，覆盖非法尾部、处理上限、长回复末尾计划与提问、先校验后脱敏。`node scripts/w20-offline.mjs` 199/199，`pnpm exec tsc --noEmit` 1/1。
+- 未验证/边界：模拟客户端累积快照，未在真实引擎产生超长输出；归属判断超限按非法回复处理。
 
 ---
 
@@ -519,7 +588,40 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不改其它阶段的「禁止提交/推送」提示；不新增 UI 开关。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`shared/authorization.ts`、`shared/agent.ts`、`desktop/agentManager.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：对照 Mira 逐次授权（docs/56 文档描述），复用 job JSON、requestsDelivery 与交付阶段（源码观察）。实际 dispatch 将模型 request 作为 task，故提前在 start 判定来源，execute 只沿用受理结果。按 0.4 保留原五例并迁移。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 157/157，`pnpm exec tsc --noEmit` 1/1。
+- 未验证/边界：模型派发、定时及无来源标记旧回合按无授权处理。“提交但不推送”按明确样例优先。仅测句式与审计字段，未执行真实交付。
+
+**R01 审查修复交付记录（2026-12-29）**
+
+- 改动：`shared/authorization.ts`、`desktop/agentManager.ts`、`tests/local.ts`、`docs/product/04-上下文与交接协议.md`、本任务单。
+- 复用/对照：沿用 C07 的 Mira 逐次授权对照（文档描述）、原受理来源判定、队列和 agentFixture（源码观察）。按用户确认的审查意见，以 0.2 的明确授权优先，完整操作短语取代动词子串，按动作撤销，队列重验取原授权与新判定的交集。
+- 验证：本机实测新增两例先复现误判，修复后 `node scripts/w20-offline.mjs` 173/173，`pnpm exec tsc --noEmit` 1/1。
+- 未验证/边界：限定可识别的明确句式，复杂表述可能需要单独写明操作。模拟客户端核对交付提示，未执行真实交付。
+
+**S01 独立复审修复交付记录（2026-12-29）**
+
+- 改动：`shared/authorization.ts`、`tests/local.ts`、`docs/product/04-上下文与交接协议.md`、本任务单。
+- 复用/对照：沿用 Mira 逐次授权对照（docs/56 文档描述），复用 R01 的分句、逐项撤销、旧队列授权上限及 agentFixture（源码观察）。疑问和条件过滤只拦截新增授权，禁止清单延续至本条消息末尾，区分“合并提交”和后续交付动作。
+- 验证：本机实测新增 2 例，修复前均复现错误，修复后覆盖 10 组解析、旧授权重验和交付调度。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 237/237，隔离 `npm test` 710/793（失败 0、跳过 83），`npm run build`、`git diff --check` 各 1/1。
+- 未验证/边界：按可识别句式处理明确操作。隔离库与模拟客户端核对实际交付提示，未执行真实交付。
+
+**S02 独立复审修复交付记录（2026-12-29）**
+
+- 改动：`shared/authorization.ts`、`shared/agent.ts`、`desktop/agentManager.ts`、`tests/local.ts`、`docs/product/04-上下文与交接协议.md`、本任务单。
+- 复用/对照：沿用 Mira 逐次授权和 One 会话恢复对照（文档描述），复用 S01 分句、R01 队列重验、R06 问答、R07 审批区分和原子受理事务（源码观察）。宿主受理文字答复、项目页追加或主会话同任务排队补充时同步持久化收紧结果。交付前重读授权，已启动的交付收到撤销后请求中止。简短否定指向不清时保留业务答复并提示核对交付。
+- 验证：本机实测净增 18 例，先复现答复和追加后授权残留、恢复重授及停止提示被迟到正文覆盖。定向测试 18/18，`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 255/255，隔离 `npm test` 728/811（失败 0、跳过 83），`npm run build`、`git diff --check` 各 1/1。
+- 未验证/边界：使用真实受理、SQLite 和队列，模拟客户端追踪调用、追加失败和中止信号。真实客户端收到中止前可能已经执行操作，需核对现场。未调用真实引擎或执行交付。沿用已注册的 `tests/local.ts`，临时目录已回收。
+
+**S06 独立复审修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`desktop/contextPrompt.ts`、`desktop/managerPlan.ts`、`shared/agent.ts`、`src/AgentBoard.tsx`、`tests/local.ts`、`docs/product/04-上下文与交接协议.md`、本任务单。
+- 复用/对照：对照 Alma 总管派发和 Mira 逐次授权（文档描述），沿用宿主受理、S02 阶段禁令和最近三轮投影（源码观察）。目标、确认后的模型分工及历史逐条标记来源，阻止模型分工触发压缩。
+- 验证：本机实测新增 2 例覆盖验证开关、派发、续接和旧回合，Electron 界面来源标注另计 2/2。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 269/269，隔离 `npm test` 742/825（失败 0、跳过 83），`npm run build`、`git diff --check` 各 1/1。
+- 未验证/边界：历史记录缺少来源时标为未知。仅核对模拟客户端提示和宿主授权，未实测真实引擎。
 
 ---
 
@@ -562,7 +664,47 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不改 `defaultPolicy`（review/test 默认 true）；不改 `checks()`。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`shared/risk.ts`、`desktop/agentManager.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：对照 Mira 逐次授权（docs/56 文档描述），复用 checks 结果和 C04 证据（源码观察）。敏感词优先，文档豁免留痕。C04 新增的集成断言扩为风险、测试、审核的完整顺序。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 158/158，`pnpm exec tsc --noEmit` 1/1。
+- 未验证/边界：离线合成补丁；未识别路径默认中风险，未实际交付。
+
+**R02 审查修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`tests/local.ts`、`docs/product/02-功能与权限模型.md`、本任务单。
+- 复用/对照：沿用 C08 对照及 One 会话交接（文档描述），复用 checks、verificationPlan 和 recordReport（源码观察）。主测试每次执行都按首行核验并存证，独立验证和返修共用结论。保留项目开关限制，仅当本轮已选验证时允许文档豁免，全关时提示未自动交付。
+- 验证：本机实测先复现主测试失败仍交付和当轮全关仍交付，新增 7 例覆盖失败、未知、无标记、通过、返修复验、全关和文档豁免。`node scripts/w20-offline.mjs` 180/180，`pnpm exec tsc --noEmit` 1/1。
+- 未验证/边界：以模拟客户端报告和阶段调用核验调度，未调用真实引擎或执行交付操作。
+
+**R03 审查修复交付记录（2026-12-29）**
+
+- 改动：`shared/risk.ts`、`desktop/agentManager.ts`、`desktop/agentWorkspace.ts`、`tests/local.ts`、`docs/product/02-功能与权限模型.md`、本任务单。
+- 复用/对照：对照 One 工作树和上下文交接（AGENTS.md 文档描述）。沿用 agentWorkspace 受限 Git 调用与 desktop/workspace.ts 的 NUL 分隔、关闭重命名合并方式（源码观察）。支持引号和八进制 UTF-8，保留重命名两端、跨阶段补丁和已见路径。文档豁免收紧至 .md/.txt/.rst，拟豁免时附加核查 Git 工作区，路径不全或 Git 读取失败时保留验证。
+- 验证：本机实测，先复现混合补丁漏判、续接及快照覆盖、遗漏未跟踪代码，再补纯文档和 Git 失效回退。`node scripts/w20-offline.mjs` 186/186，`pnpm exec tsc --noEmit` 1/1，隔离 `npm test` 659/742（失败 0、跳过 83），`npm run build` 1/1。
+- 未验证/边界：Mac 隔离临时仓实测 Git 状态，客户端差异和提问使用模拟回调。普通目录依赖客户端补丁。已有的未提交代码也会阻止文档豁免，Windows 实机未测。测试临时目录已回收。
+
+**S03 独立复审修复交付记录（2026-12-29）**
+
+- 改动：`desktop/providers/projectAgent.ts`、`desktop/agentManager.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：沿用 One 客户端适配对照（AGENTS.md 文档描述）和 R02、R13 结论入口（源码观察）。Codex 过程消息保留展示，宿主只解析唯一完整的最终回答，兼容单条无阶段旧消息。
+- 验证：本机实测新增 6 例，覆盖阶段边界、缺项、重复及冲突结论、角色简报和提问；另以模拟 RPC 走真实适配器复核 3/3。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 261/261，隔离 `npm test` 734/817（失败 0、跳过 83），`npm run build`、`git diff --check` 各 1/1。
+- 未验证/边界：客户端事件为合成样本，未实测真实 Codex 消息顺序或执行交付。
+
+**S04 独立复审修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`shared/agent.ts`、`tests/local.ts`、`docs/product/02-功能与权限模型.md`、本任务单。
+- 复用/对照：沿用 One 恢复对照（文档描述），复用 R03 路径提取和 Job 存储（源码观察）。累计路径最多 16 个，保留不完整标记，异常中断和旧版恢复保留验证。
+- 验证：本机实测新增 6 例，覆盖暂停、取消重试、重启、旧记录、路径缺失和纯文档。新增重启用例首次等待与 1 秒队列轮询撞期，改为等待终态最多 5 秒后重跑通过。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 267/267，隔离 `npm test` 740/823（失败 0、跳过 83），`npm run build`、`git diff --check` 各 1/1。
+- 未验证/边界：隔离普通目录和模拟差异回调，重启通过重建管理器模拟，未强杀真实客户端。
+
+**S07 独立复审修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`tests/local.ts`、`docs/product/02-功能与权限模型.md`、本任务单。
+- 复用/对照：沿用 One 会话交接对照（文档描述）和 C08 风险函数、S04 累计路径及原返修计数（源码观察）。每次返修重新评估并更新验证计划、审核提示和台账；已有失败必须复验。
+- 验证：本机实测新增 3 例覆盖普通改动返修升级为高风险、预算耗尽、返修只补文档。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 272/272，隔离 `npm test` 745/828（失败 0、跳过 83），`npm run build`、`git diff --check` 各 1/1。
+- 未验证/边界：模拟客户端报告和普通目录，Git 状态读取沿用已有隔离仓回归；未实测真实模型审核质量。
 
 ---
 
@@ -600,7 +742,33 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不改 `AgentCommand` 协议（复用 `answer`）；review/test 不触发提问。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`shared/context.ts`、`desktop/agentManager.ts`、`src/AgentBoard.tsx`、`tests/context.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：对照 Mira 同窗引导（docs/01 文档描述），复用 answers、answer 命令、ApprovalForm（源码观察）。TaskRow 让等待态可停止，持久化继续占用运行位，重启按中断处理。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 162/162，`pnpm exec tsc --noEmit` 1/1。
+- 未验证/边界：隔离库与模拟客户端实测答复续接、停止、三次上限。提问展示最多 500 字，包内按 C03 限 400 字。未实测真实引擎。
+
+**R04 审查修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：沿用 C09 的 Mira 同窗引导（文档描述），复用 askFromRole、原生会话槽和 agentFixture（源码观察）。首次执行与返修统一等待答复，保留返修意见、共用三次上限，超限中止复验与交付。
+- 验证：本机实测 5 例先复现返修跳过提问，修复后覆盖答复、停止、暂停、取消和跨阶段上限。`node scripts/w20-offline.mjs` 191/191，`pnpm exec tsc --noEmit` 1/1。
+- 未验证/边界：隔离库和模拟客户端验证阶段顺序及状态，真实引擎返修未测。
+
+**R06 审查修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`tests/local.ts`、`docs/product/04-上下文与交接协议.md`、本任务单。
+- 复用/对照：沿用 C04 的 One 会话交接对照（文档描述），核对 ACP loadSession 条件，复用 buildPhaseBase、updateContext 和本轮参考快照（源码观察）。每次续接重建提示，按顺序附带最多三组问答及选项，返修保留失败意见。
+- 验证：本机实测新增 2 例先复现丢失上下文，覆盖无原生线程、多轮长答复、参考选段、无任务包的返修。`node scripts/w20-offline.mjs` 201/201，`pnpm exec tsc --noEmit` 1/1，隔离 `npm test` 674/757（失败 0、跳过 83），`npm run build` 1/1。
+- 未验证/边界：模拟 Gemini 无会话续接能力和项目独立页无任务包场景。未使用真实 ACP 客户端；完整问答只在本轮执行中保留，持久化决定仍按 600 字限制。
+
+**R07 审查修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`tests/local.ts`、`docs/product/05-用户指南.md`、本任务单。
+- 复用/对照：沿用 C09 的 Mira 同窗引导（文档描述），核对 TaskRow 的 stop、原生 run.ask 和 AbortSignal（源码观察）。角色输入和选项按业务答复处理。缺省选项只提供“继续”，用户通过任务行显式停止。
+- 验证：本机实测新增 3 例，覆盖自由输入、模型选项、原生操作拒绝、显式停止、过期答复。`node scripts/w20-offline.mjs` 204/204，`pnpm exec tsc --noEmit` 1/1，隔离 `npm test` 677/760（失败 0、跳过 83），`npm run build` 1/1。
+- 未验证/边界：通过真实宿主入口和模拟客户端验证，未操作原生客户端审批或真实窗口。测试临时目录已回收。
 
 ---
 
@@ -657,7 +825,26 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不改 ACP 客户端协议；不做手动「新会话」按钮以外的 UI；不改 `phase()` 的 slot 规则。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`desktop/contextBudget.ts`、`desktop/agentManager.ts`、`desktop/providers/projectAgent.ts`、`shared/agent.ts`、`src/AgentBoard.tsx`、`tests/context.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：对照 One 执行会话（AGENTS.md 文档描述），复用现有 slot、thread/compact/start 和 C04 已投影前缀（源码观察）。仅转译已有失败码，主阶段最多压缩一次并重建一次。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 167/167，`pnpm exec tsc --noEmit` 1/1，`npm run build` 1/1。
+- 未验证/边界：模拟客户端验证预防、超限、重建及关闭策略，未触发真实引擎超窗。
+
+**R08 审查修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`desktop/contextBudget.ts`、`desktop/providers/projectAgent.ts`、`desktop/providers/agentRpc.ts`、`tests/local.ts`、`docs/product/04-上下文与交接协议.md`、本任务单。
+- 复用/对照：沿用 One 会话交接对照（AGENTS.md 文档描述），复用原 slot、Codex 用量事件和恢复策略（源码观察）。按最近调用占用替代 C10 原 `job.tokens` 判断，旧会话表增量补列。原 `runWriterPhase` 扩为 `sessionPhase`，总管、执行、答复和返修共用每 Job 一次压缩、一次重建上限，独立验证和交付保持单次调用。
+- 验证：本机实测新增 10 例，`pnpm exec tsc --noEmit` 1/1、`node scripts/w20-offline.mjs` 214/214、隔离 `npm test` 687/770（失败 0、跳过 83）、`npm run build` 1/1、`git diff --check` 1/1。
+- 未验证/边界：离线验证旧库、重启、消费隔离、恢复与交付。Codex 最近调用用量是占用估计，ACP 仅识别明确超窗码，未实测真实客户端和超窗报文。
+
+**S08 独立复审修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`src/AgentBoard.tsx`、`tests/local.ts`、`docs/product/04-上下文与交接协议.md`、本任务单。
+- 复用/对照：对照 One 会话恢复（文档描述），复用 R08 线程键及 R10 业务回报查询（源码观察）。手动压缩独立于业务索引、交接、通知与检查栏成果。旧库最新索引指向压缩时，按同范围和项目内可核对的任务记录恢复。
+- 验证：本机实测新增 3 例覆盖压缩进行中、成功、失败、重试、审核线程和旧库两次重启，Electron 成果及历史另计 2/2。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 275/275，隔离 `npm test` 748/831（失败 0、跳过 83），`npm run build`、`git diff --check` 各 1/1。
+- 未验证/边界：旧库使用隔离样本，缺失业务依据时保留原索引；未实测真实客户端压缩。
 
 ---
 
@@ -702,7 +889,12 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不改 `agentPolicy` 字段语义；不新增角色配置界面（后续设置页只展示）。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`shared/agent.ts`、`shared/local.ts`、`shared/roles.ts`、`desktop/managerPlan.ts`、`desktop/agentManager.ts`、`src/AgentBoard.tsx`、`tests/local.ts`、本任务单。
+- 复用/对照：对照 Alma 分工与 One 多引擎（AGENTS.md 文档描述），复用 turnChoice、modelRoute、既有角色下拉与角色设置（源码观察）。示例类型排除 lead，与八角色要求冲突，采用 keyof typeof agentRoles；架构和发布分别投影为分析、复核。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 169/169，`pnpm exec tsc --noEmit` 1/1，`npm run build` 1/1。
+- 未验证/边界：离线检验枚举、点名、设置与只读模式；未运行真实客户端。
 
 ---
 
@@ -736,7 +928,12 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不做用户自定义角色方法编辑界面；不做模型自动记忆提炼。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`shared/memory.ts`、`desktop/contextPrompt.ts`、`desktop/agentManager.ts`、`tests/context.ts`、本任务单。
+- 复用/对照：对照 Alma 项目记忆（AGENTS.md 文档描述），复用角色表、C03 投影与 C04 前缀（源码观察）。示例重复声明 role，改为一个 AgentRole 经 contextRole 映射。项目记忆和技能只拼接一次。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 170/170，`pnpm exec tsc --noEmit` 1/1。
+- 未验证/边界：合成数据验证 8000 字裁剪。C03 的必保段落极值本身可超过 8000，无法同时满足硬上限与任务层不截断，此时舍弃项目层，保留完整任务层和角色方法。
 
 ---
 
@@ -764,7 +961,19 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不实现通知按钮直接执行停止等跨进程命令；不改 Windows 通知实现。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`desktop/notice.ts`、`desktop/agentManager.ts`、`desktop/main.ts`、`desktop/preload.ts`、`shared/local.ts`、`src/AgentBoard.tsx`、`tests/local.ts`、本任务单。
+- 复用/对照：对照 Alma 主动提醒（AGENTS.md 文档描述），复用 service.ts:114 事件透传、现有 Dock 与预加载解绑方式（源码观察）。按回合与白名单阶段合并 60 秒，旧字符串 30 秒。菜单复用 C16 动作，设置键只影响界面。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 171/171，`pnpm exec tsc --noEmit` 1/1，`npm run build` 1/1，组件菜单回调与合并偏好 3/3。
+- 未验证/边界：隔离 Electron 组件模拟菜单回调和本地存储，未触发系统 Notification 或工作台版原生菜单快捷键。普通预览关闭工作台菜单项。
+
+**R14 审查修复交付记录（2026-12-29）**
+
+- 改动：`src/AgentBoard.tsx`、`shared/agent.ts`、`desktop/agentManager.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：沿用 Alma 主动提醒对照（AGENTS.md 文档描述），复用宿主待答请求映射和 C16 合并偏好（源码观察）。界面按回合及审批编号合并，点击定位具体表单；聚焦任务时总览按可见范围内待答请求数统计，分诊条按当前列表显示。
+- 验证：本机实测新增 3 例，隔离 Electron 组件分诊、侧栏、聚焦汇总、表单、定位和合并偏好 8/8。`pnpm exec tsc --noEmit` 1/1、`node scripts/w20-offline.mjs` 232/232、隔离 `npm test` 705/788（失败 0、跳过 83）、`npm run build` 1/1、`git diff --check` 1/1。
+- 未验证/边界：模拟并发请求和宿主，未实测系统通知；系统通知仍按回合与阶段合并。
 
 ---
 
@@ -794,7 +1003,12 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不改布局结构（C15）、不改组件逻辑、不删旧 CSS 模块。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`src/theme.css`、`src/themeMode.ts`、`index.html`、本任务单。
+- 复用/对照：对照 docs/01-Mira行为分析.md 的窗口分区（文档描述）与 docs/macOS-工作台重设计原型.html 色板（源码观察），沿用主题存储与切换。保留原型系统色，为白字按钮和状态文字单独调高对比度。
+- 验证：本机实测 `pnpm exec tsc --noEmit` 1/1，`npm run build` 1/1，CSS 引用 82/82、旧变量 59/59，`npm start` 隔离主窗口浅深切换 2/2。第一批收尾按 0.1 隔离复跑 `npm test` 625/708，失败 0、跳过 83。按窗口计算样式合成底色，浅/深正文 16.48/13.71、次要文字 6.19/7.42、按钮 5.42/5.64、危险 5.95/5.83、成功 5.88/7.07（均为对比度比值）。
+- 未验证/边界：已查看两套主窗口截图；危险与成功色按令牌测量，未触发真实业务事件。窗口正常退出，临时配置和截图已回收。
 
 ---
 
@@ -820,7 +1034,26 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不改 `shared/agent.ts` 协议；不改引擎调用；不重写 `BriefPage`、`ReviewPanel`、`CheckoutPage` 等其它页面（它们只继承 C14 令牌）；不删旧视图。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`src/AgentBoard.tsx`、`src/Inspector.tsx`、`src/inspector.css`、`src/agent.css`、`src/main.tsx`、`src/WorkspaceNav.tsx`、`src/useWorkbench.tsx`、`src/Organization.tsx`、本任务单。
+- 复用/对照：对照 Mira 同窗导航（docs/01 文档描述）与 macOS 原型（源码观察）。复用 WorkspaceNav、openTask、TaskRow、审批表单和任务中心；旧详情置于任务标签。终端从显式选择的组织项目进入既有 CheckoutPage，避免把本地聊天 ID 当作授权资源。
+- 验证：本机实测 `pnpm exec tsc --noEmit` 1/1，`npm run build` 1/1，隔离 Electron 组件检查 1440/1024/960 px 通过 3/3。
+- 未验证/边界：真实 React 组件搭配合成任务与模拟宿主，验证检索、定位、成果、复核和窄窗开关。个人预览无终端授权，未启动终端或运行 smoke。
+
+**R13 审查修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`shared/agent.ts`、`src/Inspector.tsx`、`tests/local.ts`、本任务单。
+- 复用/对照：沿用 C15 对照 Mira 同窗导航（docs/01 文档描述），复用 C08 的 recordReport 和既有 Step 字段（源码观察）。宿主按回合投影同一份脱敏证据，编号前缀与工具分开，返修前后各次结论保留。
+- 验证：本机实测新增 5 例，隔离 Electron 组件证据、审批、回合隔离和旧记录 4/4，1440、1024、960 px 布局 3/3。`pnpm exec tsc --noEmit` 1/1、`node scripts/w20-offline.mjs` 229/229、隔离 `npm test` 702/785（失败 0、跳过 83）、`npm run build` 1/1、`git diff --check` 1/1。
+- 未验证/边界：旧回合识别到验证阶段标题或测试、审核角色时仅显示待核对原文，无法追溯独立结论。模拟客户端，未实测真实引擎。
+
+**S09 独立复审修复交付记录（2026-12-29）**
+
+- 改动：`desktop/agentManager.ts`、`shared/agent.ts`、`src/Inspector.tsx`、`tests/local.ts`、`docs/product/05-用户指南.md`、本任务单。
+- 复用/对照：沿用 Mira 同窗导航对照（文档描述），复用 R13 宿主验证编号与 R07 审批入口（源码观察）。宿主写入步骤来源，复核栏只按验证编号生成结论，工具和旧步骤独立折叠。
+- 验证：本机实测新增 1 例覆盖工具冒名及来源覆盖；另测 Electron 12/12，含来源隔离 5 项、报告及旧回合 4 项、窗口宽度 3 项。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 276/276，隔离 `npm test` 749/832（失败 0、跳过 83），`npm run build`、`git diff --check` 各 1/1。
+- 未验证/边界：React 组件搭配模拟宿主，未调用真实客户端。缺失来源的旧步骤保留供核对。
 
 ---
 
@@ -841,7 +1074,33 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不新增后端表或命令；不实现命令执行（只导航/切换状态）。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`src/CommandPalette.tsx`、`src/AgentBoard.tsx`、`src/main.tsx`、`src/agent.css`、`desktop/agentManager.ts`、`tests/local.ts`、本任务单。
+- 复用/对照：对照原型 Spotlight 与信任档位，复用 openTask、主题状态和完整 policy 保存（源码观察）。主会话原先覆盖本轮权限，改为取本轮与项目上限中较严者，成功后清除临时选择。
+- 验证：本机实测 `node scripts/w20-offline.mjs` 168/168，`pnpm exec tsc --noEmit` 1/1，`npm run build` 1/1，⌘K 开关、Ctrl+K、Esc、回车跳转 4/4，设置单选及信任切换 2/2。
+- 未验证/边界：隔离 Electron 实际组件、合成任务；真实主窗菜单在 C13 接入。按顺序暂隐藏提醒合并设置，C13 再启用。
+
+**R11 审查修复交付记录（2026-12-29）**
+
+- 改动：`src/CommandPalette.tsx`、`src/AgentBoard.tsx`、`src/agent.css`、`tests/local.ts`、本任务单。
+- 复用/对照：对照 C15 同名目录展示和 C16 Spotlight 原型（源码观察），项目下拉框和面板共享重名判断，项目与任务显示完整路径，搜索支持路径片段，导航仍按在册编号绑定。
+- 验证：本机实测新增 2 例，隔离 Electron 组件键盘开关与退出 4/4，同名显示、路径过滤和两类跳转 4/4。`pnpm exec tsc --noEmit` 1/1、`node scripts/w20-offline.mjs` 224/224、隔离 `npm test` 697/780（失败 0、跳过 83）、`npm run build` 1/1、`git diff --check` 1/1。
+- 未验证/边界：模拟宿主和合成目录，未操作真实项目或跨平台快捷键。
+
+**R12 审查修复交付记录（2026-12-29）**
+
+- 改动：`src/AgentBoard.tsx`、本任务单。
+- 复用/对照：对照 Mira 逐次授权（docs/56 文档描述），复用 C16 当前任务和项目策略（源码观察）。权限独立于测试、审核选项，按聚焦、项目、目录、工作树、新建状态和续接任务核对，切换时清除，发送成功只消费对应权限值。
+- 验证：本机实测隔离 Electron 组件 12/12（同项目切换、实际发送参数、全部记录、新建和取消、工作树、失败保留、迟到回执等）。`pnpm exec tsc --noEmit` 1/1、`node scripts/w20-offline.mjs` 224/224、隔离 `npm test` 697/780（失败 0、跳过 83）、`npm run build` 1/1、`git diff --check` 1/1。
+- 未验证/边界：使用真实组件和模拟宿主，组件场景独立运行，未计入离线套件；真实客户端权限弹窗未测。
+
+**S05 独立复审修复交付记录（2026-12-29）**
+
+- 改动：`src/AgentBoard.tsx`、本任务单。
+- 复用/对照：沿用 Mira 逐次授权对照（文档描述），复用 R12 选择身份与 R09 引用快照（源码观察）。只消费成功受理的本次选择，等待草稿时改选会取消旧发送意图。
+- 验证：本机实测隔离 Electron 真实组件 7/7，覆盖连续发送、清空、切换任务、失败、重试、迟到回执、同项目重选。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 267/267，隔离 `npm test` 740/823（失败 0、跳过 83），`npm run build`、`git diff --check` 各 1/1。
+- 未验证/边界：组件使用模拟宿主，单独计数；未向真实模型提供项目资料。
 
 ---
 
@@ -860,7 +1119,12 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不在本卡引入新的 Windows 专属功能。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：仅本任务单，登记平台核对结果。
+- 复用/对照：源码观察 desktop/main.ts 的非 darwin 窗框、control、ExitWindow、second-instance 和 preload 监听；菜单、系统通知与 Dock 限 darwin。scripts/win-msi.mjs:221 经 installerTree 复用 win-portable.mjs:85 的 Vite 清单，win-msi-files.mjs:49 允许打包 JS/CSS。
+- 验证：本机实测 Mac `pnpm exec tsc --noEmit` 1/1，`npm run build` 1/1，清单资源 4/4，导航、检查栏、命令面板与信任档位在入口 JS/CSS 中 4/4。
+- 未验证/边界：Windows 安装未测、通知未测、快捷键未测、DPI 未测、窗口退出与重开未测，均需 Windows 机器实测。普通构建未注入 __CLI_SETTINGS__，包含资源不代表已启用本机智能体。
 
 ---
 
@@ -888,32 +1152,50 @@ export type TaskContext = z.infer<typeof taskContext>
 
 **不做**　不删除现有验证记录；不改许可证文件（若后续需要单独处理）。
 
-**交付记录**　（待填）
+**交付记录（2026-12-29）**
+
+- 改动：`README.md`、`GLOSSARY.md`、`docs/README.md`、`docs/product/01-产品概览.md`、`docs/product/02-功能与权限模型.md`、`docs/product/03-架构总览.md`、`docs/product/04-上下文与交接协议.md`、`docs/product/05-用户指南.md`、`docs/product/06-安全与隐私.md`、`docs/product/07-发布与支持.md`、本任务单。
+- 复用/对照：对照 GLOSSARY.md、W20 Mac 与 W19 Windows 验收说明（文档描述），按 package.json、角色表、任务调度与协议实现（源码观察）统一当前 OnCue 品牌，保留历史包标识和证据。
+- 验证：本机实测 `node --input-type=module` 使用现有 remark-parse 解析 11 份 Markdown，相对文件链接 228/228，其中新产品文档 53/53，适用日期 7/7；`git diff --check` 1/1。
+- 未验证/边界：只核验相对路径及文档内容，安装、真实客户端及分发状态按对应文档标记待实测。
+
+**R15 审查修复交付记录（2026-12-29）**
+
+- 改动：`src/AgentBoard.tsx`、`README.md`、`docs/product/05-用户指南.md`、`tests/local.ts`、本任务单。
+- 复用/对照：沿用 C04、C12 的 One 会话交接与 Alma 项目记忆对照（AGENTS.md 文档描述）。按 finishContext、handoffs 和 forget 的实际读写范围（源码观察）更正开关、旧摘要列表及清理确认；同步本批面板、权限、复核和提醒操作说明。
+- 验证：本机实测新增 3 例，隔离 Electron 设置保存和清理 7/7，现有 remark-parse 解析 11 份 Markdown，相对路径 232/232，适用日期 7/7。`pnpm exec tsc --noEmit` 1/1、`node scripts/w20-offline.mjs` 235/235、隔离 `npm test` 708/791（失败 0、跳过 83）、`npm run build` 1/1、`git diff --check` 1/1。
+- 未验证/边界：临时库验证开关及跨工作树清理范围，旧记录为合成样本。链接检查覆盖相对文件和目录，未检查外部站点或页内锚点。
 
 ---
 
 ## 4. 整体进度
 
+**2026-12-29 独立复审修复收尾**　S01–S09 已逐项验收 9/9（P1 5/5、P2 3/3、P3 1/1）。本次续做 S03–S09 净增 21 例，四批累计净增 41 例，均追加于已注册的 `tests/local.ts`。最终 `node scripts/w20-offline.mjs` 276/276，隔离 `npm test` 749/832（失败 0、跳过 83），`pnpm exec tsc --noEmit`、`npm run build`、`git diff --check` 各 1/1。另计隔离 Electron 组件 23/23 和 Codex 模拟 RPC 3/3。S01、S02、S06 见 C07，S03、S04、S07 见 C08，S05 见 C16，S08 见 C10，S09 见 C15。
+
+**2026-12-29 审查修复收尾**　R01–R15 逐项验收 15/15（P1 5/5、P2 7/7、P3 3/3）。第四批 R11–R15 净增 13 条自动化测试，最终 `node scripts/w20-offline.mjs` 235/235，隔离 `npm test` 708/791（失败 0、跳过 83），`pnpm exec tsc --noEmit`、`npm run build`、`git diff --check` 各 1/1。隔离 Electron 组件场景另计 42/42，覆盖键盘、跳转、权限、复核、审批和设置。与 18 卡收尾相比，四批累计净增 64 条自动化测试。R11、R12 详见 C16，R13 详见 C15，R14 详见 C13，R15 详见 C18。
+
+**2026-12-29 收尾回归**　基于 `0ade504` 的工作区。`node scripts/w20-offline.mjs` 171/171，`pnpm exec tsc --noEmit` 1/1，`npm run build` 1/1。按 0.1 的隔离设置运行 `npm test` 644/727，失败 0、跳过 83，较隔离基线新增 34 项通过。`git diff --check` 1/1，逐卡记录与进度 18/18。测试临时目录已回收。C12 极长必保内容的预算例外、C15 终端授权范围、C17 实机项见各卡记录。
+
 | 卡号 | 状态 | 完成日期 | 备注 |
 | --- | --- | --- | --- |
-| C01 | 待做 | | |
-| C02 | 待做 | | |
-| C03 | 待做 | | |
-| C04 | 待做 | | |
-| C05 | 待做 | | |
-| C06 | 待做 | | |
-| C07 | 待做 | | |
-| C08 | 待做 | | |
-| C09 | 待做 | | |
-| C10 | 待做 | | |
-| C11 | 待做 | | |
-| C12 | 待做 | | |
-| C13 | 待做 | | |
-| C14 | 待做 | | |
-| C15 | 待做 | | |
-| C16 | 待做 | | |
-| C17 | 待做 | | |
-| C18 | 待做 | | |
+| C01 | 已完成 | 2026-12-29 | 离线 137/137 |
+| C02 | 已完成 | 2026-12-29 | 离线 138/138 |
+| C03 | 已完成 | 2026-12-29 | 离线 152/152，构建通过 |
+| C04 | 已完成 | 2026-12-29 | 离线 155/155，构建通过，R09 已验收 219/219，R15 见 C18 |
+| C05 | 已完成 | 2026-12-29 | 离线 156/156，R10 已验收 222/222 |
+| C06 | 已完成 | 2026-12-29 | 离线 156/156，R05 已验收 199/199 |
+| C07 | 已完成 | 2026-12-29 | 离线 157/157，R01 已验收 173/173，S01 已验收 237/237，S02 已验收 255/255，S06 已验收 269/269 |
+| C08 | 已完成 | 2026-12-29 | 离线 158/158，R02 已验收 180/180，R03 已验收 186/186，S03 已验收 261/261，S04 已验收 267/267，S07 已验收 272/272 |
+| C09 | 已完成 | 2026-12-29 | 离线 162/162，R04 已验收 191/191，R06 已验收 201/201，R07 已验收 204/204，S02 已验收 255/255（见 C07） |
+| C10 | 已完成 | 2026-12-29 | 离线 167/167，构建通过，R08 已验收 214/214，S08 已验收 275/275 |
+| C11 | 已完成 | 2026-12-29 | 离线 169/169，构建通过 |
+| C12 | 已完成 | 2026-12-29 | 离线 170/170，R15 见 C18 |
+| C13 | 已完成 | 2026-12-29 | 离线 171/171，构建通过，R14 已验收 232/232 |
+| C14 | 已完成 | 2026-12-29 | 类型、构建、浅深色通过 |
+| C15 | 已完成 | 2026-12-29 | 类型、构建通过，R13 已验收 229/229，R11 见 C16，S09 已验收 276/276 |
+| C16 | 已完成 | 2026-12-29 | 离线 168/168，构建通过，R11 已验收 224/224，R12 已验收 224/224，R14 见 C13，S05 已验收 267/267 |
+| C17 | 已完成 | 2026-12-29 | Mac 构建通过，Windows 待实测 |
+| C18 | 已完成 | 2026-12-29 | 产品文档 7 篇，链接 228/228，R15 已验收 235/235 |
 
 ---
 
@@ -926,3 +1208,82 @@ export type TaskContext = z.infer<typeof taskContext>
 5. **脱敏**：凡是进入提示词、通知、日志的新文本一律先过 `display(text, max)`（`desktop/agentManager.ts` 内）或等价截断；通知不含任务正文。
 6. **测试隔离**：离线测试一律使用 `tests/local.ts` 的 `fresh()` 风格临时目录和新建的 SQLite 库，不读写用户真实目录或客户端配置。
 7. **不美化结果**：完成即写「通过数/总数」与实际命令；未运行或只做模拟的，明确标注「未验证」。
+
+## V 系列修复基线（2026-12-29）
+
+在 test/w20-brief-lead 的 0ade504 上叠加 18 卡、R、S 工作区。git status --short 核对 25 个已改、21 个新增交付文件和既有 .DS_Store。按 0.1 隔离运行，pnpm exec tsc --noEmit、npm run build、git diff --check 各 1/1，node scripts/w20-offline.mjs 276/276，npm test 749/832（失败 0、跳过 83）。后续沿用同一项目内临时副本和隔离目录。
+
+### V01 交付记录（2026-12-29）
+
+- 改动：shared/authorization.ts、shared/agent.ts、新增 desktop/authLedger.ts、desktop/agentManager.ts、新增 tests/authorization.ts、tests/local.ts、scripts/test.mjs、scripts/w20-offline.mjs、docs/product/02、04、05、本任务单。
+- 复现：首次定向 28/47，19 例失败，包括更正仍下发推送、排队与暂停回合 push 仍为 true。
+- 复用及对照：沿用 S02 的 Mira 逐次许可、One 恢复资料（文档描述），复用本仓 atomic、agentFixture 和 SQLite 队列（源码观察）。
+- 实现摘要：单入口识别用户事件，按空间、项目和任务追加账本并按版本取交集。答复只收紧。排队组合授权部分撤回时整组取消，防止重复提交。旧解析名只保留测试兼容查询。
+- 验证：本机新增 49 例。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 325/325，隔离 `npm test` 798/881（失败 0、跳过 83），隔离 `npm run build`、`git diff --check` 各 1/1。
+- 未验证与边界：模拟客户端覆盖中止和新授权，真实提交及推送未验证。隔离副本及样本已回收。
+
+### V05 交付记录（2026-12-29）
+
+- 改动：新增 desktop/redaction.ts、desktop/agentWorkspace.ts、desktop/agentManager.ts、desktop/ledger.ts、tests/local.ts、docs/product/06、本任务单。
+- 复现：临时 Git 仓内合成文件名原样进入 Gemini 模拟审核，定向 0/1（true !== false）。新增夹具首次类型检查缺开发角色，补全后重跑。
+- 复用及对照：沿用 One 跨客户端交接边界（文档描述）及本仓 display 匹配和截断预算（源码观察）。
+- 实现摘要：拆分遮盖和截断。核对 gitSummary 全部两个消费点，即独立审核 evidence.git 及收尾 job.git，在摘要生成处先脱敏。差异、测试报告、任务包、历史和台账按字段投影，发送前再核对。
+- 验证：本机新增 2 例。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 327/327，隔离 `npm test` 800/883（失败 0、跳过 83），隔离 `npm run build`、`git diff --check` 各 1/1。
+- 未验证与边界：本机临时仓、模拟双客户端，真实外发未验证。隔离副本及样本已回收。
+
+### V02 交付记录（2026-12-29）
+
+- 改动：新增 shared/verification.ts、shared/agent.ts、desktop/agentManager.ts、desktop/agentQueue.ts、新增 tests/verification.ts、tests/local.ts、scripts/test.mjs、scripts/w20-offline.mjs、docs/product/02、04、05、本任务单。
+- 复现：控制组通过，恢复漏复测（1 次而非 2 次），持续失败超预算（3 次而非 2 次）。原有路由在开发、测试、审核、交付暂停及重试后被重复调用。
+- 复用及对照：沿用 One 会话续接（文档描述）与 S04、S07 风险策略、队列触发器、宿主验证编号（源码观察）。
+- 实现摘要：纯函数维护版本化验证状态，回合与队列规格同步，返修前扣额度。已分工直接续接，重试保留风险下限并重置结论和预算。
+- 验证：本机新增 13 例。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 340/340，隔离 `npm test` 813/896（失败 0、跳过 83），隔离 `npm run build`、`git diff --check` 各 1/1。
+- 未验证与边界：临时 SQLite 重启与模拟客户端覆盖重复暂停和阶段续接，实际客户端中断未验证。隔离副本及样本已回收。
+
+### V03 交付记录（2026-12-29）
+
+- 改动：新增 shared/policy.ts、shared/agent.ts、desktop/agentManager.ts、desktop/agentQueue.ts、desktop/notice.ts、src/AgentBoard.tsx、tests/local.ts、docs/product/02、05、本任务单。
+- 复现：定向 2/4。更换测试审核开关、全关后仅开启审核均得到 ended，预期待核实。
+- 复用及对照：沿用 One 工作流恢复对照（文档描述）与本仓 paused、resume、cancel、通知白名单（源码观察）。
+- 实现摘要：受理及重试保存十项快照，恢复沿用受理快照。领取前差异转待核实并提示差异，通知只发送固定阶段。命令点名独立，旧队列无快照按一致处理。
+- 验证：本机新增 14 例。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 354/354，隔离 `npm test` 827/910（失败 0、跳过 83），隔离 `npm run build`、`git diff --check` 各 1/1。隔离 Electron 核对阶段、差异、恢复与取消 4/4。
+- 未验证与边界：未验证真实系统通知和客户端。隔离副本及样本已回收。
+
+### V04 交付记录（2026-12-29）
+
+- 改动：desktop/channel.ts、desktop/agentManager.ts、desktop/managerPlan.ts、shared/agent.ts、src/AgentBoard.tsx、tests/local.ts、docs/product/04、05、本任务单。
+- 复现：初次定向 0/13。唯一活动任务仍调用路由，多候选存在推送残留，确认派发缺少原话及交付提示。
+- 复用及对照：沿用 Alma 派发确认及 Mira 逐次权限对照（文档描述），复用 Channel 绑定和修订核验、V01 账本及快照编号（源码观察）。
+- 实现摘要：明确追加同步受理，候选有歧义时先原子收紧，等待期间阻挡交付。确认派发以用户原话为依据，模型任务只提供工作目标。
+- 验证：本机新增 15 例。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 369/369，隔离 `npm test` 842/925（失败 0、跳过 83），隔离 `npm run build`、`git diff --check` 各 1/1。隔离 Electron 授权、无授权、追加目标与跳过路由 4/4。
+- 未验证与边界：模拟路由覆盖 1、0、-1、失败及挂起，未接入真实引擎或执行交付。隔离副本及样本已回收。
+
+### V06 交付记录（2026-12-29）
+
+- 改动：src/AgentBoard.tsx、src/CommandPalette.tsx、src/agent.css、tests/local.ts、docs/product/05、本任务单。
+- 复现：隔离 Electron 首次核对发现 13 处路径或可访问名称缺失，纯函数用例首次构建缺少 projectLabel 导出。
+- 复用及对照：沿用 R11、Mira 同窗导航对照（文档描述）与项目选择器 projectChoices、chatId 绑定（源码观察）。
+- 实现摘要：派发确认、会话行、任务中心和筛选均按同一映射展示重名项目路径，并提供可区分的可访问名称。保留唯一项目显示与原有选择编号。
+- 验证：本机新增 4 例。`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 373/373，隔离 `npm test` 846/929（失败 0、跳过 83），隔离 `npm run build`、`git diff --check` 各 1/1。隔离 Electron 重名与唯一项目两组 2/2，另复跑 V03、V04 组件场景各 1/1。
+- 未验证与边界：模拟界面及临时数据覆盖路径带空格、分隔符和唯一标题。未做视觉基线或真机系统通知。隔离副本及样本已回收。
+
+### V08 交付记录（2026-12-29）
+
+- 改动：`shared/authorization.ts`、`desktop/authLedger.ts`、`desktop/agentManager.ts`、`tests/authorization.ts`、`tests/local.ts`、`docs/product/02-功能与权限模型.md`、本任务单。
+- 基线：`test/w20-brief-lead` 的 `0ade504` 上核对已有 18 卡、R、S、V01–V06 工作区。按 0.1 隔离验证，离线 373/373，全量 846/929（失败 0、跳过 83），类型、构建和差异检查各 1/1。
+- 复现：新增 81 例，首次 25/81，失败 56。follow、steer、answer 均保留了推送。修复解析后，排队用例仍得到空授权，按前序动作核对后新旧授权定向 167/167。
+- 根因：修复前 `shared/authorization.ts:7、9、88、97–99` 的否定分支未识别相邻单字动作和语气词，`desktop/agentManager.ts:521–528` 收到 none 会直接返回。`shared/authorization.ts:48、52、78` 漏掉口语连接、动作前后的修饰词及特定疑问范围。`desktop/authLedger.ts:32–34` 将尚未启动的排队组合授权整组作废。
+- 复用及对照：沿用 Mira 逐次授权的既有对照（文档描述），复用 V01 的事件、账本、事务受理和真实队列夹具（源码观察）。参照仓外 R2/R3 的检查场景自建用例。
+- 实现摘要：限定简写撤销语境，补全短取消、组合动作和排除词。排队项部分撤回时按同任务受理顺序扣除前序仍持有的重复动作。前序仅检查时，后续只撤销推送并保留提交。
+- 验证：`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 454/454，隔离 `npm test` 927/1010（失败 0、跳过 83），隔离 `npm run build` 和 `git diff --check 0ade504` 各 1/1。
+- 未验证与边界：真实 SQLite、AgentManager 与模拟客户端检查授权和交付提示，真实引擎及外部交付未验证。临时副本与测试数据已清理。
+
+### V07 交付记录（2026-12-29）
+
+- 改动：`scripts/test.mjs`，新增 `scripts/scenes/workbench.jsx`、`scripts/scenes/workbench.test.mjs`、`scripts/scenes/codex.test.mjs`、`scripts/scenes/mock-codex.cjs`。
+- 运行：在仓库根目录、有图形会话且已安装项目依赖的环境执行 `node scripts/test.mjs --scenes`。单独选择此分组，结果独立计数。普通 `npm test` 和 `node scripts/w20-offline.mjs` 继续使用原清单。
+- 复现：首次接通入口时提示 `Could not find .../scripts/scenes/codex.test.mjs`。补齐场景后中途 19/20，旧步骤同时呈现来源和标题，补全新场景的标题断言后复跑通过。
+- 复用及对照：仓外脚本原件未找到，依据 R11–R15、S05、S06、S08、S09、V03、V04、V06 交付记录重建并合并重叠场景。沿用 Mira 的逐次权限、Alma 的任务提醒及 One 的会话恢复对照（文档描述）。直接挂载 AgentBoard、WorkspaceNav 及其检查栏与命令面板，复用 projectTurn 和 agentRpc（源码观察与本机实测）。
+- 实现摘要：以隔离 Electron 配置和合成宿主检查键盘跳转、权限与引用消费、迟到回执、复核来源、三档窗口、审批定位、交接、设置差异、派发授权与同名路径。用 Node 在临时目录模拟 stdio 客户端，检查唯一、缺失和重复最终消息。每组可包含多项断言，历史 42/23/12 项与新分组无法逐项核对。
+- 验证：`node scripts/test.mjs --scenes` 30/30（Electron 27/27，模拟 RPC 3/3），`pnpm exec tsc --noEmit` 1/1，`node scripts/w20-offline.mjs` 454/454，隔离 `npm test` 927/1010（失败 0、跳过 83），隔离 `npm run build` 与 `git diff --check 0ade504` 各 1/1。
+- 未验证与边界：真实客户端、真实交付、系统通知、Windows 实机及视觉基线未验证。场景配置、模拟进程与隔离测试副本均已回收。

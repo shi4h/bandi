@@ -196,7 +196,7 @@ function App() {
   // 切换时移除原范围的全部详情，保留个人聊天的保存状态，避免跨范围复用草稿或附件。
   if (org&&window.organization) return <><div className="ambientBg" aria-hidden="true"/><div className="page">
     {header(shell.orgTitle)}
-    <Organization key={shell.visit} entry={org.entry} initialScope={org.scopeId} restore={org.restore}
+    <Organization terminal={org.terminal} key={shell.visit} entry={org.entry} initialScope={org.scopeId} restore={org.restore}
       jump={org.jump} proof={org.proof} drafts={shell.drafts} nav={nav} back={shell.back} onScope={shell.setOrgTitle}/>{overlay}</div></>
   if (shell.briefing&&window.onInboxChange) return <><div className="ambientBg" aria-hidden="true"/><div className="page">
     {header('项目简报')}
@@ -205,7 +205,7 @@ function App() {
     {header('工作总览')}
     <InboxPage nav={nav()} desk={shell.desk} compare={shell.showBrief}/>{overlay}</div></>
   if(agent&&d&&settings.tools)return <><div className="ambientBg" aria-hidden="true"/><div className="page">
-    {header(scope)}<div className="frame">{nav()}<AgentBoard key={d.chatId} workspace={w} tools={settings.tools}
+    {header(scope)}<div className="frame macWindow"><AgentBoard theme={theme} toggleTheme={toggleTheme} nav={nav} terminal={shell.terminal} key={d.chatId} workspace={w} tools={settings.tools}
       questions={()=>setQuestions(d.chatId)}/></div>{overlay}</div></>
   return <><div className="ambientBg" aria-hidden="true"/><div className={'page'+(collapsed?' collapsed':'')}>
     {header(scope)}

@@ -4,6 +4,14 @@ import type {LocalBridge} from '../shared/local'
 let listening=false
 // 只提供固定业务请求、失联反馈和窗体按钮，页面不接触 IPC 事件或进程。
 const bridge:LocalBridge={
+  /** 订阅 listener（菜单命令回调），只转发固定名称，返回解绑函数。 */
+  onMenuCommand(listener) {
+    const relay=(_:Electron.IpcRendererEvent,value:unknown)=>{
+      if(value==='new-task'||value==='command-palette')listener(value)
+    }
+    ipcRenderer.on('menu-command',relay)
+    return ()=>{ipcRenderer.off('menu-command',relay)}
+  },
   nativeWindowControls:process.platform==='darwin',
   /** 每页只登记一次未保存计数器。退出由宿主发起，窗口无法指定请求号、直接确认关闭。 */
   inspectDrafts(read) {

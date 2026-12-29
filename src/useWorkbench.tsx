@@ -11,6 +11,7 @@ import {useBrief} from './useBrief'
 import {useScopes,WorkspaceNav,type RenderNav} from './WorkspaceNav'
 
 type Route={
+  terminal?:boolean;
   scopeId:string,entry?:{card:Pick<TaskCard,'scopeId'|'taskId'>,target?:TaskTarget},
   jump?:Extract<InboxLocation,{state:'live'}>|BriefJump,proof?:BriefProof,restore?:ProjectPlace
 }
@@ -112,7 +113,7 @@ export function useWorkbench(w:Workspace,local=false){
     project({scopeId:card.scopeId,entry:{card,target}})
   }
   // 个人草稿自动保存会短暂占用聊天通道，曾吞掉恰好落在这段时间的项目点击。仅更换聊天订阅需要等待保存。
-  const nav:RenderNav=binding=><WorkspaceNav scopes={binding?.view.scopes??(enabled?scopes:[])}
+  const nav:RenderNav=(binding,source)=><WorkspaceNav source={source} scopes={binding?.view.scopes??(enabled?scopes:[])}
     changeProject={async id=>{if(await w.changeProject(id))chat()}}
     active={binding?.view.scope.id} busy={!!binding?.busy||w.switching||!!w.error||opening}
     lockedChat={w.busy?w.data?.chatId:undefined}
@@ -123,6 +124,9 @@ export function useWorkbench(w:Workspace,local=false){
     reminders={()=>display('notices')} returning={!!org?.jump&&!briefing}
     briefing={briefing} returnBrief={org?.proof?showBrief:undefined}/>
   const overlay=home&&panel?<InboxOverlay panel={panel} desk={desk} notices={notices} close={()=>display(undefined)}/>:null
-  return {org,visit,overview,orgTitle,setOrgTitle,nav,overlay,desk,openTask,drafts,back:()=>chat(),
+  // 本地聊天与组织资源标识独立，只允许用户从已授权的组织范围显式打开既有终端页。
+  const terminal={projects:window.checkout?scopes.filter(scope=>scope.kind==='project'):[],
+    open:(scopeId:string)=>project({scopeId,terminal:true})}
+  return {terminal,org,visit,overview,orgTitle,setOrgTitle,nav,overlay,desk,openTask,drafts,back:()=>chat(),
     briefing,brief:brief.desk,showBrief,showHome}
 }

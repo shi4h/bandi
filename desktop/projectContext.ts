@@ -2,6 +2,7 @@ import {basename} from 'node:path'
 import type {Candidate} from '../shared/projectIndex'
 import {checkoutEntries,readCheckoutTextSync} from './checkoutFiles'
 import {directory} from './projectIndex'
+import {redactReference} from './redaction'
 
 const manifest=/^(?:readme(?:\.(?:md|txt|rst))?|package\.json|pyproject\.toml|cargo\.toml|pom\.xml|go\.mod|build\.gradle(?:\.kts)?|requirements\.txt|composer\.json|package\.swift)$/i
 const source=/\.(?:[cm]?[jt]sx?|vue|svelte|swift|kt|java|py|rb|go|rs|php|cs|[ch](?:pp)?|html|css|scss|md|rst)$/i
@@ -46,8 +47,8 @@ export function projectCatalog(root:Candidate) {
 }
 
 /** 在 root（Candidate）内按 question（string，当前问题）提取有限的目录和 UTF-8 选段。
- * 返回项目名、相对路径清单及带起始行号的片段，供本机问答三次确定性复验。 */
-export function projectContext(root:Candidate,question:string) {
+ * purpose（用途）区分本机问答原文复验与跨项目参考。返回项目名、相对路径清单及带起始行号的片段。 */
+export function projectContext(root:Candidate,question:string,purpose:'question'|'reference'='question') {
   const {folders,paths}=projectCatalog(root)
   const query=question.replaceAll(root.path+'/','')
   const candidates=new Map<string,number>()
@@ -93,6 +94,8 @@ export function projectContext(root:Candidate,question:string) {
     }
     if(priority>=90&&!text.trim())throw Error('PROJECT_FILE')
     if(!text.trim())continue
+    // 参考资料必须在截取和 JSON 转义前识别完整凭据，避免选段只包含无法再次识别的凭据主体。
+    if(purpose==='reference')text=redactReference(text)
     const limit=Math.min(budget,priority>=90?12000:5000)
     const lower=text.toLowerCase()
     const term=words.find(word=>!path.toLowerCase().includes(word)&&lower.includes(word))

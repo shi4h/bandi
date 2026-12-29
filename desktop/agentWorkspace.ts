@@ -1,3 +1,4 @@
+import {display} from './redaction'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {lstatSync} from 'node:fs'
@@ -36,8 +37,22 @@ export async function gitSummary(root:Candidate) {
     const status=await git(root,['-c','core.quotePath=false','status','-sb','--untracked-files=normal'])
     const head=await git(root,['rev-parse','--verify','HEAD']).catch(()=>'')
     const changes=head?await git(root,['diff','--no-ext-diff','--no-textconv','--stat','HEAD','--']).catch(()=>''):''
-    return [status,head&&'HEAD '+head,changes].filter(Boolean).join('\n').slice(0,10000)
+    return display([status,head&&'HEAD '+head,changes].filter(Boolean).join('\n'),10000)
   } catch {return ''}
+}
+
+/** 为 root（已授权的 Git 根目录 Candidate）读取暂存、工作区和未跟踪路径。
+ * 返回 Promise<string[] | undefined>，读取失败或路径不完整时禁止据此跳过验证。 */
+export async function gitChangedFiles(root:Candidate):Promise<string[]|undefined> {
+  try {
+    // 与 workspace.status 一致，保留含空格的路径，重命名拆成删除和新增。
+    const status=await git(root,['status','--porcelain=v1','-z','--no-renames','-uall'])
+    if(!status)return []
+    if(!status.endsWith('\0')||status.includes('\uFFFD'))return
+    const rows=status.slice(0,-1).split('\0')
+    if(rows.some(row=>row.length<4||row[2]!==' '))return
+    return rows.map(row=>row.slice(3))
+  } catch {return undefined}
 }
 
 /** 判断 root（Candidate，用户授权目录）是否有 Git 元数据，返回 boolean。 */

@@ -1,5 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {Bell,ChevronRight,Folder,LayoutList,LogOut,MessageSquare,Plus,Search,Users,X} from 'lucide-react'
+import {turnHint,type AgentTask} from '../shared/agent'
 import type {Chat} from '../desktop/records'
 import type {OrgView} from '../shared/org'
 import type {InboxDesk} from './useInbox'
@@ -9,12 +10,13 @@ import './workspaceNav.css'
 
 type Scopes=OrgView['scopes']
 type Binding={view:OrgView,busy:boolean,select:(id:string)=>void}
-export type RenderNav=(binding?:Binding)=>ReactNode
+type SourceList={tasks:AgentTask[];current?:string;open:(task:AgentTask)=>void}
+export type RenderNav=(binding?:Binding,source?:SourceList)=>ReactNode
 type Props={
   scopes:Scopes,active?:string,busy:boolean,select:(id:string)=>void,query:string
 }
 type Menu=Omit<Props,'query'>&{
-  chats:Chat[],chatId?:string,lockedChat?:string,openChat:(id:string)=>void,home?:InboxDesk,
+  source?:SourceList;chats:Chat[],chatId?:string,lockedChat?:string,openChat:(id:string)=>void,home?:InboxDesk,
   changeProject:(id?:string)=>Promise<void>;center?:boolean;showCenter?:(id:string)=>void
   showHome:()=>void,overview:boolean,unread:number,reminders:()=>void,returning:boolean
   briefing:boolean,returnBrief?:()=>void
@@ -80,7 +82,16 @@ export function WorkspaceNav(props:Menu) {
   const visibleChats=chats.filter(c=>!c.project).map(chat=>window.bandi.tools&&chat.title==='资料 Bot'?
     {...chat,title:'资料整理'}:chat).filter(chat=>chat.title.toLowerCase().includes(keyword))
   const projects=chats.filter(c=>c.project)
-  const visibleProjects=projects.filter(c=>c.project?.path.toLowerCase().includes(keyword))
+  const byProject=new Map<string,AgentTask[]>()
+  for(const task of props.source?.tasks??[]) {
+    if(task.closed)continue
+    const rows=byProject.get(task.project)??[]
+    rows.push(task)
+    byProject.set(task.project,rows)
+  }
+  const projectMatches=(chat:Chat)=>chat.title.toLowerCase().includes(keyword)||chat.project?.path.toLowerCase().includes(keyword)
+  const taskMatches=(task:AgentTask)=>task.title.toLowerCase().includes(keyword)
+  const visibleProjects=projects.filter(chat=>projectMatches(chat)||byProject.get(chat.chatId)?.some(taskMatches))
   const projectCount=projects.length+scopes.filter(s=>s.kind==='project').length
   const [problem,setProblem]=useState('')
   /** 通过 changeProject 添加目录或移除 id（可选 string）所指的聊天。失败时在项目列表显示提示。 */
@@ -141,9 +152,9 @@ export function WorkspaceNav(props:Menu) {
       </div>
 
       {/* Mira 实测圆角搜索框（#e7e7e8） */}
-      <div className="navSearchWrap">
+      <div className="navSearchWrap sidebarSearch">
         <Search className="navSearchIcon" aria-hidden="true"/>
-        <input type="search" className="navSearch" aria-label="筛选会话或项目" placeholder="搜索会话或项目"
+        <input type="search" className="navSearch" aria-label="筛选会话或项目" placeholder={props.source?'搜索项目、任务或会话':'搜索会话或项目'}
           value={query} onChange={e=>setQuery(e.target.value)}/>
       </div>
 
@@ -185,7 +196,7 @@ export function WorkspaceNav(props:Menu) {
             onClick={()=>void changeProject()}><Plus/>添加项目</button>
         </div>
         {problem&&<p className="navEmpty warm" role="alert">{problem}</p>}
-        {visibleProjects.map(({chatId:id,title,project})=><div className="row localProject" key={id}>
+        {visibleProjects.map(({chatId:id,title,project})=><div key={id}><div className="row localProject">
           <button className={'nav flex'+(id===chatId?' active':'')} title={project?.path}
             disabled={busy||!!props.lockedChat} onClick={()=>openChat(id)}>
             <span className="navBadge proj"><Folder/></span><span className="flex">{title}
@@ -193,6 +204,13 @@ export function WorkspaceNav(props:Menu) {
           </button>
           <button className="center removeProject" title="从 OnCue 移除，保留磁盘文件" aria-label={'移除项目 '+title}
             disabled={busy||!!props.lockedChat} onClick={()=>void changeProject(id)}><X/></button>
+        </div>
+        {byProject.get(id)?.filter(task=>title.toLowerCase().includes(keyword)||taskMatches(task)).map(task=>
+          <button key={task.id} className="sideItem" aria-pressed={props.source?.current===task.id} disabled={busy}
+            title={task.title+' · '+task.status} onClick={()=>props.source?.open(task)}>
+            <span className="statusDot" data-status={task.status} aria-label={task.status}/>
+            <span className="flex">{task.title}</span>{task.choice&&<small className="engineMini">{turnHint(task.choice)}</small>}
+          </button>)}
         </div>)}
       </>}
       {showProjects&&(showOrgBtn||hasVisibleProjects||!keyword)&&<div className="sub">{window.bandi.tools?'协作':'组织与项目'}</div>}

@@ -13,7 +13,7 @@ const electron=join(installed,'dist',readFileSync(join(installed,'path.txt'),'ut
 const suites=[
   'planRules','briefOrder','briefAccess','briefProjection','leadTasks','memoryRules','feedback',
   'briefService','briefIsolation','briefStage','briefSampleTest','planWork','queueFailure','queueEdges',
-  'taskSources','document','review','local','checkoutFiles'
+  'taskSources','document','review','local','authorization','verification','context','checkoutFiles'
 ]
 
 // 仅本次子进程使用隔离目录。新建库、样本及编译产物随本轮回收，避开已有验收记录。

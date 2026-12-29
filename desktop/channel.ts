@@ -65,9 +65,13 @@ export class Channel {
       try {
         const state=this.records.locate(action)
         if(state.revision!==action.revision)throw Error('草稿已变化，请重新发送。')
-        const selected=await this.records.agents.route(state,command)
+        const versions=new Map<string,number>()
+        const route=this.records.agents.route(state,command,versions)
+        // 确定的追加与撤销在本次事件循环内受理，避免等待 Promise 时原任务抢先进入交付。
+        const selected=route instanceof Promise?await route:route
         // 模型等待期间可能切换聊天或修改草稿，沿用同步入口重新核验绑定和版本。
-        return this.handle({...action,command:selected})
+        if(this.closed||key!==this.bound)return {requestId,error:'SCOPE_DENIED'}
+        return this.dispatch({...action,command:selected},paths,versions)
       } catch(error) {
         return {requestId,viewId,agent:{error:error instanceof Error&&/^[一-龥]/.test(error.message)?error.message:'请核对任务归属。'}}
       }
@@ -104,7 +108,7 @@ export class Channel {
   }
 
   /** 视图序号仅在所属聊天内比较。落后时返回完整快照，超前时拒绝。 */
-  private dispatch(action:Action,paths:string[]):HostAnswer {
+  private dispatch(action:Action,paths:string[],versions?:ReadonlyMap<string,number>):HostAnswer {
     const {requestId}=action
     if (action.op==='workspace.open') {
       this.questions.reset()
@@ -153,7 +157,7 @@ export class Channel {
       if(!agents||paths.length)throw Error('INVALID_REQUEST')
       const consumes=action.command.kind==='start'||action.command.kind==='steer'
       if(consumes&&revision!==current.revision)throw Error('REVISION_CONFLICT')
-      const agent=agents.handle(current,action.command,requestId)
+      const agent=agents.handle(current,action.command,requestId,versions)
       if(consumes&&agent.accepted) {
         this.questions.reset()
         return {requestId,viewId,agent,snapshot:this.records.snapshot(action,false)}

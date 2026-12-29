@@ -1,0 +1,425 @@
+import {after,before,test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {pathToFileURL} from 'node:url'
+import {build} from 'esbuild'
+import electron from 'electron'
+import {_electron} from 'playwright'
+
+const root=mkdtempSync(join(tmpdir(),'bandi-scene-ui-'))
+const html=join(root,'index.html')
+const errors=[]
+let app,page
+before(async()=>{
+  await build({entryPoints:['scripts/scenes/workbench.jsx'],bundle:true,jsx:'automatic',
+    loader:{'.svg':'dataurl'},outfile:join(root,'ui.js')})
+  writeFileSync(html,'<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="ui.css"><div id="root"></div><script src="ui.js"></script>')
+  const main=join(root,'main.cjs')
+  writeFileSync(main,`
+    const {app,BrowserWindow}=require('electron')
+    app.whenReady().then(()=>{
+      const win=new BrowserWindow({width:1440,height:900,show:false,webPreferences:{backgroundThrottling:false}})
+      win.loadFile(__dirname+'/index.html')
+    })`)
+  app=await _electron.launch({executablePath:electron,args:['--user-data-dir='+join(root,'profile'),main],timeout:15000})
+  page=await app.firstWindow({timeout:10000})
+  page.setDefaultTimeout(3500)
+  page.on('pageerror',error=>errors.push(error.message))
+  // 等主进程的首次 loadFile 完成后再由测试切换场景。
+  await page.locator('.agentJob').first().waitFor()
+})
+after(async()=>{
+  try {await app?.close()} finally {rmSync(root,{recursive:true,force:true})}
+  assert.deepEqual(errors,[])
+})
+
+/** 载入 scene（合成场景名 string），重建页面状态，按 width（像素 number）设置视口。 */
+async function open(scene='base',width=1440) {
+  await page.setViewportSize({width,height:900})
+  await page.goto(pathToFileURL(html).href+'?scene='+scene)
+  await page.locator('.agentJob').first().waitFor()
+}
+/** 返回 name（可访问名称 string）对应的按钮定位器。 */
+function button(name) {
+  return page.getByRole('button',{name,exact:true})
+}
+/** 点击检查栏的 name（标签名 string），返回其内容定位器。 */
+async function inspect(name) {
+  await page.locator('.inspectorTop').getByRole('button',{name,exact:true}).click()
+  return page.locator('.inspectorBody')
+}
+/** 获取页面实际发出的最后一条非轮询命令，返回命令对象。 */
+async function lastCommand() {
+  return page.evaluate(()=>window.commands.at(-1))
+}
+/** 输入 body（草稿 string）并点击当前发送按钮，可在回执到达前返回。 */
+async function send(body='检查入口') {
+  await page.getByLabel('草稿').fill(body)
+  await page.locator('.send').click()
+}
+
+test('R11 · 键盘打开、焦点与关闭，菜单可再次打开',async()=>{
+  await open()
+  await page.getByLabel('草稿').focus()
+  await page.keyboard.press('Control+k')
+  const query=page.getByLabel('搜索命令、项目或任务')
+  await query.waitFor()
+  assert.ok(await query.evaluate(node=>document.activeElement===node))
+  await page.keyboard.press('Escape')
+  await query.waitFor({state:'hidden'})
+  await page.evaluate(()=>window.menu('command-palette'))
+  await query.waitFor()
+  await page.keyboard.press('Control+k')
+  await query.waitFor({state:'hidden'})
+})
+
+test('R11 · 同名项目显示路径，按路径筛选并跳转',async()=>{
+  await open()
+  await button('命令面板').click()
+  const query=page.getByLabel('搜索命令、项目或任务')
+  await query.fill('server')
+  const paths=page.locator('.palettePath')
+  assert.deepEqual((await paths.allTextContents()).slice(0,2),['/demo/server','/other repo · sample/server'])
+  await query.fill('other repo')
+  assert.equal(await paths.count(),1)
+  await query.press('Enter')
+  await page.locator('.agentTools summary').click()
+  assert.equal(await page.getByLabel('执行项目').inputValue(),'ref')
+})
+
+test('R11 · 命令面板按任务标题跳转并聚焦草稿',async()=>{
+  await open()
+  await button('命令面板').click()
+  const query=page.getByLabel('搜索命令、项目或任务')
+  await query.fill('文档整理')
+  await query.press('Enter')
+  assert.equal(await page.locator('.taskContext strong').textContent(),'文档整理')
+  assert.ok(await page.getByLabel('草稿').evaluate(node=>document.activeElement===node))
+  await send()
+  assert.equal((await lastCommand()).taskId,'task1')
+})
+
+/** 打开任务并选择本轮只读，返回权限按钮定位器。 */
+async function temporaryRead() {
+  await open()
+  await page.locator('.sideItem').first().click()
+  const trust=page.locator('.trustPill')
+  assert.equal(await trust.textContent(),'自主 · 工作区可写')
+  await trust.click()
+  assert.equal(await trust.textContent(),'分析')
+  return trust
+}
+
+test('R12 · 同项目切换再返回，临时权限不串用',async()=>{
+  const trust=await temporaryRead()
+  await page.locator('.sideItem').last().click()
+  assert.equal(await trust.textContent(),'自主 · 工作区可写')
+  await page.locator('.sideItem').first().click()
+  await send()
+  assert.equal((await lastCommand()).permission,'edit')
+})
+
+for(const target of ['全部记录','＋ 新任务','独立工作树']) {
+  test('R12 · 切到'+target+'时清空旧权限',async()=>{
+    const trust=await temporaryRead()
+    if(target==='独立工作树') {
+      await page.locator('.agentTools summary').click()
+      await page.getByLabel(target).check()
+    } else await button(target).click()
+    assert.equal(await trust.textContent(),'自主 · 工作区可写')
+    if(target==='＋ 新任务') {
+      await trust.click()
+      await button('取消新建').click()
+      assert.equal(await trust.textContent(),'自主 · 工作区可写')
+    }
+    await send()
+    const command=await lastCommand()
+    assert.equal(command.permission,'edit')
+    assert.equal(command.worktree,target==='独立工作树')
+    assert.equal(command.taskId,command.worktree?undefined:'task0')
+  })
+}
+
+test('R12 / S05 · 受理失败保留权限、参考项目和草稿，重试成功仅消费一次',async()=>{
+  const trust=await temporaryRead()
+  await page.locator('.agentTools summary').click()
+  const reference=page.getByLabel('参考项目')
+  await reference.selectOption('ref')
+  await page.evaluate(()=>{window.failNext=true})
+  await send()
+  await page.getByText('模拟受理失败').waitFor()
+  assert.equal(await trust.textContent(),'分析')
+  assert.equal(await reference.inputValue(),'ref')
+  assert.equal(await page.getByLabel('草稿').inputValue(),'检查入口')
+  await button('发送').click()
+  const command=await lastCommand()
+  assert.equal(command.kind,'start')
+  assert.equal(command.permission,'read')
+  assert.equal(command.reference,'ref')
+  assert.equal(await reference.inputValue(),'')
+  assert.equal(await trust.textContent(),'自主 · 工作区可写')
+  await send('再看一次')
+  assert.equal((await lastCommand()).reference,undefined)
+  assert.equal((await lastCommand()).permission,'edit')
+})
+
+for(const next of ['proj','ref']) {
+  test('R12 / S05 · 迟到回执保留新权限与重选的参考项目 '+next,async()=>{
+    const trust=await temporaryRead()
+    await page.locator('.agentTools summary').click()
+    const reference=page.getByLabel('参考项目')
+    await reference.selectOption('ref')
+    await page.evaluate(()=>{window.holdNext=true})
+    await send()
+    await page.waitForFunction(()=>!!window.release)
+    await reference.selectOption('')
+    await reference.selectOption(next)
+    await trust.click()
+    await page.evaluate(()=>window.release())
+    await page.waitForFunction(()=>document.querySelector('textarea[aria-label="草稿"]').value==='')
+    assert.equal(await reference.inputValue(),next)
+    assert.equal(await trust.textContent(),'开发 · 按需确认')
+    await send('检查新目标')
+    assert.equal((await lastCommand()).reference,next)
+    assert.equal((await lastCommand()).permission,'ask')
+  })
+}
+
+test('S05 · 清空参考选择和切换任务都不会带入旧项目',async()=>{
+  await open()
+  await page.locator('.agentTools summary').click()
+  const reference=page.getByLabel('参考项目')
+  await reference.selectOption('ref')
+  await reference.selectOption('')
+  await send()
+  assert.equal((await lastCommand()).reference,undefined)
+  await reference.selectOption('ref')
+  await page.locator('.sideItem').last().click()
+  assert.equal(await reference.inputValue(),'')
+  await send()
+  assert.equal((await lastCommand()).reference,undefined)
+})
+
+test('S06 / S08 · 用户、派发与历史标签分开，压缩回执保留在历史',async()=>{
+  await open('compact')
+  assert.deepEqual(await page.locator('.userBadge').allTextContents(),['我','总管','历史'])
+  assert.match(await page.locator('#job-compact').innerText(),/压缩回执/)
+  assert.equal(await (await inspect('成果')).innerText(),'成果1')
+  assert.match(await (await inspect('差异')).innerText(),/变更1/)
+})
+
+test('R13 / S09 · 验证编号、答复、审批和其他来源分别展示',async()=>{
+  await open('review')
+  const body=await inspect('复核')
+  assert.deepEqual(await body.locator('h3').allTextContents(),['审核结论'])
+  assert.deepEqual(await body.locator('section pre').allTextContents(),['验证证据'])
+  assert.deepEqual(await body.locator('section small').allTextContents(),['业务答复','操作审批','待审批'])
+  assert.deepEqual(await body.locator('section p').allTextContents(),['答复内容','批准一次','确认读取'])
+  await body.locator('details > summary').first().click()
+  assert.deepEqual(await body.locator('details details summary').allTextContents(),[
+    '工具调用 · 伪造审批','工作台操作 · 恢复记录','历史步骤 · 来源待核对 · 旧版步骤'])
+})
+
+test('R13 / S09 · 旧回合仅展示原文，切换后复核证据相互隔离',async()=>{
+  await open('review')
+  await page.locator('.sideItem').first().click()
+  const body=await inspect('复核')
+  assert.equal(await body.locator('h3').innerText(),'回合原文 · 待核对')
+  assert.equal(await body.locator('pre').innerText(),'旧版审核原文')
+  assert.doesNotMatch(await body.innerText(),/验证证据|待审批/)
+  await page.locator('.sideItem').last().click()
+  await inspect('复核')
+  assert.match(await body.innerText(),/验证证据/)
+  assert.doesNotMatch(await body.innerText(),/旧版审核原文/)
+})
+
+for(const width of [1440,1024,960]) {
+  test('R13 / S09 · '+width+' 像素下检查栏可用',async()=>{
+    await open('review',width)
+    const inspector=page.getByLabel('任务检查栏')
+    if(width<1024) {
+      assert.equal(await inspector.isVisible(),false)
+      await button('任务').click()
+    }
+    assert.match(await (await inspect('复核')).innerText(),/验证证据/)
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    if(width<1024) {
+      await button('关闭任务').click()
+      await inspector.waitFor({state:'hidden'})
+    }
+  })
+}
+
+test('R14 · 顶栏与检查栏定位相应表单，答复绑定回合编号',async()=>{
+  await open('notice')
+  // 记录实际滚动目标，避免依赖小样本是否足以产生滚动条。
+  await page.evaluate(()=>{
+    const scroll=Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView=function(options) {
+      window.destination=this.id
+      scroll.call(this,options)
+    }
+  })
+  const triage=page.locator('.triageBar')
+  assert.equal(await triage.innerText(),'待你确认 2 项')
+  await triage.click()
+  assert.equal(await page.evaluate(()=>window.destination),'approval-job1-ask')
+  const body=await inspect('任务')
+  assert.match(await body.innerText(),/待你确认 · 2/)
+  await body.getByText(/读取登录入口/).click()
+  assert.equal(await page.evaluate(()=>window.destination),'approval-job0-ask')
+  await page.locator('#approval-job0-ask button').click()
+  assert.deepEqual(await lastCommand(),{kind:'answer',job:'job0',approval:'ask',value:'拒绝'})
+  await page.locator('.sideItem').first().click()
+  assert.equal(await triage.innerText(),'待你确认 1 项')
+  assert.match(await (await inspect('任务')).innerText(),/3 项待确认/)
+})
+
+test('R14 · 合并偏好跨刷新保留，关闭时显示重复项',async()=>{
+  await open('notice')
+  await button('项目设置').click()
+  const merge=page.getByLabel('合并重复提醒')
+  assert.ok(await merge.isChecked())
+  await merge.uncheck()
+  await button('关闭项目设置').click()
+  await page.reload()
+  assert.equal(await page.locator('.triageBar').innerText(),'待你确认 3 项')
+  await button('项目设置').click()
+  assert.equal(await merge.isChecked(),false)
+  await merge.check()
+  await button('关闭项目设置').click()
+  assert.equal(await page.locator('.triageBar').innerText(),'待你确认 2 项')
+})
+
+test('R15 · 交接设置展示适用范围并提交当前项目',async()=>{
+  await open()
+  await button('项目设置').click()
+  const handoff=page.getByLabel('将收尾信息补入任务上下文')
+  assert.equal(await handoff.isChecked(),false)
+  assert.match(await page.locator('#handoffScope').innerText(),/未引用其他项目/)
+  await handoff.check()
+  await button('保存项目设置').click()
+  const command=await lastCommand()
+  assert.equal(command.kind,'save')
+  assert.equal(command.project,'proj')
+  assert.equal(command.policy.handoff,true)
+})
+
+test('R15 · 可查看旧交接摘要，仅确认后请求清空当前项目',async()=>{
+  await open()
+  await inspect('任务')
+  const summary=page.locator('.handoff summary')
+  assert.match(await summary.innerText(),/最近 2 条/)
+  await summary.click()
+  assert.deepEqual(await page.locator('.handoff p').allTextContents(),['摘要甲','摘要乙'])
+  const clear=button('清空旧版交接摘要')
+  page.once('dialog',dialog=>dialog.dismiss())
+  await clear.click()
+  assert.equal(await lastCommand(),undefined)
+  page.once('dialog',dialog=>dialog.accept())
+  await clear.click()
+  assert.deepEqual(await lastCommand(),{kind:'forget',project:'proj'})
+})
+
+for(const [name,action] of [['恢复执行','resume'],['取消执行','cancel']]) {
+  test('V03 · 设置变化时展示差异并支持'+name,async()=>{
+    await open('pending')
+    const job=page.locator('#job-job0')
+    assert.equal(await job.locator('.pill').innerText(),'执行设置已变化，待核实')
+    assert.equal(await job.getByRole('alert').innerText(),'审核：关→开')
+    await button(name).click()
+    assert.deepEqual(await lastCommand(),{kind:'control',job:'job0',action})
+  })
+}
+
+test('V04 · 唯一活动任务的撤销直接追加到原任务',async()=>{
+  await open('dispatch')
+  assert.ok(await button('追加要求').isVisible())
+  await send('别推了')
+  const command=await lastCommand()
+  assert.equal(command.kind,'start')
+  assert.equal(command.taskId,'task0')
+  assert.equal(command.infer,false)
+})
+
+test('V04 / V06 · 同名派发显示路径与授权，按分工编号确认',async()=>{
+  await open('dispatch')
+  const cards=page.locator('.assignment')
+  assert.deepEqual(await cards.locator('small').allTextContents(),['确认派发时授权：提交(commit)、推送(push)','不会自动交付'])
+  for(const [i,path] of ['/demo/server','/other repo · sample/server'].entries()) {
+    const name='server · '+path
+    const card=cards.nth(i)
+    assert.equal(await card.getAttribute('aria-label'),name)
+    assert.equal(await card.locator('b').innerText(),name)
+    assert.equal(await card.locator('button').getAttribute('aria-label'),'派发任务 · '+name)
+    const row=page.locator('#job-job'+i)
+    assert.equal(await row.getAttribute('aria-label'),name)
+    assert.ok((await row.locator('.agentMeta').innerText()).includes(name))
+  }
+  await cards.last().locator('button').click()
+  assert.deepEqual(await lastCommand(),{kind:'dispatch',job:'plan',assignment:'send-1'})
+})
+
+test('V06 · 任务中心同名项目行和筛选项可区分，筛选后绑定正确目标',async()=>{
+  await open('dispatch')
+  await button('任务中心').click()
+  const rows=page.locator('.taskExplorer .jobLink')
+  const filter=page.getByLabel('筛选项目')
+  for(const [i,path] of ['/demo/server','/other repo · sample/server'].entries()) {
+    const name='server · '+path
+    const option=filter.locator('option').nth(i+1)
+    assert.equal(await option.textContent(),name)
+    assert.equal(await option.getAttribute('aria-label'),name)
+    assert.ok((await rows.nth(i).innerText()).includes(name))
+    assert.ok((await rows.nth(i).getAttribute('aria-label')).startsWith(name+' · '))
+  }
+  await filter.selectOption('ref')
+  assert.equal(await rows.count(),1)
+  await rows.click()
+  await send()
+  assert.equal((await lastCommand()).project,'ref')
+  assert.equal((await lastCommand()).taskId,'task1')
+})
+
+test('V06 · 唯一名称沿用原有标题',async()=>{
+  await open('unique')
+  assert.deepEqual(await page.locator('.assignment b').allTextContents(),['server','client'])
+  assert.equal(await page.locator('.assignment button[aria-label]').count(),0)
+  await button('任务中心').click()
+  assert.deepEqual(await page.getByLabel('筛选项目').locator('option').allTextContents(),['所有项目','server','client'])
+  assert.doesNotMatch(await page.locator('.taskExplorer').innerText(),/\/demo|other repo/)
+})
+
+test('W04 · 早期记录中的派发卡扩大授权时，展示新范围并等待第二次确认',async()=>{
+  await open('reconfirm')
+  await button('加载更早记录').click()
+  const card=page.locator('.assignment')
+  assert.equal(await card.locator('small').innerText(),'不会自动交付')
+  await card.locator('button').click()
+  await page.getByText(/交付范围已变化/).waitFor()
+  assert.equal(await card.locator('small').innerText(),'确认派发时授权：提交(commit)、推送(push)')
+  assert.deepEqual(await page.evaluate(()=>window.commands.map(row=>row.assignment)),['old'])
+  await card.locator('button').click()
+  assert.deepEqual(await lastCommand(),{kind:'dispatch',job:'plan',assignment:'new'})
+  assert.ok(await card.locator('button').isDisabled())
+})
+
+for(const scene of ['projectFollow','projectFollowTree','projectFollowAsk'])
+  test('W05 · 项目页向主会话的活动回合撤销推送 · '+scene,async()=>{
+    await open(scene)
+    if(scene==='projectFollowTree')await button('继续此工作树').click()
+    await send('别推了')
+    assert.deepEqual(await lastCommand(),{kind:'steer',job:'job0'})
+  })
+
+for(const mode of ['全部记录','已聚焦','普通追加'])test('Q01 · 一个活动和一个暂停任务 · '+mode,async()=>{
+  await open('unfinished')
+  if(mode==='已聚焦')await page.locator('.sideItem').first().click()
+  await send(mode==='普通追加'?'调整入口':'别推了')
+  const command=await lastCommand()
+  assert.equal(command.kind,'start')
+  assert.equal(command.infer,mode==='全部记录')
+  assert.equal(command.taskId,'task0')
+})

@@ -20,7 +20,7 @@ export type EngineChoice=CliEngine|'relay'
 export const workRoles=['development','review'] as const
 export const roleLabels={development:'主力开发',review:'代码审核'}
 export const roleSettings=z.strictObject({development:modelRoute,review:modelRoute,lead:modelRoute.optional(),
-  analysis:modelRoute.optional(),test:modelRoute.optional(),docs:modelRoute.optional()})
+  analysis:modelRoute.optional(),architect:modelRoute.optional(),release:modelRoute.optional(),test:modelRoute.optional(),docs:modelRoute.optional()})
 export type RoleSettings=z.infer<typeof roleSettings>
 export const toolOperation=z.union([z.enum(['list','scan','relay',...cliEngines]),roleSettings])
 export type ToolOperation=z.infer<typeof toolOperation>
@@ -123,7 +123,9 @@ export type Notice={type:'offline'}
 // 仅独立个人入口报告验证进度。窗口不能提供凭据、实测记录、模型参数或实际命令。
 export type CodexStatus={state:'idle'|'checking'|'ready'|'blocked'|'busy';expiresAt?:number}
 export type ProjectStatus={state:'idle'|'checking'|'running'|'approval'|'unknown'|'done'|'stopped'|'unavailable';bytes:number}
+export type MenuCommand='new-task'|'command-palette'
 export interface LocalBridge {
+  onMenuCommand?:(listener:(command:MenuCommand)=>void)=>()=>void
   tools?:(op:ToolOperation)=>Promise<ToolSettings>
   readonly nativeWindowControls:boolean
   projectRun?:(op:'status'|'begin'|'stop')=>Promise<ProjectStatus>

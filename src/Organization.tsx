@@ -799,6 +799,7 @@ function LeadBar({desk,show,comparison}:Pick<Actions,'desk'|'show'>&{comparison?
 }
 
 type OrgPage={
+  terminal?:boolean
   back:()=>void,entry?:Entry,initialScope?:string,nav:RenderNav,jump?:Jump,proof?:BriefProof,restore?:ProjectPlace,
   drafts:ReturnType<typeof useOrganizationEdits>,onScope?:(scope:string)=>void
 }
@@ -832,6 +833,12 @@ export function Organization(props:OrgPage){
     media.addEventListener('change',resize)
     return ()=>media.removeEventListener('change',resize)
   },[])
+  const initialTerminal=useRef(props.terminal)
+  useEffect(()=>{
+    if(!view||!initialTerminal.current)return
+    initialTerminal.current=false
+    if(!stale&&window.checkout&&view.scope.kind==='project'&&view.scope.id===props.initialScope)browse({scopeId:view.scope.id})
+  },[view,stale,props.initialScope])
   // 旧项目失权后不能在重新选择或刷新时恢复原文件入口，需回项目明确打开。
   useEffect(()=>{if (stale||!view) browse(undefined)},[stale,view?.scope.id])
   if(!view) return <div className="frame organization">{nav()}<main className="center col flex">

@@ -1,144 +1,181 @@
-/* ============================================================================
-   OnCue 全局设计系统 · Mira 桌面风格复刻（浅色默认 + 深色切换）
-   基于 Mira 实测色阶与空间比例：
-   - 极窄左轨 #efeff0 | 会话列表与外框 #f7f7f8 | 主画布 #ffffff
-   - 搜索框 #e7e7e8 | Bot 气泡 #eeeeee | 用户气泡 #e3e9f7 | 选中行 #e9eef8
-   - 点缀主色：Mira 群青蓝 #2d4ba5 / #3f5aad
-   ============================================================================ */
-
+/* OnCue 全局设计令牌 · macOS 系统语义色，默认浅色。 */
 *{box-sizing:border-box}
 
 :root,
 html[data-theme="light"]{
   color-scheme:light;
-  /* Mira 核心群青蓝点缀色系 */
-  --purple:#2d4ba5;
-  --accent:#2d4ba5;
-  --accent-hover:#243d8a;
-  --accent-text:#2d4ba5;
-  --accent-mid:#3f5aad;
-  --accent-gradient:#2d4ba5;
-  --pale:#e9eef8;
-  --pale-strong:#dae1f1;
-  --accent-border:rgba(45,75,165,.22);
-
-  /* 文字与分隔线（高对比纯中性灰） */
-  --ink:#1b1d22;
-  --ink-secondary:#525866;
-  --dim:#7c8290;
-  --line:#eaecef;
-  --line-strong:#dfe2e7;
-
-  /* Mira 五层纯净冷灰白表面 */
-  --bg-stage:#f7f7f8;
-  --bg-shell:#f7f7f8;
-  --bg-rail:#efeff0;
-  --bg-side:#f7f7f8;
-  --bg-canvas:#ffffff;
-  --bg-right:#ffffff;
-  --bg-card:#ffffff;
-  --bg-card-subtle:#f5f6f8;
-  --bg-input:#ffffff;
-  --bg-input-soft:#e7e7e8;
-  --bg-hover:rgba(27,29,34,.045);
-  --bg-active:#e9eef8;
-  --bg-rail-active:#dae1f1;
-  --bg-bubble-bot:#eeeeee;
-  --bg-bubble-user:#e3e9f7;
-  --bg-code:#f5f6f8;
-  --bg-modal:rgba(255,255,255,.97);
-  --bg-backdrop:rgba(17,20,28,.22);
-  --bg-picker:rgba(255,255,255,.98);
-
-  /* 极轻盈高对比水晶边线与投影 */
-  --border-glass:#e6e6e9;
+  --sys-blue:#007aff;
+  --sys-blue-hover:#0066d6;
+  --sys-blue-soft:rgba(0, 122, 255, 0.11);
+  --sys-blue-border:rgba(0, 122, 255, 0.28);
+  --sys-green:#248a3d;
+  --sys-green-dot:#34c759;
+  --sys-green-soft:rgba(52, 199, 89, 0.14);
+  --sys-amber:#b25000;
+  --sys-amber-dot:#ff9500;
+  --sys-amber-soft:rgba(255, 149, 0, 0.14);
+  --sys-red:#d70015;
+  --sys-red-dot:#ff3b30;
+  --sys-red-soft:rgba(255, 59, 48, 0.12);
+  --sys-purple:#8944ab;
+  --sys-purple-soft:rgba(175, 82, 222, 0.13);
+  --sys-indigo:#5856d6;
+  --sys-teal:#00a3a6;
+  --ink:rgba(0, 0, 0, 0.88);
+  --ink-2:rgba(0, 0, 0, 0.62);
+  --ink-3:rgba(0, 0, 0, 0.42);
+  --ink-4:rgba(0, 0, 0, 0.26);
+  --hairline:rgba(0, 0, 0, 0.085);
+  --hairline-strong:rgba(0, 0, 0, 0.14);
+  --sidebar-bg:rgba(242, 242, 247, 0.74);
+  --sidebar-hover:rgba(0, 0, 0, 0.048);
+  --sidebar-active:rgba(0, 122, 255, 0.13);
+  --canvas-bg:#ffffff;
+  --toolbar-bg:rgba(255, 255, 255, 0.86);
+  --inspector-bg:#fafafa;
+  --grouped-bg:#f5f5f7;
+  --card-bg:#ffffff;
+  --popover-bg:rgba(252, 252, 254, 0.90);
+  --seg-bg:rgba(118, 118, 128, 0.12);
+  --seg-thumb:#ffffff;
+  --seg-shadow:0 1px 3px rgba(0, 0, 0, 0.11), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  --user-bubble:#007aff;
+  --user-bubble-ink:#ffffff;
+  --code-bg:#f5f5f7;
+  --diff-add-bg:rgba(52, 199, 89, 0.12);
+  --diff-del-bg:rgba(255, 59, 48, 0.10);
+  --highlight-pulse:rgba(0, 122, 255, 0.18);
+  --win-shadow:0 28px 80px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.16);
+  --pop-shadow:0 20px 52px rgba(0, 0, 0, 0.20), 0 2px 10px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  --bg-backdrop:rgba(0,0,0,.22);
   --specular-top:inset 0 1px 0 rgba(255,255,255,.95);
   --specular-card:inset 0 1px 0 rgba(255,255,255,.90);
-  --shadow-canvas:0 1px 3px rgba(17,20,28,.04);
-  --shadow-card:0 1px 2px rgba(17,20,28,.035);
-  --shadow-float:0 10px 28px rgba(17,20,28,.11),0 0 0 1px rgba(17,20,28,.06);
-  --shadow-modal:0 20px 52px rgba(17,20,28,.16),0 0 0 1px rgba(17,20,28,.08);
-
-  /* 功能状态色（克制精准） */
-  --green:#16794b;
-  --green-bg:#eaf7f0;
-  --green-border:#cbead9;
-  --amber:#a15505;
-  --amber-bg:#fef4e4;
-  --amber-border:#f5dfb8;
-  --danger:#be123c;
-  --danger-bg:#fef0f2;
-  --danger-border:#f8ccd4;
-
-  --ease:cubic-bezier(.22,1,.36,1);
-  --blur-card:16px;
-  --blur-modal:24px;
-  --r-canvas:12px;
-  --r-card:12px;
-  --r-control:8px;
+  --action-fill:var(--sys-blue-hover);
+  --action-hover:#0056b3;
+  --accent-text:#0059ba;
+  --green:#166b30;
+  --danger:#b60012;
+  --dim:rgba(0,0,0,.58);
 }
 
 html[data-theme="dark"]{
   color-scheme:dark;
-  --purple:#6688f2;
-  --accent:#6688f2;
-  --accent-hover:#7c9af7;
-  --accent-text:#8aa8ff;
-  --accent-mid:#5b7de8;
-  --accent-gradient:#496cd9;
-  --pale:rgba(102,136,242,.16);
-  --pale-strong:rgba(102,136,242,.24);
-  --accent-border:rgba(102,136,242,.34);
-
-  --ink:#eceef2;
-  --ink-secondary:#a3a9b6;
-  --dim:#757c8a;
-  --line:#272a32;
-  --line-strong:#343844;
-
-  --bg-stage:#141519;
-  --bg-shell:#141519;
-  --bg-rail:#101115;
-  --bg-side:#16181d;
-  --bg-canvas:#1d2026;
-  --bg-right:#1d2026;
-  --bg-card:#22262e;
-  --bg-card-subtle:#252932;
-  --bg-input:#1d2026;
-  --bg-input-soft:#262a33;
-  --bg-hover:rgba(255,255,255,.055);
-  --bg-active:rgba(102,136,242,.17);
-  --bg-rail-active:rgba(102,136,242,.22);
-  --bg-bubble-bot:#272b34;
-  --bg-bubble-user:#213152;
-  --bg-code:#15171d;
-  --bg-modal:rgba(29,32,38,.97);
+  --sys-blue:#0a84ff;
+  --sys-blue-hover:#2d96ff;
+  --sys-blue-soft:rgba(10, 132, 255, 0.18);
+  --sys-blue-border:rgba(10, 132, 255, 0.38);
+  --sys-green:#30d158;
+  --sys-green-dot:#30d158;
+  --sys-green-soft:rgba(48, 209, 88, 0.16);
+  --sys-amber:#ff9f0a;
+  --sys-amber-dot:#ff9f0a;
+  --sys-amber-soft:rgba(255, 159, 10, 0.17);
+  --sys-red:#ff453a;
+  --sys-red-dot:#ff453a;
+  --sys-red-soft:rgba(255, 69, 58, 0.16);
+  --sys-purple:#bf5af2;
+  --sys-purple-soft:rgba(191, 90, 242, 0.18);
+  --sys-indigo:#5e5ce6;
+  --sys-teal:#64d2ff;
+  --ink:rgba(255, 255, 255, 0.90);
+  --ink-2:rgba(255, 255, 255, 0.64);
+  --ink-3:rgba(255, 255, 255, 0.42);
+  --ink-4:rgba(255, 255, 255, 0.22);
+  --hairline:rgba(255, 255, 255, 0.09);
+  --hairline-strong:rgba(255, 255, 255, 0.15);
+  --sidebar-bg:rgba(34, 34, 38, 0.74);
+  --sidebar-hover:rgba(255, 255, 255, 0.06);
+  --sidebar-active:rgba(10, 132, 255, 0.24);
+  --canvas-bg:#1e1e20;
+  --toolbar-bg:rgba(30, 30, 32, 0.86);
+  --inspector-bg:#232326;
+  --grouped-bg:#29292d;
+  --card-bg:#2c2c30;
+  --popover-bg:rgba(38, 38, 42, 0.92);
+  --seg-bg:rgba(118, 118, 128, 0.26);
+  --seg-thumb:#3c3c42;
+  --seg-shadow:0 1px 4px rgba(0, 0, 0, 0.36), inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+  --user-bubble:#0a84ff;
+  --user-bubble-ink:#ffffff;
+  --code-bg:#161618;
+  --diff-add-bg:rgba(48, 209, 88, 0.14);
+  --diff-del-bg:rgba(255, 69, 58, 0.14);
+  --highlight-pulse:rgba(10, 132, 255, 0.26);
+  --win-shadow:0 32px 90px rgba(0, 0, 0, 0.62), 0 8px 28px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+  --pop-shadow:0 24px 58px rgba(0, 0, 0, 0.68), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
   --bg-backdrop:rgba(0,0,0,.55);
-  --bg-picker:rgba(32,36,44,.98);
-
-  --border-glass:#2b2f39;
   --specular-top:inset 0 1px 0 rgba(255,255,255,.06);
   --specular-card:inset 0 1px 0 rgba(255,255,255,.05);
-  --shadow-canvas:0 2px 10px rgba(0,0,0,.22);
-  --shadow-card:0 1px 4px rgba(0,0,0,.20);
-  --shadow-float:0 12px 32px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.08);
-  --shadow-modal:0 24px 60px rgba(0,0,0,.60),0 0 0 1px rgba(255,255,255,.09);
+  --action-fill:#0064cf;
+  --action-hover:#0059ba;
+  --accent-text:#80beff;
+  --green:#61dd82;
+  --danger:#ff837c;
+  --dim:rgba(255,255,255,.60);
+}
 
-  --green:#3fd69a;
-  --green-bg:rgba(63,214,154,.13);
-  --green-border:rgba(63,214,154,.26);
-  --amber:#fbbf24;
-  --amber-bg:rgba(251,191,36,.14);
-  --amber-border:rgba(251,191,36,.26);
-  --danger:#fda4af;
-  --danger-bg:rgba(244,63,94,.14);
-  --danger-border:rgba(244,63,94,.28);
+/* 两套主题共用别名。旧气泡使用正文前景，实心按钮用白字专用底色。 */
+:root{
+  --glass-sidebar:blur(32px) saturate(190%);
+  --sidebar-width:236px;
+  --inspector-width:468px;
+  --control-h:28px;
+  --radius-window:12px;
+  --purple:var(--sys-purple);
+  --accent:var(--sys-blue);
+  --accent-hover:var(--sys-blue-hover);
+  --accent-mid:var(--sys-blue);
+  --accent-gradient:var(--sys-blue);
+  --pale:var(--sys-blue-soft);
+  --pale-strong:var(--sidebar-active);
+  --accent-border:var(--sys-blue-border);
+  --ink-secondary:var(--ink-2);
+  --line:var(--hairline);
+  --line-strong:var(--hairline-strong);
+
+  --bg-stage:var(--grouped-bg);
+  --bg-shell:var(--bg-stage);
+  --bg-rail:var(--sidebar-bg);
+  --bg-side:var(--sidebar-bg);
+  --bg-canvas:var(--canvas-bg);
+  --bg-right:var(--inspector-bg);
+  --bg-card:var(--card-bg);
+  --bg-card-subtle:var(--grouped-bg);
+  --bg-input:var(--canvas-bg);
+  --bg-input-soft:var(--seg-bg);
+  --bg-hover:var(--sidebar-hover);
+  --bg-active:var(--sidebar-active);
+  --bg-rail-active:var(--sidebar-active);
+  --bg-bubble-bot:var(--grouped-bg);
+  --bg-bubble-user:var(--sys-blue-soft);
+  --bg-code:var(--code-bg);
+  --bg-modal:var(--popover-bg);
+  --bg-picker:var(--popover-bg);
+  --border-glass:var(--hairline);
+  --shadow-canvas:var(--seg-shadow);
+  --shadow-card:var(--seg-shadow);
+  --shadow-float:var(--pop-shadow);
+  --shadow-modal:var(--pop-shadow);
+
+  --green-bg:var(--sys-green-soft);
+  --green-border:color-mix(in srgb,var(--sys-green-dot) 32%,transparent);
+  --amber:var(--sys-amber);
+  --amber-bg:var(--sys-amber-soft);
+  --amber-border:color-mix(in srgb,var(--sys-amber-dot) 32%,transparent);
+  --danger-bg:var(--sys-red-soft);
+  --danger-border:color-mix(in srgb,var(--sys-red-dot) 32%,transparent);
+  --ease:cubic-bezier(.22,1,.36,1);
+  --blur-card:16px;
+  --blur-modal:24px;
+  --r-canvas:var(--radius-window);
+  --r-card:12px;
+  --r-control:8px;
 }
 
 html,body,#root{height:100%;margin:0;overflow:hidden}
 body{
   color:var(--ink);
-  font:14px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  font:14px/1.55 -apple-system,"SF Pro Text","PingFang SC",system-ui,sans-serif;
   background:var(--bg-stage);
   -webkit-font-smoothing:antialiased;
   -moz-osx-font-smoothing:grayscale;
@@ -230,7 +267,7 @@ small,.small{font-size:12px;color:var(--dim)}
   grid-template-columns:var(--rail) var(--left) minmax(0,1fr) var(--right) var(--util);
 }
 
-/* 左侧极窄图标轨（Mira 精确底色 #efeff0） */
+/* 左侧极窄图标轨 */
 .iconRail{
   background:var(--bg-rail);
   display:flex;
@@ -412,14 +449,14 @@ small,.small{font-size:12px;color:var(--dim)}
 }
 .btn.primary{
   color:#fff;
-  background:var(--accent);
-  border-color:var(--accent);
+  background:var(--action-fill);
+  border-color:var(--action-fill);
   font-weight:500;
 }
 .btn.primary:not(:disabled):hover{
   color:#fff;
-  background:var(--accent-hover);
-  border-color:var(--accent-hover);
+  background:var(--action-hover);
+  border-color:var(--action-hover);
 }
 .link{
   font-size:13px;
@@ -435,13 +472,13 @@ small,.small{font-size:12px;color:var(--dim)}
   width:30px;
   height:30px;
   border-radius:999px;
-  background:var(--accent);
+  background:var(--action-fill);
   color:#fff;
   display:grid;
   place-items:center;
   transition:background 140ms var(--ease),opacity 140ms ease;
 }
-.send:not(:disabled):hover{background:var(--accent-hover)}
+.send:not(:disabled):hover{background:var(--action-hover)}
 .send:disabled{
   background:var(--bg-input-soft);
   color:var(--dim);

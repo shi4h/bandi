@@ -3,9 +3,18 @@ import {spawnSync} from 'node:child_process'
 import electron from 'electron'
 import {localGitTool} from './file-tools.mjs'
 
+// 组件需要图形会话，模拟 RPC 需要独立的进程环境。只在显式选择时执行，单独计数。
+if(process.argv.includes('--scenes')) {
+  if(process.argv.length!==3)throw Error('请分开运行各专项，避免混合验证范围。')
+  const result=spawnSync(process.execPath,['--test','--test-concurrency=1','--test-reporter=spec',
+    'scripts/scenes/codex.test.mjs','scripts/scenes/workbench.test.mjs'],{stdio:'inherit'})
+  if(result.error)throw result.error
+  process.exit(result.status??1)
+}
+
 // 系统 Node 可能没有 SQLite，使用已安装的 Electron 同款运行时，不启动应用或打开用户目录。
 const suites=['local','input','admission','readonly','events','history','accept','delivery','send','task','memory','dispatch','taskSources','memoryInput','memoryStop','memoryRules','cardReceipts','quick','document','taskDesk','taskProof','taskTrial','versions','feedback','revision','review','exportFile','export']
-suites.push('projectIndex','orgWork','organization','lead','leadTasks')
+suites.push('authorization','verification','context','projectIndex','orgWork','organization','lead','leadTasks')
 suites.push('planRules','planWork','planService','planRequest','plan')
 suites.push('queueMeter','queueSource','queueResources','queueRace','queueFailure','queueEdges','queueRecovery')
 suites.push('inboxPersonal','inboxProjects','inboxService')

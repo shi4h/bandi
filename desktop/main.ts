@@ -1,9 +1,10 @@
-import {app,dialog,shell,BrowserWindow,ipcMain,utilityProcess,Notification,type IpcMainInvokeEvent} from 'electron'
+import {app,dialog,shell,BrowserWindow,ipcMain,utilityProcess,Notification,Menu,type IpcMainInvokeEvent} from 'electron'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import type {AgentCommand} from '../shared/agent'
 import {pathToFileURL} from 'node:url'
 import {actions,codeExtensions,toolOperation,type ToolOperation,type ToolSettings,type Action,type CodexStatus,type ProjectStatus} from '../shared/local'
+import {agentNotice,shouldNotify,type AgentNotice} from './notice'
 import {trusted,type HostAnswer} from './channel'
 import {orgActions,type OrgAction,type OrgAnswer} from '../shared/org'
 import {CheckoutHost,type CheckoutWire} from './checkoutHost'
@@ -48,6 +49,7 @@ const entry=join(__dirname,'ui','index.html')
 let win:BrowserWindow
 let notificationFailed=false
 let pendingNotices=0
+const lastNotice=new Map<string,AgentNotice&{at:number}>()
 let worker:Electron.UtilityProcess|undefined
 let files:CheckoutHost|undefined
 let next=0, exiting=false
@@ -71,7 +73,8 @@ function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organ
       cmd.op==='delivery'&&'command' in cmd&&cmd.command&&'op' in cmd.command&&cmd.command.op==='handoff'
     // 等待上限不代表允许重发。服务关闭或迟到仍撤销原应答，其余本地操作沿用短时限。
     const routing=cmd.op==='agent'&&'command' in cmd&&cmd.command&&'infer' in cmd.command&&cmd.command.infer
-    const timer=setTimeout(fail,acquiring?110_000:routing?55000:8000)
+    // 归属判断串行执行，窗口等待时间还需覆盖前一轮排队及本轮最多 45 秒的判断。
+    const timer=setTimeout(fail,acquiring?110_000:routing?120_000:8000)
     replies.set(seq,value=>{clearTimeout(timer);replies.delete(seq);value?resolve(value):fail()})
     try {worker.postMessage({seq,cmd})} catch {clearTimeout(timer);fail()}
   })
@@ -85,12 +88,19 @@ function startService() {
   worker=utilityProcess.fork(join(__dirname,'service.cjs'),[app.getPath('userData')],{serviceName:process.platform==='darwin'?'OnCue 本地服务':'班底本地服务',env})
   worker.on('message',msg=>{
     // 通知只含阶段，避免锁屏泄露任务正文。点击后回到工作台查看实际结果。
-    if(process.platform==='darwin'&&typeof msg.agentEvent==='string') {
+    if(process.platform==='darwin'&&msg.agentEvent!==undefined) {
+      const event=msg.agentEvent
+      const next=agentNotice.safeParse(typeof event==='string'?{phase:event}:event).data
+      if(!next)return
       if(!exiting&&!win.isDestroyed()&&!win.isFocused()) {
+        const now=Date.now(),key=(next.job??'')+':'+next.phase
+        if(!shouldNotify(lastNotice.get(key),next,now,next.job?60_000:30_000))return
+        for(const [id,value] of lastNotice)if(now-value.at>=60_000)lastNotice.delete(id)
+        lastNotice.set(key,{...next,at:now})
         // 开发版 Electron 可能没有系统通知权限。Dock 计数仅统计离开窗口期间的进展，返回后清零。
         app.dock?.setBadge(String(++pendingNotices))
         if(!Notification.isSupported()){notificationFailed=true;return}
-        const notice=new Notification({title:'OnCue · '+msg.agentEvent,body:'打开任务中心查看进度和结果。'})
+        const notice=new Notification({title:'OnCue · '+next.phase,body:'打开任务中心查看进度和结果。'})
         notice.on('click',focusWorkspace)
         notice.once('failed',()=>{notificationFailed=true})
         notice.once('show',()=>{notificationFailed=false})
@@ -350,6 +360,20 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else app.whenReady().then(()=>{
   if(typeof __CLI_SETTINGS__==='boolean'&&__CLI_SETTINGS__&&!app.isPackaged)app.dock?.setIcon(join(__dirname,'oncue.png'))
   win=workspaceWindow()
+  if(process.platform==='darwin') {
+    const enabled=typeof __CLI_SETTINGS__==='boolean'&&__CLI_SETTINGS__
+    const send=(command:'new-task'|'command-palette')=>{
+      if(!exiting&&!win.isDestroyed())win.webContents.send('menu-command',command)
+    }
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      {label:'OnCue',role:'appMenu'},
+      {label:'文件',submenu:[{label:'新建任务',enabled,accelerator:'Cmd+N',click:()=>send('new-task')},{role:'close'}]},
+      {role:'editMenu'},
+      {label:'视图',submenu:[{label:'命令面板',enabled,accelerator:'Cmd+K',click:()=>send('command-palette')},
+        {type:'separator'},{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'},{role:'togglefullscreen'}]},
+      {role:'windowMenu'}
+    ]))
+  }
   ipcMain.handle('intent',intent)
   // 同窗项目只接受固定意图，题号、投递次数和进度都由宿主持有。
   if(projectWorkbench)ipcMain.handle('project-run',async(event,op)=>{
