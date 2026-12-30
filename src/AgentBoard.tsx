@@ -1,13 +1,14 @@
 import {applyAuthorization} from '../shared/authorization'
 import {policyPending} from '../shared/policy'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowUp,CheckCircle2,ChevronRight,FileCode2,Folder,GitBranch,ListChecks,PanelRightOpen,Settings2,Square,X} from 'lucide-react'
+import {ArrowUp,CheckCircle2,ChevronDown,ChevronRight,FileCode2,Folder,GitBranch,ListChecks,PanelRightOpen,Search,Settings2,Square,X} from 'lucide-react'
 import {roleSpecs} from '../shared/roles'
 import {agentRoles,approvalNotices,defaultPolicy,folderRequest,resolveRole,permissions,cliEngines,turnChoice,turnHint,newTaskBody,type AgentCommand,type AgentTask,type AgentPolicy,type AgentStart,type AgentView,type Approval,type Job} from '../shared/agent'
 import type {ToolSettings} from '../shared/local'
 import type {Workspace} from './DecisionPanel'
 import {CodeBlock,MessageBody} from './MessageBody'
 import {CommandPalette,projectChoices,projectLabel} from './CommandPalette'
+import {useMentionPicker} from './MentionPicker'
 import {BotHistory,type HistoryTarget} from './BotHistory'
 import {BoardTools,TaskBoard,type BoardView} from './TaskBoard'
 import {stageOwner} from './boardTasks'
@@ -18,7 +19,7 @@ import {TaskReport} from './TaskReport'
 import {PersonalDesk,PersonalReceipt,type PersonalResult} from './PersonalDesk'
 import {deskActions,deskIntent,type DeskAction} from '../shared/personalDesk'
 import {MemoryDialog,TaskMemory} from './ProjectMemory'
-import {agentPolicy,dispatchRoles,mentionsProject} from '../shared/agent'
+import {agentPolicy,mentionsProject} from '../shared/agent'
 import type {ThemeMode} from './themeMode'
 import {Inspector,type TerminalAccess} from './Inspector'
 import type {RenderNav} from './WorkspaceNav'
@@ -325,8 +326,6 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const locked=!!w.error||w.switching||w.sending
   const steering=!!active&&(manager||!creating&&(!continuing||continuing.id===active.taskId))&&!overview
   const stoppingHere=steering&&active.id===stopping
-  const named=d.project?undefined:/^\s*[@＠]([a-z]*)$/i.exec(draft.body)
-  const suggestions=named?cliEngines.filter(name=>name.toLowerCase().startsWith(named[1].toLowerCase())):[]
   const resolved=d.project?resolveRole(draft.body,role):undefined
   const readRole=!!resolved&&roleSpecs[resolved].mode==='read'
   const trustHint='只读仅回答分析；写入与命令在按需确认档需要你批准'
@@ -411,7 +410,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       setPersonal({action:actionType,body:draft.body})
       return
     }
-    if(named)return setError('请在客户端名称后面写下需求。')
+    if(!d.project&&/^\s*[@＠][^\s]*\s*$/.test(draft.body))return setError('请在点名后写下需求。')
     if(currentTask?.closed)return setError('这项任务已完成，可重新打开或新建任务。')
     if(folder&&'error' in folder)return setError(folder.error)
     if(manager&&reference&&!overview)return setError('请指定执行项目后再引用其他项目。')
@@ -589,6 +588,25 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     openTask()
     pick(id)
   }
+  /** 将提及绑定到 id（项目编号或 manager）或 task（可选 AgentTask），已有正文时沿用本轮手选规则。 */
+  function mentionTarget(id:string,task?:AgentTask) {
+    if(task)openTask(task)
+    else jumpProject(id)
+    pinDraft(!!draft.body.trim())
+  }
+  /** 通过系统选框添加项目。仅在成功绑定后用 body（已移除当前提及的草稿 string）替换原搜索片段。 */
+  async function addMentionProject(body:string) {
+    try {
+      const added=await w.changeProject(undefined,id=>{
+        if(draft.body!==body)w.update({body})
+        mentionTarget(id)
+      })
+      if(!added)editor.current?.focus()
+    } catch(cause) {setError(cause instanceof Error?cause.message:'添加项目失败，请重试。')}
+  }
+  const picker=useMentionPicker({body:draft.body,locked:locked||!!d.project||w.taskCenter,busy:w.busy,
+    projects:choices,tasks,tools,routes:view?.project===inspectedProject?view?.policy?.roles:undefined,
+    fallback:d.defaultEngine,update:body=>w.update({body}),target:mentionTarget,add:addMentionProject,error:setError})
   useEffect(()=>window.bandi.onMenuCommand?.(command=>{
     if(document.querySelector('dialog[open]:not(.commandPalette)'))return
     if(command==='command-palette')showPalette(value=>!value)
@@ -646,9 +664,11 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
         switchBoard('chat',boardProject)
         setBoardSend({body:draft.body,project:boardProject})
       }}>
-        <RoleAvatar role="总管" size={29}/><input className="flex" aria-label="看板需求" maxLength={64000} placeholder="告诉总管你想做什么…" value={draft.body}
-          onKeyDown={e=>{if(e.key==='Enter'&&(e.nativeEvent.isComposing||e.keyCode===229||e.repeat))e.preventDefault()}}
-          disabled={locked} onChange={event=>w.update({body:event.target.value})}/>
+        <RoleAvatar role="总管" size={29}/><input className="flex" aria-label="看板需求" maxLength={64000} placeholder="告诉总管你想做什么…"
+          {...picker.field} disabled={locked} onKeyDown={e=>{
+            if(!picker.handleKey(e)&&e.key==='Enter'&&(e.nativeEvent.isComposing||e.keyCode===229||e.repeat))e.preventDefault()
+          }}/>
+        {picker.button}{picker.popup}
         <button className="send" aria-label="发送看板需求" disabled={locked||!draft.body.trim()||!!pending} type="submit"><ArrowUp/></button>
       </form>
     </TaskBoard></>
@@ -677,14 +697,44 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       {!jobs.length&&<p className="explain">发送需求后在这里跟进执行进度。</p>}
       {!!view?.tokens&&<small>客户端报告用量 · {view.tokens.toLocaleString()} tokens</small>}
     </section>}</div></>
+  const permissionButton=<button className="trustPill" disabled={!policy||manager||readRole}
+    title={trustHint} aria-label={'本轮权限：'+permissions[permission]+'。'+trustHint}
+    onClick={()=>choosePermission(permission==='read'?'ask':permission==='ask'?'edit':'read')}>
+    {permissions[permission]}</button>
+  const treeOption=tree&&!folder?<button className="link" onClick={()=>setTree(undefined)}>工作树 {tree.tree?.slice(0,8)} ×</button>:
+    <label title="基于 HEAD 在项目旁创建 oncue 分支和独立目录"><input type="checkbox" checked={worktree} onChange={e=>toggleTree(e.target.checked)}/>独立工作树</label>
+  // 主会话复用自动归属和项目策略。只在用户打开顶栏项目标签后展示本轮手动覆盖项。
+  const hasOptions=!d.project&&projects.length>0
+  const changedPermission=policy&&!manager&&permission!==policy.permission
   return <>
     {commands}{navigation}
     <main className="chat col agentDesk"><div className="top spread">
-      <button className="topAction mobileJobs" aria-expanded={sources} onClick={()=>{showDrawer(false);showSources(!sources)}}>侧栏</button><div className="row flex"><img src={logo} width="24" alt=""/><h2>{localName(d.chatId,d.title)}</h2><span className="tag" title={header}>{d.project?'项目智能体':selected?header:'总管'}</span></div>
+      <button className="topAction mobileJobs" aria-expanded={sources} onClick={()=>{showDrawer(false);showSources(!sources)}}>侧栏</button>
+      <div className="row flex"><img src={logo} width="24" alt=""/><h2>{localName(d.chatId,d.title)}</h2>
+        {hasOptions?<button className="tag turnTarget" aria-label="本轮选项" title={header+' · 本轮选项'} popoverTarget="turn-options">
+          <span>{header}</span>{changedPermission&&<small>{permissions[effective]}</small>}<ChevronDown size={12}/>
+        </button>:<span className="tag">{d.project?'项目智能体':'总管'}</span>}
+      </div>
       <div className="row"><BoardTools running={running} theme={theme} toggleTheme={toggleTheme}/>{!d.project&&<button className="topAction row" onClick={createTask}>＋ 新任务</button>}
+        <button className="boardIcon" aria-label="命令面板" title="搜索项目、任务或命令 (⌘K)" onClick={()=>showPalette(true)}><Search size={16}/></button>
         <button className="topAction row" onClick={questions}>{d.project?'问答与资料':'资料与历史'}</button>
         {selected&&<button className="topAction row" onClick={()=>setConfig(true)} disabled={!policy}><Settings2/>项目设置</button>}
         <button className="topAction row mobileJobs" aria-expanded={drawer} onClick={()=>{showSources(false);showDrawer(!drawer)}}><ListChecks/>任务</button></div></div>
+      {hasOptions&&<div className="agentTools turnOptions" id="turn-options" popover="auto" role="group" aria-label="本轮选项">
+        <label>执行项目<select aria-label="执行项目" value={folder||switchingProject?'':picked} disabled={!!folder} onChange={e=>{
+          openTask()
+          pick(e.target.value)
+          pinDraft(!!draft.body.trim())
+        }}>
+          <option value="">自动 · {header}</option><option value="manager">OnCue 总管</option>{projectOptions}</select></label>
+        <label>参考项目<select aria-label="参考项目" value={reference?.project??''}
+          onChange={e=>refer(e.target.value?{project:e.target.value}:undefined)}><option value="">无</option>{projectOptions}</select></label>
+        {!manager&&<>
+          <div className="spread">本轮权限{permissionButton}</div>
+          {policy&&permission!==effective&&<small>项目限制为{permissions[effective]}</small>}
+          {treeOption}
+        </>}
+      </div>}
       {!!notices.length&&<button className="triageBar" onClick={()=>locate(notices[0].job,notices[0].approval)}>待你确认 {notices.length} 项</button>}
       {w.error&&<div className="warning spread">{w.error}<button className="link" onClick={()=>void w.open(d)}>重新连接</button></div>}
       <section className="feed col" ref={feed} onScroll={e=>{const node=e.currentTarget;follow.current=node.scrollHeight-node.clientHeight-node.scrollTop<64}}>
@@ -733,78 +783,53 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             }}>{currentTask.closed?'重新打开':'标记完成'}</button>}</>:!manager&&<strong>新任务 · {header}</strong>}
           {fresh&&<button className="link" onClick={()=>newSession(false)}>取消新建</button>}
         </div>}
-        <details className="agentTools" open={!!d.project}>
-          <summary>{d.project?'执行选项':'项目上下文'}</summary>
+        {d.project&&<details className="agentTools" open>
+          <summary>执行选项</summary>
           <div className="row">
-          {!d.project&&<><select aria-label="执行项目" value={folder||switchingProject?'':picked} disabled={!!folder} onChange={e=>{
-            openTask()
-            pick(e.target.value)
-            pinDraft(!!draft.body.trim())
-          }}>
-            <option value="">自动 · {header}</option><option value="manager">OnCue 总管</option>{projectOptions}</select>
-            {!!projects.length&&<select aria-label="参考项目" value={reference?.project??''}
-              onChange={e=>refer(e.target.value?{project:e.target.value}:undefined)}><option value="">＋ 参考项目</option>{projectOptions}</select>}</>}
-          {d.project&&<label><input type="checkbox" checked={fresh} onChange={e=>newSession(e.target.checked)}/>新会话</label>}
-          {!manager&&<>{tree&&!folder?<button className="link" onClick={()=>setTree(undefined)}>工作树 {tree.tree?.slice(0,8)} ×</button>:
-            <label title="基于 HEAD 在项目旁创建 oncue 分支和独立目录"><input type="checkbox" checked={worktree} onChange={e=>toggleTree(e.target.checked)}/>独立工作树</label>}
-          {d.project&&<><label><input type="checkbox" checked={!!chosen.test} onChange={e=>override({...overrides,test:e.target.checked})}/>测试</label>
-          <label><input type="checkbox" checked={!!chosen.review} onChange={e=>override({...overrides,review:e.target.checked})}/>审核</label></>}</>}
+            <label><input type="checkbox" checked={fresh} onChange={e=>newSession(e.target.checked)}/>新会话</label>
+            {treeOption}
+            <label><input type="checkbox" checked={!!chosen.test} onChange={e=>override({...overrides,test:e.target.checked})}/>测试</label>
+            <label><input type="checkbox" checked={!!chosen.review} onChange={e=>override({...overrides,review:e.target.checked})}/>审核</label>
           </div>
-        </details>
+        </details>}
         {folder?<p className="agentHint projectPath">{'error' in folder?folder.error:(project?'执行目录 · ':'发送后关联并在此目录执行 · ')+path}</p>:
           manager&&mentions.length>1&&<p className="agentHint">涉及多个项目，总管将先提出分工。</p>}
         {worktree&&!manager&&<p className="agentHint">将在项目旁从 HEAD 创建独立工作树与 oncue 分支。</p>}
         {reference&&<p className="agentHint">参考项目的说明及相关代码片段将随本次需求提供给模型。</p>}
-        {suggestions.length>0?<div className="agentHint row mentionChoices" aria-label="本次点名">
-          {!named?.[1]&&<>
-            {Array.from(choices,([id,entry])=><button key={id} className="btn" disabled={locked} onClick={()=>{
-              openTask();pick(id);w.update({body:''})
-            }}>项目 · {projectLabel(entry)}</button>)}
-            {dispatchRoles.map(key=><button className="btn" key={key} disabled={locked} onClick={()=>{
-              w.update({body:'@'+agentRoles[key]+' '});editor.current?.focus()
-            }}>{agentRoles[key]}</button>)}
-            {tasks.filter(task=>!task.closed).slice(0,8).map(task=><button className="btn" key={task.id} disabled={locked}
-              onClick={()=>{openTask(task);w.update({body:''})}}>任务 · {localName(task.project,choices.get(task.project)?.title??'')} · {task.title}</button>)}
-          </>}
-          {suggestions.map(name=><button className="btn" key={name} disabled={locked||!tools.versions[name]}
-            onClick={()=>{w.update({body:'@'+name+' '});editor.current?.focus()}}>{name}{!tools.versions[name]&&' · 未检测到'}</button>)}
-        </div>:assignment&&<p className="agentHint" role="status">任务分工　{turnHint(assignment)}</p>}
+        {choice&&assignment&&<p className="agentHint" role="status">任务分工　{turnHint(assignment)}</p>}
         {w.sending&&<div className="agentHint" role="status">正在确认任务归属和执行环境…</div>}
         {creating&&active&&policy?.parallel&&!worktree&&!d.project&&<div className="agentHint">当前目录忙，Git 项目将从 HEAD 创建独立分支和工作树。</div>}
         {error&&<div className="agentHint warm spread" role="alert">{error}<button onClick={()=>setError('')}><X/></button></div>}
-        <div className="trustRow row">
-          <button className="trustPill" disabled={!policy||manager||readRole}
-            title={trustHint} aria-label={'本轮权限：'+permissions[permission]+'。'+trustHint}
-            onClick={()=>choosePermission(permission==='read'?'ask':permission==='ask'?'edit':'read')}>
-            {permissions[permission]}</button>
-          {!d.project&&!manager&&policy&&permission!==effective&&<small>项目限制为{permissions[effective]}</small>}
-          <button className="link" onClick={()=>showPalette(true)}>命令面板</button>
-        </div>
-        <div className="compose">
-          <textarea ref={editor} aria-label="草稿" maxLength={64000} value={draft.body} readOnly={locked}
-            placeholder={d.project?'描述要完成的工作，或输入 /compact 压缩 Codex 上下文…':continuing?'补充当前任务，或点击「＋ 新任务」开始另一项工作…':'输入需求、项目名或文件夹路径，输入 @ 选择项目、成员或任务…'}
-            onChange={e=>w.update({body:e.target.value})} onKeyDown={event=>{
+        {w.dirty&&!w.error&&w.reason==='草稿尚未保存'&&<p className="agentHint warm" role="alert">{w.reason}</p>}
+        {d.project&&<div className="trustRow row">{permissionButton}</div>}
+        <div className={d.project?'compose':'compose mainCompose'}>
+          {!d.project&&<RoleAvatar role={focused?.role??'总管'} size={29}/>}
+          <textarea ref={editor} aria-label="草稿" maxLength={64000} readOnly={locked}
+            {...(d.project?{value:draft.body,onChange:(e:React.ChangeEvent<HTMLTextAreaElement>)=>w.update({body:e.target.value})}:picker.field)}
+            placeholder={d.project?'描述要完成的工作，或输入 /compact 压缩 Codex 上下文…':continuing?'补充这项任务的要求…':'告诉总管你想做什么…'}
+            onKeyDown={event=>{
+              if(picker.handleKey(event))return
               if(event.key!=='Enter'||event.nativeEvent.isComposing||event.keyCode===229||event.shiftKey||event.metaKey||event.ctrlKey)return
               event.preventDefault()
               if(locked||event.repeat)return
               if(event.altKey){const input=event.currentTarget;input.setRangeText('\n',input.selectionStart,input.selectionEnd,'end');w.update({body:input.value})}
               else void submit()
             }}/>
-          <div className="spread composeFooter"><div className="row">
-            {resolved?<><select aria-label="执行角色" value={role} onChange={e=>setRole(e.target.value as AgentStart['role'])}>
+          {!d.project&&<>{picker.button}{picker.popup}</>}
+          <div className={d.project?'spread composeFooter':'row mainSend'}>
+            {resolved&&<div className="row"><select aria-label="执行角色" value={role} onChange={e=>setRole(e.target.value as AgentStart['role'])}>
               {Object.entries(options).map(([id,name])=><option key={id} value={id}>{id==='auto'&&draft.body?'自动 · '+options[resolved]:name}</option>)}</select>
             <select aria-label="执行引擎" value={engine} onChange={e=>setEngine(e.target.value as AgentStart['engine'])}>
               <option value="">默认 · {agentName}</option>{cliEngines.map(name=><option key={name} disabled={!tools.versions[name]}>{name}</option>)}</select>
             <select aria-label="本次权限" disabled={readRole}
               value={readRole?'read':chosen.permission??'ask'} onChange={e=>choosePermission(e.target.value as AgentPolicy['permission'])}>
-              {Object.entries(permissions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></>:
-              <span className="small">{w.dirty?'尚未保存':'草稿已同步'}</span>}
-          </div><div className="row">{steering&&<button className="btn" onClick={()=>void perform({kind:'stop',job:active.id})}><Square/>停止</button>}
+              {Object.entries(permissions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></div>}
+          <div className="row">{steering&&<button className="btn" onClick={()=>void perform({kind:'stop',job:active.id})}><Square/>停止</button>}
             <button className="send" disabled={locked||!draft.body.trim()||!!pending} aria-label={steering?'追加要求':'发送'} onClick={()=>void submit()}><ArrowUp/></button>
           </div></div>
         </div>
         <div className="center hint">{stoppingHere?'正在停止，结束后可发送下一条':steering?active.taskId&&!d.project?'执行中 · 补充要求会在本轮结束后发送':'执行中 · Codex 回合可追加要求':
-          <> <GitBranch/>{header}　·　Enter 发送　Option + Enter 换行</>}</div>
+          <>{!manager&&<><GitBranch/>{header}　·　</>}Enter 发送　Option + Enter 换行</>}</div>
       </div>
     </main>
     <Inspector key={focus??selected} job={newest.find(job=>job.question!=='/compact'&&(focus?job.taskId===focus:!selected||job.project===selected))}

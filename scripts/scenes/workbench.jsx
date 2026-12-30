@@ -194,13 +194,23 @@ function Workbench() {
     }
     return {accepted:true}
   }
+  /** 模拟项目选框。id（可选 string）用于移除，added（回调）仅在添加成功后接收项目编号，返回 Promise<boolean>。 */
+  async function changeProject(id,added) {
+    if(id)list(items=>items.filter(item=>item.chatId!==id))
+    else {
+      if(window.cancelAdd)return false
+      list(items=>[...items,{chatId:'new',title:'新目录',project:{path:'/demo/new'}}])
+      added?.('new')
+    }
+    return true
+  }
   const workspace={draft,update,recentProject,data:{chats:listed,...chats[projectPage?1:0],defaultEngine:'Codex'},
-    taskCenter:center,setTaskCenter:setCenter,projectPaths:[],agent}
+    taskCenter:center,setTaskCenter:setCenter,projectPaths:[],agent,changeProject}
   return <div className="page"><div className="frame macWindow">
     <AgentBoard workspace={workspace} tools={{roles:{},versions:scene==='result'?{Gemini:'mock'}:{}}} theme={theme} terminal={{projects:[]}}
       toggleTheme={()=>setTheme(theme==='light'?'dark':'light')}
       nav={(_,source)=><WorkspaceNav chats={listed} scopes={[]} chatId="home" source={source} showCenter={()=>setCenter(true)}
-        changeProject={async id=>list(items=>items.filter(item=>item.chatId!==id))}/>}/>
+        changeProject={changeProject}/>}/>
   </div></div>
 }
 createRoot(document.getElementById('root')).render(<Workbench/>)
