@@ -37,6 +37,14 @@ dialog.botHistory {
 .botHistory .historyStep{padding:12px 0;border-bottom:1px solid var(--hairline)}
 .botHistory .historyStep p{margin:5px 0;color:var(--ink)}
 .botHistory .historyEmpty{padding:28px;color:var(--ink-2)}
+.frame.macWindow:has(>.botHistory.embedded[open])>:is(main,.inspector){display:none}
+.macWindow dialog.botHistory.embedded[open]{position:static;order:1;grid-column:2/-1;grid-row:1;margin:0;width:auto;height:auto;max-width:none;max-height:none;min-width:0;min-height:0;border:none;border-radius:0;box-shadow:none;align-self:stretch;justify-self:stretch}
+.botHistory .historyIndex select{min-width:0;background:var(--bg-card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px}
+.botHistory .historyHeading,.botHistory .historyIndex,.botHistory .historyDetail{overflow:hidden}
+.botHistory .historyRounds{flex:1}
+.botHistory header{flex-wrap:wrap}
+.botHistory .replyAuthor .roleAvatar{flex:none}
+@media(width < 1024px){.macWindow dialog.botHistory.embedded[open]{grid-column:1}}
 @media(max-width:800px){
   .botHistory .historyBody{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
   .botHistory .historyIndex{min-width:0;padding:9px;gap:6px}

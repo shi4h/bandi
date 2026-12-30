@@ -20,15 +20,15 @@
 .taskList .jobLink small{font-weight:400;font-size:11px;margin:4px 0;overflow-wrap:anywhere}
 .taskList .jobLink span{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 .agentCenter{grid-column:3/-1}
-.agentCenter .taskExplorer{overflow:auto;padding:22px;min-height:0;flex:1}
+.agentCenter .taskList.taskExplorer{overflow:auto;padding:22px;min-height:0;flex:1}
 .taskExplorer .btn[aria-pressed=true]{color:var(--accent-text);background:var(--pale);border-color:var(--accent-border)}
 .taskFilters{margin:14px 0 22px;gap:12px;flex-wrap:wrap}
 .taskFilters .fileSearch{margin:0;max-width:360px;flex:1;min-width:180px}
 .taskFilters>.row{width:265px;flex-shrink:0}
-.taskExplorer .jobLink{padding:14px;margin-bottom:7px;background:var(--bg-card);border-radius:10px;border:1px solid var(--line-strong)}
-.taskExplorer .jobLink:hover{background:var(--pale);border-color:var(--accent-border)}
-.taskExplorer .jobLink span{font-size:14px;line-height:1.55;margin:8px 0;font-weight:550}
-.taskExplorer .jobLink small{color:var(--ink-secondary);font-size:12px}
+.taskList.taskExplorer .jobLink{padding:14px;margin-bottom:7px;background:var(--bg-card);border-radius:10px;border:1px solid var(--line-strong)}
+.taskList.taskExplorer .jobLink:hover{background:var(--pale);border-color:var(--accent-border)}
+.taskList.taskExplorer .jobLink span{font-size:14px;line-height:1.55;margin:8px 0;font-weight:550}
+.taskList.taskExplorer .jobLink small{color:var(--ink-secondary);font-size:12px}
 .taskColumns{display:grid;grid-template-columns:repeat(5,minmax(182px,1fr));gap:10px;overflow:auto;min-height:calc(100% - 118px)}
 .taskColumns>section{background:var(--bg-card-subtle);border-radius:12px;padding:10px;min-width:0}
 .taskColumns h4{margin:4px 4px 16px;font-size:13px}
@@ -118,8 +118,11 @@ dialog.codePreview{width:min(900px,90vw);height:fit-content;max-height:85vh;marg
 .macWindow .agentDesk .top>.flex{min-width:95px}
 .macWindow .agentDesk .bottom{padding-inline:clamp(12px,2vw,32px)}
 .macWindow .agentDesk .agentMeta{flex-wrap:wrap}
+.macWindow .mentionChoices{max-height:145px;overflow:auto;gap:5px}
+.macWindow .mentionChoices button{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.macWindow .taskReport summary{cursor:pointer;color:var(--accent-text)}
 .macWindow .agentDesk .mobileJobs,.macWindow .closePane{display:none}
-.inspectorTop .collapseInspector{margin-left:auto;align-self:stretch;padding:4px 6px}
+.inspectorTop .collapseInspector{margin-left:auto;padding:4px 6px}
 .collapseInspector:hover{background:var(--bg-hover)}
 .sourceList .restoreInspector{flex:none;margin:6px 10px;gap:8px;min-height:32px}
 @media(width >= 1024px){
@@ -152,3 +155,144 @@ dialog.codePreview{width:min(900px,90vw);height:fit-content;max-height:85vh;marg
 .commandPalette button small{flex:none;max-width:40%;overflow-wrap:anywhere}
 .commandPalette button .palettePath{width:100%;max-width:100%;white-space:pre-wrap}
 .commandPalette button[aria-selected=true]{background:var(--sidebar-active);color:var(--accent-text)}
+
+/* 工作台令牌从已确认的 OnCue 原型取值。作用域包含同页弹窗与原生标题栏。 */
+.page:has(>.macWindow){
+  --cue-title:18px;
+  --cue-top:66px;
+  --cue-space:16px;
+  --cue-blue:#316acf;
+  --canvas-bg:#f7f7fa;
+  --sidebar-bg:#f1f1f5;
+  --card-bg:#fff;
+  --ink:#23232b;
+  --ink-secondary:#565665;
+  --dim:#696978;
+  --hairline:#e1e1e9;
+  --hairline-strong:#dcdce6;
+  --sidebar-hover:#27233f09;
+  --sidebar-active:#27233f10;
+  --accent:#6a50ca;
+  --action-fill:#6953cd;
+  --cue-button-ink:white;
+  --green:#0c7857;
+  --danger:#c13849;
+  --amber:#a9540f;
+  --shadow-card:0 3px 8px #24233405,0 1px 3px #2423340c;
+  --inspector-width:394px;
+  --inspector-bg:var(--canvas-bg);
+  --grouped-bg:var(--sidebar-bg);
+  --bg-shell:var(--canvas-bg);
+  --bg-canvas:var(--canvas-bg);
+  --bg-card:var(--card-bg);
+  --bg-card-subtle:var(--sidebar-bg);
+  --bg-input:var(--card-bg);
+  --bg-input-soft:var(--sidebar-hover);
+  --bg-modal:var(--card-bg);
+  --bg-picker:var(--card-bg);
+  --bg-hover:var(--sidebar-hover);
+  --bg-active:var(--sidebar-active);
+  --bg-bubble-user:color-mix(in srgb,var(--accent) 12%,var(--canvas-bg));
+  --accent-text:var(--accent);
+  --accent-border:color-mix(in srgb,var(--accent) 48%,var(--hairline));
+  --action-hover:color-mix(in srgb,var(--action-fill) 95%,black);
+  --pale:color-mix(in srgb,var(--accent) 12%,transparent);
+  --line:var(--hairline);
+  --line-strong:var(--hairline-strong);
+  --amber-bg:color-mix(in srgb,var(--amber) 12%,transparent);
+  --danger-bg:color-mix(in srgb,var(--danger) 12%,transparent);
+  color:var(--ink);
+  font:14px/1.5 Inter,-apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;
+}
+html[data-theme="dark"] .page:has(>.macWindow){
+  --cue-blue:#85adff;
+  --canvas-bg:#141417;
+  --sidebar-bg:#19191d;
+  --card-bg:#212126;
+  --ink:#f4f4f6;
+  --ink-secondary:#b3b3be;
+  --dim:#9999a6;
+  --hairline:#303036;
+  --hairline-strong:#393940;
+  --sidebar-hover:#ffffff09;
+  --sidebar-active:#ffffff11;
+  --accent:#ad9cff;
+  --action-fill:#d4cbff;
+  --cue-button-ink:#261f42;
+  --green:#5ed3a6;
+  --danger:#ff888e;
+  --amber:#ffb469;
+  --shadow-card:0 3px 6px #07071119,0 1px 2px #07071124;
+}
+.page:has(>.macWindow)>.bar{background:var(--sidebar-bg);border-bottom:1px solid var(--line)}
+.page:has(>.macWindow)>.bar .brand,.page:has(>.macWindow)>.bar .brand+.vline{display:none}
+.page:has(>.macWindow)>.bar:has(~.macWindow .boardTools) .themeBtn[aria-label="切换浅色或深色主题"]{display:none}
+.page:has(>.macWindow) :is(button.btn.primary,button.send):is(:enabled,:disabled){color:var(--cue-button-ink);font-weight:600}
+.page:has(>.macWindow) dialog{color:var(--ink);background-color:var(--bg-card);border-color:var(--line-strong)}
+.macWindow .agentDesk .top{min-height:var(--cue-top);padding:10px var(--cue-space);gap:6px}
+.macWindow .agentDesk .top>.flex{gap:8px}
+.macWindow .agentDesk .top>.flex img{display:none}
+.macWindow .agentDesk .top .tag{max-width:min(140px,52%);overflow:hidden;text-overflow:ellipsis}
+.macWindow .agentDesk .top>.row:last-child{margin-left:auto}
+.macWindow .agentDesk .top .topAction{white-space:nowrap;padding-inline:7px}
+.macWindow .agentDesk .feed{padding-inline:clamp(16px,2.3vw,35px)}
+.macWindow .agentDesk .history{padding:24px 0}
+.macWindow .agentDesk .agentJob+.agentJob{margin-top:28px}
+.macWindow .agentJob .user{border-radius:14px 14px 4px 14px;padding:11px 15px;line-height:1.75;max-width:90%}
+.macWindow .agentJob .userBadge{font-size:11px;border-radius:50%}
+.macWindow .agentJob .agentMeta{min-height:33px;line-height:1.6;color:var(--ink-secondary);gap:6px 9px}
+.macWindow .agentJob .agentMeta b{font-size:14px;color:var(--ink)}
+.macWindow .agentJob .agentMeta .link{font-size:12px}
+.macWindow .agentJob .msg{font-size:14px;line-height:1.75}
+.macWindow .agentJob .msg:not(:empty){margin-top:10px}
+.macWindow .agentJob .jobFoot{margin-top:12px}
+.macWindow .agentJob :is(.assignment,.taskReport){background:var(--bg-card);border:1px solid var(--line-strong);border-radius:12px;box-shadow:var(--shadow-card);padding:var(--cue-space);margin:12px 0;overflow-wrap:anywhere}
+.macWindow .agentJob :is(.assignment,.taskReport)>.spread{flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.macWindow .agentJob :is(.assignment,.taskReport)>.spread>span{font-size:12px;color:var(--accent-text)}
+.macWindow .agentJob :is(.assignment,.taskReport)>p{font-size:13px;color:var(--ink-secondary);line-height:1.75;white-space:pre-wrap;margin:7px 0}
+.macWindow .agentJob :is(.assignment,.taskReport)>p b{color:var(--ink)}
+.macWindow .agentJob .assignment>small{display:block;margin-top:5px}
+.macWindow .agentJob .assignment>.row{flex-wrap:wrap;gap:13px;margin-top:14px}
+.macWindow .agentJob .assignment>.row>.btn:first-child{background:var(--action-fill);color:var(--cue-button-ink);border-color:var(--action-fill)}
+.macWindow .agentJob .taskReport>h3{font-size:15px;line-height:1.6;margin:12px 0}
+.macWindow .agentJob .taskReport>details{padding-top:10px;margin-top:12px;border-top:1px solid var(--line)}
+.macWindow .agentJob .taskReport>details .msg{color:var(--ink)}
+.macWindow .agentDesk .bottom{max-height:55%;overflow:auto;scrollbar-width:thin}
+.macWindow .agentDesk .compose{border-radius:15px;background:var(--bg-card);box-shadow:var(--shadow-card);padding:12px 14px 10px}
+.macWindow .agentDesk .compose:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--pale)}
+.macWindow .send{border-radius:9px;width:33px;height:33px;flex:none}
+.macWindow .send:disabled{background:var(--action-fill);opacity:.44}
+.macWindow .agentDesk .taskContext{gap:8px;flex-wrap:wrap}
+.macWindow .taskContext strong{min-width:72px}
+.macWindow .agentTools summary{font-weight:500}
+.macWindow .agentDesk select{border-radius:7px;max-width:min(160px,70vw);overflow:hidden;text-overflow:ellipsis}
+.macWindow .agentDesk .composeFooter .row:last-child{margin-left:auto}
+.macWindow .agentDesk .agentWelcome button{box-shadow:var(--shadow-card)}
+.macWindow .inspectorTop{min-height:var(--cue-top);padding:10px 12px;gap:4px}
+.macWindow .inspectorTop button{padding:4px 8px}
+.macWindow .inspectorTop button[aria-pressed=true]{color:var(--accent-text);background:var(--pale);box-shadow:none}
+.macWindow .inspectorTop button:not(:disabled):hover{background:var(--bg-hover)}
+.macWindow .inspectorBody{padding:var(--cue-space);scrollbar-width:thin}
+.macWindow .inspectorBody .detailCard{background:var(--bg-card);border-color:var(--line);box-shadow:var(--shadow-card);border-radius:12px}
+.macWindow .inspectorBody h3{color:var(--ink)}
+.macWindow .sourceList:has(.cueNav){backdrop-filter:none;background:var(--sidebar-bg)}
+.macWindow .sourceList .restoreInspector{justify-content:center;border:1px solid var(--line-strong);background:var(--bg-card)}
+.macWindow:has(.boardTools[data-reduced=true]) *{transition:none!important;animation:none!important}
+@media(width < 1024px){
+  .macWindow .sourceList.open,.macWindow .inspector:has(.closePane){box-shadow:0 0 0 100vw #10101a55,0 12px 35px #0003}
+  .macWindow .sourceList.open>.closePane{align-self:flex-end;margin:6px 8px -37px;z-index:1}
+  .macWindow .sourceList.open .cueBrand{min-height:56px}
+}
+@media(max-width:540px){
+  .page:has(>.macWindow){--cue-space:12px;--cue-title:16px}
+  .macWindow .agentCenter>.top{padding:8px 10px;height:auto;flex-wrap:wrap;row-gap:4px}
+  .macWindow .agentDesk .top>.row:last-child{gap:1px;justify-content:flex-end}
+  .macWindow .agentDesk .top .topAction{font-size:12px;padding:5px}
+  .macWindow .agentDesk .top>.row:last-child{display:contents}
+  .macWindow .agentDesk .top .boardTools{margin-left:auto}
+  .macWindow .agentDesk .top::after{content:'';order:1;flex-basis:100%;height:0}
+  .macWindow .agentDesk .top>.row:last-child .topAction{order:2}
+  .macWindow .agentDesk .top{row-gap:0}
+  .macWindow .agentDesk .compose{padding:9px 10px}
+  .macWindow .agentDesk .hint{font-size:11px}
+}

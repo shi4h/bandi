@@ -1,4 +1,5 @@
 import type {PolicySnapshot} from './policy'
+import {memoryCommand,type MemoryView,type MemoryUse} from './projectMemory'
 import type {VerificationState} from './verification'
 import type {Action,Authorization,Quotes} from './authorization'
 import {z} from 'zod'
@@ -11,6 +12,7 @@ export const modelRoute=z.strictObject({engine:z.enum(['',...cliEngines]),
   model:z.string().trim().max(100).regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]*)*)?$/)})
   .refine(route=>!!route.engine||!route.model)
 export const agentPolicy=z.strictObject({
+  roles:z.partialRecord(z.enum(Object.keys(agentRoles) as (keyof typeof agentRoles)[]),modelRoute).optional(),
   permission:z.enum(['read','ask','edit']),memory:z.string().max(6000),review:z.boolean(),test:z.boolean(),
   fixes:z.int().min(0).max(2),interval:z.enum(['off','hourly','daily']),schedule:z.string().trim().max(2000),
   skill:z.string().max(2000),mcp:z.boolean(),compact:z.boolean().optional(),parallel:z.boolean().optional(),handoff:z.boolean().optional()
@@ -18,15 +20,24 @@ export const agentPolicy=z.strictObject({
 export type AgentPolicy=z.infer<typeof agentPolicy>
 export const defaultPolicy:AgentPolicy={permission:'ask',memory:'',review:true,test:true,fixes:1,interval:'off',schedule:'',skill:'',mcp:false,compact:true,parallel:true,handoff:true}
 const project=z.uuid(),job=z.uuid()
+// 只接受四项可读建议。执行范围、角色、授权和版本均由宿主另行绑定。
+const advice=z.string().trim().min(1).max(1200)
+export const proposalBody=z.strictObject({goal:advice,logic:advice,scope:advice,acceptance:advice})
+export type ProposalBody=z.infer<typeof proposalBody>
+export type ProposalRecord={version:number;status:'drafting'|'pending'|'confirmed'|'superseded'|'cancelled';
+  role:'development'|'docs'|'test';permission:AgentPolicy['permission'];worktree:boolean;body?:ProposalBody;execution?:string}
 export const agentCommand=z.discriminatedUnion('kind',[
+  memoryCommand,
   z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional()}),
   z.strictObject({kind:z.literal('finish'),project,taskId:job,latest:job,closed:z.boolean()}),
   z.strictObject({kind:z.literal('control'),job,action:z.enum(['pause','resume','retry','cancel','raise','normal'])}),
   z.strictObject({kind:z.literal('forget'),project}),
   z.strictObject({kind:z.literal('dispatch'),job,assignment:z.uuid()}),
+  z.strictObject({kind:z.literal('proposal'),project,taskId:job,job,version:z.int().positive(),action:z.enum(['confirm','cancel'])}),
   z.strictObject({kind:z.literal('save'),project,policy:agentPolicy}),
   z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto',...dispatchRoles]),
     reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),unfocused:z.literal(true).optional(),
+    plan:z.literal(true).optional(),manual:z.literal(true).optional(),
     fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
     permission:agentPolicy.shape.permission,review:z.boolean(),test:z.boolean()}),
   z.strictObject({kind:z.literal('stop'),job}),
@@ -51,6 +62,9 @@ export type ProjectSummary={tasks?:LedgerTask[];project:string;name:string;count
 export type ReplySection={role:string;engine:string;model:string;created:number;start:number;end:number}
 export type Job={authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
   replies?:ReplySection[];
+  plan?:boolean;planPermission?:AgentPolicy['permission'];proposal?:ProposalRecord;
+  confirmedPlan?:{job:string;version:number;body:ProposalBody;execution:string};
+  memoryUse?:MemoryUse;added?:number;removed?:number;deliveryRequest?:{actions:string;offset:number};
   manager?:boolean;sourceQuestion?:string;assignments?:Assignment[];source?:'user'|'assignment'|'schedule';
   engine:string;model:string;state:'queued'|'paused'|'cancelled'|'running'|'ended'|'failed'|'stopped'|'interrupted'|'attention';phase:string;
   priority?:boolean;finished?:number;replayable?:boolean;started?:boolean;resumed?:boolean;retryOf?:string;
@@ -58,10 +72,12 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
 export type AgentTask={id:string;project:string;title:string;tree?:string;choice?:TurnChoice;latest:string;rounds:number;
+  proposal?:boolean;
+  role?:string;engine?:string;added?:number;removed?:number;
   status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
 export type AgentView={jobs:Job[];tasks?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
-  next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
-export type AgentReply={view?:AgentView;replacement?:Assignment;error?:string;file?:string;accepted?:boolean;target?:string;project?:string}
+  pendingMemory?:Record<string,number>;running?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
+export type AgentReply={memory?:MemoryView;view?:AgentView;replacement?:Assignment;error?:string;file?:string;accepted?:boolean;target?:string;project?:string}
 
 /** 按 jobs（回合快照数组）的顺序返回回合与审批配对列表。merge（boolean）只合并同一回合内同一请求的重复提醒。 */
 export function approvalNotices<T extends Pick<Job,'id'|'approvals'>>(jobs:T[],merge:boolean) {
@@ -74,6 +90,13 @@ export function approvalNotices<T extends Pick<Job,'id'|'approvals'>>(jobs:T[],m
     notices.push({job,approval})
   }
   return notices
+}
+
+/** 判断 text（草稿字符串）是否提及 name（项目名字符串）。direct 为 true 时只认句首点名，保留英文单词边界。 */
+export function mentionsProject(text:string,name:string,direct=false) {
+  const literal=name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
+  const prefix=direct?/^(?:请|我想|帮我|麻烦|看看|分析|了解|检查|查看|切换到|切到|打开|优化|修复|一下|项目|\s)*/:/(?:^|[^a-z0-9_-])/
+  return new RegExp(prefix.source+literal+'(?=$|[^a-z0-9_-])','i').test(text)
 }
 
 /** 从 text（string，需求）开头移除 project（string，可选项目名），返回用于识别任务的正文。 */

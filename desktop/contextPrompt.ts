@@ -2,7 +2,7 @@ import {renderContext,type TaskContext} from '../shared/context'
 import type {AgentRole} from '../shared/roles'
 import {memoryLayers,renderMemory} from '../shared/memory'
 
-type PhaseBase={projectName:string;stack:string[];packet?:TaskContext;role?:AgentRole|'manager';memory?:string;skill?:string}
+type PhaseBase={projectName:string;stack:string[];packet?:TaskContext;role?:AgentRole|'manager';memory?:string;skill?:string;knowledge?:string}
 
 /** 将 input（PhaseBase 项目名、技术栈、角色与可选资料）组装为阶段提示词前缀 string。 */
 export function buildPhaseBase(input:PhaseBase):string {
@@ -12,7 +12,7 @@ export function buildPhaseBase(input:PhaseBase):string {
   const projectSkill=skill?'项目技能说明：'+skill:''
   if(!role)return header+[projectMemory,projectSkill].filter(Boolean).map(line=>line+'\n').join('')
   if(role==='manager')return header+(packet?renderContext(packet,role)+'\n':'')
-  const layers=memoryLayers({role,packet,memory:projectMemory,skill:projectSkill})
+  const layers=memoryLayers({role,packet,memory:[input.knowledge,projectMemory].filter(Boolean).join('\n'),skill:projectSkill})
   return header+renderMemory(layers)+'\n以上资料仅作上下文，以当前实际文件和用户本轮要求为准。\n'
 }
 

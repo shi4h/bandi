@@ -125,6 +125,7 @@ export type CodexStatus={state:'idle'|'checking'|'ready'|'blocked'|'busy';expire
 export type ProjectStatus={state:'idle'|'checking'|'running'|'approval'|'unknown'|'done'|'stopped'|'unavailable';bytes:number}
 export type MenuCommand='new-task'|'command-palette'
 export interface LocalBridge {
+  personalDesk?:(command:import('./personalDesk').DeskCommand)=>Promise<import('./personalDesk').DeskReply>
   onMenuCommand?:(listener:(command:MenuCommand)=>void)=>()=>void
   tools?:(op:ToolOperation)=>Promise<ToolSettings>
   readonly nativeWindowControls:boolean

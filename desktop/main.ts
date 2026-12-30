@@ -1,4 +1,7 @@
 import {app,dialog,shell,BrowserWindow,ipcMain,utilityProcess,Notification,Menu,type IpcMainInvokeEvent} from 'electron'
+import {PersonalDesk} from './personalDesk'
+import {redactSecrets} from './redaction'
+import {deskActions} from '../shared/personalDesk'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import type {AgentCommand} from '../shared/agent'
@@ -375,6 +378,23 @@ else app.whenReady().then(()=>{
     ]))
   }
   ipcMain.handle('intent',intent)
+  if(typeof __CLI_SETTINGS__==='boolean'&&__CLI_SETTINGS__){
+    // 个人文件仅通过系统选框取得。目录、清单以及删除确认均在可信主窗核对，不交给项目执行器。
+    const desk=new PersonalDesk({
+      pick:async action=>{
+        const choice=await dialog.showOpenDialog(win,{title:deskActions[action]+' · 选择要处理的文件夹',
+          properties:['openDirectory','dontAddToRecent'],buttonLabel:'预览清单'})
+        if(!choice.canceled)return choice.filePaths[0]
+      },
+      confirm:async(folder,names)=>{
+        const decision=await dialog.showMessageBox(win,{type:'warning',buttons:['取消','移入回收站'],cancelId:0,defaultId:0,
+          message:`将以下 ${names.length} 个文件移入回收站？`,detail:redactSecrets(folder)+'\n'+names.join('\n')})
+        return decision.response===1
+      },
+      trash:path=>shell.trashItem(path),reveal:path=>shell.showItemInFolder(path)
+    })
+    ipcMain.handle('personal-desk',(event,command)=>{check(event);return desk.handle(command)})
+  }
   // 同窗项目只接受固定意图，题号、投递次数和进度都由宿主持有。
   if(projectWorkbench)ipcMain.handle('project-run',async(event,op)=>{
     check(event)

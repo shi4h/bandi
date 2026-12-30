@@ -76,6 +76,8 @@ export function useWorkspace() {
   const [questions,setQuestions]=useState('')
   const [recentProject,setRecentProject]=useState('')
   const [taskCenter,setTaskCenter]=useState(false)
+  // 项目独立页与主会话使用不同订阅。仅携带一次导航意图，目标仍由新视图核对。
+  const boardJump=useRef<{view:'chat'|'members'|'board'|'pending';project?:string;task?:string;memory?:string}|undefined>(undefined)
   const [history,setHistory]=useState<HistoryPage>({items:[]})
   const [error,setError]=useState('')
   const [reason,setReason]=useState('')
@@ -254,9 +256,9 @@ export function useWorkspace() {
     finally {if (id===generation.current) {setBusy(false);setSwitching(false)}}
   }
 
-  /** 保存当前草稿后添加本地目录，或移除 projectId（可选 string）对应的项目。
-   * 返回 Promise<boolean>，仅在明确收到目标会话后重订阅，取消选框时保留原页面。 */
-  async function changeProject(projectId?:string):Promise<boolean> {
+  /** 保存当前草稿后添加本地目录，或移除 projectId（可选 string）对应的项目。added（可选回调）
+   * 让工作台从主会话继续使用刚绑定的项目编号。返回 Promise<boolean>，取消选框时保留原页面。 */
+  async function changeProject(projectId?:string,added?:(id:string)=>void):Promise<boolean> {
     if(!active.current||busy||error||switching)return false
     setBusy(true)
     setSwitching(true)
@@ -276,7 +278,15 @@ export function useWorkspace() {
         throw Error(messages[result.error]??'项目操作失败，请重新打开工作台。')
       }
       if(!result.openChatId||result.viewId!==view.viewId)return false
-      await open(undefined,result.openChatId)
+      if(!projectId&&added&&data?.chats[0]) {
+        // 只采用系统选框成功后宿主返回的项目。独立项目页跨订阅后由最近项目接续。
+        const project=result.openChatId
+        await open(undefined,data.chats[0].chatId)
+        if(active.current?.chatId!==data.chats[0].chatId)return false
+        if(data.project||!draft?.body.trim())setRecentProject(project)
+        setQuestions('')
+        added(project)
+      }else await open(undefined,result.openChatId)
       return true
     } finally {
       if(id===generation.current){setBusy(false);setSwitching(false)}
@@ -518,7 +528,7 @@ export function useWorkspace() {
     return ()=>window.removeEventListener('beforeunload',guard)
   },[data?.pending])
   return {data,card,history,readHistory,error,incompatible:error===incompatible,busy,switching,open,run,draft,update,
-    agent,changeProject,projectPaths,questions,setQuestions,recentProject,taskCenter,setTaskCenter,
+    agent,changeProject,projectPaths,questions,setQuestions,recentProject,taskCenter,setTaskCenter,boardJump,
     mainChat:!!window.bandi.tools && (!!data?.project||data?.title==='主会话'),
     sending:sending||!!queued,saving:saving.current,
     dirty:!!edit,reason,setReason,review,delivery,send,running,closeReview:()=>{setReview(undefined);setReason('')}}

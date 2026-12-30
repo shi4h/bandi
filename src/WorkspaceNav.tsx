@@ -1,6 +1,10 @@
-import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
-import {Bell,ChevronRight,Folder,History,LayoutList,LogOut,MessageSquare,Plus,Search,Users,X} from 'lucide-react'
-import {turnHint,type AgentTask} from '../shared/agent'
+import {useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
+import {Bell,BookOpen,ChevronRight,Columns3,Ellipsis,Folder,History,LayoutGrid,LayoutList,List,LogOut,MessageSquare,Plus,Search,SlidersHorizontal,Trash2,Users,X} from 'lucide-react'
+import {agentRoles,turnHint,type AgentPolicy,type AgentTask,type Job} from '../shared/agent'
+import type {ToolSettings} from '../shared/local'
+import {boardTasks,projectTone,stageOwner,type BoardTask,type BoardView} from './boardTasks'
+import {RoleAvatar,roleLabel} from './RoleAvatar'
+import {projectChoices,projectLabel} from './CommandPalette'
 import type {Chat} from '../desktop/records'
 import type {OrgView} from '../shared/org'
 import type {InboxDesk} from './useInbox'
@@ -10,7 +14,12 @@ import './workspaceNav.css'
 
 type Scopes=OrgView['scopes']
 type Binding={view:OrgView,busy:boolean,select:(id:string)=>void}
-type SourceList={tasks:AgentTask[];current?:string;open:(task:AgentTask)=>void;history:()=>void}
+type SourceList={
+  tasks:AgentTask[];current?:string;open:(task:AgentTask)=>void;history:()=>void
+  view?:BoardView;project?:string;jobs?:Job[];tools?:ToolSettings
+  pendingMemory?:Record<string,number>;projectRoles?:AgentPolicy['roles'];onAdded?:(id:string)=>void;historyOpen?:boolean;onCenter?:()=>void
+  onMemory?:(project:string)=>void;onTeam?:()=>void;onView?:(view:BoardView,project?:string)=>void
+}
 export type RenderNav=(binding?:Binding,source?:SourceList)=>ReactNode
 type Props={
   scopes:Scopes,active?:string,busy:boolean,select:(id:string)=>void,query:string
@@ -65,8 +74,14 @@ function ScopeLinks({scopes,select,busy,active,query}:Props) {
 // 位置只属于当前窗口的导航。切换中栏时保留左侧滚动位置，不将其他项目的表单或输入留在页面上。
 let lastTop=0
 
-/** 主窗采用 Mira 极窄图标轨（#efeff0）+ 搜索筛选列表（#f7f7f8）+ 左下角白色状态底卡结构。 */
+/** 用 props（Menu，宿主导航与可选任务来源）返回本机工作台或原会话导航。 */
 export function WorkspaceNav(props:Menu) {
+  if(props.source?.onView)return <WorkbenchNav {...props} source={props.source}/>
+  return <ChatNav {...props}/>
+}
+
+/** 依据 props（Menu，个人及组织范围）返回原会话、组织页的搜索和快捷入口。 */
+function ChatNav(props:Menu) {
   const {busy,chats,chatId,openChat,scopes,active,select,home,showHome,overview,returning}=props
   const root=useRef<HTMLElement>(null)
   const [query,setQuery]=useState('')
@@ -240,4 +255,187 @@ export function WorkspaceNav(props:Menu) {
       </div>
     </nav>
   </>
+}
+
+const shortcuts=[['board','项目看板',Columns3],['chat','主会话',MessageSquare],['members','成员队列',List],['pending','待我确认',Bell]] as const
+
+/** 用 label（string，本机项目显示名）、pending（可选 number，记忆候选数）、disabled（boolean）和三个操作回调渲染项目菜单。
+ * 浏览器负责弹层的外围点击与 Esc 关闭。调用回调前收起菜单，防止关闭弹层把焦点从新窗口夺走。 */
+function ProjectMenu({label,pending=0,disabled,open,memory,remove}:{label:string;pending?:number;disabled:boolean;open:()=>void;memory?:()=>void;remove:()=>void}) {
+  const id=useId()
+  const menu=useRef<HTMLDivElement>(null)
+  const hint=pending>0?pending+' 条记忆待确认':undefined
+  /** 先恢复触发按钮的焦点，再执行 action（无参回调，已绑定稳定项目编号）。 */
+  function choose(action:()=>void) {
+    menu.current?.hidePopover()
+    action()
+  }
+  return <>
+    <button className="projectMore boardIcon" aria-label={label+' 项目操作'} aria-description={hint} title={hint??'项目操作'} aria-haspopup="menu"
+      disabled={disabled} popoverTarget={id}><Ellipsis/>{hint&&<small aria-hidden="true">{pending}</small>}</button>
+    <div id={id} ref={menu} role="menu" className="projectMenu" aria-label={label+' 项目操作'} popover="auto"
+      onToggle={event=>{if(event.newState==='open')menu.current?.querySelector('button')?.focus()}}
+      onKeyDown={event=>{
+        if(event.key==='Escape')event.stopPropagation()
+        if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return
+        event.preventDefault()
+        const buttons=[...event.currentTarget.querySelectorAll('button')]
+        const index=buttons.indexOf(document.activeElement as HTMLButtonElement)
+        const next=event.key==='ArrowDown'?index+1:index-1
+        const target=event.key==='Home'?0:event.key==='End'?buttons.length-1:(next+buttons.length)%buttons.length
+        buttons[target].focus()
+      }}>
+      {memory&&<button role="menuitem" aria-description={hint} className="row" onClick={()=>choose(memory)}><BookOpen/>管理灵魂与记忆</button>}
+      <button role="menuitem" className="row" onClick={()=>choose(open)}><Folder/>打开项目会话</button>
+      <hr/>
+      <button role="menuitem" className="row remove" title="移除关联并关闭定时检查，保留磁盘文件" onClick={()=>choose(remove)}><Trash2/>移除项目</button>
+    </div>
+  </>
+}
+
+/** 按 rows（BoardTask[]，所选项目的任务）显示在手职责。source（SourceList）提供本机配置、管理及打开任务回调，busy（boolean）表示切换中。 */
+function TeamGroup({rows,source,busy}:{rows:BoardTask[];source:SourceList;busy:boolean}) {
+  const [expanded,setExpanded]=useState(false)
+  const members=Object.keys(agentRoles) as (keyof typeof agentRoles)[]
+  const current=rows.filter(row=>row.column!=='已完成'&&!['已取消','已停止'].includes(row.task.status))
+  // 独立项目页可见在途回合但没有全局任务索引，仍要展示实际工作中的成员。
+  const running=source.jobs?.filter(job=>job.state==='running'&&!job.approvals.length&&(!source.project||job.project===source.project))
+    .map(job=>({...job,...stageOwner(job)}))??[]
+  const active=[...new Set([
+    ...current.filter(row=>row.column==='执行中').map(row=>row.member),
+    ...running.map(job=>roleLabel(job.role))
+  ])]
+  const id=useId()
+  return <section className="cueSection teamGroup">
+    <div className="spread">
+      <button className="row cueToggle" aria-label="我的班底" aria-expanded={expanded} aria-controls={id} onClick={()=>setExpanded(!expanded)}>
+        我的班底 <small>{members.length}</small><ChevronRight/>
+      </button>
+      {source.onTeam&&<button className="row cueManage" aria-label="班底管理" aria-haspopup="dialog" disabled={busy} onClick={source.onTeam}>
+        <SlidersHorizontal/>管理</button>}
+    </div>
+    {!expanded&&<button className="teamSummary spread" aria-label="展开班底" onClick={()=>setExpanded(true)}>
+      <span className="row">{(active.length?active:Object.values(agentRoles)).slice(0,3).map(member=><RoleAvatar key={member} role={member} size={29}/>)}</span>
+      <small>{active.length?active.length+' 人工作中':'当前空闲'}</small>
+    </button>}
+    <div id={id} hidden={!expanded}>{expanded&&members.map(role=>{
+      const member=agentRoles[role]
+      const owned=current.filter(row=>row.member===member)
+      const entry=owned.find(row=>row.column==='执行中')??owned[0]
+      const job=running.find(item=>roleLabel(item.role)===member&&(!entry||item.taskId===entry.task.id&&item.project===entry.task.project))
+      const route=source.projectRoles?.[role]??source.tools?.roles[role]
+      const configured=route?.engine||source.tools?.choice
+      const engine=job?.engine||entry?.engine||configured||'自动'
+      const unavailable=!job&&!entry&&configured&&configured!=='relay'&&!source.tools?.versions[configured]
+      const idle=unavailable?'未检测到客户端':route?.model||'空闲'
+      const detail=job?.phase||(entry?entry.task.status+' · '+entry.task.title:idle)
+      const model=job?.model||(!entry&&route?.model)
+      const title=[engine,model,detail!==model&&detail].filter(Boolean).join(' · ')
+      return <button className="teamMember row" key={role} disabled={busy||!entry&&!source.onTeam} title={title}
+        onClick={()=>entry?source.open(entry.task):source.onTeam?.()}>
+        <RoleAvatar role={member}/><span className="flex"><span className="spread"><b>{member}</b><small>{engine}</small></span>
+          <small className={unavailable?'warm':''}>{detail}</small></span>
+      </button>
+    })}</div>
+  </section>
+}
+
+/** 返回常驻导航。props（Menu 与 SourceList）中的目录、回合及任务均来自当前工作空间，菜单按聊天编号寻址。
+ * 项目行筛选看板；进入独立项目走原会话切换，以保留草稿保存和订阅核验。 */
+function WorkbenchNav(props:Menu&{source:SourceList}) {
+  const {source,chats,scopes,busy,openChat,home,showHome}=props
+  const {tasks,jobs=[],project='',view='chat',onView}=source
+  const [folded,fold]=useState(false)
+  const [problem,setProblem]=useState('')
+  const projects=projectChoices(chats)
+  const primary=chats[0]
+  const personal=scopes.find(scope=>scope.kind==='personal')
+  const {rows,decisions,requests}=boardTasks(tasks,jobs)
+  const scoped=project?rows.filter(row=>row.task.project===project):rows
+  const pending=decisions.filter(row=>!project||row.task.project===project).length+
+    requests.filter(row=>!project||row.job.project===project).length
+  const byProject=new Map<string,AgentTask[]>()
+  for(const task of tasks) {
+    const group=byProject.get(task.project)??[]
+    group.push(task)
+    byProject.set(task.project,group)
+  }
+  const locked=busy||!!props.lockedChat
+  const listing=view==='chat'?'board':view
+  const activeView=props.center||source.historyOpen?undefined:view
+  const id=useId()
+  const projectList=useRef<HTMLDivElement>(null)
+  useLayoutEffect(()=>{
+    projectList.current?.querySelector('.localProject .active')?.scrollIntoView({block:'nearest'})
+  },[project,projects.size,folded])
+  /** 添加目录或按 target（可选 string，项目编号）调用原宿主移除确认。取消时保持订阅和筛选。 */
+  async function changeProject(target?:string) {
+    setProblem('')
+    try {
+      await props.changeProject(target)
+      if(!target)fold(false)
+    }catch(error){setProblem(error instanceof Error?error.message:'项目操作失败，请重试。')}
+  }
+  return <nav className="side col workspaceNav cueNav" aria-label="工作空间">
+    <div className="cueBrand row"><span aria-hidden="true">{[0,60,120,180,240,300].map(angle=><i key={angle} style={{transform:'rotate('+angle+'deg)'}}/>)}</span>OnCue</div>
+    <div className="cueNavMain">
+      {shortcuts.map(([target,label,Icon])=><button key={target} className={'nav'+(activeView===target?' active':'')}
+        aria-label={label} aria-current={activeView===target?'page':undefined} disabled={busy}
+        onClick={()=>onView?.(target,target==='chat'?'':project)}>
+        <Icon/>{label}{target==='pending'&&<small className="pendingCount">{pending}</small>}
+      </button>)}
+      <button className={'nav'+(source.historyOpen?' active':'')} aria-current={source.historyOpen?'page':undefined} disabled={busy} onClick={source.history}><History/>Bot 对话记录</button>
+    </div>
+    <section className="cueSection" aria-label="项目">
+      <div className="spread">
+        <button className="row cueToggle" aria-expanded={!folded} aria-controls={id} onClick={()=>fold(!folded)}>项目<ChevronRight/></button>
+        <button className="row cueManage projectAdd" disabled={locked} onClick={()=>void changeProject()}><Plus/>添加项目</button>
+      </div>
+      {problem&&<p className="navEmpty warm" role="alert">{problem}</p>}
+      <div id={id} ref={projectList} hidden={folded} className="cueProjects">
+        <button className={'nav allProjects'+(!project?' active':'')} disabled={busy} aria-pressed={!project} aria-label="全部项目"
+          onClick={()=>onView?.(listing,'')}><LayoutGrid/><span className="flex">全部项目</span><small>{tasks.length}</small></button>
+        {[...projects].map(([key,choice])=>{
+          const label=projectLabel(choice)
+          const group=byProject.get(key)??[]
+          const current=group.filter(task=>!task.closed)
+          return <div className="cueProject" key={key}>
+            <div className="row localProject">
+              <button className={'nav flex'+(project===key?' active':'')} title={choice.path} disabled={busy}
+                aria-pressed={project===key} aria-label={label} onClick={()=>onView?.(listing,key)}>
+                <i className="repoDot" style={{background:projectTone(key)}}/><span className="flex">{choice.title}
+                  {choice.duplicate&&<small dir="rtl"><bdi dir="ltr">{choice.path}</bdi></small>}</span><small>{group.length}</small>
+              </button>
+              <ProjectMenu label={label} pending={source.pendingMemory?.[key]} disabled={locked} open={()=>openChat(key)} remove={()=>void changeProject(key)}
+                memory={source.onMemory?()=>source.onMemory?.(key):undefined}/>
+            </div>
+            {current.slice(0,3).map(task=><button key={task.id} className="sideItem" aria-pressed={activeView==='chat'&&source.current===task.id} disabled={busy}
+              title={task.title+' · '+task.status} onClick={()=>source.open(task)}>
+              <span className="statusDot" data-status={task.status} aria-label={task.status}/><span className="flex">{task.title}</span>
+            </button>)}
+            {current.length>3&&<button className="link moreTasks" disabled={busy} onClick={()=>onView?.('board',key)}>全部 {group.length} 项任务</button>}
+          </div>
+        })}
+      </div>
+    </section>
+    <TeamGroup source={source} rows={scoped} busy={busy}/>
+    <div className="cueSection cueNavExtra">
+      {primary&&props.showCenter&&<button className={props.center?"nav active":"nav"} disabled={locked} onClick={()=>{
+        source.onCenter?.()
+        props.showCenter?.(primary.chatId)
+      }}><LayoutList/>任务中心</button>}
+      {home&&<button className="nav" disabled={busy} onClick={showHome}><LayoutGrid/>工作总览</button>}
+      {home&&<button className="nav" disabled={busy} onClick={props.reminders}><Bell/>通知记录{props.unread>0&&<small>{props.unread}</small>}</button>}
+      {!!home?.view?.pending&&<button className="nav" disabled={busy||home.busy} onClick={home.next}>查看下一项<ChevronRight/></button>}
+      {window.bandi.projectRun&&<ProjectRun request={window.bandi.projectRun} visible/>}
+      <details><summary>资料与协作</summary>
+        {chats.filter(chat=>!chat.project&&chat!==primary).map(chat=><button className="nav" key={chat.chatId}
+          disabled={busy||!!props.lockedChat&&props.lockedChat!==chat.chatId} onClick={()=>openChat(chat.chatId)}>
+          <BookOpen/>{chat.title==='资料 Bot'?'资料整理':chat.title}</button>)}
+        {personal&&<button className="nav" disabled={busy} onClick={()=>props.select(personal.id)}><Users/>AI 组织</button>}
+        <ScopeLinks scopes={scopes} select={props.select} busy={busy} query=""/>
+        <button className="nav" disabled={busy} onClick={()=>void window.bandi.control('quit')}><LogOut/>退出应用</button>
+      </details>
+    </div>
+  </nav>
 }

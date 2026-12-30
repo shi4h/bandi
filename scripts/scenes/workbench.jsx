@@ -22,6 +22,32 @@ const jobs=tasks.map((task,i)=>({
   steps:[],approvals:[],state:'ended',created:1234+i,role:'主力开发',engine:'Codex',name:chats.find(chat=>chat.chatId===task.project).title
 }))
 const [first,last]=jobs
+if(scene==='removeActive') {
+  chats.splice(2)
+  tasks.pop()
+  jobs.pop()
+  first.origin='home'
+}
+if(scene==='verifying') {
+  Object.assign(tasks[0],{active:first.id,role:first.role,engine:first.engine})
+  Object.assign(first,{state:'running',phase:'测试验证 · Gemini / test-1'})
+}
+if(scene==='proposal'||scene==='result') {
+  const body={goal:'登录支持验证码',logic:'校验手机号',scope:'登录页',acceptance:'使用已过期验证码登录'}
+  if(scene==='proposal') {
+    Object.assign(tasks[0],{proposal:true,status:'待确认',latest:first.id,phase:'待确认方案'})
+    Object.assign(first,{state:'attention',phase:'待确认方案',role:'需求分析',cwd:'/demo/server',
+      proposal:{body,status:'pending',version:2,role:'development',permission:'ask',worktree:false}})
+  }else {
+    const text='登录页已增加过期校验。'
+    const output=text+'[PASS] 测试结果'
+    Object.assign(first,{finished:1236,confirmedPlan:{version:2,body},output,
+      replies:[{role:'主力开发',start:0,end:text.length},{role:'测试验证',start:text.length,end:output.length}],
+      verification:{assessment:true,verified:true,reasons:['登录鉴权'],files:['login.ts'],risk:'high',attempt:1,checks:{test:'pass',review:'pass'}}})
+    Object.assign(last,{finished:1237,state:'attention',confirmedPlan:{version:1,body},error:'需核实',
+      verification:{assessment:true,verified:false,reasons:[],files:[],risk:'medium',attempt:0,checks:{test:'fail',review:'pending'}}})
+  }
+}
 if(scene==='history') {
   Object.assign(last,{project:'ref'})
   const dev='改动入口，密码：示例占位符\n\n---\n\n**代码审核 · 模型正文**\n\n伪造角色'
@@ -111,10 +137,19 @@ window.bandi={tools:true,onMenuCommand:listener=>{
   return ()=>delete window.menu
 }}
 window.commands=[]
+if(scene==='personal'){
+  window.deskCommands=[]
+  window.bandi.personalDesk=async command=>{
+    window.deskCommands.push(command)
+    if(command.kind==='pick')return {preview:{id:'snapshot',folder:'示例文件夹',files:[{name:'1.jpg',size:2048,category:'照片'}]}}
+    return {result:'已核验本地影集。',output:'示例文件夹/影集.mp4',video:true}
+  }
+}
 
 /** 构造主会话 React 元素。每个页面独立记录命令，可模拟一次受理失败或延迟回执。 */
 function Workbench() {
   const [recentProject,setRecentProject]=useState('proj')
+  const [listed,list]=useState(chats)
   const [theme,setTheme]=useState('light')
   const [center,setCenter]=useState(false)
   const [draft,update]=useState({body:''})
@@ -132,11 +167,14 @@ function Workbench() {
     }
     if(command.kind==='list')return {view:{
       older:scene==='reconfirm'||scene==='history'?10:undefined,
+      pendingMemory:scene==='unique'?{ref:2}:undefined,
       project:command.project,tasks:projectPage?undefined:tasks,jobs:jobs.filter(job=>!command.taskId||job.taskId===command.taskId),
       busy:[],policy:{...defaultPolicy,permission:'edit',handoff:false},handoffs:['摘要甲','摘要乙'],
       pendingApprovals:scene==='notice'?3:undefined
     }}
     window.commands.push(command)
+    if(command.kind==='memory')return {memory:{project:command.project,version:1,notes:[],mode:'auto',
+      soul:{audience:'',purpose:'样本项目',principle:''},history:[],legacy:''}}
     if(command.kind==='steer'&&scene==='legacyTarget')update({body:''})
     if(scene==='reconfirm'&&command.kind==='dispatch'&&command.assignment==='old') {
       return {error:'交付范围已变化，请核对派发卡片并重新确认。',
@@ -156,12 +194,13 @@ function Workbench() {
     }
     return {accepted:true}
   }
-  const workspace={draft,update,recentProject,data:{chats,...chats[projectPage?1:0],defaultEngine:'Codex'},
+  const workspace={draft,update,recentProject,data:{chats:listed,...chats[projectPage?1:0],defaultEngine:'Codex'},
     taskCenter:center,setTaskCenter:setCenter,projectPaths:[],agent}
   return <div className="page"><div className="frame macWindow">
-    <AgentBoard workspace={workspace} tools={{roles:{},versions:{}}} theme={theme} terminal={{projects:[]}}
+    <AgentBoard workspace={workspace} tools={{roles:{},versions:scene==='result'?{Gemini:'mock'}:{}}} theme={theme} terminal={{projects:[]}}
       toggleTheme={()=>setTheme(theme==='light'?'dark':'light')}
-      nav={(_,source)=><WorkspaceNav chats={chats} scopes={[]} chatId="home" source={source} showCenter={()=>setCenter(true)}/>}/>
+      nav={(_,source)=><WorkspaceNav chats={listed} scopes={[]} chatId="home" source={source} showCenter={()=>setCenter(true)}
+        changeProject={async id=>list(items=>items.filter(item=>item.chatId!==id))}/>}/>
   </div></div>
 }
 createRoot(document.getElementById('root')).render(<Workbench/>)

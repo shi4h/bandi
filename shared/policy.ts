@@ -7,7 +7,8 @@ export const policyPending='执行设置已变化，待核实'
 /** 从 policy（项目策略）和 engines（个人客户端设置）复制执行字段，按角色排序以消除键顺序差异。 */
 export function executionPolicySnapshot(policy:AgentPolicy,engines:Engines) {
   const {permission,test,review,fixes,mcp}=policy
-  const routes=Object.entries(engines.personalRoles??{}).sort(([a],[b])=>a.localeCompare(b))
+  // 排队期间项目覆盖的角色分工也可能变更，快照保存合并后的实际路由。
+  const routes=Object.entries({...engines.personalRoles,...policy.roles}).sort(([a],[b])=>a.localeCompare(b))
   const personalRoles=Object.fromEntries(routes.map(([role,{engine,model}])=>[role,{engine,model}]))
   return {permission,test,review,fixes,compact:policy.compact!==false,mcp,handoff:!!policy.handoff,parallel:!!policy.parallel,
     personalDefault:engines.personalDefault??'',personalRoles}

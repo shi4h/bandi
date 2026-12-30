@@ -2,10 +2,42 @@ import {useEffect,useRef,useState} from 'react'
 import {CheckCircle2,RefreshCw,Settings2,Terminal,X} from 'lucide-react'
 import {cliEngines,roleSettings,type RoleSettings,type ToolSettings,type ToolOperation} from '../shared/local'
 import {agentRoles} from '../shared/agent'
+import {roleSpecs,type AgentRole} from '../shared/roles'
+import {RoleAvatar} from './RoleAvatar'
+import type {AgentPolicy} from '../shared/agent'
 import type {useWorkspace} from './useWorkspace'
 
 type Workspace=ReturnType<typeof useWorkspace>
 const commands={Codex:'codex',Antigravity:'agy',Gemini:'gemini'}
+
+type Routes=NonNullable<AgentPolicy['roles']>
+/** 渲染角色分工。value 为按职责存储的路由，tools 为已检测客户端，change 回写编辑副本，disabled 锁定编辑，project 指明项目范围。 */
+export function RoleRoutes({value,tools,change,disabled,project=false}:{value:Routes;tools:ToolSettings;change:(value:Routes)=>void;disabled?:boolean;project?:boolean}) {
+  return <>{(Object.keys(agentRoles) as AgentRole[]).map(role=>{
+    const route=value[role]??{engine:'',model:''},label=agentRoles[role]
+    const inherited=project?tools.roles[role]:undefined
+    const fallback=[inherited?.engine||tools.choice,inherited?.model].filter(Boolean).join(' · ')
+    return <section className="modelRoute" key={role}>
+      <b className="row"><RoleAvatar role={label} size={25}/>{label}</b>
+      <small>{roleSpecs[role].detail}</small>
+      <div className="routeFields">
+        <label>客户端<select aria-label={label+'客户端'} value={route.engine} disabled={disabled}
+          onChange={event=>{
+            const engine=event.target.value as typeof route.engine
+            const next={...value,[role]:{engine,model:''}}
+            if(!engine&&project)delete next[role]
+            change(next)
+          }}>
+          <option value="">{project?'跟随班底':'跟随默认'}{fallback?' · '+fallback:''}</option>
+          {cliEngines.map(name=><option key={name} value={name} disabled={!tools.versions[name]}>{name}{!tools.versions[name]?' · 未检测到':''}</option>)}
+        </select></label>
+        <label>模型 ID<input aria-label={label+'模型 ID'} disabled={disabled||!route.engine} value={route.model}
+          maxLength={100} spellCheck={false} placeholder={route.engine?'使用客户端默认模型':'跟随默认模型'}
+          onChange={event=>change({...value,[role]:{...route,model:event.target.value}})}/></label>
+      </div>
+    </section>
+  })}</>
+}
 
 /** 管理工作台 w（Workspace）的引擎状态。返回工具摘要、打开按钮和设置弹窗；仅在主动选择时保存默认值。 */
 export function useEngineSettings(w:Workspace) {
@@ -44,12 +76,19 @@ export function useEngineSettings(w:Workspace) {
   }
   const current=roles??tools?.roles
   const valid=roleSettings.safeParse(current)
+  /** 从全局设置或侧栏进入分工，routing（boolean）指定首个页签。 */
+  function open(routing:boolean) {
+    setRoles(undefined)
+    setRouting(routing)
+    setError('')
+    dialog.current?.showModal()
+  }
   const button=api&&<button className="row themeBtn" aria-label="设置" onClick={()=>{
-    setRoles(undefined);setRouting(false);setError('');dialog.current?.showModal()
+    open(false)
   }}>
     <Settings2/>设置</button>
   const panel=api&&<dialog className="engineSettings" ref={dialog} aria-label="AI 引擎设置" onCancel={event=>{if(loading)event.preventDefault()}}>
-    <div className="spread"><h2 className="row"><Settings2/>AI 引擎设置</h2>
+    <div className="spread"><h2 className="row"><Settings2/>{routing?'班底管理':'AI 引擎设置'}</h2>
       <button className="center" aria-label="关闭设置" disabled={loading} onClick={()=>dialog.current?.close()}><X/></button></div>
     <div className="engineTabs row">
       <button aria-pressed={!routing} disabled={loading} onClick={()=>setRouting(false)}>本机客户端</button>
@@ -58,22 +97,7 @@ export function useEngineSettings(w:Workspace) {
     {routing&&current&&tools?<>
       <p>主会话默认自动分工。输入“Antigravity 开发，Gemini 审核”可指定当前任务的分工，后续补充会沿用这组客户端。</p>
       {tools.choice==='relay'&&<p className="warm">切换到本机客户端后可使用模型分工。</p>}
-      {(Object.keys(agentRoles) as (keyof RoleSettings)[]).map(role=>{
-        const route=current[role]??{engine:'',model:''},label=agentRoles[role]
-        return <section className="modelRoute" key={role}>
-          <b>{label}</b>
-          <div className="routeFields">
-            <label>客户端<select aria-label={label+'客户端'} value={route.engine} disabled={disabled}
-              onChange={event=>setRoles({...current,[role]:{engine:event.target.value,model:''}})}>
-              <option value="">跟随默认</option>
-              {cliEngines.map(name=><option key={name} value={name} disabled={!tools.versions[name]}>{name}</option>)}
-            </select></label>
-            <label>模型 ID<input aria-label={label+'模型 ID'} disabled={disabled||!route.engine} value={route.model}
-              maxLength={100} spellCheck={false} placeholder={route.engine?'留空使用客户端默认模型':'跟随默认模型'}
-              onChange={event=>setRoles({...current,[role]:{...route,model:event.target.value}})}/></label>
-          </div>
-        </section>
-      })}
+      <RoleRoutes value={current} tools={tools} disabled={disabled} change={routes=>setRoles({...current,...routes})}/>
       {!valid.success&&<p className="warm" role="alert">请填写客户端支持的模型 ID，例如 gpt-5.4，或留空。</p>}
       <p>项目中的测试和独立复核可在「项目设置」启用。分工仅在本机模式生效。</p>
     </>:<>
@@ -103,5 +127,5 @@ export function useEngineSettings(w:Workspace) {
         <button className="btn primary" disabled={loading} onClick={()=>dialog.current?.close()}>完成</button>}
     </div>
   </dialog>
-  return {tools,button,panel}
+  return {tools,button,panel,manage:()=>open(true)}
 }

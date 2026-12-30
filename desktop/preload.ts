@@ -36,7 +36,10 @@ const bridge:LocalBridge={
 declare const __LIVE_PROFILE__:string
 declare const __WORKBENCH__:boolean|'questions'
 declare const __CLI_SETTINGS__:boolean
-if(typeof __CLI_SETTINGS__==='boolean'&&__CLI_SETTINGS__)bridge.tools=op=>ipcRenderer.invoke('cli-settings',op)
+if(typeof __CLI_SETTINGS__==='boolean'&&__CLI_SETTINGS__){
+  bridge.tools=op=>ipcRenderer.invoke('cli-settings',op)
+  bridge.personalDesk=command=>ipcRenderer.invoke('personal-desk',command)
+}
 const workbench=typeof __WORKBENCH__!=='undefined'&&__WORKBENCH__
 if (typeof __LIVE_PROFILE__==='string'||workbench) bridge.codex=op=>ipcRenderer.invoke('codex-check',op)
 if(workbench===true)bridge.projectRun=op=>ipcRenderer.invoke('project-run',op)

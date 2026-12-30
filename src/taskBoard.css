@@ -1,0 +1,100 @@
+/* 项目、成员与待确认共用顶栏。工具使用宿主活动回合数，筛选只作用于下方滚动区。 */
+.boardDesk{--board-pad:clamp(14px,2vw,26px)}
+.macWindow .agentCenter{margin:0;border:none;border-radius:0;box-shadow:none}
+.boardTop{min-height:var(--cue-top);padding:12px var(--board-pad);border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}
+.boardTop h2,.macWindow .agentDesk .top h2{font-size:var(--cue-title);letter-spacing:-.4px}
+.boardTop h2{white-space:nowrap}
+.macWindow .boardIcon{width:31px;height:31px;border-radius:7px;display:grid;place-items:center;color:var(--ink-secondary);flex:none}
+.macWindow .boardIcon:hover,.boardMode .boardIcon[aria-pressed=true]{background:var(--bg-hover);color:var(--accent-text)}
+.boardTop .navOpener{display:none}
+.boardSearch{flex:1;max-width:285px;min-width:124px;gap:7px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);margin-left:10px;background:var(--bg-hover);color:var(--dim);font-size:13px}
+.boardSearch input,.boardComposer input{border:none;padding:0;min-width:0;color:var(--ink);background:transparent;outline:none;width:100%}
+.boardSearch input::placeholder,.boardComposer input::placeholder{color:var(--dim)}
+.boardSearch:focus-within,.boardComposer:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--pale)}
+.boardTools{gap:3px;flex:none;margin-left:auto}
+.boardCapacity{font-size:12px;color:var(--ink-secondary);font-variant-numeric:tabular-nums;white-space:nowrap;gap:8px;padding-right:14px;margin-right:5px;border-right:1px solid var(--line)}
+.boardMeter{display:flex;gap:3px}
+.boardMeter i{width:4px;height:13px;border-radius:2px;background:var(--line-strong)}
+.boardMeter i[data-active=true]{background:var(--green)}
+.boardFilters{padding:14px var(--board-pad) 6px;flex-wrap:wrap;gap:8px}
+.boardFilters select{font-size:13px;background:var(--bg-card);max-width:min(42vw,290px);min-width:0;border-color:var(--line);color:var(--ink-secondary);text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.boardMode{margin-left:auto;gap:2px}
+.boardDesk .taskExplorer{min-height:0;flex:1;padding:0 var(--board-pad) 14px;overflow:auto;scrollbar-width:thin;outline-offset:-3px}
+.boardColumns{display:grid;grid-template-columns:repeat(4,minmax(200px,1fr));gap:15px;min-height:100%}
+.boardColumns>section{min-width:0}
+.boardColumns h3{height:46px;background:var(--bg-canvas);padding:0 4px;gap:8px;position:sticky;top:0;z-index:2}
+.boardColumns h3 svg,.queueLine>span{color:var(--stage)}
+.boardColumns .boardIcon{margin-left:auto;width:26px;height:26px}
+.boardColumns h3 small,.memberQueue h3 small{font-weight:400;font-variant-numeric:tabular-nums}
+.boardDesk [data-column="待执行"]{--stage:var(--dim)}
+.boardDesk [data-column="执行中"]{--stage:var(--cue-blue)}
+.boardDesk [data-column="待确认"]{--stage:var(--amber)}
+.boardDesk [data-column="已完成"]{--stage:var(--green)}
+.boardEmpty{text-align:center;border:1px dashed var(--line-strong);padding:24px 8px;color:var(--dim);font-size:13px;border-radius:10px}
+.boardDesk .boardCard{position:relative;background:var(--bg-card);box-shadow:var(--shadow-card);padding:14px 15px;border:1px solid var(--line-strong);margin:0 0 11px;border-radius:12px;scroll-margin-top:50px;transition:background .15s,border-color .15s}
+.boardDesk .boardCard[data-column="待确认"]{border-color:color-mix(in srgb,var(--amber) 46%,var(--line-strong))}
+.boardDesk .boardCard:hover{border-color:var(--accent-border);background:color-mix(in srgb,var(--bg-card) 96%,var(--ink));color:var(--ink)}
+.boardCard strong{display:block;font-size:15px;letter-spacing:-.18px;margin:10px 0 4px;line-height:1.55;overflow-wrap:anywhere}
+.boardMeta,.boardDiff,.boardOwner{gap:6px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dim)}
+.boardDesk .boardCard span{margin:0;line-height:1.55;font-size:12px;color:var(--ink-secondary);font-weight:400}
+.boardDesk .boardCard small{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
+.boardDiff{margin-left:auto}
+.boardDiff b{color:var(--green);font-weight:500}
+.boardDiff em{color:var(--danger);font-style:normal}
+.boardPhase{font-size:12px;color:var(--ink-secondary);overflow-wrap:anywhere;line-height:1.6}
+.boardCard[data-column="待确认"] .boardPhase{color:var(--amber)}
+.boardCard:is([data-status="失败"],[data-status="已停止"],[data-status="已取消"]) .boardPhase{color:var(--danger)}
+.boardOwner{margin-top:13px;min-height:26px;flex-wrap:wrap}
+.boardCard[data-column="执行中"] .boardOwner{padding-right:42px;margin-top:26px}
+.boardCard[data-column="执行中"] .roleAvatar{position:absolute;right:8px;bottom:6px;filter:drop-shadow(0 4px 3px #0002)}
+.boardCard[data-column="已完成"] .boardOwner::after{content:'✓';margin-left:auto;color:var(--green);font-weight:600;font-size:15px}
+.boardList,.memberQueue{margin:12px auto;max-width:1060px}
+.boardList .boardCard{display:grid;align-items:center;grid-template-columns:minmax(120px,1fr) minmax(130px,1.3fr) 1fr minmax(150px,1fr);gap:15px}
+.boardList .boardCard :is(strong,.boardOwner){margin:0}
+.memberQueue section{margin-bottom:24px}
+.memberQueue h3{padding:5px 6px 10px;font-size:15px}
+.queueLine{width:100%;text-align:left;gap:16px;padding:12px;border-top:1px solid var(--line);color:var(--ink);font-size:13px}
+.queueLine>span{min-width:82px;gap:7px;font-size:12px}
+.queueLine b{flex:1;overflow-wrap:anywhere;min-width:0}
+.queueLine small{width:18%;overflow-wrap:anywhere;color:var(--ink-secondary)}
+.queueLine small:last-of-type{width:27%;color:var(--dim);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.queueLine>svg{color:var(--dim)}
+.queueLine:hover{background:var(--bg-hover)}
+.boardComposer{margin:10px auto 24px;padding:10px 13px;width:min(800px,100% - 2 * var(--board-pad));border:1px solid var(--line-strong);background:var(--bg-card);box-shadow:var(--shadow-card);border-radius:15px}
+.boardComposer .send svg{width:19px;height:19px}
+.boardComposer input{line-height:1.6;height:32px;font-size:14px}
+
+/* 只在宿主送来阶段变化后触发。减少动态效果偏好同时停用角色动作和完成提示。 */
+@media(prefers-reduced-motion:no-preference){
+  .boardDesk:has(.boardTools[data-reduced=false]) .boardCard[data-column="执行中"] .roleAvatar{animation:cueFloat 3.6s ease-in-out infinite}
+  .boardDesk:has(.boardTools[data-reduced=false]) .roleTool{transform-origin:60% 70%;animation:cueWork 2.2s infinite}
+  .boardDesk:has(.boardTools[data-reduced=false]) .boardCard.changedStage{animation:cueStage .54s ease-out}
+  .boardDesk:has(.boardTools[data-reduced=false]) .changedStage[data-column="已完成"] .roleAvatar{animation:cueDone .62s ease-out}
+}
+@keyframes cueFloat{50%{transform:translateY(-3px)}}
+@keyframes cueWork{10%,33%{transform:rotate(-7deg)}0%,20%,45%,100%{transform:rotate(0)}}
+@keyframes cueStage{0%{opacity:.6;transform:translateY(7px)}40%{box-shadow:0 0 0 3px color-mix(in srgb,var(--stage) 32%,transparent)}}
+@keyframes cueDone{33%{transform:translateY(-6px) rotate(-14deg) scale(1.18)}68%{transform:rotate(8deg)}}
+@media(width < 1024px){
+  .boardTop .navOpener{display:grid}
+  .boardList .boardCard{display:block}
+  .boardList .boardCard strong{margin-block:7px}
+}
+@media(max-width:780px){
+  .boardTop{gap:5px}
+  .boardSearch{order:1;min-width:100%;margin:4px 0 0}
+  .boardCreate span{display:none}
+  .queueLine{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:5px}
+  .queueLine small,.queueLine small:last-of-type{width:auto}
+  .queueLine b,.queueLine small:last-of-type{grid-column:1/3}
+  .queueLine>svg{grid-column:3;grid-row:1/4}
+}
+@media(max-width:560px){
+  .boardTop{column-gap:2px}
+  .boardTop .boardIcon{width:27px}
+  .boardFilters{gap:4px}
+  .boardFilters select{max-width:31vw;padding:4px 6px;font-size:12px}
+  .boardMeter{display:none}
+  .boardCapacity{padding-right:6px;margin-right:2px;font-size:11px}
+  .boardColumns{grid-template-columns:repeat(4,minmax(min(260px,76vw),1fr));gap:12px}
+}

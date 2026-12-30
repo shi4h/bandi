@@ -1,0 +1,185 @@
+import {useLayoutEffect,useRef,useState,type ReactNode} from 'react'
+import {ArrowLeft,ChevronRight,CircleCheck,CircleDashed,Clock3,Columns3,Inbox,List,Menu,Moon,Pause,Play,Plus,Search,Sun} from 'lucide-react'
+import type {AgentTask,Approval,Job} from '../shared/agent'
+import {projectLabel,type projectChoices} from './CommandPalette'
+import {boardTasks,projectTone,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
+import {RoleAvatar} from './RoleAvatar'
+import type {ThemeMode} from './themeMode'
+import './taskBoard.css'
+
+export type {BoardView} from './boardTasks'
+type Tools={running?:number;theme?:ThemeMode;toggleTheme?:()=>void}
+type Props=Tools&{
+  view:Exclude<BoardView,'chat'>;tasks:AgentTask[];jobs:Job[];names:ReturnType<typeof projectChoices>
+  project?:string;onProject:(project:string)=>void;open:(task:AgentTask)=>void;locate:(job:Job,approval:Approval)=>void
+  onChat:()=>void;create:()=>void;showNav:()=>void;notice?:ReactNode;children?:ReactNode
+}
+const views={board:'项目看板',members:'成员队列',pending:'待我确认'}
+const columns={待执行:CircleDashed,执行中:Clock3,待确认:Inbox,已完成:CircleCheck}
+const motionKey='oncue.motion.reduced'
+// 与宿主 AgentManager 的全局并发上限一致，项目筛选只影响任务行。
+const capacity=5
+
+/** 读取本机精简动效偏好，返回 boolean。系统的减少动态效果设置始终由 CSS 优先执行。 */
+function readReduced() {
+  try {return localStorage.getItem(motionKey)==='true'}catch {return false}
+}
+
+/** 展示 running（可选 number，宿主全局活动数）、theme（可选 ThemeMode）与 toggleTheme（可选切换回调）。返回顶栏工具。 */
+export function BoardTools({running,theme,toggleTheme}:Tools) {
+  const [reduced,setReduced]=useState(readReduced)
+  const motionLabel=reduced?'启用动效':'精简动效'
+  const themeLabel=theme==='light'?'切换深色':'切换浅色'
+  /** 切换窗口动效并保存本机偏好。存储只读时仍立即生效。 */
+  function toggleMotion() {
+    setReduced(!reduced)
+    try {localStorage.setItem(motionKey,String(!reduced))}catch { /* 当前页内生效 */ }
+  }
+  return <div className="boardTools row" data-reduced={reduced}>
+    <span className="boardCapacity row" title="全部项目的运行名额">
+      <span className="boardMeter" aria-hidden="true">{Array.from({length:capacity},(_,i)=><i key={i} data-active={i<(running??0)}/>)}</span>
+      {running??'–'} / {capacity} 运行中
+    </span>
+    <button className="boardIcon" aria-label={motionLabel} title={motionLabel} onClick={toggleMotion}>{reduced?<Play/>:<Pause/>}</button>
+    {toggleTheme&&<button className="boardIcon" aria-label={themeLabel} title={themeLabel} onClick={toggleTheme}>
+      {theme==='light'?<Moon/>:<Sun/>}</button>}
+  </div>
+}
+
+/** 用 entry（BoardTask，任务及所属列）、label（string，已消歧项目名）、open（任务回调）渲染可键盘打开的卡片。 */
+function TaskCard({entry,label,open}:{entry:BoardTask;label:string;open:Props['open']}) {
+  const {task,column,member,engine}=entry
+  const working=column==='执行中'
+  const phase=task.phase&&task.phase!==task.status?task.phase:''
+  const context=[task.proposal?'待确认方案':phase,task.priority?'加急':'',task.pending?'待执行 '+task.pending+' 条':''].filter(Boolean).join(' · ')
+  return <button className="jobLink boardCard" data-task={task.id} data-column={column} data-status={task.status}
+    aria-label={[label,task.title,task.status,member,context].filter(Boolean).join(' · ')} onClick={()=>open(task)}>
+    <div className="boardMeta row">
+      <i className="repoDot" style={{background:projectTone(task.project)}}/><span title={label}>{label}</span><small>{task.rounds} 轮</small>
+      <div className="boardDiff row">
+        {task.added!==undefined&&<b>+{task.added}</b>}{task.removed!==undefined&&<em>−{task.removed}</em>}
+      </div>
+    </div>
+    <strong>{task.title}</strong>
+    <div className="boardPhase">{task.proposal?context:[task.status,context].filter(Boolean).join(' · ')}</div>
+    <div className="boardOwner row" title={[member,engine].filter(Boolean).join(' · ')}>
+      <RoleAvatar role={member} size={working?57:26} working={working}/><span>{member}</span><small>{engine}</small>
+    </div>
+  </button>
+}
+
+/** 依据 rows（BoardTask[]）中宿主状态的真实变化播放短动效。返回滚动区 ref，首次加载和切换筛选时不庆祝。 */
+function useStageChanges(rows:BoardTask[]) {
+  const area=useRef<HTMLDivElement>(null)
+  const previous=useRef(new Map<string,string>())
+  useLayoutEffect(()=>{
+    const before=previous.current
+    previous.current=new Map(rows.map(({task})=>[task.id,task.status]))
+    if(!area.current?.parentElement?.querySelector('.boardTools[data-reduced=false]')||matchMedia('(prefers-reduced-motion: reduce)').matches)return
+    const changed=rows.filter(({task})=>before.has(task.id)&&before.get(task.id)!==task.status)
+    if(!changed.length)return
+    for(const {task} of changed) {
+      const card=area.current?.querySelector<HTMLElement>('[data-task="'+CSS.escape(task.id)+'"]')
+      card?.classList.add('changedStage')
+    }
+  },[rows])
+  return area
+}
+
+type QueueRow=BoardTask|RequestRow
+/** 接收 entries（任务与待答复行）、name（按编号显示项目名）、open（打开任务）和 locate（定位回合与表单）回调。返回成员分组队列。 */
+function MemberQueue({entries,name,open,locate}:{entries:QueueRow[];name:(id:string)=>string;open:Props['open'];locate:Props['locate']}) {
+  const groups=new Map<string,QueueRow[]>()
+  for(const entry of entries) {
+    const group=groups.get(entry.member)??[]
+    group.push(entry)
+    groups.set(entry.member,group)
+  }
+  return <div className="memberQueue">{[...groups].map(([member,group])=><section key={member}>
+    <h3 className="row"><RoleAvatar role={member}/>{member}<small>{group.length}</small></h3>
+    {group.map(entry=>{
+      const request='approval' in entry
+      const record=request?entry.job:entry.task
+      const column=request?'待确认':entry.column
+      const Icon=columns[column]
+      const status=request?(entry.approval.input?'待答复':'待审批'):entry.task.status
+      return <button className="queueLine row" key={request?record.id+':'+entry.approval.id:record.id} data-column={column}
+        onClick={()=>request?locate(entry.job,entry.approval):open(entry.task)}>
+        <span className="row"><Icon/>{status}</span><small>{name(record.project)}</small>
+        <b>{request?entry.approval.title:entry.task.title}</b>
+        <small>{request?entry.job.question:[entry.engine,entry.task.phase!==status&&entry.task.phase].filter(Boolean).join(' · ')}</small>
+        <ChevronRight/>
+      </button>
+    })}
+  </section>)}</div>
+}
+
+/** 渲染 props（Props）中的任务、可见回合与目录索引。筛选项目由主会话控制，搜索和状态只改变本视图。
+ * 顶部 notice 和底部 children（可选 ReactNode）供父级展示错误和主会话输入。返回工作台主区域。 */
+export function TaskBoard(props:Props) {
+  const {view,tasks,jobs,names,project='',onProject,open,onChat,locate,create,showNav}=props
+  const [search,setSearch]=useState('')
+  const [status,setStatus]=useState('')
+  const [list,setList]=useState(false)
+  const {rows,requests,decisions}=boardTasks(tasks,jobs)
+  const keyword=search.trim().toLowerCase()
+  /** 根据 id（string，宿主项目编号）返回本机项目名，同名时附目录。 */
+  function name(id:string) {
+    const choice=names.get(id)
+    return choice?projectLabel(choice):'未关联项目'
+  }
+  const allStatuses=[...new Set(tasks.map(task=>task.status))]
+  const selected=view!=='pending'&&allStatuses.includes(status)?status:''
+  const visible=(view==='pending'?decisions:rows).filter(({task,member,engine})=>
+    (!project||project===task.project)&&(!selected||task.status===selected)&&
+    (!keyword||[name(task.project),task.id,task.title,task.status,task.phase,member,engine].join(' ').toLowerCase().includes(keyword)))
+  const waiting=requests.filter(({job,member,approval})=>(!project||job.project===project)&&
+    (!keyword||[name(job.project),job.question,member,approval.title].join(' ').toLowerCase().includes(keyword)))
+  const entries=view==='pending'?[...waiting,...visible]:visible
+  const area=useStageChanges(visible)
+  const empty=keyword||selected?'没有匹配的任务':view==='pending'?'暂无待确认事项':'暂无任务'
+  return <main className="chat col agentCenter boardDesk">
+    <header className="boardTop row">
+      <button className="boardIcon navOpener" aria-label="侧栏" onClick={showNav}><Menu/></button>
+      <button className="boardIcon" title="返回主会话" aria-label="返回主会话" onClick={onChat}><ArrowLeft/></button>
+      <h2>{views[view]}</h2>
+      <label className="boardSearch row"><Search/><input aria-label="搜索任务" placeholder="搜索任务或成员" type="search" value={search}
+        onChange={event=>setSearch(event.target.value)}/></label>
+      <BoardTools running={props.running} theme={props.theme} toggleTheme={props.toggleTheme}/>
+      <button className="btn primary boardCreate" aria-label="新建任务" onClick={create}><Plus/><span>新建任务</span></button>
+    </header>
+    {props.notice}
+    <div className="boardFilters row">
+      <select aria-label="筛选项目" value={project} onChange={event=>onProject(event.target.value)}>
+        <option value="">所有项目</option>{[...names].map(([id,choice])=><option value={id} key={id}
+          aria-label={choice.duplicate?projectLabel(choice):undefined}>{projectLabel(choice)}</option>)}
+      </select>
+      {view!=='pending'&&<select aria-label="筛选状态" value={selected} onChange={event=>setStatus(event.target.value)}>
+        <option value="">所有状态</option>{allStatuses.map(item=><option key={item}>{item}</option>)}
+      </select>}
+      <small aria-live="polite">{entries.length} 项</small>
+      {view==='board'&&<div className="row boardMode">
+        <button aria-label="看板" title="看板" aria-pressed={!list} className="boardIcon" onClick={()=>setList(false)}><Columns3/></button>
+        <button aria-label="列表" title="列表" aria-pressed={list} className="boardIcon" onClick={()=>setList(true)}><List/></button>
+      </div>}
+    </div>
+    <div ref={area} className="taskExplorer" role="region" aria-label="项目任务" tabIndex={0}
+      onAnimationEnd={event=>{if(event.target instanceof HTMLElement)event.target.classList.remove('changedStage')}}>
+      {view!=='board'?<MemberQueue entries={entries} name={name} open={open} locate={locate}/>:
+        list?<div className="boardList">{visible.map(entry=><TaskCard entry={entry} key={entry.task.id} label={name(entry.task.project)} open={open}/>)}</div>:
+        <div className="boardColumns">{(Object.keys(columns) as Column[]).map(column=>{
+          const cards=visible.filter(entry=>entry.column===column)
+          const Icon=columns[column]
+          return <section data-column={column} key={column} aria-label={column}>
+            <h3 className="row"><Icon/>{column}<small>{cards.length}</small>
+              {column==='待执行'&&<button className="boardIcon" title="创建任务" aria-label="创建任务" onClick={create}><Plus/></button>}
+            </h3>
+            {cards.map(entry=><TaskCard key={entry.task.id} entry={entry} label={name(entry.task.project)} open={open}/>)}
+            {!cards.length&&<p className="boardEmpty">{empty}</p>}
+          </section>
+        })}</div>}
+      {!entries.length&&(view!=='board'||list)&&<p className="boardEmpty">{empty}</p>}
+    </div>
+    {props.children}
+  </main>
+}

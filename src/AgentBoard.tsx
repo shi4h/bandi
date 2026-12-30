@@ -9,6 +9,16 @@ import type {Workspace} from './DecisionPanel'
 import {CodeBlock,MessageBody} from './MessageBody'
 import {CommandPalette,projectChoices,projectLabel} from './CommandPalette'
 import {BotHistory,type HistoryTarget} from './BotHistory'
+import {BoardTools,TaskBoard,type BoardView} from './TaskBoard'
+import {stageOwner} from './boardTasks'
+import {RoleAvatar} from './RoleAvatar'
+import {RoleRoutes} from './EngineSettings'
+import {Proposal} from './Proposal'
+import {TaskReport} from './TaskReport'
+import {PersonalDesk,PersonalReceipt,type PersonalResult} from './PersonalDesk'
+import {deskActions,deskIntent,type DeskAction} from '../shared/personalDesk'
+import {MemoryDialog,TaskMemory} from './ProjectMemory'
+import {agentPolicy,dispatchRoles,mentionsProject} from '../shared/agent'
 import type {ThemeMode} from './themeMode'
 import {Inspector,type TerminalAccess} from './Inspector'
 import type {RenderNav} from './WorkspaceNav'
@@ -27,18 +37,12 @@ function readMerge() {
 }
 
 type Appearance={theme?:ThemeMode;toggleTheme?:()=>void}
-type AgentProps=Appearance&{nav:RenderNav;terminal:TerminalAccess;workspace:Workspace;tools:ToolSettings;questions:()=>void}
+type AgentProps=Appearance&{nav:RenderNav;terminal:TerminalAccess;workspace:Workspace;tools:ToolSettings;questions:()=>void;onTeam?:()=>void}
 const states={queued:'排队中',paused:'已暂停',cancelled:'已取消',running:'执行中',ended:'回合结束',failed:'执行异常',attention:'待处理',stopped:'已停止',interrupted:'待核实'}
 type Control=Extract<AgentCommand,{kind:'control'}>['action']
 const {lead,...selectableRoles}=agentRoles
 const options={auto:'自动分工',...selectableRoles}
 
-/** 判断 text（草稿字符串）是否提及 name（项目名字符串）。direct 为 true 时只认句首点名，保留英文单词边界。 */
-function mentionsProject(text:string,name:string,direct=false) {
-  const literal=name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
-  const prefix=direct?/^(?:请|我想|帮我|麻烦|看看|分析|了解|检查|查看|切换到|切到|打开|优化|修复|一下|项目|\s)*/:/(?:^|[^a-z0-9_-])/
-  return new RegExp(prefix.source+literal+'(?=$|[^a-z0-9_-])','i').test(text)
-}
 
 /** 根据 w（Workspace，草稿及在册项目）、picked（string，先前选择）、last（可选 Job）、fallback（新任务默认项目编号）
  * 和 pinned（boolean，是否为当前草稿重新指定目标）返回本轮目录及候选。 */
@@ -121,8 +125,9 @@ function ApprovalForm({job,approval,answer}:{job:string;approval:Approval;answer
 }
 
 /** 编辑 policy（当前项目偏好），save（保存回调）仅在主动提交时写入，close（关闭回调），theme（可选 ThemeMode）与 toggleTheme（可选切换回调）共享主窗主题，放弃本次修改。 */
-function ProjectSettings({policy,save,close,theme,toggleTheme,merge,setMerge}:Appearance&{merge:boolean;setMerge:(value:boolean)=>void;policy:AgentPolicy;save:(value:AgentPolicy)=>void;close:()=>void}) {
+function ProjectSettings({policy,tools,save,close,theme,toggleTheme,merge,setMerge}:Appearance&{tools:ToolSettings;merge:boolean;setMerge:(value:boolean)=>void;policy:AgentPolicy;save:(value:AgentPolicy)=>void;close:()=>void}) {
   const [value,set]=useState(policy)
+  const valid=agentPolicy.safeParse(value).success
   const dialog=useRef<HTMLDialogElement>(null)
   useLayoutEffect(()=>{dialog.current?.showModal()},[])
   return <dialog ref={dialog} className="engineSettings agentOptions" onCancel={close} aria-label="项目设置">
@@ -137,6 +142,10 @@ function ProjectSettings({policy,save,close,theme,toggleTheme,merge,setMerge}:Ap
     <p id="handoffScope">任务回合成功结束且未引用其他项目时，补入可用的 Git 摘要、差异规模和工作树标识。关闭后仍按任务保存目标、决定和验证证据。</p>
     <label>自动返修上限<select value={value.fixes} onChange={e=>set({...value,fixes:Number(e.target.value)})}>
       <option value={0}>关闭</option><option value={1}>1 次</option><option value={2}>2 次</option></select></label>
+    <details><summary>项目模型分工</summary>
+      <RoleRoutes value={value.roles??{}} tools={tools} project change={roles=>set({...value,roles})}/>
+    </details>
+    {!valid&&<p role="alert" className="warm">请核对模型 ID 和项目设置。</p>}
     <h3>上下文</h3>
     <label><input type="checkbox" checked={value.compact??true} onChange={e=>set({...value,compact:e.target.checked})}/>上下文过长时自动压缩或重建会话</label>
     <label>项目记忆<textarea value={value.memory} placeholder="偏好、架构约定、验证方式…" maxLength={6000} onChange={e=>set({...value,memory:e.target.value})}/></label>
@@ -151,26 +160,27 @@ function ProjectSettings({policy,save,close,theme,toggleTheme,merge,setMerge}:Ap
         onChange={()=>{if(theme!==mode)toggleTheme()}}/>{mode==='light'?'浅色':'深色'}</label>)}
     </div><label><input type="checkbox" checked={merge} onChange={event=>setMerge(event.target.checked)}/>合并重复提醒</label></>}
     <div className="engineDone row"><button className="btn" onClick={close}>取消</button>
-      <button className="btn primary" disabled={value.interval!=='off'&&!value.schedule.trim()} onClick={()=>save(value)}>保存项目设置</button></div>
+      <button className="btn primary" disabled={!valid||value.interval!=='off'&&!value.schedule.trim()} onClick={()=>save(value)}>保存项目设置</button></div>
   </dialog>
 }
 
 /** 展示 job（Job），names 为本机项目映射。由 dispatch（分工编号回调）派发。file、answer、stop、resume 和 retry 分别查看文件、审批、停止、续接与重填。
  * control（Control 操作回调）管理已持久化的回合。返回 React 元素。 */
-function TaskRow({job,names,file,answer,stop,retry,resume,dispatch,control,history}:{job:Job;names:ReturnType<typeof projectChoices>;file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;control:(action:Control)=>void;history:()=>void;
+function TaskRow({job,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource}:{job:Job;names:ReturnType<typeof projectChoices>;file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;control:(action:Control)=>void;history:()=>void;
+  perform:(command:AgentCommand)=>Promise<boolean>;manage:(project:string,job?:string)=>void;openSource:(project:string,task:string)=>void;
   stop:()=>void;retry:()=>void;resume:()=>void}) {
   const project=names.get(job.project)
   const label=project?.duplicate?projectLabel(project):undefined
   const running=job.state==='running'||job.approvals.length>0
   return <article id={'job-'+job.id} className="agentJob" aria-label={label}>
-    <div className="row userRow outgoing"><span className="userBadge">{job.source==='assignment'?'总管':job.scheduled?'定时':job.source==='user'?'我':'历史'}</span><div className="flex"><div className="user">{job.question}</div></div></div>
-    <div className="row agent"><img src={logo} className="avatar" alt=""/><div className="flex">
+    <div className="row userRow outgoing"><span className="userBadge">{job.source==='assignment'?'总管':job.scheduled?'定时':job.source==='user'?'我':'历史'}</span><div className="flex"><div className="user">{job.confirmedPlan?(job.retryOf?'重试':'确认执行')+'方案 v'+job.confirmedPlan.version:job.question}</div></div></div>
+    <div className="row agent"><RoleAvatar role={stageOwner(job).role} size={34}/><div className="flex">
       <div className="row agentMeta"><b>OnCue</b>{!job.manager&&<span>{label??job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
         {job.scheduled&&<small>定时检查</small>}{job.tree&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
-        <span className={'pill '+job.state}>{job.approvals.length?'待确认':job.phase===policyPending?policyPending:states[job.state]}</span>
+        <span className={'pill '+job.state}>{job.approvals.length||job.proposal?.status==='pending'?'待确认':job.phase===policyPending?policyPending:states[job.state]}</span>
         <button className="link" onClick={history}>{job.taskId?'任务对话记录':'回合对话记录'}</button>
         {running&&<button className="link row" onClick={stop}><Square/>停止</button>}
-        {job.replayable&&<>
+        {job.replayable&&(!job.proposal||job.proposal.status==='drafting')&&<>
           {(running||job.state==='queued')&&<button className="link" onClick={()=>control('pause')}>暂停</button>}
           {job.state==='paused'&&<button className="link" onClick={()=>control('resume')}>恢复执行</button>}
           {job.state==='queued'&&<button className="link" onClick={()=>control(job.priority?'normal':'raise')}>{job.priority?'取消加急':'加急'}</button>}
@@ -180,7 +190,10 @@ function TaskRow({job,names,file,answer,stop,retry,resume,dispatch,control,histo
       {!!job.steps.length&&<details className="jobSteps"><summary>{job.steps.length} 项操作 · {job.steps.at(-1)?.title}</summary>
         {job.steps.map(step=><details key={step.id}><summary>{({active:'执行中',done:'完成',failed:'失败',pending:'待核实'})[step.state]} · {step.title}</summary>
           {step.detail&&<pre>{step.detail}</pre>}</details>)}</details>}
-      {job.output&&<MessageBody text={job.output} file={job.manager?undefined:file}/>}
+      {job.proposal&&<Proposal job={job} perform={perform} revise={resume}/>}
+      {job.confirmedPlan&&job.finished?<TaskReport job={job} file={file}/>:
+        job.output&&!job.proposal?.body&&<MessageBody text={job.output} file={job.manager?undefined:file}/>}
+      {!job.manager&&!job.proposal&&<TaskMemory job={job} manage={manage} openTask={openSource}/>}
       {job.assignments?.map(task=>{
         const target=names.get(task.project)
         const action=task.started?'已派发':'派发任务'
@@ -201,16 +214,23 @@ function TaskRow({job,names,file,answer,stop,retry,resume,dispatch,control,histo
       {job.git&&<details className="jobSteps"><summary>Git 状态 · {job.git.split('\n')[0]}</summary><pre>{job.cwd+'\n'+job.git}</pre></details>}
       {!running&&<div className="row jobFoot"><small>{job.model||job.engine} · {new Date(job.created).toLocaleString()}{job.tokens>0?' · '+job.tokens+' tokens':''}{job.finished?' · '+Math.ceil((job.finished-job.created)/1000)+' 秒':''}</small>
         {!job.manager&&!job.tree&&<button className="link" onClick={resume}>{job.taskId?'继续任务':'在此项目继续'}</button>}
-        <button className="link" onClick={retry}>重新编辑</button></div>}
+        {!job.proposal&&<button className="link" onClick={retry}>重新编辑</button>}</div>}
     </div></div>
   </article>
 }
 
 /** 返回项目与主会话执行界面。nav（RenderNav）提供项目导航，terminal（TerminalAccess）提供受权终端入口。workspace 为当前绑定，tools 为本机设置，questions 切回原资料问答。 */
-export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggleTheme}:AgentProps) {
+export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggleTheme,onTeam}:AgentProps) {
   const d=w.data!,draft=w.draft!
+  const jump=d.project?undefined:w.boardJump?.current
+  const [board,setBoard]=useState<BoardView>(jump?.view??'chat')
+  const [boardProject,setBoardProject]=useState(jump?.project??'')
+  const [memory,setMemory]=useState<{project:string;job?:string} | undefined>(jump?.memory?{project:jump.memory}:undefined)
+  const [destination,setDestination]=useState<{job:Job;approval:Approval}>()
+  const [sourceTask,setSourceTask]=useState(jump?.task)
+  useEffect(()=>{if(!d.project&&w.boardJump)w.boardJump.current=undefined},[d.chatId])
   const projects=d.chats.filter(c=>c.project)
-  const [picked,pick]=useState(d.project?d.chatId:'')
+  const [picked,pick]=useState(d.project?d.chatId:jump?.task?jump.project??'':'')
   const [pinned,pinDraft]=useState(false)
   // 每次手选都有独立身份，即使又选中同一个项目，旧回执也不能消费这次选择。
   const [reference,refer]=useState<{project:string}>()
@@ -227,6 +247,9 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   }
   const [palette,showPalette]=useState(false)
   const [history,showHistory]=useState<HistoryTarget>()
+  const [personal,setPersonal]=useState<{action:DeskAction;body?:string}>()
+  const [receipt,setReceipt]=useState<PersonalResult>()
+  const [boardSend,setBoardSend]=useState<{body:string;project:string}>()
   useEffect(()=>{
     /** 接收 event（KeyboardEvent），输入框内也允许切换命令面板，尊重其他模态窗口。 */
     function shortcut(event:KeyboardEvent) {
@@ -255,6 +278,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const [stopping,setStopping]=useState('')
   const [drawer,showDrawer]=useState(false)
   const [sources,showSources]=useState(false)
+  useLayoutEffect(()=>{if(sources)document.querySelector<HTMLButtonElement>('.sourceList.open>.closePane')?.focus()},[sources])
   useEffect(()=>{
     const media=matchMedia('(width < 1024px)')
     const close=()=>{showDrawer(false);showSources(false)}
@@ -265,10 +289,13 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const current=useRef(w)
   current.current=w
   const overview=!d.project&&/^(?:请|帮我|现在|目前|当前|查看|汇总|列出|列一下|看看|有哪些|所有|全部|各个|一下|在执行的|正在执行的|的|\s)*(?:项目|任务)(?:列表|总览|状态|进度|在执行|在运行|执行情况|有哪些|怎么样|如何|了|呢|吗|[？?。\s])*$/i.test(draft.body)
+  // 新订阅可能先于列表返回。移除项目后若继续从旧回合推断最近项目，轮询会不断请求失效的编号。
+  const registered=new Set(projects.map(chat=>chat.chatId))
   const jobs=[...older.filter(row=>!view?.jobs.some(job=>job.id===row.id)),...(view?.jobs??[])]
+    .filter(row=>row.manager||registered.has(row.project))
   const newest=[...jobs].reverse()
   const last=newest.find(job=>job.origin===d.chatId&&!job.scheduled&&!job.manager)
-  const tasks=view?.tasks??[]
+  const tasks=view?.tasks?.filter(task=>registered.has(task.project))??[]
   const {folder,path,mentions,selected,project,choice,newTask}=mainProject(w,fresh?'':picked,last,fresh?picked:'',pinned)
   // 草稿编辑期间暂时解除原项目的绑定。删除点名仍能回到原任务，受理后才消费旧选择。
   const switchingProject=!d.project&&!!picked&&picked!=='manager'&&selected!==picked
@@ -298,20 +325,34 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const locked=!!w.error||w.switching||w.sending
   const steering=!!active&&(manager||!creating&&(!continuing||continuing.id===active.taskId))&&!overview
   const stoppingHere=steering&&active.id===stopping
-  const named=!d.project&&/^\s*[@＠]([a-z]*)$/i.exec(draft.body)
+  const named=d.project?undefined:/^\s*[@＠]([a-z]*)$/i.exec(draft.body)
   const suggestions=named?cliEngines.filter(name=>name.toLowerCase().startsWith(named[1].toLowerCase())):[]
   const resolved=d.project?resolveRole(draft.body,role):undefined
   const readRole=!!resolved&&roleSpecs[resolved].mode==='read'
   const trustHint='只读仅回答分析；写入与命令在按需确认档需要你批准'
   const permission=manager||readRole?'read':chosen.permission??'ask'
   const effective=policy?.permission==='read'||permission==='read'?'read':policy?.permission==='ask'?'ask':permission
-  const route=tools.roles[resolved??'lead']
+  const route=policy?.roles?.[resolved??'lead']??tools.roles[resolved??'lead']
   const agentName=engine||route?.engine||d.defaultEngine
+  const inspectedProject=board==='chat'?selected:boardProject
+  // 移除关联后清除失效的筛选和发送目标，避免沿用已移除项目的工作树或记录。
+  useEffect(()=>{
+    if(boardProject&&!registered.has(boardProject))setBoardProject('')
+    if(reference&&!registered.has(reference.project))refer(undefined)
+    if(!d.project&&picked&&picked!=='manager'&&!registered.has(picked))openTask()
+    if(view?.tasks?.some(task=>!registered.has(task.project))){
+      setOlder([])
+      setBefore(undefined)
+      setView(undefined)
+      showHistory(undefined)
+      reload(n=>n+1)
+    }
+  },[d.chats])
   useEffect(()=>{
     let live=true,timer:ReturnType<typeof setTimeout>
     /** 同步当前项目的可见状态；切换后丢弃迟到快照，运行期间加快刷新。 */
     async function refresh() {
-      const result=await current.current.agent({kind:'list',project:selected||undefined,taskId:focus,summary:!!summary})
+      const result=await current.current.agent({kind:'list',project:inspectedProject||undefined,taskId:focus,summary:!!summary})
       if(!live)return
       if(result.view)setView(result.view)
       if(result.error&&!current.current.switching)setError(result.error)
@@ -319,8 +360,20 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     }
     void refresh()
     return ()=>{live=false;clearTimeout(timer)}
-  },[epoch,selected,summary,focus])
+  },[epoch,inspectedProject,summary,focus,d.chats])
   useEffect(()=>{setOlder([]);setBefore(undefined)},[focus])
+  useEffect(()=>{
+    if(!view?.tasks||!sourceTask)return
+    setSourceTask(undefined)
+    openSource(picked,sourceTask)
+  },[view,sourceTask])
+  useLayoutEffect(()=>{
+    if(!destination||board!=='chat'||!feed.current)return
+    if(document.getElementById('job-'+destination.job.id)){
+      locate(destination.job,destination.approval)
+      setDestination(undefined)
+    }
+  },[destination,board,view])
   useEffect(()=>{override({});setConfig(false)},[selected,path])
   // 在返回旧任务前丢弃上次的临时值。渲染和发送时也直接核对目标，避免等待 effect 的间隙串用。
   useLayoutEffect(()=>{setTurnPermission(undefined)},[target,continuing?.id])
@@ -329,12 +382,17 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   useLayoutEffect(()=>{if(!draft.body.trim())pinDraft(false)},[draft.body])
   useLayoutEffect(()=>{
     if(feed.current&&follow.current)feed.current.scrollTop=feed.current.scrollHeight
-  },[view,summary])
+  },[view,summary,receipt])
   /** 刷新操作结果。command 为任务或偏好指令，返回 Promise<boolean>，失败时保留编辑状态。 */
   async function perform(command:Parameters<Workspace['agent']>[0]) {
     if(command.kind==='stop')setStopping(command.job)
     const result=await w.agent(command)
     if(command.kind==='stop'&&!result.accepted)setStopping('')
+    if(command.kind==='proposal'&&result.accepted){
+      setOlder(rows=>rows.map(row=>row.id===command.job&&row.proposal?{...row,proposal:{...row.proposal,
+        status:command.action==='confirm'?'confirmed':'cancelled'}}:row))
+      follow.current=true
+    }
     // 列表刷新只覆盖最新一页，已加载的历史卡也必须同步宿主重发的确认范围及编号。
     if(command.kind==='dispatch'&&(result.replacement||result.accepted)) {
       setOlder(rows=>rows.map(row=>row.id===command.job?{...row,assignments:row.assignments?.map(task=>
@@ -347,6 +405,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   /** 派发或追加一份当前已保存的草稿。自动保存期间按回车会延迟到同一份草稿保存成功。 */
   async function submit() {
     if(locked||!draft.body.trim())return
+    const actionType=!d.project&&deskIntent(draft.body)
+    if(actionType&&['none','grant'].includes(applyAuthorization(draft.body,true).event.kind)){
+      if(!window.bandi.personalDesk)return setError('请在本机工作台打开个人任务。')
+      setPersonal({action:actionType,body:draft.body})
+      return
+    }
     if(named)return setError('请在客户端名称后面写下需求。')
     if(currentTask?.closed)return setError('这项任务已完成，可重新打开或新建任务。')
     if(folder&&'error' in folder)return setError(folder.error)
@@ -387,7 +451,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     // 可见列表只决定是否建议推断文字归属。即便只显示一个回合，宿主也会按 unfocused 核对所有撤销候选。
     const checkOthers=unfocused&&(!active?.taskId||tasks.some(task=>task.project===selected&&!task.closed&&task.id!==active.taskId))
     const command:AgentStart={kind:'start',role,project:path?'draft':manager?'manager':selected,engine,worktree:!manager&&worktree,
-      unfocused:unfocused||undefined,
+      unfocused:unfocused||undefined,plan:!d.project||undefined,manual:!d.project&&pinned||undefined,
       tree:targetTree,taskId:manager||path?undefined:continuing?.id,fresh,reference:reference?.project,
       infer:!d.project&&!creating&&!focus&&!manager&&!folder&&!choice&&
         (checkOthers||!steering||working.filter(job=>job.project===selected).length>1),
@@ -402,6 +466,13 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       toggleTree(false)
     }
   }
+  // 交由主会话重新计算任务和策略。切换筛选或改写正文时取消这一次发送。
+  useEffect(()=>{
+    if(!boardSend)return
+    setBoardSend(undefined)
+    if(board==='chat'&&boardSend.body===draft.body&&(!boardSend.project||selected===boardSend.project))void submit()
+    else setError('目标已改变，请核对执行项目后发送。')
+  },[boardSend])
   useEffect(()=>{
     if(!pending)return
     // 等待草稿、停止回执或权限加载时如用户切换了目录，保留正文并取消原发送意图。
@@ -440,6 +511,9 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   /** 切换 task（可选 AgentTask），省略时回到主会话全部记录。切换后取消尚未提交的发送意图。 */
   function openTask(task?:AgentTask) {
     w.setTaskCenter(false)
+    setBoard('chat')
+    showSources(false)
+    showHistory(undefined)
     queue(undefined)
     setFocus(task?.id)
     pinDraft(!!task&&!!draft.body.trim())
@@ -452,7 +526,38 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     setError('')
     follow.current=true
     showDrawer(false)
-    editor.current?.focus()
+    requestAnimationFrame(()=>editor.current?.focus())
+  }
+  /** 跳到 viewName（BoardView）并按 projectId（可选项目 UUID）筛选。taskId 只用于记忆来源跳转。 */
+  function switchBoard(viewName:BoardView,projectId='',taskId?:string) {
+    if(d.project){
+      if(w.boardJump)w.boardJump.current={view:viewName,project:projectId,task:taskId}
+      w.setTaskCenter(false)
+      void w.open(d,d.chats[0].chatId)
+      return
+    }
+    openTask()
+    setBoard(viewName)
+    setBoardProject(projectId)
+    if(viewName==='chat'&&projectId)pick(projectId)
+  }
+  /** 打开 projectId（项目编号）的记忆，job（可选回合编号）仅用于手动提取。 */
+  function manage(projectId:string,job?:string){
+    showSources(false)
+    if(d.project&&projectId!==d.chatId){
+      if(w.boardJump)w.boardJump.current={view:'chat',memory:projectId}
+      void w.open(d,d.chats[0].chatId)
+      return
+    }
+    setMemory({project:projectId,job})
+  }
+  /** 核实 projectId、taskId（两个 UUID）对应的记忆来源，回到主会话后才切换任务。 */
+  function openSource(projectId:string,taskId:string){
+    setMemory(undefined)
+    if(d.project)return switchBoard('chat',projectId,taskId)
+    const task=tasks.find(task=>task.project===projectId&&task.id===taskId)
+    if(!task){setError('来源任务已不可用，请刷新项目。');return}
+    openTask(task)
   }
   /** 续接 job（Job）所属的原任务或旧项目会话。 */
   function resume(job:Job) {
@@ -491,26 +596,62 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   }),[selected])
   /** 从左侧导航或命令面板打开当前工作空间的对话记录，保留主会话选择。 */
   function openHistory(){showSources(false);showHistory({})}
-  const commands=history?<BotHistory workspace={w} target={history} close={()=>showHistory(undefined)}/>:palette&&<CommandPalette projects={choices} tasks={tasks} close={()=>showPalette(false)} openProject={jumpProject} openTask={openTask}
+  const navProject=board==='chat'?(d.project?d.chatId:focused?.project??''):boardProject
+  const commands=personal?<PersonalDesk action={personal.action} close={()=>setPersonal(undefined)} done={result=>{
+    if(personal.body&&current.current.draft?.body===personal.body)w.update({body:''})
+    openTask()
+    setReceipt(result)
+    setPersonal(undefined)
+  }}/>:memory?<MemoryDialog key={memory.project+memory.job} workspace={w} project={memory.project} job={memory.job}
+    close={()=>{setMemory(undefined);reload(n=>n+1)}} openTask={openSource}/>:history?<BotHistory workspace={w} target={history} close={()=>showHistory(undefined)}/>:palette&&<CommandPalette projects={choices} tasks={tasks} close={()=>showPalette(false)} openProject={jumpProject} openTask={openTask}
     actions={[{label:'新建任务',run:createTask},{label:'任务中心',run:()=>{
       if(d.project)void w.open(d,d.chats[0].chatId)
+      setBoard('chat')
       w.setTaskCenter(true)
-    }},{label:'Bot 对话记录',run:openHistory},...(toggleTheme?[{label:'切换浅色/深色',run:toggleTheme}]:[]),
-    ...(selected&&policy?[{label:'项目设置',run:()=>{w.setTaskCenter(false);setConfig(true)}}]:[])]}/>
+    }},{label:'Bot 对话记录',run:openHistory},{label:'项目看板',run:()=>switchBoard('board')},
+    {label:'成员队列',run:()=>switchBoard('members')},{label:'待我确认',run:()=>switchBoard('pending')},
+    ...(!d.project&&window.bandi.personalDesk?(Object.keys(deskActions) as DeskAction[]).map(action=>({label:deskActions[action],run:()=>setPersonal({action})})):[]),
+    ...(onTeam?[{label:'班底管理',run:onTeam}]:[]),...(toggleTheme?[{label:'切换浅色/深色',run:toggleTheme}]:[]),
+    ...(selected&&policy?[{label:'项目设置',run:()=>{setBoard('chat');w.setTaskCenter(false);setConfig(true)}},
+      {label:'管理灵魂与记忆',run:()=>manage(selected)}]:[])]}/>
   const navigation=<div className={'sourceList col'+(sources?' open':'')} onKeyDown={e=>{if(e.key==='Escape')showSources(false)}}>
     <button className="closePane" onClick={()=>showSources(false)}>关闭侧栏</button>
-    {nav(undefined,{tasks,current:currentTask?.id,history:openHistory,open:task=>{showSources(false);openTask(task)}})}
-    {collapsed&&(!w.taskCenter||d.project)&&<button className="restoreInspector row topAction" aria-controls="task-inspector"
+    {nav(undefined,{tasks,current:board==='chat'&&!w.taskCenter?focused?.id:undefined,history:openHistory,open:openTask,jobs,tools,view:board,
+      pendingMemory:view?.pendingMemory,projectRoles:view?.project===navProject?view?.policy?.roles:undefined,
+      historyOpen:!!history&&!history.job,onAdded:id=>{if(!d.project&&!draft.body.trim())switchBoard('chat',id)},
+      onCenter:()=>{showSources(false);showHistory(undefined);setBoard('chat')},
+      project:navProject,onView:switchBoard,onMemory:manage,onTeam})}
+    {collapsed&&board==='chat'&&(!w.taskCenter||d.project)&&<button className="restoreInspector row topAction" aria-controls="task-inspector"
       aria-expanded={false} onClick={()=>collapseInspector(false)}><PanelRightOpen/>展开任务检查栏</button>}
   </div>
   if(w.taskCenter&&!d.project)return <>{commands}{navigation}<main className="chat col agentCenter">
-    <div className="top spread"><h2>任务中心</h2><div className="row">
-      <button className="link" onClick={()=>w.setTaskCenter(false)}>返回主会话</button>
+    <div className="top spread"><button className="closePane" onClick={()=>showSources(true)}>侧栏</button><h2>任务中心</h2><div className="row">
+      <button className="link" onClick={()=>switchBoard('chat')}>返回主会话</button>
       <button className="btn primary" onClick={createTask}>＋ 新任务</button></div></div>
     {error&&<div role="alert" className="warning">{error}</div>}
     {view?.notificationFailed&&<div role="status" className="warning">系统通知发送失败。请在 Mac「系统设置 → 通知」中检查 OnCue 或 Electron 的通知权限。后台进度同时显示在 Dock 角标。</div>}
     <TaskList expanded tasks={tasks} names={choices} open={openTask}/>
   </main></>
+  const running=view?.running??view?.busy.length
+  if(board!=='chat'&&!d.project)return <>{commands}{navigation}
+    <TaskBoard key={board} view={board} tasks={tasks} jobs={jobs} names={choices} running={running}
+      theme={theme} toggleTheme={toggleTheme} project={boardProject} onProject={setBoardProject}
+      open={openTask} locate={(job,approval)=>{resume(job);setDestination({job,approval})}}
+      onChat={()=>switchBoard('chat',boardProject)} showNav={()=>showSources(true)}
+      create={()=>{switchBoard('chat',boardProject);newSession(true)}}
+      notice={error&&<p className="warning" role="alert">{error}</p>}>
+      <form className="boardComposer row" onSubmit={event=>{
+        event.preventDefault()
+        if(locked||!draft.body.trim()||pending)return
+        switchBoard('chat',boardProject)
+        setBoardSend({body:draft.body,project:boardProject})
+      }}>
+        <RoleAvatar role="总管" size={29}/><input className="flex" aria-label="看板需求" maxLength={64000} placeholder="告诉总管你想做什么…" value={draft.body}
+          onKeyDown={e=>{if(e.key==='Enter'&&(e.nativeEvent.isComposing||e.keyCode===229||e.repeat))e.preventDefault()}}
+          disabled={locked} onChange={event=>w.update({body:event.target.value})}/>
+        <button className="send" aria-label="发送看板需求" disabled={locked||!draft.body.trim()||!!pending} type="submit"><ArrowUp/></button>
+      </form>
+    </TaskBoard></>
   const sidebar=<><div className="tabs spread"><b className="on">任务与项目</b></div>
     <div className="details"><section className="detailCard">
       {!d.project&&<><h3>OnCue 总管</h3><p>{projects.length} 个项目 · {runningCount} 项执行中 · {approvalCount} 项待确认</p>
@@ -539,20 +680,21 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   return <>
     {commands}{navigation}
     <main className="chat col agentDesk"><div className="top spread">
-      <button className="topAction mobileJobs" aria-expanded={sources} onClick={()=>{showDrawer(false);showSources(!sources)}}>侧栏</button><div className="row flex"><img src={logo} width="24" alt=""/><h2>{localName(d.chatId,d.title)}</h2><span className="tag">{d.project?'项目智能体':'总管'}</span></div>
-      <div className="row">{!d.project&&<button className="topAction row" onClick={createTask}>＋ 新任务</button>}
+      <button className="topAction mobileJobs" aria-expanded={sources} onClick={()=>{showDrawer(false);showSources(!sources)}}>侧栏</button><div className="row flex"><img src={logo} width="24" alt=""/><h2>{localName(d.chatId,d.title)}</h2><span className="tag" title={header}>{d.project?'项目智能体':selected?header:'总管'}</span></div>
+      <div className="row"><BoardTools running={running} theme={theme} toggleTheme={toggleTheme}/>{!d.project&&<button className="topAction row" onClick={createTask}>＋ 新任务</button>}
         <button className="topAction row" onClick={questions}>{d.project?'问答与资料':'资料与历史'}</button>
         {selected&&<button className="topAction row" onClick={()=>setConfig(true)} disabled={!policy}><Settings2/>项目设置</button>}
         <button className="topAction row mobileJobs" aria-expanded={drawer} onClick={()=>{showSources(false);showDrawer(!drawer)}}><ListChecks/>任务</button></div></div>
       {!!notices.length&&<button className="triageBar" onClick={()=>locate(notices[0].job,notices[0].approval)}>待你确认 {notices.length} 项</button>}
       {w.error&&<div className="warning spread">{w.error}<button className="link" onClick={()=>void w.open(d)}>重新连接</button></div>}
       <section className="feed col" ref={feed} onScroll={e=>{const node=e.currentTarget;follow.current=node.scrollHeight-node.clientHeight-node.scrollTop<64}}>
-        {jobs.length||summary?<div className="history">
+        {jobs.length||summary||receipt&&!focus?<div className="history">
           {(older.length?before:view?.older)&&<button className="link" onClick={async()=>{
             const result=await w.agent({kind:'list',project:selected||undefined,taskId:focus,before:before??view?.older})
             if(result.view){follow.current=false;setBefore(result.view.older);setOlder([...result.view.jobs,...older])}
           }}>加载更早记录</button>}
           {jobs.map(job=><TaskRow key={job.id} names={choices} job={job} file={path=>void file(job.project,path,job)}
+            perform={perform} manage={manage} openSource={openSource}
             history={()=>showHistory({project:job.project,taskId:job.taskId,job})}
             control={action=>void perform({kind:'control',job:job.id,action})}
             dispatch={async assignment=>{
@@ -572,7 +714,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             }}><b>{localName(row.project,row.name)} · {row.count} 项任务</b>　{row.phase??'暂无任务'}
               <span>{row.question}</span><small>{row.result}</small></button>)}
             {!projects.length&&<p>粘贴文件夹路径和需求即可开始第一项任务。</p>}</section>}
-        </div>:<div className="agentWelcome col"><img src={logo} width="48" alt=""/>
+          {receipt&&!focus&&<PersonalReceipt key={receipt.id} result={receipt}/>}
+        </div>:<div className="agentWelcome col"><RoleAvatar role="总管" size={58}/>
           <h1>{d.project?'在 '+d.title+' 中开始工作':'今天想推进什么？'}</h1>
           <p>{d.project?'输入需求，智能体会在当前目录中阅读、执行和验证。':'直接和 OnCue 聊天，或粘贴文件夹路径，让总管安排工作。'}</p>
           {(d.project?['这个项目是做什么的？','检查当前 Git 变更，找出需要修复的问题']:['查看全部任务进度','帮我梳理今天的开发计划']).map(text=><button key={text} className="spread" onClick={()=>fill(text)}>{text}<ChevronRight/></button>)}
@@ -582,7 +725,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
         {!d.project&&<div className="agentHint taskContext" aria-label="当前任务">
           {focused&&<button className="link" onClick={()=>openTask()}>全部记录</button>}
           {currentTask?<><strong title={currentTask.title}>{currentTask.title}</strong><span>{currentTask.status}</span>
-            {!active&&!currentTask.pending&&<button className="link" onClick={async()=>{
+            {!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
               if(await perform({kind:'finish',project:currentTask.project,taskId:currentTask.id,latest:currentTask.latest,closed:!currentTask.closed})) {
                 if(currentTask.closed)openTask(currentTask)
                 else openTask()
@@ -612,7 +755,17 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           manager&&mentions.length>1&&<p className="agentHint">涉及多个项目，总管将先提出分工。</p>}
         {worktree&&!manager&&<p className="agentHint">将在项目旁从 HEAD 创建独立工作树与 oncue 分支。</p>}
         {reference&&<p className="agentHint">参考项目的说明及相关代码片段将随本次需求提供给模型。</p>}
-        {suggestions.length>0?<div className="agentHint row" aria-label="本次点名">
+        {suggestions.length>0?<div className="agentHint row mentionChoices" aria-label="本次点名">
+          {!named?.[1]&&<>
+            {Array.from(choices,([id,entry])=><button key={id} className="btn" disabled={locked} onClick={()=>{
+              openTask();pick(id);w.update({body:''})
+            }}>项目 · {projectLabel(entry)}</button>)}
+            {dispatchRoles.map(key=><button className="btn" key={key} disabled={locked} onClick={()=>{
+              w.update({body:'@'+agentRoles[key]+' '});editor.current?.focus()
+            }}>{agentRoles[key]}</button>)}
+            {tasks.filter(task=>!task.closed).slice(0,8).map(task=><button className="btn" key={task.id} disabled={locked}
+              onClick={()=>{openTask(task);w.update({body:''})}}>任务 · {localName(task.project,choices.get(task.project)?.title??'')} · {task.title}</button>)}
+          </>}
           {suggestions.map(name=><button className="btn" key={name} disabled={locked||!tools.versions[name]}
             onClick={()=>{w.update({body:'@'+name+' '});editor.current?.focus()}}>{name}{!tools.versions[name]&&' · 未检测到'}</button>)}
         </div>:assignment&&<p className="agentHint" role="status">任务分工　{turnHint(assignment)}</p>}
@@ -629,7 +782,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
         </div>
         <div className="compose">
           <textarea ref={editor} aria-label="草稿" maxLength={64000} value={draft.body} readOnly={locked}
-            placeholder={d.project?'描述要完成的工作，或输入 /compact 压缩 Codex 上下文…':continuing?'补充当前任务，或点击「＋ 新任务」开始另一项工作…':'输入需求、项目名或文件夹路径，输入 @ 指定任务客户端…'}
+            placeholder={d.project?'描述要完成的工作，或输入 /compact 压缩 Codex 上下文…':continuing?'补充当前任务，或点击「＋ 新任务」开始另一项工作…':'输入需求、项目名或文件夹路径，输入 @ 选择项目、成员或任务…'}
             onChange={e=>w.update({body:e.target.value})} onKeyDown={event=>{
               if(event.key!=='Enter'||event.nativeEvent.isComposing||event.keyCode===229||event.shiftKey||event.metaKey||event.ctrlKey)return
               event.preventDefault()
@@ -656,7 +809,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     </main>
     <Inspector key={focus??selected} job={newest.find(job=>job.question!=='/compact'&&(focus?job.taskId===focus:!selected||job.project===selected))}
       terminal={terminal} details={sidebar} collapse={()=>collapseInspector(true)} close={drawer?()=>showDrawer(false):undefined}/>
-    {config&&policy&&<ProjectSettings merge={merge} setMerge={value=>{
+    {config&&policy&&<ProjectSettings tools={tools} merge={merge} setMerge={value=>{
       changeMerge(value)
       try {localStorage.setItem(mergeKey,String(value))}catch { /* 只读环境仅在当前工作台生效。 */ }
     }} theme={theme} toggleTheme={toggleTheme} policy={policy} close={()=>setConfig(false)} save={async value=>{

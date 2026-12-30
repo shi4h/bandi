@@ -1,5 +1,6 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
-import {Bot,History,RefreshCw,Search,X} from 'lucide-react'
+import {History,RefreshCw,Search,X} from 'lucide-react'
+import {RoleAvatar} from './RoleAvatar'
 import {agentRoles,verificationStepPrefix,type Job,type AgentTask} from '../shared/agent'
 import type {Workspace} from './DecisionPanel'
 import {projectChoices,projectLabel} from './CommandPalette'
@@ -74,7 +75,7 @@ function HistoryRound({round,author}:{round:Round;author:string}) {
     <div className="spread"><b>{source}</b><small>{new Date(job.created).toLocaleString()} · {states[job.state]}</small></div>
     <p className="historyQuestion">{job.question}</p>
     {visible.map((reply,index)=><section key={index}>
-      <div className="row replyAuthor"><Bot size={18}/><b>{reply.author}</b><small>{reply.model}</small>
+      <div className="row replyAuthor"><RoleAvatar role={reply.author} size={26}/><b>{reply.author}</b><small>{reply.model}</small>
         {reply.created&&<small>{new Date(reply.created).toLocaleTimeString()}</small>}</div>
       {reply.legacy&&<small>旧版正文分段 · 该阶段输入未单独保存</small>}
       {reply.body?<MessageBody text={reply.body}/>:<p className="mute">本阶段暂无回复正文。</p>}
@@ -104,19 +105,33 @@ export function BotHistory({workspace,target,close}:Props) {
   const [chosen,choose]=useState('')
   const [member,filter]=useState('')
   const data=workspace.data!
+  const embedded=!target.job
+  const [project,setProject]=useState('')
+  const names=useMemo(()=>projectChoices(data.chats.filter(chat=>chat.project)),[data.chats])
   const groups=useMemo(()=>groupHistory(jobs,tasks,projectChoices(data.chats)),[jobs,tasks,data.chats])
   const term=query.trim().toLowerCase()
-  const matches=groups.filter(group=>!term||[group.title,group.name].some(text=>text.toLowerCase().includes(term))||
-    group.rounds.some(({job,replies})=>[job.question,job.output,job.error,...replies.map(reply=>reply.author)]
-      .some(value=>value?.toLowerCase().includes(term))))
+  const matches=groups.filter(group=>(!project||group.rounds[0].job.project===project)&&(!term||
+    [group.title,group.name].some(text=>text.toLowerCase().includes(term))||
+    group.rounds.some(({job,replies})=>[job.question,job.output,job.error,...replies.flatMap(reply=>[reply.author,reply.model])]
+      .some(value=>value?.toLowerCase().includes(term)))))
   const active=matches.find(group=>group.key===chosen)??matches[0]
   const members=Array.from(new Set(active?.rounds.flatMap(round=>round.replies.map(reply=>reply.author))))
   const author=members.includes(member)?member:''
   useLayoutEffect(()=>{
     const node=dialog.current!
-    node.showModal()
+    if(embedded)node.show()
+    else node.showModal()
     return ()=>node.close()
-  },[])
+  },[embedded])
+  useEffect(()=>{
+    if(!embedded)return
+    /** 处理 event（键盘事件），非模态记录页允许侧栏导航，优先关闭其他弹窗和菜单。 */
+    function escape(event:KeyboardEvent) {
+      if(event.key==='Escape'&&!event.isComposing&&!event.defaultPrevented&&!document.querySelector('dialog:modal,:popover-open,.sourceList.open'))close()
+    }
+    window.addEventListener('keydown',escape)
+    return ()=>window.removeEventListener('keydown',escape)
+  },[embedded,close])
   useEffect(()=>{
     let live=true
     setLoading(true)
@@ -140,8 +155,8 @@ export function BotHistory({workspace,target,close}:Props) {
       setOlder(single?undefined:view.older)
     })
     return ()=>{live=false}
-  },[request,target,data.chatId,data.project])
-  return <dialog className="botHistory" ref={dialog} aria-label="Bot 对话记录" onCancel={close}
+  },[request,target,data.chatId,!!data.project])
+  return <dialog className={'botHistory'+(embedded?' embedded':'')} ref={dialog} aria-label="Bot 对话记录" onCancel={close}
     onKeyDown={event=>{
       // Chromium 的搜索框会先消费 Esc 清空关键词，工作台统一用它关闭当前弹窗。
       if(event.key==='Escape'&&!event.nativeEvent.isComposing){event.preventDefault();close()}
@@ -152,6 +167,9 @@ export function BotHistory({workspace,target,close}:Props) {
       <button className="center" aria-label="关闭对话记录" onClick={close}><X size={18}/></button></header>
     <div className="historyBody">
       <section className="historyIndex col">
+        {embedded&&!data.project&&<select aria-label="记录所属项目" value={project} onChange={e=>{setProject(e.target.value);filter('')}}>
+          <option value="">全部项目</option>{Array.from(names,([id,name])=><option key={id} value={id}>{projectLabel(name)}</option>)}
+        </select>}
         <label className="row"><Search size={15}/><input type="search" aria-label="搜索对话记录" placeholder="搜索已加载的任务、成员或对话"
           value={query} onChange={event=>{search(event.target.value);filter('')}}/></label>
         <div className="historyChoices">{matches.map(group=><button key={group.key} aria-pressed={active===group}

@@ -168,7 +168,7 @@ function App() {
   const canWork=!!(local&&settings.tools&&w.mainChat)
   const destination=canWork&&automatic&&d&&!d.references.length?mainProject(w):undefined
   const command:AgentStart|undefined=destination?{kind:'start',project:destination.folder?'draft':destination.selected||'manager',
-    role:'auto',engine:'',permission:'ask',fresh:false,worktree:false,test:false,review:false,infer:true}:undefined
+    role:'auto',engine:'',permission:'ask',fresh:false,worktree:false,test:false,review:false,infer:true,plan:true}:undefined
   const agent=canWork&&questions!==d?.chatId&&!w.running&&!w.review&&!d?.references.length
   const shell=useWorkbench(w,local&&!!settings.tools)
   const {org,overview,nav,overlay}=shell
@@ -206,7 +206,7 @@ function App() {
     <InboxPage nav={nav()} desk={shell.desk} compare={shell.showBrief}/>{overlay}</div></>
   if(agent&&d&&settings.tools)return <><div className="ambientBg" aria-hidden="true"/><div className="page">
     {header(scope)}<div className="frame macWindow"><AgentBoard theme={theme} toggleTheme={toggleTheme} nav={nav} terminal={shell.terminal} key={d.chatId} workspace={w} tools={settings.tools}
-      questions={()=>setQuestions(d.chatId)}/></div>{overlay}</div></>
+      onTeam={settings.manage} questions={()=>setQuestions(d.chatId)}/></div>{overlay}</div></>
   return <><div className="ambientBg" aria-hidden="true"/><div className={'page'+(collapsed?' collapsed':'')}>
     {header(scope)}
     <div className="frame">{window.organization?nav():<nav className="side col">

@@ -114,7 +114,7 @@ export function useWorkbench(w:Workspace,local=false){
   }
   // 个人草稿自动保存会短暂占用聊天通道，曾吞掉恰好落在这段时间的项目点击。仅更换聊天订阅需要等待保存。
   const nav:RenderNav=(binding,source)=><WorkspaceNav source={source} scopes={binding?.view.scopes??(enabled?scopes:[])}
-    changeProject={async id=>{if(await w.changeProject(id))chat()}}
+    changeProject={async id=>{if(await w.changeProject(id,source?.onAdded))chat()}}
     active={binding?.view.scope.id} busy={!!binding?.busy||w.switching||!!w.error||opening}
     lockedChat={w.busy?w.data?.chatId:undefined}
     select={binding?.select??(scopeId=>project({scopeId}))}

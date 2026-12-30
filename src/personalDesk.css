@@ -1,0 +1,10 @@
+dialog.personalDesk{width:min(600px,94vw);overflow:auto;color:var(--ink)}
+.personalDesk p,.personalReceipt p,.deskSelection span{overflow-wrap:anywhere}
+.personalDesk select{background:var(--grouped-bg);color:inherit;border:1px solid var(--hairline);border-radius:7px;padding:5px}
+.personalDesk footer{margin-top:14px}
+.deskSelection{overflow:auto;max-height:40dvh;border-block:1px solid var(--hairline);margin:15px 0}
+.deskSelection label{cursor:pointer;padding:8px 2px;font-size:13px}
+.deskSelection label:hover{background:var(--sidebar-hover)}
+.deskSelection small{color:var(--ink-2)}
+.personalReceipt{margin:12px auto;width:min(760px,100%);line-height:1.75}
+.personalReceipt .link{margin-right:14px}
