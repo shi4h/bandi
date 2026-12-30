@@ -58,7 +58,7 @@ export class Channel {
       const parsed=actions.safeParse(raw)
       if(!parsed.success||parsed.data.op!=='agent')return {requestId:'',error:'INVALID_REQUEST'}
       const action=parsed.data,command=action.command
-      if(command.kind!=='start'||!command.infer)return this.handle(action,paths)
+      if(command.kind!=='start'||!command.infer&&!command.unfocused)return this.handle(action,paths)
       const {requestId,viewId,scopeId,chatId}=action
       const key=JSON.stringify([viewId,scopeId,chatId])
       if(this.closed||paths.length||key!==this.bound||!this.records.agents)return {requestId,error:'SCOPE_DENIED'}

@@ -1,4 +1,5 @@
 import {useState,type ReactNode} from 'react'
+import {PanelRightClose} from 'lucide-react'
 import {agentRoles,verificationStepPrefix,type Job} from '../shared/agent'
 import {CodeBlock} from './MessageBody'
 import './inspector.css'
@@ -7,8 +8,8 @@ export type TerminalAccess={projects:{id:string;name:string}[];open:(id:string)=
 const tabs=['差异','成果','终端','复核','任务'] as const
 
 /** 以 job（可选 Job）渲染检查栏，details（ReactNode）保留任务操作，terminal（TerminalAccess）只列宿主授权项目。
- * close（可选回调）用于窄窗收起，返回 React 元素。 */
-export function Inspector({job,details,terminal,close}:{job?:Job;details:ReactNode;terminal:TerminalAccess;close?:()=>void}) {
+ * collapse（无参回调）折叠宽窗检查栏，close（可选无参回调）关闭窄窗抽屉，返回 React 元素。 */
+export function Inspector({job,details,terminal,collapse,close}:{job?:Job;details:ReactNode;terminal:TerminalAccess;collapse:()=>void;close?:()=>void}) {
   const [tab,select]=useState<typeof tabs[number]>('差异')
   const reports=job?.steps.filter(step=>step.id.startsWith(verificationStepPrefix))??[]
   // 标题可由客户端任意填写。仅宿主编号能生成正式结论，其余按记录来源展示。
@@ -19,9 +20,11 @@ export function Inspector({job,details,terminal,close}:{job?:Job;details:ReactNo
   // 旧记录和直接审核可能只有回合正文。保留原文供用户核对，避免从模型正文推断宿主结论。
   const showOriginal=!reports.length&&job?.output&&(job.role===agentRoles.test||job.role===agentRoles.review||
     /\n\n---\n\n\*\*(测试验证|代码审核) · /.test(job.output))
-  return <aside className="inspector agentAside col" aria-label="任务检查栏">
+  return <aside id="task-inspector" className="inspector agentAside col" aria-label="任务检查栏">
     <div className="inspectorTop row" role="group" aria-label="检查内容">
       {tabs.map(name=><button key={name} aria-pressed={tab===name} onClick={()=>select(name)}>{name}</button>)}
+      <button className="collapseInspector center" title="收起任务检查栏" aria-expanded={true}
+        aria-controls="task-inspector" onClick={collapse}><PanelRightClose/></button>
       {close&&<button className="closePane" onClick={close}>关闭任务</button>}
     </div>
     <div className="inspectorBody" key={tab}>

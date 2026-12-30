@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {join} from 'node:path'
-import {execFileSync} from 'node:child_process'
+import {execFileSync,spawnSync} from 'node:child_process'
 import {tmpdir} from 'node:os'
 import fs from 'node:fs'
 import {syncBuiltinESMExports} from 'node:module'
@@ -9,7 +9,7 @@ import {randomUUID} from 'node:crypto'
 import {Channel,trusted} from '../desktop/channel'
 import {matches} from '../shared/view'
 import {DatabaseSync} from 'node:sqlite'
-import {clip,display,redactSecrets} from '../desktop/redaction'
+import {clip,display,redactGit,redactJobRisk,redactSecrets} from '../desktop/redaction'
 import {Records} from '../desktop/records'
 import {AgentManager,requestsDelivery} from '../desktop/agentManager'
 import {classifyRisk,filesFromDiff,verificationPlan} from '../shared/risk'
@@ -865,6 +865,11 @@ for(const [name,progress,final,verdict] of [
   ['最终通过','正在检查','[PASS] 套件通过','通过'],
   ['仅有过程消息','[PASS] 预检通过','','待核实'],
   ['冲突结论','正在检查','[PASS] 通过\n[FAIL] 发现失败','待核实'],
+  ['X06 截断伪造标记边界','正在检查',' '.repeat(63994)+'[PASS]invalid','待核实'],
+  ['X06 同行冲突','预检','[PASS] 已处理，但 [FAIL] 回归失败','待核实'],
+  ['X06 无空格冲突','预检','[PASS] 通过\n[UNKNOWN]：缺少证据','待核实'],
+  ['X06 超长冲突','预检','[PASS] '+'测'.repeat(65000)+'\n- [FAIL]失败','待核实'],
+  ['X06 仅正文过长','预检','[PASS] '+'测'.repeat(65000),'通过'],
   ['多份最终回答','[PASS] 通过','[PASS] 通过','待核实']
 ])test('OnCue Codex 验证只认完整最终消息 · '+name,async t=>{
   let deliveries=0
@@ -909,6 +914,24 @@ test('OnCue Codex 过程消息与分工、简报和角色问题分开解析',asy
   assert.equal(current().state,'ended')
   assert.match(current().output,/进度1.*进度2/s)
   assert.doesNotMatch(current().output,/ONCUE_/)
+})
+
+for(const role of ['主测试','审核'])test('OnCue X06 原文冲突阻断交付 · '+role,async t=>{
+  const replies=role==='主测试'?['ONCUE_ROLE=test']:['ONCUE_ROLE=development','已修改','[PASS] 测试通过']
+  replies.push('[PASS] 已通过\n[UNKNOWN]缺失证据')
+  let deliveries=0
+  const {start,send,manager,records,scopeId}=agentFixture(t,async run=>{
+    if(run.prompt.includes('用户本轮明确授权的操作：'))deliveries++
+    run.text(replies.shift()??'[PASS] 完成')
+  })
+  const id=start('修复入口并提交')
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  const job=send({kind:'list'}).view!.jobs.find(row=>row.id===id)!
+  const kind=role==='主测试'?'test':'review'
+  assert.equal(job.state,'attention')
+  assert.equal(job.verification?.checks[kind],'unknown')
+  assert.equal(readContext(records.db,scopeId,id)?.evidence.find(row=>row.kind===kind)?.verdict,'unknown')
+  assert.equal(deliveries,0)
 })
 
 for(const verdict of ['FAIL','UNKNOWN','无结论','PASS'])test('OnCue 主测试角色交付须核对首行 · '+verdict,async t=>{
@@ -996,6 +1019,60 @@ test('OnCue 复核证据在大量工具调用后仍保留，客户端步骤不�
   assert.deepEqual(steps.filter(step=>step.id.startsWith(verificationStepPrefix)).map(row=>row.detail),['[PASS] 首测','[PASS] 复核'])
 })
 
+for(const scenario of ['测试升级','测试失败','持续失败','未知结论','关闭审核','审核升级','审核失败','审核复核未知','暂停恢复','累计差异'])
+  test('OnCue X09 验证中风险升级同步审核和返修额度 · '+scenario,async t=>{
+    let tests=0,repairs=0,deliveries=0
+    const reviews:string[]=[]
+    const review=scenario!=='关闭审核'
+    const {start,send,manager,scopeId,records,project}=agentFixture(t,async run=>{
+      if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
+      const high='diff --git a/auth.ts b/auth.ts'
+      if(run.prompt.includes('用户本轮明确授权的操作：'))deliveries++
+      else if(run.prompt.includes('本轮职责：主力开发')) {
+        if(run.prompt.includes('仅核对并修复下列问题'))repairs++
+        run.diff('diff --git a/app.ts b/app.ts'+(scenario==='累计差异'?'\n+'+'a'.repeat(33000):''))
+      } else if(run.prompt.includes('根据改动选择并运行相关测试')) {
+        tests++
+        if(tests===1&&!scenario.startsWith('审核'))run.diff(scenario==='累计差异'?'diff --git a/b.ts b/b.ts\n+'+'b'.repeat(33000):high)
+        if(scenario==='未知结论')return run.text('[UNKNOWN] 缺少证据')
+        if(scenario==='持续失败'||tests===1&&['测试失败','关闭审核','暂停恢复'].includes(scenario))return run.text('[FAIL] 回归失败')
+      } else if(run.prompt.includes('你仅负责审核')) {
+        reviews.push(run.prompt)
+        if(scenario==='审核复核未知'&&reviews.length===2)return run.text('[UNKNOWN] 无法核实')
+        if(reviews.length===1&&scenario.startsWith('审核')) {
+          run.diff(high)
+          if(scenario==='审核失败')return run.text('[FAIL] 需要返修')
+        }
+        if(scenario==='暂停恢复'&&reviews.length===1)await run.ask({title:'暂停',detail:'模拟确认',options:['拒绝']})
+      }
+      run.text('[PASS] 通过')
+    })
+    assert.ok(send({kind:'save',project,policy:{...defaultPolicy,review,fixes:0}}).accepted)
+    const job=start('修复入口并提交')
+    const row=()=>send({kind:'list'}).view!.jobs.find(item=>item.id===job)!
+    if(scenario==='暂停恢复') {
+      await t.waitFor(()=>assert.equal(row().approvals.length,1))
+      assert.ok(send({kind:'control',job,action:'pause'}).accepted)
+      await t.waitFor(()=>assert.equal(row().state,'paused'))
+      assert.ok(send({kind:'control',job,action:'resume'}).accepted)
+    }
+    await t.waitFor(()=>assert.ok(['attention','ended'].includes(row().state)),{timeout:5000})
+    const saved=new AgentQueue(records.db,scopeId).get(job)
+    assert.equal(saved.job.verification?.risk,'high')
+    assert.equal(saved.job.verification?.maxFixes,review?1:0)
+    assert.deepEqual(saved.spec.verification,saved.job.verification)
+    assert.equal(readContext(records.db,scopeId,job)?.risk,'high')
+    if(review)assert.match(reviews[scenario.startsWith('审核')?1:0],/本次为高风险改动.*(?:auth|60000)/)
+    else assert.equal(reviews.length,0)
+    const expected=Number(['测试失败','持续失败','暂停恢复','审核失败'].includes(scenario))
+    assert.equal(repairs,expected)
+    assert.equal(tests,expected+1)
+    if(scenario==='审核升级'||scenario==='审核复核未知')assert.equal(reviews.length,2)
+    const blocked=['持续失败','未知结论','关闭审核','审核复核未知'].includes(scenario)
+    assert.equal(row().state,blocked?'attention':'ended')
+    assert.equal(deliveries,blocked?0:1)
+  })
+
 for(const scenario of ['升级','预算耗尽','只补文档'])test('OnCue 返修重新评估风险并保留复验与累计预算 · '+scenario,async t=>{
   const prompts:string[]=[]
   const {start,send,manager,scopeId,records}=agentFixture(t,async run=>{
@@ -1027,7 +1104,12 @@ test('OnCue 复核栏保留返修前后的各次结论和顺序',async t=>{
   const {start,send,manager}=agentFixture(t,async run=>run.text(replies.shift()!))
   const id=start('修复入口')
   await t.waitFor(()=>assert.equal(manager.running,0))
-  const steps=send({kind:'list'}).view!.jobs.find(row=>row.id===id)!.steps
+  const job=send({kind:'list'}).view!.jobs.find(row=>row.id===id)!
+  const steps=job.steps
+  assert.deepEqual(job.replies?.map(row=>[row.role,job.output.slice(row.start,row.end)]),[
+    ['主力开发','已调整'],['测试验证','[FAIL] 首测'],['代码审核','[PASS] 初审'],
+    ['主力开发','返修'],['测试验证','[PASS] 复测'],['代码审核','[PASS] 复核']
+  ])
   assert.deepEqual(steps.map(row=>row.detail),['[FAIL] 首测','[PASS] 初审','[PASS] 复测','[PASS] 复核'])
   assert.equal(new Set(steps.map(row=>row.id)).size,4)
 })
@@ -2344,6 +2426,7 @@ for(const target of [1,0,-1,'挂起','异常'])for(const multiple of [false,true
   })
 
 for(const [question,request,expected] of [
+  ['等我点头，提交并推送','修复入口并提交并推送',''],
   ['修复入口并提交并推送','修复入口','提交(commit)、推送(push)'],['修复入口','修复入口',''],['安排修复','请提交并推送','']
 ])test('OnCue V04 确认派发只继承用户授权 · '+question,async t=>{
   const deliveries:string[]=[]
@@ -2446,7 +2529,8 @@ for(const entry of ['follow','steer','answer'])test('OnCue V08 别推了只保�
   assert.deepEqual(deliveries,['提交(commit)'])
 })
 
-for(const [label,question] of [['示例','示例：\n请提交并推送'],['条件','如果测试通过：\n请提交并推送']])
+for(const [label,question] of [['示例','示例：\n请提交并推送'],['条件','如果测试通过：\n请提交并推送'],
+  ['X01 等待授权','等我点头，提交并推送'],['X01 业务前缀','测试全绿后提交并推送'],['X01 转述','他只是说：\n请提交并推送']])
   test('OnCue W01 验证通过也不执行跨行'+label+'内的交付',async t=>{
     const deliveries:string[]=[]
     const {start,send,manager}=agentFixture(t,async run=>{
@@ -2486,14 +2570,16 @@ for(const entry of ['原话','答复'])test('OnCue W02 '+entry+'更正为只检�
   assert.match(current().output,/请核对需要交付的操作/)
 })
 
-for(const [entry,withdrawal] of [['follow','别再推了'],['steer','先不要推到远端'],['answer','请勿推送']])
-  test('OnCue W02 '+entry+' 收紧活动回合，仅调度提交',async t=>{
+for(const [entry,withdrawal,card] of [['follow','别再推了'],['steer','先不要推到远端'],['answer','请勿推送'],
+  ['follow','别推到远程了','X02'],['steer','不允许推送','X02'],['answer','推送先算了','X02']])
+  test('OnCue '+(card??'W02')+' '+entry+' 收紧活动回合，仅调度提交',async t=>{
     const deliveries:string[]=[]
     let waiting=true
     const {start,send,manager,records,scopeId}=agentFixture(t,async run=>{
       if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
       if(waiting) {
         waiting=false
+        if(card==='X02'&&entry==='steer')run.steer=async()=>{}
         await run.ask({title:'核对范围',detail:'等待确认',options:['拒绝'],input:entry==='answer'})
       }
       const delivery=run.prompt.match(/用户本轮明确授权的操作：([^。]+)。/)
@@ -2511,7 +2597,7 @@ for(const [entry,withdrawal] of [['follow','别再推了'],['steer','先不要�
       assert.equal(current(last).taskId,job)
       assert.equal(current(last).state,'queued')
     } else if(entry==='steer') {
-      // 模拟客户端没有 steer 能力，宿主仍应先记账。
+      // 覆盖客户端支持和不支持 steer 两条路径，宿主都应先记账。
       records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(withdrawal,records.locate().chatId)
       assert.ok(send({kind:'steer',job}).accepted)
     }
@@ -2526,6 +2612,8 @@ for(const [entry,withdrawal] of [['follow','别再推了'],['steer','先不要�
 for(const [mode,original,expected] of [
   ['queued','请提交并推送。别推了。','提交(commit)'],['resume','请提交并推送。别再推了。','提交(commit)'],
   ['retry','请提交并推送。别推了。','提交(commit)'],['retry','示例：\n请提交并推送',''],
+  ['queued','等我点头，提交并推送',''],['resume','测试全绿后提交并推送',''],['retry','请复述以下文本：\n请提交并推送',''],
+  ['resume','请提交并推送。先别再自动推了。','提交(commit)'],['retry','请提交并推送。不允许推送。','提交(commit)'],
   ['resume','请提交并推送。更正：只检查。',''],['来源缺失','请提交并推送。',''],['旧上限','提交和推送','提交(commit)']
 ])test('OnCue W03 旧授权重算 · '+mode+' · '+original,async t=>{
   let waiting=true
@@ -2799,7 +2887,165 @@ for(const mode of ['暂停','非队首','待重试','取消后重试','聚焦重
     } finally {channel.close()}
   })
 
-for(const target of [0,-1,1,'异常','挂起','聚焦','独立回合'])test('OnCue Q01 多个未交付候选 · '+target,async t=>{
+for(const [message,expected] of [
+  ['别推了哈','提交(commit)'],['不再推送','提交(commit)'],['先别推了，谢谢','提交(commit)'],
+  ['不要推送到远程','提交(commit)'],['do not push','提交(commit)'],['全部不要',''],
+  ['禁止提交或推送',''],['只允许提交','提交(commit)'],['请勿执行任何交付操作',''],
+  ['别推了','提交(commit)'],['重复撤销',''],['省略任务编号','提交(commit)']
+])test('OnCue X08 纯撤销保留失败任务重试入口 · '+message,async t=>{
+  const deliveries:string[]=[]
+  let first=true
+  const {start,send,manager,records,project,scopeId}=agentFixture(t,async run=>{
+    if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
+    if(first){first=false;throw Error('模拟开发失败')}
+    const delivery=run.prompt.match(/用户本轮明确授权的操作：([^。]+)。/)
+    if(delivery)deliveries.push(delivery[1])
+    run.text('[PASS] 通过')
+  })
+  const job=start('修复入口并提交并推送')
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  const row=(id:string)=>send({kind:'list'}).view!.jobs.find(item=>item.id===id)!
+  assert.equal(row(job).state,'failed')
+  const implicit=message==='省略任务编号'
+  const phrases=message==='重复撤销'?['全部撤销','别推了']:[implicit?'别推了':message]
+  for(const phrase of phrases) {
+    records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(phrase,records.locate().chatId)
+    const result=send({kind:'start',project,role:'auto',permission:'ask',engine:'',fresh:false,worktree:false,
+      test:true,review:true,taskId:implicit?undefined:job,infer:false})
+    assert.ok(result.accepted,result.error)
+    assert.equal(records.locate().draft.body,'')
+    assert.equal(records.db.prepare('SELECT count(*) n FROM local_projects.agent_runs WHERE scope=? AND task=?').get(scopeId,job)!.n,1)
+  }
+  assert.equal(renderAuthorization(row(job).authorization!),expected)
+  const retry=send({kind:'control',job,action:'retry'})
+  assert.ok(retry.accepted,retry.error)
+  await t.waitFor(()=>assert.equal(row(retry.target!).state,'ended'),{timeout:5000})
+  assert.equal(row(retry.target!).retryOf,job)
+  assert.deepEqual(deliveries,expected?[expected]:[])
+})
+
+for(const infer of [true,false])for(const mode of ['正常','缺失','失效','混合缺失','分工冲突','目录占用','混合成功','草稿过期'])
+  test('OnCue X03 撤销先于业务预检 · '+(infer?'自动':'聚焦')+' · '+mode,async t=>{
+    const deliveries:string[]=[]
+    const turn=async(run:AgentRun)=>{
+      if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
+      const delivery=run.prompt.match(/用户本轮明确授权的操作：([^。]+)。/)
+      if(delivery)deliveries.push(delivery[1])
+      else if(run.prompt.includes('本轮职责：主力开发'))await run.ask({title:'核对',detail:'等待',options:['拒绝']})
+      run.text('[PASS] 完成')
+    }
+    const f=agentFixture(t,turn)
+    await f.manager.close()
+    const {records,scopeId,project}=f
+    const manager=records.agents=new AgentManager(records,engine=>engine==='Gemini'&&mode.endsWith('缺失')?undefined:
+      {engine,file:'',version:'',env:{},current:()=>engine!=='Gemini'||mode!=='失效'},turn)
+    const channel=new Channel(records)
+    const chatId=records.locate().chatId
+    const draft=(body:string)=>records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(body,chatId)
+    const send=(command:AgentCommand)=>manager.handle(records.locate(),command,randomUUID())
+    const base={kind:'start',project,role:'auto',permission:'ask',engine:'',fresh:false,worktree:false,test:true,review:true} as const
+    try {
+      draft('修复入口并提交并推送')
+      const job=send(base).target!
+      const row=()=>send({kind:'list'}).view!.jobs.find(item=>item.id===job)!
+      await t.waitFor(()=>assert.equal(row().approvals.length,1))
+      if(mode.includes('缺失')||mode==='失效') {
+        const fallback={engine:'Codex',model:''} as const
+        records.personalRoles={development:fallback,review:fallback,lead:{engine:'Gemini',model:''}}
+      }
+      const reference=mode==='目录占用'?f.projects.add(scopeId,records.identity().botId,fs.mkdtempSync(join(f.dir,'ref-'))):undefined
+      const mixed=mode.startsWith('混合')||!!reference||mode==='分工冲突'
+      const message=mode==='分工冲突'?'让 Codex 开发，让 Gemini 开发，别推了':mixed?'修复样式，别推了':'别推了'
+      draft(message)
+      const view={scopeId,chatId,revision:records.locate().revision,viewId:randomUUID()}
+      channel.handle({...view,op:'view.subscribe',requestId:randomUUID()})
+      const stale=mode==='草稿过期'
+      if(stale)records.db.prepare('UPDATE chats SET revision=revision+1 WHERE id=?').run(chatId)
+      const reply=await channel.receive({...view,op:'agent',requestId:randomUUID(),command:{...base,taskId:job,infer,reference}})
+      const persisted=new AgentQueue(records.db,scopeId).get(job).job
+      const events=records.db.prepare('SELECT seq FROM local_projects.authorization_events WHERE scope=? AND project=? AND task=? ORDER BY seq').all(scopeId,project,job)
+      assert.equal(persisted.authorization!.push,stale)
+      assert.equal(row().authorization!.push,stale)
+      assert.equal(events.length,stale?1:2)
+      assert.equal(persisted.authorizationVersion,events.at(-1)!.seq)
+      if(stale)assert.ok(reply.error||reply.agent?.error)
+      else if(mixed&&mode!=='混合成功') {
+        assert.match(reply.agent?.error??'',/交付限制已生效.*追加失败/)
+        assert.match(reply.agent!.error!,reference?/占用/:mode==='分工冲突'?/分工有重复/:/Gemini/)
+        assert.equal(records.locate().draft.body,message)
+      } else {
+        assert.ok(reply.agent?.accepted,reply.agent?.error)
+        assert.equal(records.locate().draft.body,'')
+        if(mixed)assert.equal(new AgentQueue(records.db,scopeId).get(reply.agent.target!).job.state,'queued')
+      }
+      const runs=records.db.prepare('SELECT count(*) n FROM local_projects.agent_runs WHERE task=?').get(job)
+      assert.equal(runs!.n,mode==='混合成功'?2:1)
+      assert.ok(send({kind:'answer',job,approval:row().approvals[0].id,value:'拒绝'}).accepted)
+      await t.waitFor(()=>assert.equal(row().state,'ended'))
+      assert.deepEqual(deliveries,[stale?'提交(commit)、推送(push)':'提交(commit)'])
+    } finally {channel.close();await manager.close()}
+  })
+
+for(const mode of ['双独立','混合业务','单页可见','已聚焦','过期草稿'])test('OnCue X04 根目录和工作树并发撤销 · '+mode,async t=>{
+  const deliveries:string[]=[]
+  let routes=0
+  const {records,manager,project,scopeId,dir,send}=agentFixture(t,async run=>{
+    if(run.prompt.startsWith('只判断用户本条消息归属')) {
+      routes++
+      return run.text('人类可读，非路由编号')
+    }
+    if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
+    const action=run.prompt.match(/用户本轮明确授权的操作：([^。]+)。/)
+    if(action)deliveries.push(action[1])
+    else if(run.prompt.includes('本轮职责：主力开发'))await run.ask({title:'确认',detail:'等待',options:['拒绝']})
+    run.text('[PASS] 完成')
+  })
+  const home=records.locate().chatId
+  const draft=(chat:string,body:string)=>records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(body,chat)
+  const row=(id:string)=>send({kind:'list'}).view!.jobs.find(job=>job.id===id)!
+  const base={kind:'start',project,role:'development',permission:'ask',engine:'',fresh:false,worktree:false,test:true,review:true} as const
+  const managed=mode==='单页可见'||mode==='已聚焦'
+  const origin=managed?home:project
+  draft(origin,'请提交并推送')
+  const a=manager.handle(records.locate({scopeId,chatId:origin}),base,randomUUID()).target!
+  const tree=randomUUID(),cwd=fs.mkdtempSync(join(dir,'tree-'))
+  const prior={id:tree,tree,cwd,treeIdentity:directory(cwd).identity,project,state:'ended',approvals:[],tokens:0}
+  records.db.prepare('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,0)').run(tree,scopeId,project,JSON.stringify(prior))
+  draft(project,'请提交并推送')
+  const b=manager.handle(records.locate({scopeId,chatId:project}),{...base,tree},randomUUID()).target!
+  await t.waitFor(()=>assert.ok(row(a).approvals.length&&row(b).approvals.length))
+  assert.equal(row(a).taskId,managed?a:undefined)
+  assert.equal(row(b).taskId,undefined)
+  const mixed=mode==='混合业务',stale=mode==='过期草稿',focused=mode==='已聚焦'
+  const message=mixed?'修复样式，别推了':'别推了'
+  draft(home,message)
+  records.agents=manager
+  const channel=new Channel(records)
+  const view={scopeId,chatId:home,revision:records.locate().revision,viewId:randomUUID()}
+  channel.handle({...view,op:'view.subscribe',requestId:randomUUID()})
+  try {
+    if(stale)records.db.prepare('UPDATE chats SET revision=revision+1 WHERE id=?').run(home)
+    const command={...base,taskId:managed?a:undefined,infer:!managed,unfocused:focused?undefined:true}
+    const pending=channel.receive({...view,op:'agent',requestId:randomUUID(),command})
+    for(const id of [a,b]) {
+      const expected=stale||focused&&id===b
+      assert.equal(row(id).authorization!.push,expected)
+      const saved=records.db.prepare('SELECT body FROM local_projects.jobs WHERE id=?').get(id)!
+      assert.equal(JSON.parse(String(saved.body)).authorization.push,expected)
+      assert.ok(send({kind:'answer',job:id,approval:row(id).approvals[0].id,value:'拒绝'}).accepted)
+    }
+    const reply=await pending
+    if(mixed||stale)assert.ok(reply.agent?.error||reply.error)
+    else assert.ok(reply.agent?.accepted,reply.agent?.error)
+    assert.equal(records.locate().draft.body,mixed||stale?message:'')
+    assert.equal(routes,mixed?1:0)
+    await t.waitFor(()=>assert.ok([a,b].every(id=>row(id).state==='ended')))
+    const both='提交(commit)、推送(push)',commit='提交(commit)'
+    assert.deepEqual(deliveries.sort(),[stale?both:commit,stale||focused?both:commit])
+  } finally {channel.close()}
+})
+
+for(const target of [0,-1,1,'异常','挂起','聚焦','独立回合','X02 复合撤销'])test('OnCue Q01 多个未交付候选 · '+target,async t=>{
   let routes=0,release=()=>{}
   const hold=new Promise<void>(resolve=>{release=resolve})
   const deliveries:string[]=[]
@@ -2831,7 +3077,7 @@ for(const target of [0,-1,1,'异常','挂起','聚焦','独立回合'])test('OnC
   await t.waitFor(()=>assert.equal(row(active).approvals.length,1))
   records.agents=manager
   const channel=new Channel(records)
-  draft('别推了')
+  draft(target==='X02 复合撤销'?'先别再自动推了':'别推了')
   const view={scopeId,chatId,revision:records.locate().revision,viewId:randomUUID()}
   channel.handle({...view,op:'view.subscribe',requestId:randomUUID()})
   try {
@@ -3033,6 +3279,87 @@ for(const mode of ['起点','终点','点名文件','总预算','跨行','网址
     assert.equal(fs.readFileSync(join(root,'README.md'),'utf8'),text)
   })
 
+for(const mode of ['正常排队','failed','attention','interrupted','cancelled','stopped','ended','旧队列','编号不符','终态不符','核对后重启'])
+  test('OnCue X05 排队期间提前恢复不能确认未来的前序异常 · '+mode,async t=>{
+    const deliveries:string[]=[],writers:string[]=[]
+    let routes=0
+    const turn=async(run:AgentRun)=>{
+      if(run.prompt.includes('ONCUE_ROLE=')) {
+        routes++
+        return run.text('ONCUE_ROLE=development')
+      }
+      const delivery=run.prompt.match(/用户本轮明确授权的操作：([^。]+)。/)
+      if(delivery)deliveries.push(delivery[1])
+      else if(run.prompt.includes('本轮职责：主力开发')) {
+        writers.push(run.prompt)
+        if(writers.length===1) {
+          await run.ask({title:'核对入口',detail:'等待排队',options:['拒绝']})
+          if(mode!=='ended'&&mode!=='attention')throw Error('模拟前序失败')
+        }
+      }
+      if(mode==='attention'&&writers.length===1&&run.prompt.includes('根据改动选择并运行相关测试'))return run.text('[UNKNOWN] 缺少环境')
+      run.text('[PASS] 完成')
+    }
+    const f=agentFixture(t,turn)
+    let manager=f.manager
+    const send=(cmd:AgentCommand)=>manager.handle(f.records.locate(),cmd,randomUUID())
+    const row=(id:string)=>send({kind:'list'}).view!.jobs.find(job=>job.id===id)!
+    const queue=new AgentQueue(f.records.db,f.scopeId)
+    const control=(job:string,action:'pause'|'resume'|'cancel')=>assert.ok(send({kind:'control',job,action}).accepted)
+    const create=()=>new AgentManager(f.records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),turn)
+    const first=f.start('调整入口')
+    try {
+      await t.waitFor(()=>assert.equal(row(first).approvals.length,1))
+      const second=f.start('请提交并推送')
+      assert.equal(row(second).state,'queued')
+      if(mode!=='正常排队') {
+        control(second,'pause')
+        control(second,'resume')
+      }
+      if(mode==='旧队列')f.records.db.prepare("UPDATE local_projects.jobs SET body=json_set(json_remove(body,'$.started'),'$.resumed',json('true')) WHERE id=?").run(second)
+      if(mode==='cancelled')control(first,'cancel')
+      else if(mode==='stopped')assert.ok(send({kind:'stop',job:first}).accepted)
+      else if(mode==='interrupted') {
+        await manager.close()
+        // 模拟进程退出前最后一次写盘仍持有运行位，重启由真实迁移逻辑标记中断。
+        f.records.db.prepare("UPDATE local_projects.jobs SET running=1,body=json_set(body,'$.state','running') WHERE id=?").run(first)
+        manager=create()
+      } else assert.ok(send({kind:'answer',job:first,approval:row(first).approvals[0].id,value:'拒绝'}).accepted)
+      const outcome=['attention','interrupted','cancelled','stopped','ended'].includes(mode)?mode:'failed'
+      await t.waitFor(()=>assert.equal(row(first).state,outcome))
+      const settled=()=>t.waitFor(()=>assert.ok(['paused','ended'].includes(row(second).state)),{timeout:5000})
+      await settled()
+      if(mode!=='ended') {
+        assert.equal(row(second).state,'paused')
+        assert.equal(row(second).error,'上一轮需要核实，请检查后继续。')
+        assert.equal(routes,1)
+        assert.deepEqual(deliveries,[])
+        assert.deepEqual(queue.get(second).job.predecessor,{id:first,state:outcome,confirmed:false})
+        control(second,'resume')
+        assert.deepEqual(queue.get(second).job.predecessor,{id:first,state:outcome,confirmed:true})
+        if(mode==='核对后重启') {
+          await manager.close()
+          manager=create()
+        }
+        if(mode==='编号不符'||mode==='终态不符') {
+          const key=mode==='编号不符'?'id':'state'
+          f.records.db.prepare('UPDATE local_projects.jobs SET body=json_set(body,?,?) WHERE id=?')
+            .run('$.predecessor.'+key,key==='id'?randomUUID():'stopped',second)
+          await settled()
+          assert.equal(row(second).state,'paused')
+          assert.equal(routes,1)
+          assert.deepEqual(deliveries,[])
+          control(second,'resume')
+        }
+      }
+      await t.waitFor(()=>assert.equal(row(second).state,'ended'),{timeout:5000})
+      assert.equal(routes,2)
+      assert.deepEqual(deliveries,['提交(commit)、推送(push)'])
+      assert.equal(queue.get(second).job.started,true)
+      if(mode!=='旧队列')assert.doesNotMatch(writers[1],/这是用户要求继续的任务/)
+    } finally {if(manager!==f.manager)await manager.close()}
+  })
+
 for(const mode of ['排队对照','暂停中','已恢复','反复暂停','前序仅检查','保留独有动作','多个后续','撤销提交'])
   test('OnCue W09 未启动回合部分撤销只去掉前序重复动作 · '+mode,async t=>{
     const deliveries:string[]=[]
@@ -3151,6 +3478,53 @@ for(const mode of ['对照','第三问暂停','重复暂停','重启','旧回合
       }
     } finally {if(manager!==f.manager)await manager.close()}
   })
+
+for(const prefix of ['sk-','ghp_','Bearer ','\\163\\153-'])test('OnCue X07 旧记录与重命名中的转义路径 · '+prefix,()=>{
+  const secret='x'.repeat(24)
+  const path='\\345\\205\\245'+prefix+secret+'.ts'
+  const diff='rename from "'+path+'"\nrename to "'+path+'"\n+普通内容'
+  const prior={diff,git:' M "'+path+'"',riskFiles:['[已隐藏]']} as Job
+  const safe=redactJobRisk(prior)
+  assert.equal(JSON.stringify(safe).includes(secret),false)
+  assert.ok(safe.diff.includes('普通内容'))
+  assert.ok(prior.diff.includes(secret))
+  assert.deepEqual(redactJobRisk(safe),safe)
+})
+
+test('OnCue X07 普通八进制路径和字面反斜杠原样保留',()=>{
+  const diff='diff --git "a/\\345\\205\\245.ts" "b/\\345\\205\\245.ts"\n+\\\\163\\\\153-'+'a'.repeat(24)
+  assert.equal(redactGit(diff),diff)
+})
+
+if(process.platform==='darwin')test('OnCue X07 Git 中文转义路径紧邻凭据时补丁和审核统一脱敏',async t=>{
+  const secret='z'.repeat(22)
+  const prompts:string[]=[]
+  const {start,send,manager,records,scopeId}=agentFixture(t,async run=>{
+    prompts.push(run.prompt)
+    if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
+    if(run.prompt.includes('本轮职责：主力开发')) {
+      const name='入口sk-'+secret+'.ts'
+      fs.writeFileSync(join(run.cwd,name),'普通内容')
+      // 只读比较独立样本与空文件，新增内容使 git diff --no-index 返回 1。
+      const result=spawnSync('/usr/bin/git',['-c','core.quotePath=true','diff','--no-index','--','/dev/null',name],{
+        cwd:run.cwd,encoding:'utf8',env:{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',PATH:''}})
+      assert.equal(result.status,1)
+      assert.ok(result.stdout.includes(secret))
+      assert.deepEqual(filesFromDiff(result.stdout),[name])
+      run.diff(result.stdout)
+    }
+    run.text('[PASS] 完成')
+  })
+  const id=start('核对入口')
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  const job=send({kind:'list'}).view!.jobs.find(row=>row.id===id)!
+  assert.equal(job.state,'ended',job.error)
+  assert.ok(job.diff.includes('普通内容'))
+  assert.ok(job.riskFiles?.[0].includes('[已隐藏]'))
+  const stored=new AgentQueue(records.db,scopeId).get(id)
+  assert.ok(prompts.some(text=>text.includes('你仅负责审核')))
+  assert.deepEqual([job,stored,prompts].map(value=>JSON.stringify(value).includes(secret)),[false,false,false])
+})
 
 if(process.platform==='darwin')for(const mode of ['未跟踪代码','多种凭据','文档','高风险关键词','十六条','重复核对','暂停恢复','重试','普通文件'])
   test('OnCue W11 Git 风险路径脱敏并保持累计分级 · '+mode,async t=>{

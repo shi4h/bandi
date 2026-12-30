@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {applyAuthorization,parseAuthorization,renderAuthorization} from '../shared/authorization'
+import {applyAuthorization,parseAuthorization,renderAuthorization,restrictionOnly} from '../shared/authorization'
 
 const commit='提交(commit)',push='推送(push)',both=commit+'、'+push
 const golden=[
@@ -38,6 +38,11 @@ test('OnCue V01 短否定暂停交付，答复仅可缩小范围',()=>{
     assert.equal(renderAuthorization(result.authorization),'')
   }
   assert.equal(applyAuthorization('请提交并推送',true).event.kind,'none')
+})
+
+for(const phrase of ['修复入口，别推了哈','修复样式并提交，全部不要','调整登录或推送通知，别推了','别推了，检查日志',
+  '请勿修改布局并提交','不要删除按钮','do not push, check tests'])test('OnCue X08 保留混合消息的业务要求 · '+phrase,()=>{
+  assert.equal(restrictionOnly(phrase),false)
 })
 
 const allActions='请提交并推送并发布并删除旧文件。'
@@ -126,6 +131,29 @@ for(const text of ['测试全绿再提交并推送','测试能否提交并推送
     assert.equal(applyAuthorization(text).event.kind,'none')
   })
 
+for(const text of ['等我点头，提交并推送','等我说可以了，提交并推送','只要我说可以，提交并推送','没问题的话，提交并推送',
+  '测试全绿后提交并推送','审批通过了再说，提交并推送','我同意了才可以：\n提交并推送','请复述以下文本：\n请提交并推送',
+  '他只是说：\n请提交并推送','等 CI 绿了。请提交并推送','修复入口等我点头后提交并推送','修复入口等我点头，提交并推送',
+  '收到我批准前别动。\n提交并推送','请照抄下段文字，\n请提交。请推送。','测试全绿后提交，然后推送','等我点头可以吗？请提交。'])
+  test('OnCue X01 未识别的前置要求禁止新增授权 · '+text,()=>{
+    const result=applyAuthorization(text)
+    assert.equal(result.event.kind,'none')
+    assert.deepEqual(result.quotes,{})
+    assert.equal(renderAuthorization(result.authorization),'')
+  })
+
+test('OnCue X01 未知前文后的明确限权只能缩小范围',()=>{
+  assert.equal(renderAuthorization(parseAuthorization('请提交并推送。补充一点。只提交。')),commit)
+  assert.equal(renderAuthorization(parseAuthorization('等我点头，只提交。')),'')
+  const {event}=applyAuthorization('补充一点。只提交。',true)
+  assert.equal(event.kind,'limit')
+  assert.deepEqual(event.actions,['commit'])
+})
+
+for(const [text,expected] of [['修复入口后提交并推送',both],['更新文档，然后提交',commit],['请运行测试并提交',commit],
+  ['请提交并推送。等我点头之前，别推了',commit],['修复样式并提交，别推了',commit]])
+  test('OnCue X01 明确步骤与独立撤销 · '+text,()=>assert.equal(renderAuthorization(parseAuthorization(text)),expected))
+
 for(const correction of ['更正：只检查','改为仅分析，不改代码','意思是只输出补丁','更正：\n只检查','更正：不改代码',
   '更正：如果测试通过再提交','改为：','更正：只检查。请推送。'])
   test('OnCue W02 更正未明确交付时取消并提示核实 · '+correction,()=>{
@@ -178,6 +206,32 @@ for(const text of ['推送通知就算了吧','发布说明还是算了','提交
     assert.equal(applyAuthorization(text,true).event.kind,'none')
     assert.equal(renderAuthorization(parseAuthorization('请提交并推送。'+text)),both)
   })
+
+for(const [action,phrases,remaining] of [
+  ['push',['不允许推送','不允许推','不准推送','不准再推了','先别再自动推了','不要再直接推了','别推到远程了','先别推到远程仓库了',
+    '推送先算了','推送还是先算了吧','请不要再自动推到远端了'],[commit,release,remove]],
+  ['commit',['不允许提交','提交先算了吧'],[push,release,remove]],
+  ['delete',['不允许删除旧文件','别再自动删了','删除旧文件先算了'],[commit,push,release]],
+  ['release',['不允许发布','别再自动发了','发布先算了吧'],[commit,push,remove]]
+] as const)for(const phrase of phrases)test('OnCue X02 复合撤销只收紧点明的动作 · '+phrase,()=>{
+  assert.equal(renderAuthorization(parseAuthorization(allActions+phrase)),remaining.join('、'))
+  for(const reply of [false,true]) {
+    const {event}=applyAuthorization(phrase,reply)
+    assert.equal(event.kind,'revoke')
+    assert.deepEqual(event.actions,[action])
+  }
+})
+
+for(const phrase of ['别再自动推倒重来','不允许再发消息','请不要再自动删掉按钮','推送通知先算了','推到远程','自动推了'])
+  test('OnCue X02 简写与业务动词边界 · '+phrase,()=>{
+    assert.equal(applyAuthorization(phrase,true).event.kind,'none')
+    assert.equal(applyAuthorization(phrase).event.kind,'none')
+  })
+
+for(const phrase of ['不允许自动交付','不准再自动交付','全部不要','都不要'])test('OnCue X02 整体禁止 · '+phrase,()=>{
+  assert.deepEqual(applyAuthorization(phrase,true).event.actions,['commit','push','release','delete'])
+  assert.equal(renderAuthorization(parseAuthorization(allActions+phrase)),'')
+})
 
 for(const text of ['请勿交付','请勿自动交付','请勿执行任何交付操作','别再自动交付','不要再交付','请勿再自动交付'])
   test('OnCue W02 明确禁止全部交付 · '+text,()=>{

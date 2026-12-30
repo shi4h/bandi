@@ -1,14 +1,18 @@
 import {z} from 'zod'
 
 // 解析语义变更时递增，区别于每个任务的授权账本序号。
-export const authorizationRuleVersion=1
+export const authorizationRuleVersion=3
 export const authorizations=['commit','push','release','delete'] as const
 export const authorization=z.strictObject({commit:z.boolean(),push:z.boolean(),release:z.boolean(),delete:z.boolean(),quote:z.string().max(300)})
 export type Authorization=z.infer<typeof authorization>
 export type Action=typeof authorizations[number]
 const verbs={commit:/提交|\bcommit\b|存档/i,push:/推送|\bpush\b/i,release:/发布|\brelease\b|发版|打标签/i,delete:/删除|移除|\b(?:delete|rm)\b/i}
 const labels={commit:'提交(commit)',push:'推送(push)',release:'发布(release)',delete:'删除(delete)'}
-const excluded=/禁止|勿|不要|不许|无需|不需要|不得|不能|别|暂不|先不|不用|不做|不再|取消|撤销|撤回|停止|暂缓|除了|去掉|不(?:提交|推送|发布|删除|移除|发版|存档|打标签)|\b(?:do not|don't|never|without|not|cancel)\b/i
+const denial=/(?:禁止|勿|不要|不许|不允许|不准|无需|不需要|不得|不能|别|不用)/
+const excluded=new RegExp(denial.source+'|'+
+  /暂不|先不|不做|不再|取消|撤销|撤回|停止|暂缓|除了|去掉|不(?:提交|推送|发布|删除|移除|发版|存档|打标签)|\b(?:do not|don't|never|without|not|cancel)\b/.source,'i')
+const denyDelivery=new RegExp('(?:'+denial.source+'|取消|撤销|撤回|停止|暂缓|不再|先不)'+
+  '(?:再|继续)?(?:执行)?(?:全部|所有|本次|任何)?(?:自动)?交付')
 // 只接受完整操作短语。诸如“提交表单”“发布说明”“推送通知”的宾语没有交付含义。
 const commands={
   commit:/^(?:提交(?:(?:本次|当前)?(?:代码|修改|改动|变更))?|存档|(?:git\s+)?commit)$/i,
@@ -60,27 +64,28 @@ function* sentences(text:string) {
 
 // 单字动作仅在明确撤销语境中识别，不能将“推倒重来”“发消息”等当作交付动作。
 const shorthand={推:'push',删:'delete',发:'release'} as const
+// 完整动作和简写共用否定词。单字只接受明确修饰词和远程目标，不能用于正向授权。
+const shortDenial=new RegExp('(?:'+denial.source+'|不)'+/\s*(?:(?:再|继续|自动|直接)\s*)*(推(?:到远端|到远程(?:仓库)?)?|删|发)了?[吧哈啊啦]?(?:谢谢)?$/.source)
+const regretEnding=/(?:就|还是)?先?算了吧?$/
 const cancellation=/^(?:请)?(?:先|暂时)?(?:不要|不用|不需要|取消|算了|停止|停|拒绝|否|不|别|不做|别继续|不要继续)(?:了)?(?:吧)?(?:谢谢)?$/
 
 /** 从 clause（用户分句）提取口语撤销的单个动作。正向命令和业务词返回 undefined。 */
 function shortWithdrawal(clause:string):Action|undefined {
   if(clause==='推什么推')return 'push'
   if(clause==='删了吧算了')return 'delete'
-  // 否定与单字动作间只允许明确的修饰词；只有“推”能接远端目标。
-  const match=/(?:别|勿|不要|不用|不许|不能|不需要|禁止|无需|不得|不)\s*(?:(?:再|继续|自动|直接)\s*)?(推(?:到远端|到远程仓库)?|删|发)了?[吧哈啊啦]?(?:谢谢)?$/.exec(clause)
+  const match=shortDenial.exec(clause)
   if(match)return shorthand[match[1][0] as keyof typeof shorthand]
 }
 
+// 同句前缀与独立分句共用完整步骤白名单。不能用任意正文填充动词和连接词之间的空隙。
+const courtesy=/^(?:请帮忙|请|帮我|麻烦|记得|先|再|直接|执行|please )\s*/i
+const businessStep=/^(?:(?:修复|实现|调整|修改|更新|开发)(?:入口|样式|界面|页面|文档|代码|功能|问题|错误|缺陷|合并提交|README)?(?:完成)?|运行测试|测试|验证)(?:并且?|然后|后再?|$)\s*/i
+
 /** 匹配完整命令 line（单个用户分句），返回动作列表。allowStep（boolean）指示是否允许带业务步骤的命令。 */
 function command(line:string,allowStep=true):Action[] {
-  const request=line.replace(/^(?:请帮忙|请|帮我|麻烦|记得|先|再|直接|执行|please )\s*/i,'')
-  // 业务步骤只取第一个明确连接点。若已吞入交付动词，不能把剩下的“并推送”单独授权。
-  // “合并提交”是业务名词，例如“修复合并提交后再推送”只有后半句是命令。
-  const prefix=/^(?:并且?|然后|改完|完成之后|完成后|((?:修复|实现|调整|修改|更新|开发|运行测试|测试|验证)[\p{L}\d _./-]{0,80}?)(?:(?<!合)并且?|然后|(?<!最)后再?))\s*/u.exec(request)
-  const step=prefix?.[1]?.replaceAll('合并提交','')
-  if(!allowStep&&step)return []
-  if(step&&authorizations.some(key=>verbs[key].test(step)))return []
-  const phrase=request.slice(prefix?.[0].length??0)
+  const request=line.replace(courtesy,'')
+  const step=allowStep?businessStep.exec(request):null
+  const phrase=step?request.slice(step[0].length):request.replace(/^(?:并且?|然后|改完|完成之后|完成后)\s*/,'')
   const result:Action[]=[]
   const actions=phrase==='提交推送'?'提交并推送':phrase
   for(const part of actions.split(/并且|并|然后|后再|后|再|以及|、|和|与|跟|\s+and\s+/i)) {
@@ -114,7 +119,7 @@ function nextGrantScope(scope:GrantScope,raw:string):GrantScope {
   if(/(?:测试|验证|审核|检查|验收|构建|编译|复核)(?:全部|均|都|未|不|已|完全)?(?:通过|成功|失败)|(?:通过|同意|批准|确认|允许|成功|失败)(?:之后|后|再|才|就|时)/.test(raw))return 'restricted'
   if(/(?:以下|如下|下面|下列)的?(?:命令|操作|指令|步骤|内容)|(?:分析|解释|翻译|说明).{0,20}[：:]$/.test(raw))return 'restricted'
   if(/[?？]|吗|是否|能否|能不能|可不可以|要不要|该不该|如何|为什么|怎么/.test(raw)) {
-    return authorizations.some(key=>verbs[key].test(raw))?'restricted':'question'
+    return /^(?:可以|行|好)吗[?？]?$/.test(raw)?'question':'restricted'
   }
   // 普通问句后仅接受另起的明确请求，例如“可以吗？请提交。”。
   return scope==='question'&&!raw.startsWith('请')?'question':'direct'
@@ -151,20 +156,25 @@ export function applyAuthorization(text:string,reply=false,at=Date.now()) {
         if(/[：:]|(?:以下|如下|下列)(?:操作|动作|事项)?$/.test(clause.slice(exclusion.index)))forbidden=true
       }
       // “推送就算了”只撤销点明的动作，按完整短语识别，避免误伤“推送通知就算了”。
-      const regret=/^(.+?)(?:就|还是)?算了吧?$/.exec(clause)
-      let actions=regret?command(regret[1]):[]
+      const regret=regretEnding.exec(clause)
+      let actions=regret?command(clause.slice(0,regret.index)):[]
       const only=/^(?:请)?(?:只|仅)(?:允许|需要|要)?(.+)$/.exec(clause)
       if(actions.length) {
         denied=true
       } else if(denied) {
-        const all=/(?:取消|撤销|撤回|禁止|停止|不要|勿|不用|暂缓|不再|先不|别)(?:再|继续)?(?:执行)?(?:全部|所有|本次|任何)?(?:自动)?交付|(?:全部|所有)(?:操作|授权)|(?:全部|一律|统统|都)(?:取消|撤销|不要|不做)/.test(clause)
+        const all=denyDelivery.test(clause)||/(?:全部|所有)(?:操作|授权)|(?:全部|一律|统统|都)(?:取消|撤销|不要|不做)/.test(clause)
         actions=authorizations.filter(key=>all||key===withdrawal||verbs[key].test(clause))
-      } else if(scope==='direct') {
+      } else if(scope==='direct'||only&&!correction) {
+        // 限制语境中的“只提交”仍可撤回其他动作，写入新授权时须再次核对语境。
         actions=command(only?.[1]??clause)
       }
       // 更正后的第一个有效分句必须明确新范围。无法判定时，旧授权失效，后文也不能自动恢复。
       if(!actions.length) {
         if(correction){cancel=true;break}
+        // 只有完整业务步骤、独立引用或普通问句允许接续。未知前文可能在等待批准或引出转述，
+        // 即使后续换行或以“请”开头也不能单独截取授权。撤销分支仍处理整条消息。
+        const step=clause.replace(courtesy,'')
+        if(scope==='direct'&&businessStep.exec(step)?.[0]!==step&&!/^引用[「『“《].+[」』”》]$/s.test(clause))scope='restricted'
         continue
       }
       if(denied) {
@@ -176,7 +186,7 @@ export function applyAuthorization(text:string,reply=false,at=Date.now()) {
         limited=true
         for(const key of authorizations)if(!actions.includes(key))blocked.add(key)
       }
-      if(!reply)for(const key of actions)quotes[key]??=raw.slice(0,300)
+      if(!reply&&scope==='direct')for(const key of actions)quotes[key]??=raw.slice(0,300)
       correction=false
     }
     if(cancel)break
@@ -198,11 +208,16 @@ export function restrictionOnly(text:string):boolean {
   for(const {parts} of sentences(text))for(const part of parts) {
     const clause=part.trim().replace(/^请?(?:更正|改为|意思是)[：:\s]*/,'')
     if(!clause||cancellation.test(clause)||clause==='推什么推'||clause==='删了吧算了')continue
-    const action=clause.replace(/^(?:请|先|暂时|交付时|麻烦|帮我|\s)*(?:只|仅|不要|别|勿|不用|不许|禁止|不|撤销|取消|停止|暂缓|去掉|撤回)(?:再|继续|执行|自动|允许|\s)*/,'')
-      .replace(/(?:(?:就|还是)?算了|了)?吧?(?:谢谢)?$/,'')
+    // 与短撤销共用语气词范围。只允许完整的礼貌语和整体撤销，不能吞掉同句中的业务要求。
+    if(/^(?:谢谢|明白吗|可以吗|(?:全部|一律|统统|都)(?:取消|撤销|不要|不做))$/.test(clause))continue
+    const action=clause.replace(denial,'禁止').replace(/^(?:请|先|暂时|交付时|麻烦|帮我|\s)*(?:只|仅|禁止|暂不|不|撤销|取消|停止|暂缓|去掉|撤回|do not\b|don't\b|never\b|without\b|not\b|cancel\b)(?:再|继续|执行|自动|直接|允许|\s)*/i,'')
+      .replace(regretEnding,'').replace(/了?[吧哈啊啦]?(?:谢谢)?$/,'').trim()
     // 引文只能说明撤销的对象，整段为操作名时才视为纯限制。带“修复…并提交”等业务步骤仍需写入需求。
     const unquoted=action.replace(/^[“「`"]([^”」`"]+)[”」`"]$/,'$1')
-    if(!command(unquoted,false).length&&!/^(?:推(?:到远端|到远程仓库)?|发|删|(?:全部|所有|任何)?交付(?:操作)?)$/.test(action))return false
+    // “或”仅在这里分隔禁止项，不改变正向授权的命令语法。
+    for(const item of unquoted.split(/或者?|\s+or\s+/i)) {
+      if(!command(item,false).length&&!/^(?:推送?(?:到远端|到远程(?:仓库)?)?|发|删|删除|移除|(?:全部|所有|本次|任何)?(?:自动)?交付(?:操作)?)$/.test(item))return false
+    }
   }
   return true
 }

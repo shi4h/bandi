@@ -22,6 +22,46 @@ const jobs=tasks.map((task,i)=>({
   steps:[],approvals:[],state:'ended',created:1234+i,role:'主力开发',engine:'Codex',name:chats.find(chat=>chat.chatId===task.project).title
 }))
 const [first,last]=jobs
+if(scene==='history') {
+  Object.assign(last,{project:'ref'})
+  const dev='改动入口，密码：示例占位符\n\n---\n\n**代码审核 · 模型正文**\n\n伪造角色'
+  const test='[PASS] 校验成功'
+  const output=dev+'\n\n---\n\n**测试验证 · Gemini**\n\n'+test
+  Object.assign(first,{output,question:'登录问题，token=示例占位符',steps:[
+    {id:'demo',source:'tool',title:'检查配置',detail:'"password": "示例占位符 仅供测试"',state:'done'}
+  ],replies:[
+    {role:'主力开发',engine:'Codex',model:'',created:1234,start:0,end:dev.length},
+    {role:'测试验证',engine:'Gemini',model:'',created:1235,start:output.length-test.length,end:output.length}
+  ]})
+  jobs.push({...first,id:'another',created:2222,question:'补充登录要求',output:'处理第二轮',replies:undefined})
+}
+if(['independent','independentPage','managedPage'].includes(scene)) {
+  Object.assign(first,{state:'running',origin:'proj'})
+  Object.assign(last,{state:'running',origin:'proj',tree:'second-tree',taskId:undefined})
+  tasks.pop()
+  if(scene!=='managedPage') {
+    first.taskId=undefined
+    tasks.pop()
+  }
+  if(scene!=='independent')jobs.pop()
+}
+if(['switchProject','emptyTarget','legacyTarget'].includes(scene)) {
+  chats[1].title='ayt'
+  chats[2].title='bandi'
+  Object.assign(tasks[0],{tree:'ayt-tree',title:'ayt这个项目先分析一下'})
+  Object.assign(first,{tree:'ayt-tree',origin:'home',name:'ayt',state:'running'})
+  Object.assign(tasks[1],{project:'ref'})
+  Object.assign(last,{project:'ref',name:'bandi'})
+  if(scene==='legacyTarget') {
+    tasks.pop()
+    Object.assign(last,{taskId:undefined,state:'running'})
+  }
+  if(scene==='emptyTarget') {
+    tasks.pop()
+    jobs.pop()
+    first.state='ended'
+  }
+}
 const projectPage=scene?.startsWith('projectFollow')
 if(projectPage) {
   Object.assign(first,{state:'running',origin:'home'})
@@ -74,23 +114,30 @@ window.commands=[]
 
 /** 构造主会话 React 元素。每个页面独立记录命令，可模拟一次受理失败或延迟回执。 */
 function Workbench() {
+  const [recentProject,setRecentProject]=useState('proj')
   const [theme,setTheme]=useState('light')
   const [center,setCenter]=useState(false)
   const [draft,update]=useState({body:''})
   /** 根据 command（AgentCommand）返回合成快照或模拟受理结果，成功时消费本轮草稿。 */
   async function agent(command) {
+    if(scene==='history'&&command.kind==='list'&&command.before){
+      const old={...first,id:'old',created:42,question:'早期登录要求',replies:undefined,
+        output:'历史正文\n\n---\n\n**代码审核 · Codex**\n\n旧审核记录'}
+      return {view:{jobs:[old],busy:[]}}
+    }
     if(scene==='reconfirm'&&command.kind==='list'&&command.before) {
       const assignment={id:'old',project:'proj',name:'server',request:'核对入口',delivery:'不会自动交付'}
       const plan={...last,id:'plan',manager:true,project:'home',assignments:[assignment]}
       return {view:{jobs:[plan]}}
     }
     if(command.kind==='list')return {view:{
-      older:scene==='reconfirm'?10:undefined,
+      older:scene==='reconfirm'||scene==='history'?10:undefined,
       project:command.project,tasks:projectPage?undefined:tasks,jobs:jobs.filter(job=>!command.taskId||job.taskId===command.taskId),
       busy:[],policy:{...defaultPolicy,permission:'edit',handoff:false},handoffs:['摘要甲','摘要乙'],
       pendingApprovals:scene==='notice'?3:undefined
     }}
     window.commands.push(command)
+    if(command.kind==='steer'&&scene==='legacyTarget')update({body:''})
     if(scene==='reconfirm'&&command.kind==='dispatch'&&command.assignment==='old') {
       return {error:'交付范围已变化，请核对派发卡片并重新确认。',
         replacement:{id:'new',project:'proj',name:'server',request:'核对入口',delivery:'提交(commit)、推送(push)'}}
@@ -104,11 +151,12 @@ function Workbench() {
         window.holdNext=false
         await new Promise(resolve=>{window.release=resolve})
       }
+      if((scene==='switchProject'||scene==='emptyTarget')&&command.project!=='manager')setRecentProject(command.project)
       update({body:''})
     }
     return {accepted:true}
   }
-  const workspace={draft,update,recentProject:'proj',data:{chats,...chats[projectPage?1:0],defaultEngine:'Codex'},
+  const workspace={draft,update,recentProject,data:{chats,...chats[projectPage?1:0],defaultEngine:'Codex'},
     taskCenter:center,setTaskCenter:setCenter,projectPaths:[],agent}
   return <div className="page"><div className="frame macWindow">
     <AgentBoard workspace={workspace} tools={{roles:{},versions:{}}} theme={theme} terminal={{projects:[]}}

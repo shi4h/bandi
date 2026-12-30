@@ -1,0 +1,3120 @@
+<!doctype html>
+<!-- OnCue 交互原型。用 ?variant=A/B/C 比较四列看板、会话优先和按人分组的工作队列。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OnCue · 班底工作台原型</title>
+<style>
+*{box-sizing:border-box}
+:root {
+  color-scheme:dark;
+  --bg:#141417; --side:#19191d; --card:#212126; --line:#303036; --rim:#36363e;
+  --text:#f4f4f6; --sub:#b3b3be; --dim:#9999a6; --hover:#ffffff09; --selected:#ffffff11;
+  --brand:#ad9cff; --blue:#85adff; --green:#5ed3a6; --red:#ff888e; --amber:#ffb469;
+  --shadow:0 3px 6px #07071119,0 1px 2px #07071124; --button:#d4cbff; --ink:#261f42;
+  font:14px/1.5 Inter,-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+}
+:root.light {
+  color-scheme:light;
+  --bg:#f7f7fa; --side:#f1f1f5; --card:white; --line:#e1e1e9; --rim:#e5e5eb;
+  --text:#23232b; --sub:#565665; --dim:#70707f; --hover:#27233f08; --selected:#27233f10;
+  --brand:#6a50ca; --blue:#316acf; --green:#0d815c; --red:#cc3f50; --amber:#b55d13;
+  --shadow:0 3px 8px #24233405,0 1px 3px #2423340c; --button:#6953cd; --ink:white;
+}
+body{margin:0;background:var(--bg);color:var(--text);overflow:hidden}
+button,input{font:inherit;color:inherit;border:none;background:transparent;min-width:0}
+button{cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:7px;padding:7px 10px;transition:background .15s}
+button:hover{background:var(--hover)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+button.active{background:var(--selected);color:var(--text)}
+button.primary{background:var(--button);color:var(--ink);font-weight:600}
+button.primary:hover{filter:brightness(1.08)}
+button:disabled{opacity:.42;cursor:default}
+svg{flex:none;vertical-align:middle}
+h1,h2,h3,p{margin:0}
+h1{font-size:18px;letter-spacing:-.4px}
+h2{font-size:15px}
+small,.muted,time{color:var(--dim);font-size:12px}
+.flex,.top,.bar,.row,.labels,nav button,.brand,.member,.compose,.groupTitle{display:flex;align-items:center;gap:10px}
+.push{margin-left:auto}.grow{flex:1;min-width:0}.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.icon{width:32px;height:32px;padding:0;color:var(--sub)}
+#app{display:grid;grid-template-columns:236px minmax(0,1fr);height:100dvh}
+aside{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:0 14px;overflow:auto}
+.brand{padding:0 10px;min-height:68px;font-weight:700;font-size:21px;letter-spacing:-.8px}
+.mark{position:relative;width:25px;height:25px;transform:rotate(-25deg)}
+.mark i{position:absolute;inset:0 8px 12px;border-radius:8px 8px 3px 3px;transform-origin:50% 100%;background:linear-gradient(#c5bbff,#7653eb)}
+nav button,.member{width:100%;justify-content:start;padding:9px 12px;color:var(--sub);margin:2px 0}
+nav button.active svg{color:var(--brand)}
+.count{font-size:12px;font-variant-numeric:tabular-nums;color:var(--dim)}
+.alert{color:var(--amber);background:color-mix(in srgb,var(--amber) 13%,transparent);padding:0 6px;border-radius:5px}
+.sideGroup{border-top:1px solid var(--line);margin:16px 3px 0;padding-top:11px;min-width:0}
+.groupTitle{padding:0 6px 0 9px;font-size:12px;color:var(--dim);font-weight:600;min-height:32px}
+.groupTitle .addProject{color:var(--sub);font-size:12px;font-weight:500;gap:3px;padding:5px}
+.groupTitle .addProject:hover{color:var(--brand)}
+.filters{max-height:34dvh;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--rim) transparent;padding:3px 0}
+.projectRow{display:flex;align-items:center;border-radius:7px;color:var(--sub);margin:2px 0}
+.projectRow:hover{background:var(--hover)}
+.projectRow:has(.active){background:color-mix(in srgb,var(--brand) 13%,transparent);color:var(--text)}
+.projectRow .filter{background:none;text-align:left;justify-content:flex-start;gap:11px;flex:1;padding:8px 10px}
+.projectRow .active .count,.projectRow .active svg{color:var(--brand)}
+.projectRow .dot{width:8px;height:8px;margin:0 4px}
+.projectRow button:focus-visible{outline-offset:-2px}
+.projectMore{position:relative;flex:none;width:32px;height:30px;padding:0;margin-right:4px;color:var(--dim)}
+.projectMore svg{stroke-width:3.4}
+.projectRow:has(.active) .projectMore,.projectMore:is(:hover,:focus-visible){color:var(--brand)}
+.projectRow:has(:popover-open) .projectMore{background:var(--selected);color:var(--brand)}
+.projectMore .alert{position:absolute;right:-3px;top:-3px;font-size:10px;line-height:15px;min-width:15px;padding:0 3px;border-radius:8px;background:var(--amber);color:var(--bg)}
+.projectMenu{width:184px;padding:5px;border:1px solid var(--rim);border-radius:12px;background:var(--card);color:var(--text);box-shadow:0 10px 30px #0003,0 2px 6px #0002}
+/* 弹层在滚动容器外绘制，靠近窗口底部时翻到按钮上方。 */
+@supports (top:anchor(bottom)){
+  .projectMenu{position-anchor:auto;inset:anchor(bottom) auto auto clamp(8px,calc(anchor(right) - 176px),calc(100vw - 192px));margin:4px 0;position-try-fallbacks:flip-block;position-visibility:anchors-visible}
+}
+.projectMenu button{width:100%;justify-content:flex-start;font-size:13px;padding:9px 11px;gap:10px}
+.projectMenu hr{margin:4px 6px;border:0;border-top:1px solid var(--line)}
+.projectMenu .remove{color:var(--red)}
+.projectMenu .remove:hover,.projectMenu .remove:focus-visible{background:color-mix(in srgb,var(--red) 12%,transparent)}
+.teamToggle{display:block;width:100%;text-align:left;padding:5px 0}
+.teamToggle .groupTitle{padding-right:68px;min-height:25px;gap:6px;justify-content:start}
+.teamToggle[aria-expanded=true] .groupTitle svg{transform:rotate(90deg)}
+.teamSummary{display:flex;align-items:center;gap:6px;margin:7px 9px;font-size:12px;color:var(--sub)}
+.teamToggle[aria-expanded=true] .teamSummary{display:none}
+.teamFaces{display:flex;flex:1;min-width:0}
+.teamFaces svg{width:26px;height:28px;filter:drop-shadow(1px 1px 1px var(--side))}
+.teamFaces svg+svg{margin-left:-7px}
+.teamSummary .dot{color:var(--green)}
+.teamGroup{position:relative}
+.teamManage{position:absolute;right:2px;top:14px;font-size:12px;color:var(--sub);gap:4px;padding:6px}
+.teamManage:hover{color:var(--brand)}
+.member{text-align:left;gap:11px;padding:10px 7px;font-size:13px;color:var(--text)}
+.member small{display:block;font-size:11.5px;margin-top:3px}
+.engine{font-size:10px;letter-spacing:.1px;font-weight:500;color:var(--dim)}
+.dot{display:inline-block;background:currentColor;border-radius:50%;width:6px;height:6px;flex:none}
+.portrait{position:relative;width:37px;height:38px;flex:none}
+.portrait .dot{position:absolute;right:0;bottom:0;box-shadow:0 0 0 3px var(--side);width:8px;height:8px}
+.foot{margin-top:auto;padding:16px 7px;color:var(--dim);font-size:12px}
+main{min-width:0;display:flex;flex-direction:column;overflow:hidden;position:relative}
+.top{min-height:67px;padding:0 25px;border-bottom:1px solid var(--line);gap:14px}
+.search{background:var(--hover);border:1px solid var(--line);border-radius:8px;color:var(--dim);font-size:13px;width:min(23vw,270px);margin-left:8px;padding:5px 10px;gap:7px}
+.search input{width:100%;outline:none;color:var(--text);padding:1px}
+.search:focus-within{border-color:var(--brand)}
+.search kbd{font:11px Inter,sans-serif;white-space:nowrap}
+.capacity{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap}
+.meter{display:flex;gap:3px}.meter i{width:4px;height:13px;border-radius:2px;background:var(--rim)}.meter i.on{background:var(--green)}
+.divider{height:18px;border-left:1px solid var(--line);margin:0 2px}
+.bar{gap:8px;font-size:13px;flex:none}
+.bar button{padding:6px 11px;white-space:nowrap}
+.bar .play{border:1px solid var(--rim);background:var(--card);color:var(--sub)}
+.top h1{white-space:nowrap}
+.scopeName{display:flex;align-items:center;gap:8px;min-width:0;max-width:14vw;color:var(--sub);font-size:14px}
+.scopeName:before{content:'/';color:var(--dim);margin-right:3px}
+.listScroll{padding-top:18px}
+#removeProject h2{overflow-wrap:anywhere}
+#removeProject p{font-size:14px;color:var(--sub);line-height:1.7}
+.removeConfirm{background:var(--red);color:var(--bg);font-weight:600}
+.removeConfirm:hover{background:var(--red);filter:brightness(1.1)}
+.pickerFoot .addProject{color:var(--brand);gap:4px}
+.pickerFoot .addProject{padding:4px 6px;font-size:13px}
+.card .repoName{max-width:35%}
+.projectDialog{width:min(435px,94vw);padding:22px;background:var(--card);color:var(--text);border:1px solid var(--rim);border-radius:17px;box-shadow:0 20px 80px #0004}
+.projectDialog::backdrop{background:#10101a77;backdrop-filter:blur(4px)}
+.projectDialog h2{font-size:17px}
+.projectDialog label{display:block;margin:18px 0 7px;font-size:13px;color:var(--sub)}
+.projectDialog input{padding:10px;border-radius:9px;border:1px solid var(--rim);background:var(--bg);width:100%}
+.projectDialog p{font-size:12px;color:var(--dim);margin-top:10px}
+.projectDialog .actions{margin-top:21px;justify-content:flex-end}
+.projectDialog #projectError{color:var(--red)}
+.projectDialog #projectError:empty{display:none}
+.projectDialog [hidden]{display:none}
+.choices button{max-width:100%;overflow-wrap:anywhere}
+.choices{flex-wrap:wrap}
+.picker.clarify,.picker.receipt{max-height:55dvh;overflow:auto}
+.scroll{overflow:auto;min-height:0;flex:1;scrollbar-width:thin;scrollbar-color:var(--rim) transparent}
+.board{display:grid;grid-template-columns:repeat(4,minmax(222px,1fr));padding:0 24px 18px;gap:15px;min-height:100%;width:100%;min-width:981px}
+.column{min-width:0;border-radius:10px;padding-bottom:30px}
+.column.over{background:color-mix(in srgb,var(--stage) 6%,transparent);outline:1px dashed var(--stage)}
+.columnHead{height:44px;font-size:14px;gap:8px;padding:0 4px 7px;position:sticky;top:0;background:var(--bg);z-index:2}
+.columnHead .icon{width:24px;height:24px}
+.stage{color:var(--stage);display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.card{display:block;text-align:left;position:relative;margin-bottom:11px;border:1px solid var(--rim);background:var(--card);box-shadow:var(--shadow);border-radius:12px;width:100%;padding:14px 15px;cursor:pointer;isolation:isolate}
+.card:hover{background:color-mix(in srgb,var(--card) 96%,var(--text));border-color:color-mix(in srgb,var(--rim) 70%,var(--dim))}
+.card.waiting{border-color:color-mix(in srgb,var(--amber) 55%,var(--rim))}
+.card h3{font-size:15px;font-weight:600;line-height:1.5;letter-spacing:-.18px;margin:10px 0 5px;overflow-wrap:anywhere}
+.row{font-size:11.5px;color:var(--dim);gap:6px;font-variant-numeric:tabular-nums}
+.plus{color:var(--green)}.minus{color:var(--red)}
+.card p{font-size:12px;color:var(--sub);min-height:18px}
+.card.waiting p{color:var(--amber)}
+.track{height:3px;border-radius:4px;background:var(--line);margin:13px 59px 0 0;overflow:hidden}
+.track div{height:100%;background:var(--stage);border-radius:4px}
+.labels{gap:7px;margin-top:16px;color:var(--dim);font-size:11.5px;min-height:20px}
+.tag{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--rim);border-radius:6px;padding:1px 7px;color:var(--sub)}
+.sprite{width:61px;height:61px;position:absolute;right:8px;bottom:5px;pointer-events:none;filter:drop-shadow(0 4px 3px #0002)}
+.carrier{position:absolute;width:56px;height:56px;top:-43px;right:18%;pointer-events:none;filter:drop-shadow(0 4px 3px #0002)}
+.flying .sprite{visibility:hidden}
+.busy .sprite{animation:float 3.6s ease-in-out infinite}
+.busy .prop{transform-origin:60% 70%;animation:work 2.2s infinite}
+@keyframes work{0%,20%,45%,100%{transform:rotate(0)}10%,33%{transform:rotate(-7deg)}}
+@keyframes float{50%{transform:translateY(-3px)}}
+.empty{padding:24px 8px;color:var(--dim);font-size:13px;text-align:center;border:1px dashed var(--line);border-radius:10px}
+.composerArea{padding:10px 22px 57px;background:linear-gradient(transparent,var(--bg) 18%)}
+.compose{position:relative;margin:auto;max-width:800px;border:1px solid var(--rim);background:var(--card);border-radius:15px;padding:9px 11px;box-shadow:var(--shadow)}
+.compose:focus-within{border-color:var(--brand)}.compose input{outline:none;font-size:14px}
+.mentionButton{width:33px;height:33px;font:500 21px/1 Inter,sans-serif;color:var(--sub);border-radius:9px}
+.mentionButton:hover,.mentionButton[aria-expanded=true]{color:var(--brand);background:color-mix(in srgb,var(--brand) 12%,transparent)}
+.picker{position:absolute;z-index:10;bottom:calc(100% + 10px);right:0;width:min(376px,100%);padding:7px;background:var(--card);border:1px solid var(--rim);border-radius:15px;box-shadow:0 14px 42px #0003,0 2px 6px #0001;font-size:13px}
+.picker[hidden]{display:none}
+#matches{max-height:min(500px,100dvh - 215px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.picker h3{font-size:11.5px;font-weight:500;color:var(--dim);padding:6px 10px 3px}
+.option{height:34px;padding:0 10px;border-radius:8px;cursor:pointer}
+.option[aria-selected=true]{background:color-mix(in srgb,var(--brand) 14%,transparent)}
+.option[aria-selected=true]:after{content:'↵';color:var(--brand);font-size:16px}
+.option .portrait{width:25px;height:25px;display:grid;place-items:center}
+.option .dot{position:static;width:9px;height:9px;box-shadow:none}
+.option .taskKey{font-size:12px;min-width:56px;color:var(--sub)}
+.pickerFoot{margin:5px 4px 0;padding:8px 6px 2px;border-top:1px solid var(--line);color:var(--dim);font-size:11.5px}
+.picker p{padding:12px;overflow-wrap:anywhere}
+.clarify{left:0;right:auto;width:min(400px,100%);padding:13px 15px}
+.clarify .portrait{width:29px;height:29px}
+.clarify .choices{flex-wrap:wrap;gap:6px;margin-top:12px}
+.choices button{border:1px solid var(--rim);padding:6px 12px}
+.choices button:hover{border-color:var(--brand)}
+.receipt{padding:10px 12px;max-width:100%;right:auto;left:0;width:fit-content}
+.receipt button{color:var(--brand);font-weight:500}
+.compose .primary{height:33px;width:33px;border-radius:10px;padding:0}
+#switcher{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);border-radius:20px;padding:2px 5px;background:var(--text);color:var(--bg);box-shadow:0 4px 14px #0002;gap:5px;z-index:5;font-size:12px;font-weight:600;white-space:nowrap}
+#switcher button{padding:5px 7px;color:inherit;border-radius:50%}#switcher button:hover{background:#8883}
+ .desk{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,34%);height:100%;overflow:hidden}
+.desk.solo{grid-template-columns:1fr}
+.thread,.inspect{overflow:auto;padding:24px}.thread{max-width:810px;padding-top:42px;width:100%;margin:0 auto;max-height:100%}
+.thread h1{font-size:23px;margin:12px 0 30px;overflow-wrap:anywhere}
+.bubble{max-width:85%;width:fit-content;line-height:1.8;padding:12px 16px;margin:10px 0 24px;background:var(--card);border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.mine{margin-left:auto;background:var(--selected)}
+.taskLink{display:block;width:min(460px,100%);text-align:left;border:1px solid var(--rim);background:var(--card);border-radius:13px;margin:0 0 22px;padding:14px 16px;box-shadow:var(--shadow)}
+.taskLink:hover{border-color:var(--brand)}
+.planBox,.taskLink.planBox{width:100%;padding:18px 21px;border:1px solid var(--rim);border-radius:14px;background:var(--card);margin:0 0 20px;overflow-wrap:anywhere;font-size:14px}
+.planBox .planMeta{margin-bottom:7px;color:var(--sub);font-size:12px}
+.planMeta span{border-left:1px solid var(--rim);padding-left:9px}
+.planOpen{margin-left:auto;padding:1px 0;color:var(--brand);gap:3px}
+.planBox .flex b{font-size:17px;margin:2px 0;color:var(--text);text-wrap:balance}
+.planBasis{color:var(--dim);font-size:12px;margin:4px 0 0}
+.planBox dl{display:grid;grid-template-columns:62px minmax(0,1fr);gap:10px 16px;line-height:1.65;margin:16px 0 10px}
+.planBox dt{font-size:13px;color:var(--sub);padding-top:1px}.planBox dd{margin:0}
+.planBox .planButtons{justify-content:flex-end;border-top:1px solid var(--rim);margin-top:16px;padding-top:14px;font-size:13px}
+.planButtons button{padding:8px 14px}.planBox .planSteps{gap:15px;margin:15px 0 10px}.planSteps span{display:flex;align-items:center;gap:5px}
+.planSteps .passed{color:var(--green)}.planSteps .now{color:var(--brand)}.planResult{color:var(--sub);margin-bottom:13px}
+.planBox summary{cursor:pointer;color:var(--dim);font-size:13px}
+.delivery{margin:0 0 20px;padding:18px 21px;border-radius:14px;background:var(--card);border:1px solid var(--rim);overflow-wrap:anywhere;line-height:1.65}
+.delivery header{flex-wrap:wrap;color:var(--sub);font-size:12px;gap:6px}
+.delivery h3{font-size:17px;margin:12px 0 10px;text-wrap:balance}
+.delivery p{margin:6px 0;font-size:14px}.delivery p b{color:var(--sub);font-weight:500;margin-right:12px}
+.delivery .try{margin:14px 0 10px;padding:12px 16px;border-radius:10px;background:var(--selected);font-size:14px}
+.delivery ol{margin:5px 0 0;padding-left:21px}.delivery li+li{margin-top:4px}
+.delivery .limits{color:var(--sub);font-size:13px}.delivery footer{flex-wrap:wrap;margin-top:13px;gap:6px}
+.delivery footer button{font-size:13px;border:1px solid var(--rim)}
+.planBox .planButtons{flex-wrap:wrap;gap:6px}.planBox .planMeta{flex-wrap:wrap}.planBox .planSteps{flex-wrap:wrap}
+.planBox .manifest{padding:12px 14px;border-radius:10px;background:var(--selected)}.manifest label{display:flex;align-items:center;gap:8px;cursor:pointer;padding:4px 0}.manifest input{accent-color:var(--brand)}
+.delivery details{font-size:13px;color:var(--sub);margin-top:10px}.delivery summary{cursor:pointer}
+.delivery small{font-size:12px}.delivery .stage{color:var(--green)}
+@media(max-width:570px){.delivery{padding:14px}.delivery .try{padding:10px 12px}.planBox .planButtons button{padding-inline:9px}}
+@media(max-width:570px){.planBox,.taskLink.planBox{padding:13px}.planBox dl{grid-template-columns:1fr;gap:4px}.planBox dd{margin-bottom:6px}.planBox .planSteps{gap:6px}}
+.taskLink b{display:block;margin:9px 0;font-size:15px;overflow-wrap:anywhere}
+.taskLink .flex{font-size:12px;gap:7px;color:var(--sub)}
+.taskLink .push,.historyLink,.requirementCount{color:var(--brand)}
+.taskLink .stage{margin-left:auto}
+.delivery.taskLink{width:100%}.delivery.taskLink p b{display:inline;margin-right:12px;font-size:14px}
+.delivery.taskLink .stage{color:var(--green)}
+.bubble:has(+.taskLink){margin-bottom:9px}
+.historyLink{padding:4px 7px;font-size:12px}
+.record{margin-bottom:20px;background:var(--card);border:1px solid var(--rim);border-radius:12px;padding:12px 16px}
+.record summary{cursor:pointer;font-weight:600}
+.record ol{margin:10px 0 0;padding-left:22px}
+.record li{padding:4px 0;color:var(--sub);overflow-wrap:anywhere}
+.record li::marker{color:var(--brand)}
+.thread .taskHeading{margin-bottom:14px}
+.clarify .taskChoices button{display:flex;justify-content:flex-start;text-align:left;width:100%;padding:10px}
+.clarify .taskChoices small{flex:none}
+.thread .pending{margin:0 0 18px;color:var(--sub)}
+.pending summary{cursor:pointer;font-size:13px}
+.thread .pending .line{margin-top:5px}
+.thread .flex{flex-wrap:wrap}
+.inspect{background:var(--side);border-left:1px solid var(--line);padding:15px}
+.inspect .flex{gap:2px}.inspect button{padding:6px 8px;font-size:13px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.9 "SF Mono",monospace}
+.inspect article{padding:18px 8px;line-height:2}.inspect h3{margin-bottom:16px;font-size:14px}
+.queue{padding:0 26px 30px}.queue h2{margin:15px 0 8px}
+.line{border-radius:0;width:100%;border-top:1px solid var(--line);padding:15px 8px;justify-content:start;text-align:left}
+.line .stage{width:82px;font-size:12px}.line small{width:118px}.line .desc{width:26%;font-size:12px;color:var(--dim)}
+#notice{position:absolute;bottom:122px;left:50%;transform:translateX(-50%);padding:9px 18px;pointer-events:none;color:var(--text);background:var(--card);border:1px solid var(--rim);border-radius:12px;z-index:8;box-shadow:var(--shadow)}
+#notice:empty{display:none}
+.restore{margin:12px 0 0;color:var(--sub)}.narrowRestore,#menu{display:none}
+::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
+@media(max-width:1120px){#switcher:before{content:'原型';opacity:.65;margin-left:8px}}.still *{animation:none!important;transition:none!important}
+@media(max-width:1220px){#app{grid-template-columns:205px minmax(0,1fr)}aside{padding:0 9px}.board{padding:0 16px;gap:10px;min-width:910px;grid-template-columns:repeat(4,minmax(0,1fr))}.card{padding:13px 12px}.card h3{font-size:14px}.top,.bar{padding-inline:16px}.sprite{width:51px;height:51px}.member{gap:8px}}
+@media(max-width:1120px){#app{display:block}main{height:100%}#menu,.narrowRestore{display:flex}aside{display:none}aside.open{display:flex;position:fixed;inset:0 auto 0 0;width:236px;z-index:12;box-shadow:0 0 0 100vw #0005}}
+@media(max-width:760px){.top,.bar{gap:4px;padding-inline:10px}.top{min-height:54px}.top h1{font-size:15px}.search{width:auto;flex:1;margin-left:4px}.capacity,.divider,.search kbd,.desc,.line time,.newLabel,.compose .divider{display:none}.bar button{padding:6px 8px}.composerArea{padding-inline:10px}.compose{gap:5px}.thread{padding:16px}.desk{display:block;position:relative}.thread{height:100%}.inspect{position:absolute;inset:0 0 0 auto;width:min(100%,390px);z-index:3}.line{font-size:13px;gap:5px}.line small{width:82px}.queue{padding:0 12px}.board{min-width:1060px;scroll-snap-type:x proximity}.column{scroll-snap-align:start}.bar{overflow:auto;flex:none;white-space:nowrap}.bar button{flex:none}}
+@media(max-width:1300px){.top .bar{padding:0}.top{gap:9px}.top .search{width:min(17vw,205px);margin-left:0}.top .play{font-size:0;gap:0;padding:8px}}
+@media(max-width:760px){.top{gap:4px}.top .search{width:auto;min-width:60px}.top .bar{gap:5px}.scopeName{max-width:20vw;font-size:12px;gap:5px}.pickerFoot .push{font-size:10px}}
+@media(max-width:530px){.top:has(.bar){flex-wrap:wrap;padding-block:8px}.top .bar{margin-left:auto}.top .search{order:1;flex-basis:100%}.scopeName{max-width:25vw}.listScroll{padding-top:9px}}
+#teamDialog{width:min(894px,95vw);max-width:none;height:min(710px,92dvh);max-height:none;padding:0;border:1px solid var(--rim);border-radius:18px;background:var(--bg);color:var(--text);box-shadow:0 25px 90px #0006;overflow:hidden}
+#teamDialog::backdrop{background:#09091082;backdrop-filter:blur(4px)}
+#teamDialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+.teamHead{padding:14px 20px 14px 23px;border-bottom:1px solid var(--line);gap:12px}
+.teamHead h2{font-size:17px}.teamHead>svg{color:var(--brand)}
+.teamLayout{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:0}
+.roster{background:var(--side);border-right:1px solid var(--line);padding:17px 11px;overflow:auto;scrollbar-width:thin}
+.rosterTitle{padding:0 6px 13px 10px;font-size:12px;color:var(--dim)}
+.rosterTitle button{color:var(--brand);gap:4px;font-size:13px;padding:5px}
+.botRow{display:flex;text-align:left;width:100%;padding:10px;gap:12px;margin:2px 0;border-radius:10px}
+.botRow[aria-pressed=true]{background:color-mix(in srgb,var(--brand) 14%,transparent)}
+.botRow strong,.botRow small{display:block}.botRow strong{font-size:14px;font-weight:550}.botRow small{margin-top:2px;color:var(--sub)}
+.botRow[aria-pressed=true]>svg{color:var(--brand)}
+#botForm{min-height:0;display:flex;flex-direction:column;font-size:13px}
+.botFields{flex:1;min-height:0;padding:21px 28px;overflow:auto;scrollbar-width:thin}
+.botProfile{gap:17px;margin-bottom:20px}
+.botProfile .portrait{height:74px;width:74px;border-radius:21px;background:radial-gradient(at 55% 100%,color-mix(in srgb,var(--botColor) 20%,transparent),var(--hover));padding:6px}
+.botProfile h3{font-size:21px;letter-spacing:-.5px}.botProfile small{display:block;margin-top:4px}
+.botType{font-size:11px;color:var(--sub);background:var(--selected);padding:2px 7px;border-radius:5px;flex:none}
+.botFields label,.botFields legend{font-weight:500;display:block}
+#teamDialog :is(input:not([type=checkbox]),textarea,select){display:block;width:100%;border:1px solid var(--rim);border-radius:8px;font:inherit;font-weight:400;background:var(--card);color:var(--text);padding:9px 10px;outline:none;min-width:0}
+#teamDialog :is(input:not([type=checkbox]),textarea,select):focus{border-color:var(--brand);box-shadow:0 0 0 2px color-mix(in srgb,var(--brand) 17%,transparent)}
+#teamDialog :is(input,textarea)::placeholder{color:var(--dim)}
+#teamDialog textarea{resize:vertical;min-height:66px;line-height:1.6}
+#teamDialog label>:is(input,textarea,select){margin-top:7px}
+.assignHead{margin-top:22px;padding-top:19px;border-top:1px solid var(--line);margin-bottom:7px;font-weight:600;font-size:14px}
+.assignHead .autoJoin{font-size:12px;color:var(--sub);display:flex;align-items:center;gap:5px;cursor:pointer}
+#teamDialog input[type=checkbox]{margin:0;accent-color:var(--brand);cursor:pointer}
+.assignment{display:flex;align-items:center;min-height:44px}
+.assignment label.join{display:flex;align-items:center;gap:9px;min-width:0;cursor:pointer}
+#teamDialog .join input{appearance:none;flex:none;width:28px;height:17px;background:var(--rim);border-radius:10px;padding:3px}
+#teamDialog .join input:checked{background:var(--brand)}
+.join input:after{content:'';display:block;width:11px;height:11px;background:white;border-radius:50%;transition:transform .15s}
+.join input:checked:after{transform:translateX(11px)}
+#teamDialog :disabled{opacity:.5;cursor:default}
+.botFooter{border-top:1px solid var(--line);padding:16px 26px;gap:6px}
+.botFooter button{flex:none;padding:8px 13px}
+.botFooter [role=status]{font-size:12px;color:var(--sub);overflow-wrap:anywhere}
+.botFooter [role=status].error{color:var(--red)}
+.facePicker{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:14px}
+.facePicker button{width:41px;height:41px;padding:4px;background:var(--card);border:1px solid var(--rim)}
+.facePicker button[aria-pressed=true]{border-color:var(--brand);background:var(--selected)}
+@media(max-width:760px){
+  #teamDialog{height:96dvh;width:96vw}.teamHead{padding:9px 14px}.teamHead h2{font-size:16px}
+  .teamLayout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .roster{border:0;border-bottom:1px solid var(--line);display:flex;gap:6px;padding:9px;align-items:center}
+  .rosterTitle{padding:0}.rosterTitle span,.botRow small,.botRow>svg{display:none}.rosterTitle button{white-space:nowrap}
+  .botRow{width:72px;flex:none;display:block;padding:4px;margin:0;text-align:center}.botRow strong{font-size:12px}.botRow .portrait{display:block;margin:auto;width:29px;height:30px}
+  .botFields{padding:15px}.botProfile{margin-bottom:14px;gap:10px}.botProfile .portrait{width:56px;height:56px;border-radius:14px}.botProfile h3{font-size:17px}
+  .assignment{grid-template-columns:1fr 1fr;gap:5px 8px;padding-block:8px}.assignment label.join{grid-column:1/-1;min-height:26px}
+  .botFooter{padding:12px}.botFooter button{padding:7px 9px}.facePicker{gap:5px}.facePicker button{width:35px;height:35px}
+}
+#teamDialog.routing{width:min(950px,96vw);height:min(748px,94dvh)}
+#routeForm{display:flex;flex-direction:column;min-height:0;min-width:0;font-size:13px}
+.routeBody{flex:1;min-height:0;padding:18px 24px;overflow:auto;scrollbar-width:thin}
+.routeTools{margin-bottom:20px;flex-wrap:wrap}
+#teamDialog #routeScope{width:auto;max-width:32%;min-width:143px}
+.routeModes{padding:3px;gap:2px;border-radius:10px;background:var(--side);border:1px solid var(--line)}
+.routeModes button{color:var(--sub);gap:5px;padding:6px 11px}
+.routeModes [aria-pressed=true]{color:var(--brand);background:color-mix(in srgb,var(--brand) 14%,transparent)}
+.addBot{color:var(--brand);font-weight:500;gap:4px}
+.routeRow,.routeHead{display:grid;grid-template-columns:minmax(170px,1.55fr) minmax(126px,1fr) minmax(150px,1.25fr) minmax(87px,.75fr) 62px;gap:14px;align-items:center}
+.routeHead{font-size:12px;color:var(--dim);padding:0 0 8px}
+.routeRow{min-height:66px;border-top:1px solid var(--line);padding:7px 0}
+.routeRow label{min-width:0}.routeRow label>span{display:none}
+#teamDialog .routeRow label select{margin:0;padding:8px 9px;overflow:hidden;text-overflow:ellipsis}
+#teamDialog .routeRow input[hidden]{display:none}
+.routeHead span:last-child,.lockRoute{text-align:center}
+.lockRoute input{width:16px;height:16px;vertical-align:middle}
+.routeMember{padding:4px;gap:11px;text-align:left;justify-content:flex-start;min-width:0}
+.routeMember strong,.routeMember small{display:block}.routeMember strong{font-size:14px;font-weight:550}.routeMember small{margin-top:2px}
+.routeMember>svg{color:var(--dim)}.routeWarn{color:var(--amber)}
+.routePolicy{margin-top:5px;padding-top:17px;border-top:1px solid var(--line);gap:12px;flex-wrap:wrap}
+#teamDialog .routePolicy select{width:auto;padding:7px 10px}.routePolicy label{color:var(--sub)}
+.routeHelp{display:block;line-height:1.7;margin-top:12px}.routing .botFooter{padding-block:13px}
+.builtinInfo{font-size:14px;color:var(--sub);line-height:1.8}.builtinInfo h3{margin:20px 0 6px;font-size:14px;color:var(--text)}
+.builtinInfo button{width:100%;justify-content:flex-start;text-align:left;padding:9px 2px}.builtinInfo .stage{font-size:12px}
+.taskRoute{font-size:12px;color:var(--sub);margin:0 0 10px;padding:5px 2px;max-width:100%}
+.taskRoute small{color:var(--brand)}
+@media(max-width:800px){
+  .routeBody{padding:12px 14px}.routeHead{display:none}.routeTools{margin-bottom:10px;gap:7px}
+  .routeModes{order:3;width:100%}.routeModes button{flex:1}.routeRow{grid-template-columns:1fr 1.15fr .7fr;gap:6px;padding:10px 0}
+  .routeMember{grid-column:1/3}.routeRow label>span{display:block;color:var(--sub);font-size:11px;margin-bottom:4px}
+  .routeRow .lockRoute{grid-column:3;grid-row:1;justify-self:end}.routeRow .lockRoute span{margin:2px 0}
+  #teamDialog .routeRow label select{padding:7px 3px;font-size:12px}
+  .routePolicy{display:grid;grid-template-columns:auto 1fr}.routePolicy label{margin:0}
+  .routing .botFooter{flex-wrap:wrap;padding:12px}.routing #botStatus:not(:empty){order:-1;width:100%}
+}
+.contextBar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;margin:0 0 17px}
+.contextBar button{color:var(--brand);padding:6px 8px}
+.contextBar .contextToggle{color:var(--sub);border:1px solid var(--rim);background:var(--card)}
+.contextToggle[aria-expanded=true] svg:last-child{transform:rotate(90deg)}
+.contextInfo{margin:-6px 0 18px;border-left:2px solid var(--brand);padding:0 14px;font-size:13px;overflow-wrap:anywhere}
+.contextInfo p{color:var(--sub);margin:3px 0 11px;white-space:pre-wrap}
+.contextInfo button{color:var(--brand);font-size:12px;padding:3px 6px}
+.contextInfo .memoryPick{padding:8px 0;border-top:1px solid var(--line)}
+.memoryPick small{color:var(--brand)}.contextInfo .memoryPick p{margin-bottom:0}
+.contextInfo .meterTrack{height:4px;border-radius:4px;background:var(--line);overflow:hidden;margin:7px 0 10px}
+.meterTrack i{display:block;height:100%;background:var(--brand)}
+.contextInfo summary{cursor:pointer;color:var(--sub);margin-block:8px}
+.contextInfo select{background:var(--card);padding:4px;color:var(--text);border:1px solid var(--rim);border-radius:6px;max-width:55%}
+#memoryDialog{padding:0;width:min(735px,94vw);max-height:90dvh;background:var(--bg);border:1px solid var(--rim);color:var(--text);border-radius:18px;box-shadow:0 25px 90px #0006}
+#memoryDialog::backdrop{background:#09091082;backdrop-filter:blur(4px)}
+#memoryDialog .teamHead{position:sticky;top:0;background:var(--bg);z-index:1;flex-wrap:wrap}
+#memoryDialog select,.memoEditor input,.memoEditor textarea{background:var(--card);color:var(--text);border:1px solid var(--rim);border-radius:8px;padding:7px 10px;font:inherit;min-width:0}
+#memoryDialog select{max-width:33%;font-size:13px}
+.memoryBody{padding:20px 24px 24px;font-size:13px}
+.modeRow,.memoryActions,.memoryTools{flex-wrap:wrap;gap:7px}
+.modeRow b,.memoryTools h3{margin-right:auto;font-size:14px}
+.modeRow button{color:var(--sub);padding:6px 12px}
+.modeRow button[aria-pressed=true]{color:var(--brand);background:color-mix(in srgb,var(--brand) 15%,transparent)}
+.modeInfo{color:var(--sub);margin:9px 0 18px;line-height:1.7}
+.memoryTools{border-top:1px solid var(--line);padding-top:16px;margin-top:18px}
+.memoryTools button,.memoryActions button{padding:5px 9px}
+.memoItem{background:var(--card);border-radius:12px;border:1px solid var(--rim);margin-top:11px;padding:15px 17px;overflow-wrap:anywhere}
+.memoItem.proposal{border-color:color-mix(in srgb,var(--amber) 42%,var(--line))}
+.memoItem b{font-size:14px}.memoItem p,.memoEditor p{color:var(--sub);white-space:pre-wrap;line-height:1.7;margin:6px 0 10px;overflow-wrap:anywhere}
+.memoItem .source{color:var(--brand);padding-left:0}.memoItem .removeNote{color:var(--dim)}
+.memoryActions{justify-content:flex-end}.memoryActions small,.memoryActions .source{margin-right:auto}
+.memoEditor label{display:block;margin-bottom:15px}.memoEditor input,.memoEditor textarea{display:block;width:100%;margin-top:7px;resize:vertical}
+.memoEditor [role=alert]{color:var(--red)}.memoryBody [role=status]{color:var(--green)}
+.soulCard{padding:16px 18px;margin:0 0 22px;border-radius:13px;border:1px solid color-mix(in srgb,var(--brand) 26%,var(--rim));background:linear-gradient(115deg,color-mix(in srgb,var(--brand) 11%,var(--card)),var(--card))}
+.soulCard h3{font-size:16px}.soulCard .flex>svg,.soulCard button{color:var(--brand)}
+.soulCard dl{margin:12px 0 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 16px;line-height:1.7}
+.soulCard dt{color:var(--sub)}.soulCard dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.memoryBody details{margin-top:14px}.memoryBody summary{cursor:pointer;color:var(--sub)}
+.memoryBody [role=status]:not(:empty){margin-bottom:12px}
+.memoryBody .proposal .source,.memoryBody .proposal b{color:var(--amber)}
+.botPrinciple{margin-top:12px}.botFields .botPrinciple input{font-size:13px}
+@media(max-width:530px){.memoryBody{padding:14px}#memoryDialog .teamHead{padding:11px;gap:6px}.modeRow b,.memoryTools h3{flex-basis:100%}.modeRow button{padding:6px 8px}.memoItem{padding:12px}.memoryActions{gap:2px}.memoryActions .source{flex-basis:100%;justify-content:start}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* 记录页与主会话共用左导航。底层会话保持挂载，返回时保留草稿、检查栏和阅读位置。 */
+body:has(#records[open]) main{visibility:hidden}
+body:has(#records[open]) aside nav button.active{background:none;color:var(--sub)}
+body:has(#records[open]) nav button.active svg{color:inherit}
+body:has(#records[open]) nav [data-action=records]{background:var(--selected);color:var(--text)}
+body:has(#records[open]) nav [data-action=records] svg{color:var(--brand)}
+.logProjects{display:none}
+body:has(#records[open] [data-source=local][aria-pressed=true]) aside :is(.sideGroup:not(.logProjects),.restore,.alert,.foot){display:none}
+body:has(#records[open] [data-source=local][aria-pressed=true]) .logProjects{display:block}
+.logProjects .filters{max-height:none}.logProjects .groupTitle{margin-bottom:6px}
+@media(min-width:1121px){.logMeta select{display:none}}
+#records{position:fixed;inset:0 0 0 236px;margin:0;width:auto;height:100dvh;max-width:none;max-height:none;overflow:hidden;padding:0;border:0;color:var(--text);background:var(--bg)}
+#records[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+#records header{min-height:67px;padding:12px 22px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#records h2{font-size:18px;margin-right:10px}#records button{font-size:13px;color:var(--sub)}
+#records button[aria-pressed=true]{color:var(--brand);background:color-mix(in srgb,var(--brand) 12%,transparent)}
+.logSources{gap:2px;border-radius:10px;padding:3px;background:var(--side);border:1px solid var(--line)}
+.logSources button{padding:5px 12px}.logStatus{font-size:12px;color:var(--dim);gap:7px}.logStatus svg{color:var(--green)}
+.logLayout{display:grid;grid-template-columns:clamp(260px,22vw,340px) minmax(0,1fr);min-height:0}
+.logList{display:flex;flex-direction:column;min-width:0;min-height:0;padding:18px 12px;border-right:1px solid var(--line)}
+.logSearch{margin:0 3px 12px;font-size:13px;padding:9px 12px;border-radius:9px;background:var(--side);border:1px solid var(--rim);color:var(--dim)}
+.logSearch:focus-within{border-color:var(--brand)}.logSearch input{flex:1;color:var(--text);outline:0}
+.logList select{color:var(--sub);font:inherit;font-size:13px;border:none;background:var(--bg);padding:5px 2px;max-width:66%}
+.logList .logMeta{padding:0 6px 12px;justify-content:space-between}
+.logChoices{overflow:auto;scrollbar-width:thin}.logChoices button{display:block;text-align:left;width:100%;padding:13px;margin-bottom:5px;border-radius:11px}
+.logChoices small,.logChoices b{display:block;line-height:1.6}.logChoices small{font-size:12px}.logChoices .flex{gap:6px}
+.logChoices b{font-size:14px;color:var(--text);margin:5px 0;font-weight:550}.logChoices [aria-pressed=true] b{color:var(--brand)}
+.logChoices time{flex:none;font-size:11px}.logChoices .authorLine{color:var(--sub);margin-top:5px}.logChoices .portrait{width:21px;height:22px}
+#records [data-older]{color:var(--brand);margin-top:6px}#records [hidden]{display:none}
+.logDetail{min-width:0;overflow:auto;user-select:text;scrollbar-width:thin}.logDetail h3{font-size:19px;margin:0 0 5px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.logTop{padding:22px 30px 14px;position:sticky;top:0;background:var(--bg);z-index:1;border-bottom:1px solid var(--line)}
+.logTop small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.logTabs{margin-top:14px;gap:5px;overflow:auto}
+.logTabs button{white-space:nowrap;flex:none;padding:5px 10px}.logTabs .portrait{width:22px;height:23px}
+.logDetail article{padding:22px 30px;border-bottom:1px solid var(--line);max-width:940px;margin:auto;overflow-wrap:anywhere}
+.logDetail article .flex{flex-wrap:wrap}.logDetail .portrait{width:34px;height:35px}.logDetail p,.logDetail pre{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0;line-height:1.8}
+.logDetail .logQuestion{background:var(--selected);padding:12px 16px;border-radius:10px;margin-bottom:18px}
+.logDetail .logAnswer{margin:5px 0 18px 44px}.logAnswer code{font-size:13px;background:var(--selected);border-radius:4px;padding:2px 4px}
+.logDetail details{color:var(--sub);font-size:13px;margin:8px 0}.logDetail summary{cursor:pointer;color:var(--brand);padding:6px 0}
+.logDetail pre,.logStep{padding:12px 16px;border-radius:9px;background:var(--side);font-size:13px}.logStep{margin:7px 0}.logStep pre{padding:0;margin:4px 0}
+.logHint{padding:26px;color:var(--sub);line-height:1.8}.logHint code{display:block;overflow-wrap:anywhere;margin-top:14px}.historyButton{font-size:13px;color:var(--brand)}
+@media(max-width:1220px){#records{left:205px}}
+@media(max-width:1120px){#records{left:0}}
+@media(max-width:760px){
+  .logLayout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.logList{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:10px;border-right:none;border-bottom:1px solid var(--line)}
+  .logChoices{grid-column:1/-1;display:flex}.logChoices button{flex:none;width:175px;padding:7px 10px;margin:0}.logChoices .authorLine,.logStatus,.logList .logMeta small{display:none}
+  .logChoices b{margin-bottom:0}.logSearch,.logList .logMeta{margin:0}.logList .logMeta{padding:0}.logList select{max-width:110px}
+  #records [data-older]{margin:0;padding:2px;grid-column:1/-1}.logTop,.logDetail article{padding:14px}.logDetail .logAnswer{margin-left:0}
+  #records header{gap:5px;padding:10px;min-height:54px}#records h2{font-size:15px;margin:0}#records button{padding:6px 7px;font-size:12px}.logDetail h3{font-size:16px}
+}
+@media(max-width:540px){.logSources{order:2;width:100%}.logSources button{flex:1}.logTop{position:static}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<dialog id="records" aria-label="Bot 对话记录"></dialog>
+<dialog id="teamDialog" aria-labelledby="teamHeading"></dialog>
+<dialog id="memoryDialog" aria-labelledby="memoryHeading"></dialog>
+<dialog class="projectDialog" id="projectDialog" aria-labelledby="projectHeading">
+  <form id="addProject" autocomplete="off">
+    <div class="flex"><h2 id="projectHeading">添加项目</h2>
+      <button type="button" class="push" id="chooseFolder" hidden>选择文件夹…</button>
+    </div>
+    <label for="projectName">项目名称或文件夹路径</label>
+    <input id="projectName" autofocus placeholder="例如 atlas 或 ~/Projects/atlas" aria-describedby="projectError" required>
+    <p id="projectError" role="alert"></p>
+    <p>原型只使用项目名称，刷新页面后重置。</p>
+    <div class="flex actions"><button type="button" id="cancelProject">取消</button><button class="primary">添加项目</button></div>
+  </form>
+</dialog>
+<dialog class="projectDialog" id="removeProject" aria-labelledby="removeHeading" aria-describedby="removeSummary">
+  <h2 id="removeHeading"></h2>
+  <p id="removeSummary"></p>
+  <p>本地文件会保留。刷新前重新添加同名项目，可以恢复这些模拟任务。</p>
+  <div class="actions flex"><button id="cancelRemoval" autofocus>取消</button><button id="confirmRemoval" class="removeConfirm">移除项目</button></div>
+</dialog>
+<script>
+const app=document.querySelector('#app')
+const icons={
+  more:'M5 12h.3M12 12h.3M19 12h.3',
+  trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
+  refresh:'M20 10a8 8 0 1 0-1 7M20 4v6h-6',
+  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 15v2',
+  soul:'M12 2l2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8zM4 3v4M2 5h4',
+  book:'M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1zM12 6v14',
+  tune:'M3 7h3M10 7h11M3 17h11M18 17h3M10 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0M18 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+  people:'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12.5 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 3.2a4 4 0 0 1 0 7.6M17 14a5 5 0 0 1 5 5v2',
+  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  board:'M3 4h18v16H3z M9 4v16M15 4v16', chat:'M20 13a5 5 0 0 1-5 5H9l-5 3v-6a5 5 0 0 1-1-3V8a5 5 0 0 1 5-5h7a5 5 0 0 1 5 5z',
+  bell:'M5 9a7 7 0 1 1 14 0q0 5 2 8H3q2-3 2-8 M10 21h4', queue:'M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6', plus:'M12 5v14M5 12h14', sun:'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0 M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1 1M18 18l1 1M5 19l1-1M18 6l1-1',
+  moon:'M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z', play:'M6 4l13 8-13 8z', pause:'M8 5v14M16 5v14',
+  arrow:'M12 20V4M5 11l7-7 7 7', prev:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',panel:'M3 4h18v16H3z M15 4v16',
+  clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',done:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 12l3 3 5-6',
+  review:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v6M12 16v.1',
+  todo:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0', motion:'M3 12h4l3-8 4 16 3-8h4',x:'M6 6l12 12M18 6L6 18',
+  git:'M6 3v12M9 17q9 0 9-9M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+}
+/** 从图标名 name（字符串）和边长 size（像素数）生成线性图标 HTML。 */
+function icon(name,size=17){
+  return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[name]+'"/></svg>'
+}
+const roles=[
+  ['总管','Claude','#c6aeff','#8251ea','<path fill="#ffcd58" stroke="#e79a36" d="M26 18l-3-12 9 5 6-10 6 10 10-5-4 13z"/><path stroke="#fff6ad" d="M29 15h18"/>'],
+  ['主力开发','Codex','#89ceff','#406bf5','<g fill="#293254"><rect x="12" y="32" width="19" height="13" rx="5"/><rect x="34" y="32" width="19" height="13" rx="5"/><path d="M30 35h6v3h-6z"/></g><path d="M17 40l4-5m18 5 4-5" stroke="#91b5ed" stroke-width="2.4"/>'],
+  ['测试验证','Gemini','#91f7cf','#1cb091','<path stroke="#50bb97" stroke-width="4" d="M37 18Q34 7 44 6"/><circle cx="46" cy="6" r="5" fill="#ffd560"/>'],
+  ['代码审核','Claude','#ffd6a3','#f07b47','<g fill="#fff3" stroke="#512f42" stroke-width="3"><circle cx="22" cy="37" r="10"/><circle cx="45" cy="37" r="10"/><path d="M32 36h3"/></g>'],
+  ['需求分析','Gemini','#ffe79a','#f5ae32','<path fill="#7acb70" d="M36 18Q32 1 18 4q1 12 18 14Q39 1 53 5q-4 12-17 13"/>'],
+  ['文档整理','Codex','#ffaec8','#e65e90','<path fill="#fa87ae" d="M17 26L14 6q13 1 19 14l12-3Q51 5 60 5l-2 24z"/>'],
+  ['桌面助理','Codex','#96eafa','#079da8','<path d="M12 32a25 22 0 0 1 50 0" fill="none" stroke="#4387aa" stroke-width="5"/><path d="M10 33v9m54-9v9" stroke="#456" stroke-linecap="round" stroke-width="9"/>']
+]
+const props=[
+  '<path d="M45 62L65 34" stroke="#ffe6ac" stroke-width="4"/><path fill="#ffd25a" d="M65 24l3 7 8 1-6 5 1 8-6-4-7 4 2-8-6-5 8-1z"/>',
+  '<path fill="#b9c3db" stroke="#7a89a8" d="M2 47h34l5 20H7z"/><path stroke="#e5edff" stroke-width="4" d="M6 67h46"/><circle fill="#fff" cx="21" cy="56" r="3"/>',
+  '<path fill="#dffaff" stroke="#fff" stroke-width="2" d="M51 40h12l-2 12 10 13q2 5-4 5H47q-6 0-3-5l9-13z"/><path fill="#8764ea" d="M50 60h14l5 7H46z"/><circle fill="#dffaff" cx="66" cy="34" r="3"/>',
+  '<path stroke="#6b5889" stroke-width="6" d="M19 59L6 71"/><circle cx="23" cy="53" r="12" fill="#b8edff99" stroke="#ffdc80" stroke-width="4"/><path stroke="white" stroke-width="2" d="M16 52q0-4 5-6"/>',
+  '<rect x="42" y="39" width="26" height="30" rx="3" fill="#fff7d8"/><path stroke="#f4a04b" stroke-width="3" d="M47 47h15m-15 7h11m-11 7h15"/>',
+  '<path fill="#ffe39b" d="M8 50l16-7 14 7 16-7v21l-16 7-14-7-16 7z"/><path stroke="#dc9954" d="M24 45v18m14-13v20"/>'
+]
+const desktopRole=6
+props.push(props[1]) // 桌面助理沿用笔记本道具。
+let uid=0
+const builtinCount=roles.length
+const principles=['先澄清歧义，再拆分任务。对结果负责，及时汇报阻塞。','先读现有实现，优先复用，提供可复现的验证结果。','先验证用户路径，再检查异常和边界。','独立判断，按影响程度说明问题和证据。','从用户目标出发，区分已确认的需求和假设。','用用户熟悉的词，示例和实际操作保持一致。']
+const engines=['Codex','Claude','Gemini','Antigravity']
+principles.push('先核对操作范围，优先保留原件和恢复路径。只汇报能核实的结果。')
+const profiles=[
+  '调度任务与汇报结果，识别目标项目，协调成员、依赖项和阻塞。开发需求交给需求分析，桌面操作直接派给桌面助理。',
+  '实现功能、修复问题，核对代码改动并说明验证结果。',
+  '根据目标验证成果，核对功能、文件清单或输出格式并记录异常。',
+  '独立复核代码差异和验证结果，标记风险并提出修改意见。',
+  '拟定与修订需求方案，结合项目现状梳理目标、主要流程、默认范围和验收标准，按用户反馈更新方案。',
+  '整理使用说明、变更记录和交付文档，核对引用。',
+  '操作文件与应用，按确认的清单整理电脑，或调用指定的创作工具制作草稿与成片。'
+].map((duty,face)=>({duty,face,principle:principles[face],model:'',autoJoin:true,assignments:new Map()}))
+// 模拟客户端目录。自动模式从角色首选引擎和可用客户端中选择，模型名称用于预览。
+const catalog={
+  Codex:['GPT-5.4','GPT-5.4 mini','GPT-5.3 Codex'],
+  Claude:['Sonnet 4.6','Opus 4.6','Haiku 4.5'],
+  Gemini:['Gemini 3.1 Pro','Gemini 3 Flash'],
+  Antigravity:['Gemini 3.1 Pro','Sonnet 4.6']
+}
+const fallbackLabels={switch:'自动切换可用模型',wait:'等待原模型恢复',ask:'先询问我'}
+let fallback='switch',offline=''
+/** 读取 id（角色编号）在 repo（项目编号）及 task（可选任务）下的分工，返回生效来源和实际模拟路线。 */
+function binding(id,repo,task){
+  const profile=profiles[id]
+  const assignment=profile.assignments.get(repo)
+  const temporary=task?.routes?.get(id)
+  const setting=temporary??(assignment?.engine?assignment:profile)
+  const fixed=setting.engine&&setting.engine!=='auto'
+  const requested=fixed?setting.engine:roles[id][1]
+  const unavailable=requested===offline
+  const policy=setting.strict?'wait':fallback
+  const change=unavailable&&(!fixed||policy==='switch')
+  const engine=change?engines.find(name=>name!==offline):requested
+  const model=(!change&&fixed&&setting.model)||catalog[engine][0]
+  const effort=(!change&&setting.effort)||([1,3].includes(id)?'高':'中')
+  const source=temporary?'本次任务':assignment?.engine?'项目设置':fixed||profile.effort?'全局设置':'自动分配'
+  return {enabled:!repo||(assignment?.enabled??profile.autoJoin),engine,model,effort,source,requested,
+    blocked:unavailable&&!change?policy:'',changed:change}
+}
+/** 将角色 id、项目 repo（数字）和可选任务 task 的模拟路线格式化为展示字符串。 */
+function engineLabel(id,repo,task){
+  const route=binding(id,repo,task)
+  const name=route.model.startsWith(route.engine+' ')?route.model:route.engine+' · '+route.model
+  return [name,route.effort+'强度',route.changed?'已切换':route.blocked?'不可用':''].filter(Boolean).join(' · ')
+}
+/** 给任务 task 渲染实际配置及调整入口。任务临时指定只覆盖对应成员。 */
+function taskRoute(task){
+  const route=binding(task.role,task.repo,task)
+  return `<button class="taskRoute flex" data-action="taskRoute" aria-label="本次任务模型设置">
+    ${icon('tune',15)}<span class="cut">${esc(engineLabel(task.role,task.repo,task))}</span><small>${route.source}</small>${icon('next',13)}</button>`
+}
+/** 绘制角色编号 role（数值）和工作道具 tools（布尔值），返回独立渐变的 SVG 字符串。 */
+function avatar(role,tools=false){
+  const face=profiles[role]?.face??role
+  const [, ,bright,deep,hat]=roles[face]
+  const id='glow'+uid++
+  return `<svg width="100%" height="100%" viewBox="0 0 76 76" aria-hidden="true">
+    <defs><radialGradient id="${id}" cx="35%" cy="20%" r="78%"><stop stop-color="${bright}"/><stop offset=".78" stop-color="${deep}"/><stop offset="1" stop-color="${deep}" stop-opacity=".8"/></radialGradient></defs>
+    <ellipse cx="38" cy="69" rx="23" ry="4" fill="#1112"/>
+    <g fill="url(#${id})"><path d="M6 47C6 26 18 14 37 14S69 27 69 46C69 59 62 66 56 66Q49 66 47 61Q38 75 28 62Q21 71 14 65Q6 61 6 47"/>
+    <ellipse cx="63" cy="51" rx="9" ry="7" transform="rotate(-24 63 51)"/></g>
+    <path d="M17 27Q22 20 31 20" stroke="white" stroke-width="3" opacity=".35" fill="none" stroke-linecap="round"/>
+    <g fill="#28243d"><rect x="20" y="32" width="5" height="11" rx="2.5"/><rect x="42" y="32" width="5" height="11" rx="2.5"/></g>
+    <path d="M30 45q3 4 7 0" fill="none" stroke="#28243d" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M15 46h5m28 0h5" stroke="#ffb1af" stroke-width="3" stroke-linecap="round"/>
+    ${hat}${tools?'<g class="prop">'+props[face]+'</g>':''}</svg>`
+}
+const stages=['待执行','执行中','待确认','已完成']
+const stageIcons=['todo','clock','review','done']
+const colors=['var(--dim)','var(--blue)','var(--amber)','var(--green)']
+const projects=['全部项目','bandi','ayt']
+// 个人任务只有本次操作范围，不进入项目列表、项目配置、提及匹配和项目记忆。
+const personal=-2
+const scopeName=id=>id===personal?'个人任务':projects[id]
+// 保留项目编号，避免其他项目、任务链接和草稿的归属随移除发生偏移。
+const removedProjects=new Map()
+/** 返回仍在工作台中的项目编号数组，跳过全局筛选项。 */
+const projectIds=()=>projects.slice(1).map((_,index)=>index+1).filter(id=>!removedProjects.has(id))
+const projectColor=id=>id===personal?'blue':['brand','green','blue','amber','red'][(id-1)%5]
+/** 按 id（项目序号）生成项目色点字符串。筛选、提及和追问共用。 */
+function projectDot(id){return `<i class="dot" style="color:var(--${projectColor(id)})"></i>`}
+const variants={A:'项目看板',B:'主会话',C:'成员队列'}
+const param=new URLSearchParams(location.search).get('variant')
+let variant=Object.hasOwn(variants,param)?param:'B'
+let project=0, selected=null, attention=false, inspector=true, tab=0, search='', draft='', playing=false
+let reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+const chat=[]
+let tasks=[
+  [128,1,0,4,'梳理多项目切换流程','等待需求分析','需求'],
+  [127,2,0,1,'导出订单明细为 CSV','排在登录验证之后','功能'],
+  [125,1,0,5,'补充工作树使用指南','等待文档整理','文档'],
+  [124,1,1,1,'优化主会话项目识别','正在修改 AgentBoard.tsx','优化',178,49,68],
+  [123,2,1,2,'订单筛选条件回归测试','已通过 32 / 40 个用例','测试',62,11,80],
+  [121,1,1,5,'更新交付权限说明','正在整理授权示例','文档',37,6,45],
+  [120,2,2,3,'修复登录状态过期跳转','请核对登录页变更','修复',84,27],
+  [118,1,2,0,'确认工作树清理范围','需要你选择保留的工作树','决策'],
+  [117,1,3,1,'支持折叠右侧检查栏','交互回归通过','功能',146,18],
+  [116,2,3,3,'修复订单列表重复刷新','审核通过','修复',25,14],
+  [115,1,3,2,'验证任务队列恢复','11 项测试通过','测试',43,2],
+  [112,1,3,5,'同步快捷键说明','已更新用户指南','文档',16,3]
+].map(([id,repo,state,role,title,info,kind,add,del,progress])=>({id,repo,state,role,title,info,kind,add,del,progress,messages:[]}))
+const files={124:'src/AgentBoard.tsx',123:'tests/orders.ts',121:'docs/guide.md',120:'src/login.ts',117:'src/Inspector.tsx',116:'src/orders.ts',115:'tests/local.ts',112:'docs/keys.md'}
+const changes={124:['useProject(focused)','useProject(named ?? focused)'],120:['redirect("/login")','redirect("/login?return=" + page)'],117:['<Inspector />','{expanded && <Inspector />}']}
+const key=t=>(t.repo===personal?'P0':['','BAN','AYT'][t.repo]??'P'+t.repo)+'-'+t.id
+const pendingTasks=()=>tasks.filter(t=>t.state===2)
+const current=()=>tasks.find(t=>t.id===selected)
+const visible=()=>tasks.filter(t=>(!attention||t.state===2)&&(!project||project===t.repo)&&
+  [t.title,t.info,key(t),roles[t.role][0],scopeName(t.repo),...requirements(t)].join(' ').toLowerCase().includes(search.toLowerCase()))
+/** 转义 value（任意文本），返回可安全插入 HTML 的字符串。 */
+function esc(value){
+  return String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+}
+/** 按动作 action、图标 name 和说明 title（三个字符串）生成可键盘聚焦的按钮。 */
+function tool(action,name,title){
+  return `<button type="button" class="icon" data-action="${action}" title="${title}" aria-label="${title}">${icon(name)}</button>`
+}
+let teamExpanded=false
+/** 返回侧栏当前项目编号。主会话使用全局范围，详情跟随所属项目。 */
+function sidebarProject(){
+  return current()?.repo??(isList()?project:0)
+}
+/** 返回工作台导航 HTML。项目计数覆盖全部任务，班底按正在工作的角色去重。 */
+function sidebar(){
+  const scopeId=sidebarProject()
+  const scoped=scopeId?tasks.filter(t=>t.repo===scopeId):tasks
+  const waiting=scoped.filter(t=>t.state===2).length
+  const working=[...new Set(scoped.filter(t=>t.state===1).map(t=>t.role))]
+  const members=roles.map((_,id)=>id).filter(id=>binding(id,scopeId).enabled||working.includes(id))
+  const counts=new Map([[0,tasks.length]])
+  for(const task of tasks)counts.set(task.repo,(counts.get(task.repo)??0)+1)
+  return `<aside>
+    <div class="brand"><div class="mark">${Array.from({length:6},(_,i)=>'<i style="transform:rotate('+i*60+'deg)"></i>').join('')}</div>OnCue</div>
+    <nav>${['A','B','C','wait'].map((v,i)=>`<button data-action="${v}" class="${(attention?v==='wait':v===variant&&!selected)?'active':''}">
+      ${icon(['board','chat','queue','bell'][i])}${variants[v]||'待我确认'}${v==='wait'?'<span class="push alert count">'+waiting+'</span>':''}</button>`).join('')}
+      <button data-action="records" aria-haspopup="dialog">${icon('clock')}Bot 对话记录</button></nav>
+    <section class="sideGroup logProjects" aria-label="按项目查看本机记录"></section>
+    <section class="sideGroup" aria-label="项目">
+      <div class="groupTitle">项目<button class="push addProject" data-action="addProject">${icon('plus',14)}添加项目</button></div>
+      <div class="filters">${[0,...(counts.has(personal)?[personal]:[]),...projectIds()].map(id=>filterButton(id,counts.get(id)??0,id===scopeId)).join('')}</div>
+    </section>
+    <section class="sideGroup teamGroup">
+      <button class="teamToggle" data-action="team" aria-expanded="${teamExpanded}" aria-controls="teamMembers">
+        <span class="groupTitle">我的班底<span class="count">${members.length}</span>${icon('next',14)}</span>
+        <span class="teamSummary"><span class="teamFaces" aria-hidden="true">${(working.length?working:[0]).slice(0,3).map(id=>avatar(id)).join('')}</span>
+          ${working.length?`<i class="dot"></i>${working.length} 人工作中`:'当前空闲'}</span>
+      </button>
+      <button class="teamManage" data-action="manage" aria-label="班底管理" aria-haspopup="dialog">${icon('tune',15)}管理</button>
+      <div id="teamMembers" ${teamExpanded?'':'hidden'}>
+        ${members.map(i=>{
+          const task=[1,2,0].map(s=>scoped.find(t=>t.role===i&&t.state===s)).find(Boolean)
+          const role=roles[i][0]
+          const {engine}=binding(i,scopeId||task?.repo,task)
+          const status=task?.state===1?'var(--green)':colors[task?.state??0]
+          return `<button class="member" data-action="member:${i}">
+            <span class="portrait">${avatar(i)}<i class="dot" style="color:${status}"></i></span>
+            <span class="grow"><span class="flex"><b class="cut">${role}</b><span class="engine push">${engine}</span></span>
+            <small class="cut">${task?esc(task.info):'空闲'}</small></span></button>`
+        }).join('')}
+      </div>
+    </section>
+    ${selected&&!inspector?`<button class="restore" data-action="panel">${icon('panel')} 展开检查栏</button>`:''}
+    <div class="foot flex"><i class="dot" style="color:var(--brand)"></i>交互原型 · 任务演示</div>
+  </aside>`
+}
+/** 为 t（任务对象）生成阶段标记 HTML。 */
+function status(t){
+  if(t.plan?.block)return `<span class="stage" style="--stage:var(--amber)">${icon('review',14)} 等待模型</span>`
+  if(t.plan?.step===-1)return `<span class="stage" style="--stage:var(--amber)">${icon('review',14)} ${t.work==='cleanup'?'待确认清单':t.work==='video'?'待确认分镜':'待确认方案'}</span>`
+  if(t.paused)return `<span class="stage" style="--stage:var(--amber)">${icon('pause',15)} 已暂停</span>`
+  return `<span class="stage" style="--stage:${colors[t.state]}">${icon(stageIcons[t.state],15)} ${stages[t.state]}</span>`
+}
+/** 从任务 t（对象）的原始要求和后续消息提取有序需求字符串数组。控制操作只进会话记录。 */
+function requirements(t){
+  const additions=t.messages.filter(([author,,action])=>author==='我'&&!action)
+  return [t.request??t.title,...additions.map(([,text])=>text)]
+}
+/** 为主会话生成任务 t（对象）的实时入口 HTML，同一任务只在最新回执下展示一张卡。 */
+function taskLink(t){
+  if(t.delivery)return deliveryCard(t)
+  if(t.plan)return planPanel(t)
+  return `<button class="taskLink" data-action="open:${t.id}">
+    <span class="flex">${projectDot(t.repo)} ${esc(scopeName(t.repo))} · ${key(t)} ${status(t)}</span>
+    <b>${esc(t.title)}</b>
+    <span class="flex">${icon('queue',14)} ${requirements(t).length} 条需求 · ${roles[t.role][0]}<span class="push">查看任务 ${icon('next',13)}</span></span>
+  </button>`
+}
+/** 生成 t（任务对象）的卡片 HTML，差异数和百分比只显示有数据的项。 */
+function card(t){
+  const active=t.state===1||t.state===2&&!t.plan
+  return `<button class="card ${t.state===1?'busy':t.state===2?'waiting':''}" draggable="true" data-action="open:${t.id}" data-task="${t.id}">
+    <div class="row">${projectDot(t.repo)}<span class="repoName cut">${esc(scopeName(t.repo))}</span> <span>·</span> ${key(t)}
+    ${t.add?`<span class="push plus">+${t.add}</span><span class="minus">−${t.del}</span>`:''}</div>
+    <h3>${esc(t.title)}</h3><p class="cut">${t.paused?'已暂停 · ':''}${esc(t.info)}</p>
+    ${requirements(t).length>1?`<small class="requirementCount">${requirements(t).length} 条需求</small>`:''}
+    ${t.parent?`<small>后续任务 · ${t.parent}</small>`:''}
+    ${t.state===1&&t.progress?`<div class="track"><div style="width:${t.progress}%"></div></div>`:''}
+    <div class="labels" title="${esc(engineLabel(t.role,t.repo,t))}"><span class="tag"><i class="dot" style="color:${roles[profiles[t.role].face][2]}"></i>${t.kind}</span><span class="cut">${active?binding(t.role,t.repo,t).engine:roles[t.role][0]}</span>
+    ${active?'<span class="sprite">'+avatar(t.role,true)+'</span>':'<span class="push">'+(t.state===3?icon('done',15):'')+'</span>'}</div>
+  </button>`
+}
+/** 按状态排列可见任务，返回支持拖放的四列看板 HTML。 */
+function board(){
+  return `<div class="board">${stages.map((name,i)=>{
+    const list=visible().filter(t=>t.state===i)
+    return `<section class="column" data-stage="${i}" style="--stage:${colors[i]}">
+      <div class="columnHead flex"><span class="stage">${icon(stageIcons[i])}</span><b>${name}</b><span class="count">${list.length}</span>
+      <span class="push">${i===0?tool('new','plus','创建任务'):''}</span></div>
+      ${list.map(card).join('')||'<div class="empty">暂无任务</div>'}</section>`
+  }).join('')}</div>`
+}
+/** 按成员组织队列，待确认视图只列出需要用户决定的任务。返回 HTML。 */
+function queue(){
+  const list=visible()
+  return '<section class="queue">'+(roles.map(([name],i)=>{
+    const group=list.filter(t=>t.role===i)
+    if(!group.length)return ''
+    const labels=[...new Set(group.map(t=>engineLabel(i,t.repo,t)))]
+    return `<h2 class="flex"><span class="portrait">${avatar(i)}</span>${name}<small class="cut">${esc(labels.join(' / '))}</small></h2>
+    ${group.map(t=>`<button class="line" data-action="open:${t.id}">${status(t)}<small>${scopeName(t.repo)} · ${t.id}</small>
+      <b class="grow cut">${esc(t.title)}</b><span class="desc cut">${esc(t.info)}</span>${icon('next',15)}</button>`).join('')}`
+  }).join('')||'<div class="empty">暂无匹配的任务</div>')+'</section>'
+}
+/** 返回任务 t（任务对象）的检查栏 HTML，展示该任务的模拟证据。 */
+function inspect(t){
+  if(t.repo===personal){
+    const outline=t.plan.outline
+    return `<section class="inspect"><div class="flex"><b>操作范围</b><span class="push">${tool('panel','panel','收起检查栏')}</span></div>
+      <article><h3>${key(t)} · 模拟操作</h3><p>${esc(outline?.scope??t.info)}</p><p>上下文仅限本次任务。</p>
+      <h3>核对结果</h3><p>${esc(t.delivery?.checked??t.info)}</p><p>${esc(t.delivery?.limit??'')}</p></article></section>`
+  }
+  const file=files[t.id]
+  const diff=changes[t.id]
+  const reports=[file?`<b>${file}</b><p class="plus">+${t.add} <span class="minus">−${t.del}</span></p>
+    ${diff?`<pre><span class="minus">− ${esc(diff[0])}</span>\n<span class="plus">+ ${esc(diff[1])}</span></pre>`:''}`:'暂无文件差异',
+    t.delivery?`<b>${esc(t.delivery.result)}</b><p>${esc(t.delivery.method)}</p><p>${esc(t.delivery.limit)}</p>`:t.state===3?'已完成 · '+esc(t.title):'等待任务完成',
+    t.state===0?'等待开始':`<pre>${scopeName(t.repo)} / ${key(t)}\n${esc(engineLabel(t.role,t.repo,t))} · ${roles[t.role][0]}\n› ${esc(t.info)}</pre>`,
+    t.delivery?esc(t.delivery.checked):['等待执行','验证进行中','请在对话中确认下一步','本轮已结束'][t.state]]
+  return `<section class="inspect"><div class="flex">${['差异','成果','终端','复核'].map((name,i)=>
+    `<button data-action="tab:${i}" class="${tab===i?'active':''}">${name}</button>`).join('')}
+    <span class="push">${tool('panel','panel','收起检查栏')}</span></div>
+    <article><h3>${icon('git')} ${scopeName(t.repo)} / ${key(t)}</h3>${reports[tab]}</article></section>`
+}
+/** 根据 t（任务对象或 undefined）返回任务会话或总管会话，包括审批操作。 */
+function desk(t){
+  const role=t?.role??0
+  const pending=pendingTasks()
+  const summary=pending.length?'有 '+pending.length+' 项待确认。打开下方任务可以核对差异和复核意见。':'当前范围没有待确认的任务。'
+  const details={120:'登录过期时，页面会跳转到登录页。重新登录后会回到你刚才访问的页面。请核对右侧的跳转逻辑。',
+    118:'这次整理涉及两个本地工作树。建议先保留两个工作树，等分支合并后再处理。',
+    124:'正在核对主会话点名项目时的执行目录。下一步会检查连续追问是否还停留在同一个项目。'}
+  const history=t?[['我',t.request??t.title],...(t.plan?[]:[[roles[role][0],t.initialInfo??details[t.id]??t.info]]),...t.messages]:chat.length?chat:[['总管',summary]]
+  const latest=new Map()
+  if(!t)chat.forEach(([, ,links],i)=>links?.forEach(item=>latest.set(item,i)))
+  const notes=t?requirements(t):[]
+  const parent=t?.parent&&tasks.find(item=>key(item)===t.parent)
+  const show=t&&inspector
+  return `<div class="desk ${show?'':'solo'}"><section class="thread">
+    ${t?`<div class="flex">${status(t)}<small>${scopeName(t.repo)} / ${key(t)}</small><button class="historyButton push" data-action="records:${t.id}">${icon('chat',15)}任务对话记录</button></div>`:''}
+    <h1 class="taskHeading">${t?esc(t.title):'与总管对话'}</h1>
+    ${t?`${taskRoute(t)}<div class="contextBox">${taskContext(t)}</div>`:''}
+    ${t?.plan&&!t.delivery?planPanel(t,true):''}
+    ${parent?`<button class="historyLink" data-action="open:${parent.id}">源任务 · ${key(parent)} ${esc(parent.title)}</button>`:''}
+    ${t&&notes.length>1?`<details class="record" open><summary>需求记录 · ${notes.length} 条</summary><ol>${notes.map(text=>`<li>${esc(text)}</li>`).join('')}</ol></details>`:''}
+    ${!t&&pending.length?`<details class="pending" ${chat.length?'':'open'}><summary>${pending.length} 项待确认</summary>
+      ${pending.map(item=>`<button class="line" data-action="open:${item.id}">${status(item)}<b class="grow cut">${esc(item.title)}</b>${icon('next')}</button>`).join('')}</details>`:''}
+    ${history.map(([author,body,links,model],i)=>{
+      const speaker=roles.findIndex(([name])=>name===author)
+      const cards=!t&&links?links.filter(item=>latest.get(item)===i&&tasks.includes(item)).map(taskLink).join(''):''
+      const source=t??links?.[0]
+      return `${speaker<0?'':`<div class="flex"><span class="portrait">${avatar(speaker)}</span><b>${author}</b><small class="cut">${esc(model??engineLabel(speaker,source?.repo,source))}</small></div>`}
+        <div class="bubble ${author==='我'?'mine':''}">${esc(body)}</div>${cards}`
+    }).join('')}
+    ${t?.delivery?deliveryCard(t,true):''}
+    ${!t||t.plan?'':
+      t.state===2?`<div class="flex"><button class="primary" data-action="approve">${t.id===118?'保留全部工作树':'确认完成'}</button><button data-action="revise">退回修改</button></div>`:
+      t.state===3?'':`<button class="primary" data-action="advance">${t.paused?'恢复执行':t.state?'提交复核':'开始任务'}</button>`}
+  </section>${show?inspect(t):''}</div>`
+}
+/** 返回原型切换器 HTML，切换时同步 URL 参数。 */
+function switcher(){
+  return `<div id="switcher" class="flex">${tool('prev','prev','上一版')}${variant} · ${variants[variant]}${tool('next','next','下一版')}</div>`
+}
+let lastTask
+const isBoard=()=>!selected&&!attention&&variant==='A'
+const isList=()=>!selected&&(attention||variant!=='B')
+/** 只滚动项目列表，让新增或选中的项目保持可见。 */
+function revealProject(){
+  const list=app.querySelector('.filters')
+  const row=list.querySelector('.active')?.closest('.projectRow')
+  if(!row)return
+  const bounds=list.getBoundingClientRect()
+  const rect=row.getBoundingClientRect()
+  if(rect.bottom>bounds.bottom)list.scrollTop+=rect.bottom-bounds.bottom
+  if(rect.top<bounds.top)list.scrollTop+=rect.top-bounds.top
+}
+/** 由 id（项目序号）、count（任务数）、active（是否选中）生成项目行 HTML。 */
+function filterButton(id,count,active){
+  const label=id===0&&tasks.some(t=>t.repo===personal)?'全部任务':esc(scopeName(id))
+  const pending=id>0?memoryFor(id).pending.length:0
+  const menuLabel=`${label} 项目操作${pending?' · '+pending+' 条记忆待确认':''}`
+  return `<div class="projectRow">
+    <button class="filter ${active?'active':''}" data-action="filter:${id}" aria-pressed="${active}" title="${label} · ${count} 项任务">
+      ${id?projectDot(id):icon('grid',16)}<span class="grow cut">${label}</span><span class="count">${count}</span>
+    </button>
+    ${id>0?`<button class="projectMore" popovertarget="projectMenu-${id}" aria-haspopup="menu" aria-label="${menuLabel}" title="${menuLabel}">
+        ${icon('more',20)}${pending?`<span class="alert">${pending}</span>`:''}</button>
+      <div class="projectMenu" id="projectMenu-${id}" role="menu" aria-label="${label} 项目操作" popover>
+        <button role="menuitem" autofocus data-action="memory:${id}" aria-haspopup="dialog">${icon('book',16)}管理灵魂与记忆</button>
+        <hr role="separator">
+        <button role="menuitem" class="remove" data-action="remove:${id}" aria-haspopup="dialog">${icon('trash',16)}移除项目</button>
+      </div>`:''}
+  </div>`
+}
+window.addEventListener('resize',revealProject)
+/** 依当前筛选、布局、任务和草稿生成工作区内容。 */
+function render(){
+  const t=current()
+  const active=tasks.filter(t=>t.state===1).length
+  const light=document.documentElement.classList.contains('light')
+  const name=t?'任务会话':attention?'待我确认':variants[variant]
+  mention=null
+  document.body.classList.toggle('still',reduced)
+  app.innerHTML=sidebar()+`<main>
+    <header class="top">
+      <span id="menu">${tool('menu','queue','显示导航')}</span>
+      ${t?tool('back','prev','返回列表'):''}<h1>${name}</h1>
+      ${isList()&&project?`<span class="scopeName">${projectDot(project)}<span class="cut" title="${esc(scopeName(project))}">${esc(scopeName(project))}</span></span>`:''}
+      ${isList()?`<label class="search flex">${icon('search',15)}<input id="search" aria-label="搜索任务" placeholder="搜索任务" value="${esc(search)}"><kbd>⌘ K</kbd></label>`:''}
+      <div class="push"></div><div class="capacity flex" title="全部项目的运行名额"><div class="meter">${Array.from({length:5},(_,i)=>'<i class="'+(i<active?'on':'')+'"></i>').join('')}</div>${active} / 5 运行中</div>
+      <span class="divider"></span>
+      ${t&&!inspector?'<span class="narrowRestore">'+tool('panel','panel','展开检查栏')+'</span>':''}
+      ${tool('motion',reduced?'play':'motion',reduced?'启用动效':'精简动效')}
+      ${tool('theme',light?'moon':'sun',light?'切换深色':'切换浅色')}
+      ${isList()?`<div class="bar">
+        ${isBoard()&&project!==personal?`<button class="play" data-action="demo" title="演示流转">${icon(playing?'pause':'play',14)}${playing?'暂停':'演示流转'}</button>`:''}
+        <button class="primary" data-action="new" aria-label="新建任务">${icon('plus',15)}<span class="newLabel">新建任务</span></button></div>`:''}
+    </header>
+    <div class="scroll ${isList()?'listScroll':''}">${isBoard()?board():isList()?queue():desk(t)}</div>
+    <div class="composerArea"><form class="compose">
+      <span class="portrait">${avatar(t?.role??0)}</span>
+      <input class="grow" id="draft" aria-label="输入需求" value="${esc(draft)}" maxlength="240" autocomplete="off"
+        role="combobox" aria-controls="matches" aria-expanded="false" aria-autocomplete="list"
+        placeholder="${t?'补充这项任务的要求…':'告诉总管你想做什么…'}">
+      <button type="button" class="mentionButton" data-action="mention" aria-controls="matches" aria-expanded="false"
+        title="${t?'提及成员':'提及项目、成员或任务'}" aria-label="${t?'提及成员':'提及项目、成员或任务'}">@</button>
+      <button class="primary" type="submit" aria-label="发送" ${draft.trim()?'':'disabled'}>${icon('arrow',19)}</button>
+      <div class="picker" id="mentions" hidden>
+        <div id="matches" role="listbox" aria-label="提及建议"></div>
+        <div class="pickerFoot flex">${t?'输入关键词搜索':`<button type="button" class="addProject" data-action="addMention">${icon('plus',15)}添加项目</button>`}<span class="push">↑ ↓ 选择　↵ 插入　Esc 关闭</span></div>
+      </div>
+      <div class="picker clarify" id="reply" role="status" hidden></div>
+    </form></div>
+    ${switcher()}<div id="notice" role="status"></div></main>`
+  const thread=app.querySelector('.thread')
+  if(thread&&!t)thread.scrollTop=thread.scrollHeight
+  if(records.open)syncLogProjects()
+  revealProject()
+}
+let noticeTimer,demoTimer
+/** 短时展示 message（提示字符串），覆盖上一次提示。 */
+function notify(message){
+  clearTimeout(noticeTimer)
+  const label=app.querySelector('#notice')
+  label.textContent=message
+  noticeTimer=setTimeout(()=>label.textContent='',2000)
+}
+/** 记录每张卡片的位置，返回任务编号至 DOMRect 的映射。 */
+function positions(){
+  return new Map(Array.from(app.querySelectorAll('.card'),node=>[node.dataset.task,node.getBoundingClientRect()]))
+}
+/** 依据 before（移动前位置 Map）播放位移。moved 是移动任务的数字编号，complete 为是否完成。 */
+function animateCards(before,moved,complete){
+  if(reduced||matchMedia('(prefers-reduced-motion: reduce)').matches)return
+  for(const node of app.querySelectorAll('.card')){
+    const old=before.get(node.dataset.task)
+    const box=node.getBoundingClientRect()
+    if(!old)continue
+    const dx=old.x-box.x,dy=old.y-box.y
+    if(!dx&&!dy)continue
+    const keyCard=Number(node.dataset.task)===moved
+    node.style.zIndex=keyCard?'4':'1'
+    // 角色在跨列时短暂托住卡片，落位后恢复当前阶段的道具。
+    const worker=keyCard&&tasks.find(t=>t.id===moved)
+    let carrier
+    if(worker){
+      carrier=document.createElement('span')
+      carrier.className='carrier'
+      carrier.innerHTML=avatar(worker.role)
+      node.append(carrier)
+      node.classList.add('flying')
+    }
+    const frames=[{transform:`translate(${dx}px,${dy}px)`}]
+    if(keyCard)frames.push({transform:`translate(${dx/2}px,${dy/2-26}px) rotate(-4deg) scale(1.04)`})
+    frames.push({transform:'none'})
+    const fly=node.animate(frames,{duration:keyCard?610:300,easing:'cubic-bezier(.25,.7,.3,1)'})
+    fly.onfinish=()=>{
+      node.style.zIndex=''
+      carrier?.remove()
+      node.classList.remove('flying')
+      if(!keyCard||!complete)return
+      for(let i=0;i<14;i++){
+        const bit=document.createElement('i')
+        bit.style.cssText='position:absolute;left:50%;top:20%;width:5px;height:8px;pointer-events:none;background:'+colors[i%4]
+        node.append(bit)
+        const x=110*Math.cos(i*2.4)
+        bit.animate([{transform:'none'},{transform:`translate(${x}px,${-22-i*4}px) rotate(180deg)`},
+          {transform:`translate(${x*1.3}px,54px) rotate(350deg)`,opacity:0}],{duration:870}).onfinish=()=>bit.remove()
+      }
+    }
+  }
+}
+/** 将 t（模拟任务）移到 state（0–3），更新角色与状态，不连接任何项目。 */
+function move(t,state){
+  if(t.plan)return notify(t.plan.step===-1?'请先核对并同意方案':'该任务按已确认的方案自动流转')
+  if(t.state===state)return
+  if(state===1&&tasks.filter(item=>item.state===1).length>=5)return notify('运行名额已满')
+  const nextRole=state===2?3:state===1&&[0,3].includes(t.role)?1:t.role
+  if((state===1||state===2)&&!binding(nextRole,t.repo).enabled)return notify('请先在班底管理中为该项目启用'+roles[nextRole][0])
+  const before=positions()
+  const area=app.querySelector('.scroll')
+  const {scrollLeft,scrollTop}=area
+  t.state=state
+  t.paused=false
+  t.info=['等待安排','正在核对任务范围','等待你确认结果','已完成'][state]
+  t.progress=state===1?25:undefined
+  if(nextRole!==t.role)t.previousRole=t.role
+  t.role=nextRole
+  refreshMemory(t)
+  const memoryStatus=state===3&&t!==sample?completeMemory(t):''
+  if(t!==sample){
+    if(state===3)publishResult(t,memoryStatus)
+    else t.delivery=undefined
+  }
+  if(selected)selected=null
+  render()
+  app.querySelector('.scroll').scrollTo(scrollLeft,scrollTop)
+  animateCards(before,t.id,state===3)
+  if(memoryStatus||!isBoard())notify(key(t)+' · '+(memoryStatus||stages[state]))
+}
+let sample,step=0
+/** 停止原型演示计时，保留当前卡片及手动编辑。 */
+function stop(){playing=false;clearTimeout(demoTimer)}
+/** 每次仅推进演示用任务，最后回到可重播状态。 */
+function demo(){
+  if(!playing)return
+  if(step===0){
+    const repo=project||projectIds()[0]
+    if(!repo){stop();return openProjectForm(false)}
+    if(!binding(1,repo).enabled||!binding(3,repo).enabled){stop();return notify('演示流转需要主力开发和代码审核参与此项目')}
+    if(sample){tasks=tasks.filter(t=>t!==sample);drafts.delete(sample.id)}
+    sample={id:129,repo,role:1,title:'给工作台添加快捷搜索',info:'等待开发',kind:'功能',state:0,messages:[]}
+    tasks.unshift(sample)
+    search=''
+    render()
+  }else{
+    if(step===3)stop()
+    if(step===2){sample.add=48;sample.del=9}
+    move(sample,step)
+    if(sample.state!==step){stop();step=0;render();notify('运行名额已满');return}
+    app.querySelector('[data-task="129"]')?.scrollIntoView({block:'nearest',inline:'nearest',behavior:reduced?'instant':'smooth'})
+  }
+  step=(step+1)%4
+  if(playing)demoTimer=setTimeout(demo,step===1?900:2100)
+}
+/** 用 v（A、B、C 或 wait）切换视图，保留项目选择，仅持久化布局参数。 */
+function navigate(v){
+  stop()
+  step=0
+  attention=v==='wait'
+  variant=attention?'C':v
+  selected=null
+  search=''
+  const url=new URL(location.href)
+  url.searchParams.set('variant',variant)
+  history.replaceState(null,'',url)
+  render()
+}
+/** 按偏移 delta（整数）循环切换布局。 */
+function cycle(delta){navigate('ABC'[('ABC'.indexOf(variant)+delta+3)%3])}
+/** 切换主题，支持时从主题按钮展开圆形过渡。 */
+function theme(){
+  const toggle=()=>{document.documentElement.classList.toggle('light');render()}
+  if(!document.startViewTransition||reduced||matchMedia('(prefers-reduced-motion: reduce)').matches)return toggle()
+  const transition=document.startViewTransition(toggle)
+  transition.ready.then(()=>document.documentElement.animate({clipPath:['circle(0 at 97% 4%)','circle(150vmax at 97% 4%)']},
+    {duration:480,easing:'ease-out',pseudoElement:'::view-transition-new(root)'}))
+}
+const drafts=new Map()
+/** 仅在对应会话恢复未发送草稿。id 为数字任务编号或主视图名。 */
+function restore(id){
+  draft=drafts.get(id)||''
+  app.querySelector('#draft').value=draft
+  app.querySelector('[type=submit]').disabled=!draft.trim()
+}
+const scope=()=>selected||(isList()?'create':'chat')
+let mention=null
+const projectDialog=document.querySelector('#projectDialog')
+const teamDialog=document.querySelector('#teamDialog')
+let editingBot=1,faceChoice=1,botDirty=false
+let routingTask,routeScope,routeDrafts,policyDraft,offlineDraft
+/** 打开模型分工面板。task 为可选的任务对象，普通入口默认编辑全局策略。 */
+function openTeam(task){
+  stop()
+  const play=app.querySelector('.play')
+  if(play)play.innerHTML=icon('play',14)+'演示流转'
+  routingTask=task
+  routeScope=task?-1:0
+  resetRouteDrafts()
+  showRoutes()
+  teamDialog.showModal()
+}
+/** 丢弃本次未保存的配置，重新读取策略和客户端模拟状态。 */
+function resetRouteDrafts(){
+  routeDrafts=new Map()
+  policyDraft=fallback
+  offlineDraft=offline
+  botDirty=false
+}
+/** 读取范围 scopeId（数字，-1 当前任务、0 全局、正数为项目）内的角色 id（数字）配置，返回独立表单值。 */
+function routeSetting(scopeId,id){
+  const profile=profiles[id]
+  const saved=scopeId===-1?routingTask.routes?.get(id):scopeId?profile.assignments.get(scopeId):profile
+  return {engine:saved?.engine||'',model:saved?.model||'',effort:saved?.effort||'',strict:!!saved?.strict}
+}
+/** 为 scopeId（数字）建立一次性编辑副本，返回按角色编号排列的配置数组。 */
+function draftRoutes(scopeId){
+  if(!routeDrafts.has(scopeId))routeDrafts.set(scopeId,roles.map((_,i)=>routeSetting(scopeId,i)))
+  return routeDrafts.get(scopeId)
+}
+/** 返回给定选项 labels（字符串数组）、当前值 value（字符串）的选项 HTML。 */
+function options(labels,value){
+  return labels.map(label=>`<option ${label===value?'selected':''}>${esc(label)}</option>`).join('')
+}
+/** 生成单行模型分工 HTML。id 为角色编号，route 为正在编辑的策略对象。 */
+function routeRow(id,route){
+  const name=roles[id][0]
+  const parent=routeScope===-1&&routingTask.repo>0?draftRoutes(routingTask.repo)[id]:null
+  const base=parent?.engine?parent:draftRoutes(0)[id]
+  const inherited=routeScope!==0&&!route.engine
+  const effective=inherited?base:route
+  const fixed=!!effective.engine&&effective.engine!=='auto'
+  const engine=fixed?effective.engine:roles[id][1]
+  const available=engine!==offlineDraft
+  const locked=inherited||!fixed
+  const models=catalog[engine]
+  const custom=effective.custom||(effective.model&&!models.includes(effective.model))
+  const inheritedText=routeScope===-1&&routingTask.repo>0?'跟随项目':'跟随全局'
+  const engineText=route.engine?(routeScope?inheritedText:'自动分配'):routeScope?'跟随 · '+engine:'自动 · '+engine
+  const fallbackText=effective.strict?'等待原模型恢复':fallbackLabels[policyDraft]
+  const tip=available?'':`<span class="routeWarn">离线 · ${fixed?fallbackText:'自动切换'}</span>`
+  return `<div class="routeRow" data-id="${id}">
+    <button type="button" class="routeMember" data-bot="${id}" title="查看${name}资料">
+      <span class="portrait">${avatar(id)}</span><span class="grow"><strong class="cut">${name}</strong>
+      <small class="cut">${tip||esc(profiles[id].duty.split(/[，。、]/)[0])}</small></span>${icon('next',13)}</button>
+    <label><span>引擎</span><select class="pickEngine" aria-label="${name}引擎">
+      <option value="">${engineText}</option>${routeScope?`<option value="auto" ${route.engine==='auto'?'selected':''}>自动分配</option>`:''}
+      ${options(engines,route.engine)}</select></label>
+    <label><span>模型</span><select class="pickModel" aria-label="${name}模型" ${locked?'disabled':''}>
+      <option value="">${inherited&&effective.model?esc(effective.model):'自动选择'}</option>
+      ${options(models,effective.model)}<option value="custom" ${custom?'selected':''}>自定义 ID</option></select>
+      <input class="routeId" aria-label="${name}模型 ID" maxlength="100" placeholder="输入模型 ID" value="${esc(custom?effective.model:'')}" ${custom&&!locked?'':'hidden'}></label>
+    <label><span>推理强度</span><select class="pickEffort" aria-label="${name}推理强度" ${inherited?'disabled':''}>
+      <option value="">自动</option>${options(['低','中','高'],effective.effort)}</select></label>
+    <label class="lockRoute" title="只使用指定引擎和模型，不可用时等待恢复"><input type="checkbox" class="pickStrict" aria-label="${name}仅使用指定配置" ${effective.strict?'checked':''} ${locked?'disabled':''}><span>仅限指定</span></label>
+  </div>`
+}
+/** 生成当前范围的模型设置。message 是可选的状态回执字符串。 */
+function showRoutes(message=''){
+  teamDialog.classList.add('routing')
+  const routes=draftRoutes(routeScope)
+  const custom=routes.some(route=>route.engine||route.effort)
+  const repo=routeScope===-1?routingTask.repo:routeScope
+  const ids=roles.map((_,id)=>id).filter(id=>binding(id,repo).enabled)
+  const autoLabel=routeScope===-1&&routingTask.repo>0?'跟随项目':routeScope?'跟随全局':'自动分配'
+  const taskOption=routingTask?`<option value="-1" ${routeScope===-1?'selected':''}>本次任务 · ${key(routingTask)}</option>`:''
+  teamDialog.innerHTML=`<header class="teamHead flex">${icon('people',21)}<h2 id="teamHeading">班底管理</h2>
+    <small>模拟配置 · 刷新后重置</small><span class="push">${tool('closeTeam','x','关闭班底管理')}</span></header>
+    <form id="routeForm" autocomplete="off">
+      <div class="routeBody">
+        <div class="routeTools flex">
+          <select id="routeScope" aria-label="配置范围">${taskOption}<option value="0" ${!routeScope?'selected':''}>全局默认</option>
+          ${projectIds().map(id=>`<option value="${id}" ${id===routeScope?'selected':''}>项目 · ${esc(projects[id])}</option>`).join('')}</select>
+          <div class="routeModes flex"><button type="button" data-mode="auto" aria-pressed="${!custom}">${icon('soul',14)}${autoLabel}</button>
+            <button type="button" data-mode="custom" aria-pressed="${custom}">${icon('tune',14)}自定义分配</button></div>
+          <button type="button" class="addBot push" data-bot="${roles.length}">${icon('plus',15)}添加 Bot</button>
+        </div>
+        <div class="routeHead"><span>班底成员</span><span>引擎</span><span>模型</span><span>推理强度</span><span title="不可用时等待原模型恢复">仅限指定</span></div>
+        <div id="routeRows">${ids.map(id=>routeRow(id,routes[id])).join('')}</div>
+        <div class="routePolicy flex"><label for="fallback">指定模型不可用时</label>
+          <select id="fallback">${Object.entries(fallbackLabels).map(([key,label])=>`<option value="${key}" ${policyDraft===key?'selected':''}>${label}</option>`).join('')}</select>
+          <label class="push" for="offline">模拟离线</label><select id="offline"><option value="">全部可用</option>${options(engines,offlineDraft)}</select></div>
+        <small class="routeHelp">${routeScope===-1?'本次指定只在这张任务卡生效。':routeScope?'项目设置优先于全局默认，单次任务指定优先于项目设置。':'可直接为单个成员指定引擎，其余成员继续自动分配。'} 勾选「仅限指定」后，模型不可用时等待恢复。</small>
+      </div>
+      <footer class="botFooter flex"><button type="button" data-action="resetRoutes">恢复默认</button><span role="status" id="botStatus">${esc(message)}</span>
+        <button type="button" class="push" data-action="cancelRoutes">取消</button><button class="primary">保存设置</button></footer>
+    </form>`
+}
+/** 根据 scopeId（项目编号，0 全局，-1 任务）、id（角色序号）和 route（独立配置）更新指定范围，保留项目参与关系。 */
+function setRoute(scopeId,id,route){
+  const profile=profiles[id]
+  if(scopeId===-1){
+    routingTask.routes??=new Map()
+    if(route.engine)routingTask.routes.set(id,route)
+    else routingTask.routes.delete(id)
+  }else if(scopeId){
+    const saved=profile.assignments.get(scopeId)
+    profile.assignments.set(scopeId,{enabled:saved?.enabled??profile.autoJoin,...route})
+  }else Object.assign(profile,route)
+}
+/** 校验所有暂存配置后统一写入本页，在各范围之间切换不会提前应用编辑。 */
+function saveRoutes(){
+  for(const [scopeId,rows] of routeDrafts){
+    const index=rows.findIndex(row=>row.custom&&!/^[a-z0-9][a-z0-9._:/-]{0,99}$/i.test(row.model))
+    if(index>=0){
+      routeScope=scopeId
+      showRoutes()
+      botError('请填写有效的模型 ID。')
+      teamDialog.querySelector(`[data-id="${index}"] .routeId`)?.focus()
+      return
+    }
+  }
+  for(const [scopeId,rows] of routeDrafts)rows.forEach((route,id)=>setRoute(scopeId,id,route))
+  fallback=policyDraft
+  offline=offlineDraft
+  render()
+  restore(scope())
+  resetRouteDrafts()
+  showRoutes('已保存模型分工')
+  retryBlocked()
+}
+/** 根据表单控件 field（HTMLInputElement 或 HTMLSelectElement）更新编辑副本，切换引擎时清理旧的模型及强度。 */
+function updateRoutes(field){
+  if(field.id==='routeScope'){
+    routeScope=Number(field.value)
+    showRoutes()
+    return
+  }
+  botDirty=true
+  if(field.id==='fallback'||field.id==='offline'){
+    if(field.id==='fallback')policyDraft=field.value
+    else offlineDraft=field.value
+    showRoutes()
+    return
+  }
+  const row=field.closest('.routeRow')
+  if(!row)return
+  const id=Number(row.dataset.id)
+  const route=draftRoutes(routeScope)[id]
+  if(field.matches('.pickEngine'))Object.assign(route,{engine:field.value,model:'',custom:false,effort:'',strict:false})
+  if(field.matches('.pickEffort'))route.effort=field.value
+  if(field.matches('.pickStrict'))route.strict=field.checked
+  if(field.matches('.pickModel')){
+    route.custom=field.value==='custom'
+    route.model=route.custom?'':field.value
+  }
+  if(field.matches('.routeId')){route.model=field.value.trim();return}
+  row.outerHTML=routeRow(id,route)
+  const next=teamDialog.querySelector(`[data-id="${id}"]`)
+  const control=field.matches('.pickModel')&&route.custom?'.routeId':'.'+field.className
+  next.querySelector(control)?.focus({preventScroll:true})
+  const custom=draftRoutes(routeScope).some(item=>item.engine||item.effort)
+  for(const button of teamDialog.querySelectorAll('[data-mode]'))button.setAttribute('aria-pressed',String((button.dataset.mode==='custom')===custom))
+}
+/** 切换当前范围的模式。mode 为 auto 或 custom，所有改动待提交后生效。 */
+function switchMode(mode){
+  const rows=draftRoutes(routeScope)
+  rows.forEach((item,id)=>{
+    if(mode==='auto')rows[id]={engine:'',model:'',effort:'',strict:false}
+    else if(!item.engine){
+      const previous=routeScope===-1?draftRoutes(routingTask.repo)[id]:null
+      const base=previous?.engine?previous:draftRoutes(0)[id]
+      rows[id]={...base,engine:base.engine&&base.engine!=='auto'?base.engine:roles[id][1]}
+    }
+  })
+  botDirty=true
+  showRoutes()
+}
+/** 生成项目参与开关。repo 为项目编号，profile 为当前成员的配置对象。 */
+function assignmentRow(repo,profile){
+  const enabled=profile.assignments.get(repo)?.enabled??profile.autoJoin
+  const name=esc(projects[repo])
+  return `<div class="assignment" data-repo="${repo}"><label class="join" title="${name}">
+    <input type="checkbox" role="switch" aria-label="加入 ${name}" ${enabled?'checked':''}>
+    ${projectDot(repo)}<span class="cut">${name}</span></label></div>`
+}
+/** 根据 id（内置角色序号）创建只读资料和最近的任务入口。 */
+function builtinProfile(id){
+  const profile=profiles[id]
+  const history=tasks.filter(task=>task.role===id)
+  const recent=history.filter(task=>task.state!==3).concat(history.filter(task=>task.state===3)).slice(0,4)
+  return `<div class="builtinInfo"><p>${esc(profile.duty)}</p>
+    <h3>做事原则</h3><p>${esc(profile.principle)}</p>
+    <h3>默认模型</h3><p>${esc(engineLabel(id,0))} · ${binding(id,0).source}</p>
+    <h3>最近任务</h3>
+    ${recent.map(task=>`<button type="button" class="flex" data-job="${task.id}">${projectDot(task.repo)}<small>${key(task)}</small><span class="grow cut">${esc(task.title)}</span>${status(task)}${icon('next',14)}</button>`).join('')||'<small>暂无任务</small>'}
+    </div>`
+}
+/** 展示 id（角色编号，新增时为 roles.length）的编辑表单，message 是可选的保存回执字符串。 */
+function editBot(id,message=''){
+  teamDialog.classList.remove('routing')
+  editingBot=id
+  botDirty=false
+  const adding=id===roles.length
+  const scope=sidebarProject()
+  const profile=profiles[id]??{duty:'',model:'',face:4,autoJoin:!scope,assignments:new Map()}
+  if(adding&&scope)profile.assignments.set(scope,{enabled:true})
+  faceChoice=profile.face
+  const members=projectIds().filter(repo=>profile.assignments.get(repo)?.enabled??profile.autoJoin)
+  const running=tasks.filter(task=>task.role===id&&task.state===1).length
+  const previousScroll=teamDialog.querySelector('.roster')
+  teamDialog.innerHTML=`<header class="teamHead flex">${icon('people',21)}<h2 id="teamHeading">班底管理</h2>
+    <small>模拟配置 · 刷新后重置</small><span class="push">${tool('closeTeam','x','关闭班底管理')}</span></header>
+    <div class="teamLayout"><section class="roster" aria-label="成员列表">
+      <div class="rosterTitle flex"><span>成员 · ${roles.length}</span><button class="push" data-bot="${roles.length}">${icon('plus',15)}添加 Bot</button></div>
+      ${roles.map(([name],index)=>`<button class="botRow" data-bot="${index}" aria-pressed="${id===index}" title="${name}">
+        <span class="portrait">${avatar(index)}</span><span class="grow"><strong class="cut">${name}</strong><small>${binding(index,0).engine}</small></span>
+        ${id===index?icon('next',14):''}</button>`).join('')}
+    </section>
+    <form id="botForm" autocomplete="off">
+      <div class="botFields">
+        <div class="botProfile flex">
+          <span class="portrait" style="--botColor:${roles[faceChoice][2]}">${avatar(faceChoice,true)}</span>
+          <div class="grow">${adding?`<label>Bot 名称<input id="botName" maxlength="18" placeholder="例如 前端设计师" required></label>`:
+            `<div class="flex"><h3 class="cut">${roles[id][0]}</h3><span class="botType">${id<builtinCount?'内置':'自定义'}</span></div>
+            <small>${members.length} 个项目 · ${running?running+' 项任务执行中':'当前空闲'}</small>`}</div>
+        </div>
+        ${id>=builtinCount?`<div class="facePicker" aria-label="选择头像">${roles.slice(0,builtinCount).map(([name],index)=>
+          `<button type="button" aria-label="${name}头像" aria-pressed="${faceChoice===index}" data-face="${index}">${avatar(index)}</button>`).join('')}</div>`:''}
+        ${id<builtinCount?builtinProfile(id):`<label>工作职责<textarea id="botDuty" rows="2" maxlength="500" required placeholder="描述这个成员负责的工作和交付要求">${esc(profile.duty)}</textarea></label>
+        <label class="botPrinciple">Bot 灵魂 · 做事原则<input id="botPrinciple" maxlength="120" value="${esc(profile.principle??'')}" placeholder="遇到取舍时，这位成员应该优先考虑什么？"></label>
+        <div class="assignHead flex">参与项目<label class="push autoJoin"><input type="checkbox" id="autoJoin" ${profile.autoJoin?'checked':''}>自动加入新项目</label></div>
+        ${projectIds().map(repo=>assignmentRow(repo,profile)).join('')||'<small>添加项目后可在这里分配成员。</small>'}`}
+      </div>
+      <footer class="botFooter flex"><span role="status" id="botStatus">${esc(message)}</span>
+        <button type="button" class="push" data-action="cancelBot">${id<builtinCount?'返回模型分工':'取消'}</button>
+        ${id>=builtinCount?`<button type="submit" class="primary">${adding?'创建 Bot':'保存更改'}</button>`:''}</footer>
+    </form></div>`
+  const roster=teamDialog.querySelector('.roster')
+  if(previousScroll)roster.scrollTo(previousScroll.scrollLeft,previousScroll.scrollTop)
+  roster.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'})
+  if(adding)teamDialog.querySelector('#botName').focus()
+}
+/** 将 message（错误字符串）显示在表单底部，保留输入供继续修正。 */
+function botError(message){
+  const status=teamDialog.querySelector('#botStatus')
+  status.className='error'
+  status.textContent=message
+}
+teamDialog.addEventListener('click',event=>{
+  const button=event.target.closest('button')
+  if(!button)return
+  if(button.dataset.action==='closeTeam'){teamDialog.close();return}
+  if(button.dataset.mode){switchMode(button.dataset.mode);return}
+  if(button.dataset.action==='cancelRoutes'){teamDialog.close();return}
+  if(button.dataset.action==='resetRoutes'){
+    if(!routeScope){policyDraft='switch';offlineDraft=''}
+    switchMode('auto')
+    return
+  }
+  if(button.dataset.job){
+    teamDialog.close()
+    selected=Number(button.dataset.job)
+    lastTask=current()
+    tab=0
+    inspector=innerWidth>760
+    render()
+    restore(scope())
+    return
+  }
+  if(button.dataset.action==='cancelBot'){
+    resetRouteDrafts()
+    showRoutes()
+    return
+  }
+  if(button.dataset.bot!==undefined){
+    if(botDirty)return botError('请先保存或取消当前修改。')
+    editBot(Number(button.dataset.bot))
+  }
+  if(button.dataset.face!==undefined){
+    faceChoice=Number(button.dataset.face)
+    const portrait=teamDialog.querySelector('.botProfile .portrait')
+    portrait.style.setProperty('--botColor',roles[faceChoice][2])
+    portrait.innerHTML=avatar(faceChoice,true)
+    for(const item of teamDialog.querySelectorAll('[data-face]'))item.setAttribute('aria-pressed',String(item===button))
+    botDirty=true
+  }
+})
+teamDialog.addEventListener('close',()=>{
+  if(editingBot===roles.length)editingBot=1
+  app.querySelector('[data-action=manage]')?.focus({preventScroll:true})
+})
+teamDialog.addEventListener('input',event=>{
+  teamDialog.querySelector('#botStatus').textContent=''
+  if(event.target.closest('#routeForm'))updateRoutes(event.target)
+  else botDirty=true
+})
+teamDialog.addEventListener('submit',event=>{
+  event.preventDefault()
+  const form=event.target
+  if(form.id==='routeForm')return saveRoutes()
+  if(editingBot<builtinCount)return
+  const adding=editingBot===roles.length
+  const name=adding?form.querySelector('#botName').value.trim().normalize('NFC'):roles[editingBot][0]
+  if(adding){
+    if(!/^[\p{L}\p{N}_-]{1,18}$/u.test(name))return botError('名称限中英文、数字、下划线和短横线。')
+    const taken=['我',...projects,...roles.map(([role])=>role)]
+    if(taken.some(item=>item.toLowerCase()===name.toLowerCase())||/^(BAN|AYT|P\d+)-\d+$/i.test(name))return botError('名称已占用，请换一个便于 @ 提及的名称。')
+  }
+  const duty=form.querySelector('#botDuty').value.trim()
+  if(!duty)return botError('请填写工作职责。')
+  const autoJoin=form.querySelector('#autoJoin').checked
+  const assignments=new Map(profiles[editingBot]?.assignments)
+  for(const row of form.querySelectorAll('.assignment')){
+    const repo=Number(row.dataset.repo)
+    assignments.set(repo,{...assignments.get(repo),enabled:row.querySelector('input').checked})
+  }
+  if(adding)roles.push([name,'Codex'])
+  const principle=form.querySelector('#botPrinciple').value.trim()
+  profiles[editingBot]={...profiles[editingBot],face:faceChoice,duty,principle,autoJoin,assignments}
+  resetRouteDrafts()
+  render()
+  restore(scope())
+  showRoutes(adding?'已创建，可在参与项目中 @'+name:'已保存 '+name+' 的配置')
+})
+const projectName=document.querySelector('#projectName')
+const projectError=document.querySelector('#projectError')
+const chooseFolder=document.querySelector('#chooseFolder')
+let insertion
+let suggestedProject=''
+const removal=document.querySelector('#removeProject')
+/** 核对 id（项目序号）及受影响任务数量，等用户确认后才移除本页模拟关联。 */
+function requestRemoval(id){
+  if(!projectIds().includes(id))return
+  stop()
+  const play=app.querySelector('.play')
+  if(play)play.innerHTML=icon('play',14)+'演示流转'
+  const items=tasks.filter(t=>t.repo===id)
+  const running=items.filter(t=>t.state===1).length
+  const name=projects[id]
+  document.querySelector('#removeHeading').textContent='移除项目「'+name+'」？'
+  const replay=items.includes(sample)?'演示流转的临时卡会清除。':''
+  document.querySelector('#removeSummary').textContent=`将从工作台移除 ${items.length} 张任务卡，其中 ${running} 张正在执行。该项目也会从 @ 菜单中移除。${replay}`
+  document.querySelector('#confirmRemoval').onclick=()=>{
+    removal.close()
+    const removedCurrent=current()?.repo===id
+    // 项目离开工作区后停止该项目的演示计时器，避免恢复时出现两次自动交接。
+    for(const task of items){
+      if(!task.plan||task.plan.step<0||task.state===3||task.paused)continue
+      clearTimeout(task.plan.timer)
+      task.state=0
+      task.paused=true
+      task.info='已暂停，发送「恢复执行」继续原方案'
+    }
+    // 演示卡属于一次性回放，不能在其他项目重播后恢复同一个编号。
+    removedProjects.set(id,items.filter(t=>t!==sample))
+    tasks=tasks.filter(t=>t.repo!==id)
+    if(sample?.repo===id){sample=null;step=0;drafts.delete(129)}
+    if(lastTask?.repo===id)lastTask=undefined
+    if(project===id)project=0
+    if(draft===suggestedProject&&draft.trim()==='@'+name){
+      drafts.delete(scope())
+      suggestedProject=''
+      draft=''
+    }
+    if(removedCurrent){
+      navigate('A')
+      restore(scope())
+    }else render()
+    notify('已移除 '+name)
+  }
+  removal.showModal()
+}
+document.querySelector('#cancelRemoval').onclick=()=>removal.close()
+/** 显示添加表单。fromMention（布尔值）决定成功后替换当前提及还是选中顶部筛选。 */
+function openProjectForm(fromMention){
+  stop()
+  const play=app.querySelector('.play')
+  if(play)play.innerHTML=icon('play',14)+'演示流转'
+  insertion=fromMention&&mention?{start:mention.start,end:mention.end}:null
+  projectName.value=insertion?draft.slice(insertion.start+1,insertion.end):''
+  projectError.textContent=''
+  closeMentions()
+  projectDialog.showModal()
+  projectName.select()
+}
+document.querySelector('#cancelProject').onclick=()=>projectDialog.close()
+projectDialog.addEventListener('close',()=>{
+  if(insertion){
+    const input=app.querySelector('#draft')
+    input.focus()
+    input.setSelectionRange(insertion.end,insertion.end)
+    showMentions()
+  }
+  projectName.value=''
+  insertion=null
+})
+// 原型仅读取用户主动选中的目录名，句柄不保存，不枚举目录内容。
+chooseFolder.hidden=typeof window.showDirectoryPicker!=='function'
+chooseFolder.onclick=async()=>{
+  try{
+    const folder=await window.showDirectoryPicker({mode:'read'})
+    projectName.value=folder.name
+    projectError.textContent=''
+  }catch(error){
+    if(error.name!=='AbortError')projectError.textContent='当前浏览器无法打开选框，请粘贴目录路径或输入项目名称。'
+  }
+}
+/** 从 value（名称或本地路径字符串）取目录末段，返回可用于提及的项目名或空串。 */
+function folderName(value){
+  const path=value.trim().replace(/^(["'])(.*)\1$/,'$2').replace(/[\\/]+$/,'')
+  if(/^[a-z]+:\/\//i.test(path))return ''
+  return path.split(/[\\/]/).at(-1).trim().normalize('NFC')
+}
+document.querySelector('#addProject').addEventListener('submit',event=>{
+  event.preventDefault()
+  const name=folderName(projectName.value)
+  const existing=projects.findIndex(item=>item.toLowerCase()===name.toLowerCase())
+  const restoring=removedProjects.has(existing)
+  const token='@'+(restoring?projects[existing]:name)+' '
+  if(!/^[\p{L}\p{N}_.-][\p{L}\p{N}_. -]{0,47}$/u.test(name)||/^\.+$/.test(name)){
+    projectError.textContent='请填写 1–48 个字符的名称，可用中英文、数字、空格、点、短横线和下划线。'
+  }else if(existing>=0&&!restoring||roles.some(([role])=>role.toLowerCase()===name.toLowerCase())||/^(?:BAN|AYT|P\d+)-\d+$/i.test(name)){
+    projectError.textContent='该名称已占用，请换一个便于 @ 提及的名称。'
+  }else if(insertion&&draft.length+token.length-(insertion.end-insertion.start)>app.querySelector('#draft').maxLength){
+    projectError.textContent='当前草稿过长，请先缩短草稿再添加。'
+  }else{
+    const id=restoring?existing:projects.push(name)-1
+    if(restoring){
+      const restored=removedProjects.get(id)
+      // 移除期间其他任务可能已占满名额，超出的原执行项恢复到待执行列。
+      let available=5-tasks.filter(task=>task.state===1).length
+      for(const task of restored){
+        if(task.state!==1)continue
+        if(available>0)available--
+        else{
+          task.state=0
+          task.info='项目已恢复，等待运行名额'
+        }
+      }
+      tasks.unshift(...restored)
+      removedProjects.delete(id)
+    }
+    const slot=insertion
+    insertion=null
+    projectDialog.close()
+    if(slot){
+      draft=draft.slice(0,slot.start)+token+draft.slice(slot.end)
+    }else{
+      // 明确添加后可直接发第一条需求。若已有草稿，不改写用户先前的派发对象。
+      project=id
+      if(!isList())draft=drafts.get('create')||''
+      if(!draft.trim()||draft===suggestedProject){
+        suggestedProject=token
+        draft=token
+      }
+    }
+    drafts.set(slot?scope():'create',draft)
+    if(slot)render()
+    else navigate('A')
+    const input=app.querySelector('#draft')
+    input.focus()
+    const caret=slot?slot.start+token.length:draft.length
+    input.setSelectionRange(caret,caret)
+    notify((restoring?'已恢复 ':'已添加 ')+projects[id])
+    return
+  }
+  projectName.focus()
+})
+/** 根据 query（字符串）搜索整个工作区，返回分组候选数组。详情页只允许点名协作成员。 */
+function suggestions(query){
+  const matches=[]
+  const term=query.toLowerCase()
+  if(!selected)projects.forEach((name,i)=>{
+    if(!i||removedProjects.has(i)||!name.toLowerCase().includes(term))return
+    matches.push({group:'项目',name,icon:projectDot(i),
+      hint:tasks.filter(t=>t.repo===i).length+' 项任务'})
+  })
+  const targets=selected?[current().repo]:namedProjects(draft.slice(0,draft.lastIndexOf('@')))
+  if(!targets.length&&sidebarProject())targets.push(sidebarProject())
+  roles.forEach(([name],i)=>{
+    if(targets.some(repo=>!binding(i,repo).enabled))return
+    const route=engineLabel(i,targets.length===1?targets[0]:sidebarProject())
+    if((name+route).toLowerCase().includes(term))matches.push({group:'班底成员',name,icon:avatar(i),hint:esc(route)})
+  })
+  if(!selected){
+    const found=tasks.filter(t=>(key(t)+' '+t.title).toLowerCase().includes(term))
+    const recent=found.filter(t=>t!==lastTask&&(t.request||t.state===1||t.state===2))
+    if(lastTask&&found.includes(lastTask))recent.unshift(lastTask)
+    for(const task of query?found:recent.slice(0,4)){
+      matches.push({group:query?'任务':'最近任务',name:key(task),title:task.title,icon:icon('chat',15)})
+    }
+  }
+  return matches
+}
+/** 清除提及菜单和焦点标记，保留用户输入的原文。 */
+function closeMentions(){
+  mention=null
+  app.querySelector('#mentions').hidden=true
+  app.querySelector('#draft').removeAttribute('aria-activedescendant')
+  for(const el of app.querySelectorAll('.compose [aria-expanded]'))el.setAttribute('aria-expanded','false')
+}
+/** 取消菜单时还原按钮刚插入的空 @，已经输入的搜索词和原草稿继续保留。 */
+function dismissMentions(){
+  const input=app.querySelector('#draft')
+  if(mention?.before){
+    const {text,start,end}=mention.before
+    draft=text
+    drafts.set(scope(),text)
+    restore(scope())
+    input.setSelectionRange(start,end)
+  }
+  closeMentions()
+}
+/** 把候选高亮移到 index（整数），同步输入框的读屏焦点。 */
+function highlight(index){
+  const options=app.querySelectorAll('.option')
+  if(!options.length)return
+  options[mention.index].setAttribute('aria-selected','false')
+  mention.index=(index+options.length)%options.length
+  const option=options[mention.index]
+  option.setAttribute('aria-selected','true')
+  app.querySelector('#draft').setAttribute('aria-activedescendant',option.id)
+  option.scrollIntoView({block:'nearest'})
+}
+/** 从光标前的 @ 片段筛选候选，保留其他文字。manual（布尔）表示用户点击按钮，需要插入 @。 */
+function showMentions(manual=false){
+  const input=app.querySelector('#draft')
+  const before=input.value.slice(0,input.selectionStart)
+  const match=/(?:^|[^a-z0-9_.+-])@([^@\s，。！？、]*)$/i.exec(before)
+  closeMentions()
+  if(!match){
+    if(!manual)return
+    const prefix=/[a-z0-9_.+-]$/i.test(before)?' @':'@'
+    if(input.value.length+prefix.length-(input.selectionEnd-input.selectionStart)>input.maxLength)return notify('草稿过长，请缩短后再插入')
+    const original={text:draft,start:input.selectionStart,end:input.selectionEnd}
+    input.setRangeText(prefix,input.selectionStart,input.selectionEnd,'end')
+    input.dispatchEvent(new Event('input',{bubbles:true}))
+    if(mention)mention.before=original
+    return
+  }
+  const query=match[1]
+  const items=suggestions(query)
+  const start=before.lastIndexOf('@')
+  mention={items,start,end:input.selectionEnd,index:0}
+  app.querySelector('#reply').hidden=true
+  app.querySelector('#matches').innerHTML=items.map(({group,name,title,icon,hint},index)=>`
+    ${items[index-1]?.group===group?'':'<h3>'+group+'</h3>'}
+    <div class="flex option" role="option" id="option-${index}" data-action="pick:${index}" aria-selected="false">
+      <span class="portrait">${icon}</span>
+      ${title?`<span class="taskKey">${name}</span><span class="cut">${esc(title)}</span>`:
+        `<span class="cut">${esc(name)}</span><small class="push">${hint}</small>`}
+    </div>`).join('')||'<p>没有匹配项，换个关键词试试</p>'
+  app.querySelector('#mentions').hidden=false
+  for(const el of app.querySelectorAll('.compose [aria-expanded]'))el.setAttribute('aria-expanded','true')
+  input.focus()
+  highlight(0)
+}
+/** 插入 index（整数）对应的引用，只替换当前片段，保留前后草稿与插入点。 */
+function pickMention(index){
+  const input=app.querySelector('#draft')
+  const {items,start,end}=mention
+  const text='@'+items[index].name+' '
+  if(draft.length+text.length-(end-start)>input.maxLength)return notify('草稿过长，请缩短后再插入')
+  input.setRangeText(text,start,end,'end')
+  input.focus()
+  input.dispatchEvent(new Event('input',{bubbles:true}))
+}
+app.addEventListener('pointermove',event=>{
+  const option=event.target.closest('.option')
+  if(mention&&option&&option.getAttribute('aria-selected')!=='true')highlight(Number(option.dataset.action.split(':')[1]))
+})
+app.addEventListener('pointerdown',event=>{
+  if(event.target.closest('.option'))event.preventDefault()
+  if(!event.target.closest('.compose')){
+    dismissMentions()
+    app.querySelector('#reply').hidden=true
+  }
+})
+app.addEventListener('focusin',event=>{
+  if(event.target.id==='draft'&&playing){
+    stop()
+    app.querySelector('.play').innerHTML=icon('play',14)+'演示流转'
+  }
+  if(!event.target.closest('.compose'))dismissMentions()
+})
+app.addEventListener('click',event=>{
+  const projectFilter=event.target.closest('[data-log-project]')
+  if(projectFilter){
+    const select=records.querySelector('select')
+    select.selectedIndex=Number(projectFilter.dataset.logProject)
+    select.dispatchEvent(new Event('input',{bubbles:true}))
+    app.querySelector('.logProjects [aria-pressed=true]')?.focus({preventScroll:true})
+    return
+  }
+  if(event.target.id==='draft'){showMentions();return}
+  const node=event.target.closest('[data-action]')
+  if(!node){if(!event.target.closest('aside'))app.querySelector('aside').classList.remove('open');return}
+  // 先收起菜单，让确认框关闭后焦点能回到对应项目的三点按钮。
+  node.closest('.projectMenu:popover-open')?.hidePopover()
+  const [action,value]=node.dataset.action.split(':')
+  const id=Number(value)
+  const t=current()
+  if(records.open&&action!=='team'&&action!=='records')records.close()
+  switch(action){
+    case 'mention':if(mention)dismissMentions();else showMentions(true);return
+    case 'pick':pickMention(id);return
+    case 'addProject':case 'addMention':openProjectForm(action==='addMention');return
+    case 'remove':requestRemoval(id);return
+    case 'choose':submitRequest(id===0?projectIds():[id]);return
+    case 'attach':{
+      // 用户可能先选了项目再选择任务，二次确认时要沿用已选项目。
+      const target=tasks.find(item=>item.id===id)
+      if(target)submitRequest([target.repo],id)
+      else notify('任务已变化，请重新选择')
+      return
+    }
+    case 'separate':submitRequest([id],0);return
+    case 'dismiss':app.querySelector('#reply').hidden=true;app.querySelector('#draft').focus();return
+    case 'menu':app.querySelector('aside').classList.toggle('open');revealProject();return
+    case 'manage':openTeam();return
+    case 'records':
+      app.querySelector('aside').classList.remove('open')
+      if(!records.open)openRecords(id?'demo':window.oncueHistory?'local':'demo',id)
+      return
+    case 'taskRoute':openTeam(t);return
+    case 'agree':agreePlan(tasks.find(item=>item.id===id),Number(node.dataset.version));return
+    case 'scanOnly':{
+      const task=tasks.find(item=>item.id===id)
+      if(task?.work!=='cleanup'||task.plan.step!==-1||task.plan.version!==Number(node.dataset.version))return
+      task.selection.fill(false)
+      task.scanOnly=true
+      task.plan.step=3
+      task.state=3
+      task.messages.push(['我','仅保留报告','仅扫描'])
+      chat.push(['我','仅保留 '+key(task)+' 的扫描报告。'])
+      publishResult(task)
+      paintProgress()
+      return
+    }
+    case 'amend':{
+      const input=app.querySelector('#draft')
+      if(!selected&&!draft.trim()){
+        const target=tasks.find(item=>item.id===id)
+        input.value='@'+key(target)+' '
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+      }
+      input.placeholder='说明需要调整的地方…'
+      input.focus()
+      return
+    }
+    case 'fixModel':openTeam(tasks.find(item=>item.id===id));return
+    case 'useBackup':{
+      const target=tasks.find(item=>item.id===id)
+      if(target?.plan?.block!=='ask')return
+      target.routes??=new Map()
+      target.routes.set(target.role,{engine:engines.find(name=>name!==offline)})
+      retryBlocked()
+      return
+    }
+    case 'memory':openMemory(id);return
+    case 'extract':openMemory(t.repo,t);return
+    case 'refreshMemory':case 'include':case 'exclude':adjustMemory(t,action,id);return
+    case 'context':{
+      const info=app.querySelector('#contextInfo')
+      info.hidden=!info.hidden
+      node.setAttribute('aria-expanded',String(!info.hidden))
+      return
+    }
+    case 'team':
+      // 局部切换，保留抽屉、按钮焦点和内容滚动位置。
+      teamExpanded=!teamExpanded
+      node.setAttribute('aria-expanded',String(teamExpanded))
+      app.querySelector('#teamMembers').hidden=!teamExpanded
+      return
+    case 'wait':project=sidebarProject();navigate(action);break
+    case 'A':case 'B':case 'C':navigate(action);break
+    case 'prev':case 'next':cycle(action==='prev'?-1:1);break
+    case 'theme':theme();break
+    case 'motion':reduced=!reduced;render();notify(reduced?'已精简动效':'动效跟随系统设置');break
+    case 'filter':
+      // 主会话与任务详情从项目入口进入看板，按原会话保留草稿。
+      project=id
+      if(isList()){stop();step=0;render()}
+      else navigate('A')
+      app.querySelector('.filter.active').focus({preventScroll:true})
+      break
+    case 'demo':if(playing){stop();render()}else{playing=true;demo()}break
+    case 'member':
+      project=sidebarProject()
+      navigate('C')
+      search=roles[id][0]
+      render()
+      break
+    case 'new':{
+      if(!isBoard())navigate('A')
+      restore(scope())
+      const input=app.querySelector('#draft')
+      if(!draft.startsWith('新任务：')&&draft.length+4<=input.maxLength){
+        input.value='新任务：'+draft
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+      }
+      input.focus()
+      break
+    }
+    case 'back':selected=null;render();break
+    case 'open':
+      stop();step=0;selected=id;lastTask=current();tab=lastTask.delivery?1:0;inspector=innerWidth>760;render()
+      if(lastTask.delivery)app.querySelector('.delivery')?.scrollIntoView({block:'end'})
+      break
+    case 'tab':tab=id;render();break
+    case 'panel':inspector=!inspector;render();break
+    case 'approve':case 'revise':case 'advance':
+      if(t){
+        move(t,action==='revise'?1:t.state+1)
+      }
+      break
+  }
+  restore(scope())
+})
+app.addEventListener('input',event=>{
+  if(event.target.id==='search'){
+    stop();step=0;search=event.target.value
+    app.querySelector('.scroll').innerHTML=isBoard()?board():queue()
+    const button=app.querySelector('.play')
+    if(button)button.innerHTML=icon('play',14)+'演示流转'
+  }else if(event.target.id==='draft'){
+    if(isList())suggestedProject=''
+    draft=event.target.value
+    drafts.set(scope(),draft)
+    app.querySelector('[type=submit]').disabled=!draft.trim()
+    app.querySelector('#reply').hidden=true
+    if(!event.isComposing)showMentions()
+  }
+})
+/** 将项目名及可选的成员名称数组 extra 按长度生成正则片段，避免短名称截断较长的提及。 */
+function projectPattern(extra=[]){
+  return projects.slice(1).concat(extra).sort((a,b)=>b.length-a.length).map(name=>name.replaceAll('.','\\.')).join('|')
+}
+/** 解析 message（输入字符串）里的 @ 成员，返回首位成员编号及屏蔽成员名后的项目识别文本。 */
+function memberMentions(message){
+  const names=roles.map(([name])=>name.toLowerCase())
+  const pattern=new RegExp('@('+projectPattern(names)+')(?![a-z0-9_-])','gi')
+  let member=-1
+  const text=message.replace(pattern,(whole,name)=>{
+    const id=names.indexOf(name.toLowerCase())
+    if(id<0)return whole
+    if(member<0)member=id
+    return ' '
+  })
+  return {member,text}
+}
+/** 只从 message（用户输入字符串）识别当前项目，返回目标编号数组。参考项目不参与派发。 */
+function namedProjects(message){
+  message=memberMentions(message).text
+  const names=new Set()
+  const pattern=new RegExp('(?<![a-z0-9_-])@?('+projectPattern()+')(?![a-z0-9_-])','gi')
+  for(const match of message.matchAll(pattern)){
+    if(/(?:参考|借鉴|参照)\s*$/.test(message.slice(0,match.index)))continue
+    names.add(projects.findIndex(name=>name.toLowerCase()===match[1].toLowerCase()))
+  }
+  if(!names.size&&(/(?:全部|所有|各个|跨)(?:的)?项目/.test(message)||projectIds().length===2&&/两个项目/.test(message)))return projectIds()
+  return [...names]
+}
+/** 在输入区上方显示总管的追问，目标选择只作用于本次草稿。 */
+function askProject(){
+  const reply=app.querySelector('#reply')
+  reply.className='picker clarify'
+  reply.innerHTML=`<div class="flex"><span class="portrait">${avatar(0)}</span><b>这项需求要在哪个项目处理？</b>
+    <span class="push">${tool('dismiss','x','继续编辑')}</span></div>
+    <div class="choices flex">${projectIds().map(i=>`<button type="button" data-action="choose:${i}">${projectDot(i)}${esc(projects[i])}</button>`).join('')}
+      ${projectIds().length>1?`<button type="button" data-action="choose:0">${projectIds().length===2?'两个都处理':'全部项目'}</button>`:''}</div>`
+  reply.hidden=false
+  reply.querySelector('.choices button').focus()
+}
+/** 用 repos（项目编号数组）从模拟任务生成跨项目状态摘要，返回文本。 */
+function overview(repos){
+  return repos.map(repo=>{
+    const items=tasks.filter(t=>t.repo===repo)
+    const counts=stages.map((label,state)=>label+' '+items.filter(t=>t.state===state).length)
+    return projects[repo]+' · '+counts.join('，')
+  }).join('\n')
+}
+/** 提取 text（字符串）对应的功能主题，返回本地演示用名称。登录过期跳转单独归类。 */
+function topic(text){
+  if(/登录.*(?:过期|跳转)/.test(text))return '登录跳转'
+  if(/登录|登陆|验证码|短信验证|锁定账号/.test(text))return '登录'
+  return text.match(/订单|注册|支付|购物车|搜索|权限|工作树|主会话|队列|发票|导出|个人中心|消息通知|库存|报表/)?.[0]
+}
+/** 根据 text（去掉项目前缀的本轮要求）、repo（可选项目编号）、control（控制动作字符串）返回候选任务数组。
+ * 已显式指定的项目限定候选；省略项目时只沿用最近对话，不能从看板筛选推断。 */
+function candidates(text,repo,control){
+  const recent=tasks.includes(lastTask)&&(!repo||lastTask.repo===repo)?lastTask:undefined
+  if(!control&&/^(?:请|帮我|给我|为我|想要|我想|需要|也|再帮我|\s)*(?:新增|新建|创建|开发|实现|重构|修复|检查|增加一个|添加一个)/.test(text))return []
+  const continuation=/^(?:请)?(?:继续|接着|刚才|上一个任务|这个任务|上一条)/.test(text)
+  const subject=topic(text)
+  if(!subject&&(continuation||control)&&recent)return [recent]
+  const projectId=repo??recent?.repo
+  if(!projectId)return []
+  const sameProject=tasks.filter(t=>t.repo===projectId)
+  const related=sameProject.filter(t=>{
+    if(subject)return topic(t.title)===subject
+    const name=t.title.replace(/^(?:新增|添加|实现|开发|优化|创建)(?:一个)?/,'').replace(/(?:功能|模块)$/,'')
+    return name.length>=2&&text.includes(name)
+  })
+  if(!repo&&related.length&&!related.includes(recent))return []
+  const open=related.filter(t=>t.state!==3)
+  if(open.length)return open
+  if(related.includes(recent))return [recent]
+  if(control)return subject?[]:sameProject.filter(t=>t.state!==3)
+  if(recent&&!subject&&/^(?:还要|还需|再加|补充|改成|改为|另外还|有效期|连续|做完|完成后|记得|也要|再帮我测试|同时支持)/.test(text))return [recent]
+  return []
+}
+/** 将 items（候选任务数组）展示在输入框上方。control（字符串）为控制指令时只允许选择已有任务。 */
+function askTask(items,control){
+  const reply=app.querySelector('#reply')
+  reply.className='picker clarify'
+  reply.innerHTML=`<div class="flex"><span class="portrait">${avatar(0)}</span><b>${control?'要操作哪张任务卡？':'这条需求补充到哪张卡？'}</b>
+    <span class="push">${tool('dismiss','x','继续编辑')}</span></div>
+    <div class="choices taskChoices flex">${items.map(t=>`<button type="button" data-action="attach:${t.id}"><small>${key(t)}</small><span class="grow cut">${esc(t.title)}</span>${status(t)}</button>`).join('')}
+    ${control?'':`<button type="button" data-action="separate:${items[0].repo}">${icon('plus')} 单独新建任务</button>`}</div>`
+  reply.hidden=false
+  reply.querySelector('.choices button').focus()
+}
+/** 判断 task（任务对象）收到补充后是否需要交回开发，派发校验和状态更新使用同一规则。 */
+function needsRework(task){
+  return task.state===2||task.state===1&&[2,3].includes(task.role)
+}
+/** 给 task（模拟任务）记录 message（用户原话）。member 为点名的角色序号，control 为可选控制动作字符串。
+ * 返回总管回执文本，暂停和恢复只记录操作。已完成卡由上层创建后续任务。 */
+function supplement(task,message,member,control){
+  task.request??=task.title
+  task.initialInfo??=task.info
+  const author=roles[member<0?task.role:member][0]
+  let response
+  if(control){
+    task.paused=control==='暂停'
+    task.state=task.paused?0:1
+    task.info=task.paused?'等待恢复':'正在继续执行'
+    response='已'+control+'任务 '+key(task)+'。'
+  }else{
+    if(topic(task.title)==='登录'){
+      if(/(?:取消|去掉|不需要|不用|不要|免除)(?:输入|使用|短信|登录)*验证码/.test(message)){
+        task.title=task.title.replace(/，需输入(?:短信)?验证码/,'')
+      }else if(/验证码/.test(message)&&!task.title.includes('验证码'))task.title+='，需输入验证码'
+      if(/短信/.test(message)&&task.title.includes('验证码')&&!task.title.includes('短信'))task.title=task.title.replace('验证码','短信验证码')
+      if(/微信登录/.test(message)&&!task.title.includes('微信登录'))task.title+='，支持微信登录'
+    }
+    // 有方案的任务始终交给原方案负责人修订，用户确认前不切换到开发，也不生成执行回执。
+    if(task.plan){
+      task.messages.push(['我',message])
+      return
+    }
+    // 测试和待确认阶段收到新要求，旧结果不能覆盖新需求。执行名额满时先排队。
+    const rework=needsRework(task)
+    if(rework){
+      task.state=task.state===2&&tasks.filter(t=>t.state===1).length>=5?0:1
+      task.role=1
+      task.progress=undefined
+      task.info='需求已更新，需重新开发和验证'
+    }else if(!task.paused){
+      if(member>=0)task.role=member
+      task.info=task.state===1?'已收到补充，正在调整实现':'已合并补充要求，等待执行'
+    }
+    response='已将补充要求记录到 '+scopeName(task.repo)+' · '+key(task)+'。'
+    if(rework)response+='已交回开发，完成后重新验证。'
+    else if(task.paused)response+='任务仍处于暂停状态。'
+    else if(task.state===1)response+=roles[task.role][0]+'已收到更新。'
+  }
+  task.messages.push(['我',message,control],[author,response])
+  return response
+}
+/** 受理模拟需求。chosen（可选项目编号数组）来自项目追问，choice（可选数字）为用户选择的任务编号，0 表示明确新建。
+ * 只有归属确定后才清空草稿。主会话连续追加保留对话视图，点名任务时沿用原来的详情入口。 */
+function submitRequest(chosen,choice){
+  const message=draft.trim()
+  if(!message)return
+  closeMentions()
+  const taskNames=message.match(/@(?:BAN|AYT|P\d+)-\d+(?![a-z0-9_-])/gi)??[]
+  const linked=tasks.find(t=>'@'+key(t)===taskNames[0]?.toUpperCase())
+  if(!selected&&taskNames.length&&(!linked||taskNames.length>1))return notify('请指定一张现有任务卡')
+  let repos=chosen??namedProjects(message)
+  if(!selected&&repos.some(id=>removedProjects.has(id)))return notify('该项目已移除，请重新添加或修改目标')
+  const direct=current()??linked
+  const {member}=memberMentions(message)
+  const role=member<0?0:member
+  // 仅移除开头用于派发的提及，保留正文中“参考 @ayt，优化 @bandi”的两个项目名。
+  const tags=new RegExp('^(?:@(?:(?:BAN|AYT|P\\d+)-\\d+|'+projectPattern(roles.map(([name])=>name))+')\\s*)+','i')
+  const prefix=new RegExp('^(?:'+projectPattern()+')(?![a-z0-9_-])[，,:：\\s]*','i')
+  const explicit=/^(?:请)?(?:新任务|另开任务|单独新建)(?:[：:,，]|\s)*/
+  const body=message.replace(prefix,'').replace(tags,'').trim()
+  const fresh=choice===0||explicit.test(body)
+  const rawTitle=body.replace(explicit,'').replace(prefix,'').replace(tags,'').trim()
+  const preferences=!direct&&!fresh&&preferenceRequest(rawTitle)
+  if(preferences&&repos.length<=1){
+    if(!repos.length&&/^(这个)?项目/.test(rawTitle))return askProject()
+    return applyPreference(message,preferences,repos[0]??0)
+  }
+  const once=temporaryRequest(rawTitle)
+  const title=once?once.content:rawTitle
+  if(/^(?:同意|同意方案|确认方案|确认执行|同意并开始|开始执行|按这个方案执行)[。！!]*$/.test(title)){
+    const targets=direct?[direct]:tasks.filter(item=>item.plan?.step===-1&&(!repos.length||repos.includes(item.repo)))
+    draft=''
+    drafts.delete(scope())
+    if(targets.length!==1||targets[0].plan?.step!==-1||targets[0].plan.block||targets[0].work==='cleanup'){
+      restore(scope())
+      return notify('请在对应的方案卡片上核对操作范围并确认')
+    }
+    agreePlan(targets[0],targets[0].plan.version)
+    return
+  }
+  if(/(?:^|\s)@(?:\s|$)/.test(message))return notify('请先选中提及对象或删除 @')
+  if(!title)return notify('请补充具体需求')
+  const summary=/(?:总结|汇总|进展|进度|对比|比较|工作情况|待确认|未完成的任务)/.test(title)&&!/(?:增加|实现|修改|优化|修复|开发|添加|设计)/.test(title)
+  const greeting=/^(?:你好|你是谁|谢谢)[！!。？?]*$/.test(title)
+  const control=/^(?:请|先|帮我|暂时)*(暂停|恢复|继续执行)/.exec(title)?.[1]?.replace('继续执行','恢复')
+  const general=!direct&&!fresh&&!control&&(summary||greeting)
+  const personalWork=!control&&!general?desktopRequest(title):undefined
+  if(personalWork&&direct&&direct.work!==personalWork)return notify('请回到主会话单独发起个人任务')
+  if(personalWork&&!direct)repos=[personal]
+  let task=direct
+  // 个人任务的画幅、节奏和清单补充只跟随最近一项，项目点名优先。
+  if(!task&&!repos.length&&!fresh&&!general&&lastTask?.work&&lastTask.state!==3){
+    const follow=lastTask.work==='video'?/横屏|竖屏|秒|节奏|卡点|画幅|分镜/:/保留|只看|只扫描|只清理|不要动/
+    if(follow.test(title)&&!needsPlan(title))task=lastTask
+  }
+  if(!task&&!personalWork&&!fresh&&!general&&repos.length<=1){
+    const matches=candidates(title,repos[0],control)
+    if(choice){
+      task=matches.find(t=>t.id===choice)
+      if(!task)return notify('任务状态已变化，请重新选择')
+    }else if(matches.length>1)return askTask(matches,control)
+    else task=matches[0]
+  }
+  if(control){
+    if(!task||task.state===3)return notify('请选择尚未完成的任务')
+    if(control==='恢复'&&!task.paused)return notify('该任务未暂停')
+    if(control==='恢复'&&tasks.filter(t=>t.state===1).length>=5)return notify('运行名额已满')
+  }
+  if(!task&&!repos.length&&!general){
+    if(!projectIds().length)return openProjectForm(false)
+    if(projectIds().length===1)repos=projectIds()
+    else return askProject()
+  }
+  const parent=task?.state===3?task:undefined
+  if(parent){repos=[parent.repo];task=undefined}
+  const work=task?.work||parent?.work||personalWork
+  const planning=!!work||!!parent?.plan||needsPlan(title)
+  let owner=role
+  if(member<=0){
+    // 总管接收主会话请求，具体分析、验证和复核按职责分派。
+    if(planning)owner=1
+    else if(/^(?:请)?(?:审核|审查|复核)/.test(title))owner=3
+    else if(/^(?:请)?(?:测试|验证|回归)/.test(title))owner=2
+    else if(/^(?:整理|编写|撰写).*文档/.test(title))owner=5
+    else owner=4
+  }
+  if(work)owner=desktopRole
+  if(task?.plan?.step===-1&&control)return notify('方案尚未确认，请先核对方向')
+  // 先按实际任务归属校验全部目标，跨项目派发失败时整条草稿保留。
+  if(!general){
+    let targetRole=owner
+    if(task){
+      targetRole=control||member<0?task.role:member
+      if(!control&&needsRework(task))targetRole=1
+    }
+    for(const repo of task?[task.repo]:repos){
+      const missing=[member,targetRole].find(id=>id>=0&&!binding(id,repo).enabled)
+      if(missing!==undefined&&control!=='暂停')return notify(roles[missing][0]+' 未加入 '+projects[repo]+'，请在班底管理中启用')
+    }
+  }
+  stop()
+  step=0
+  drafts.delete(scope())
+  draft=''
+  if(general){
+    const answer=greeting?'你好，我是总管。你可以直接说需求，或用 @ 点名班底成员。':overview(repos.length?repos:projectIds())
+    chat.push(['我',message],['总管',answer])
+    navigate('B')
+    restore(scope())
+    return
+  }
+  let affected,receipt
+  if(task){
+    affected=[task]
+    const previousRole=task.role
+    if(task.plan&&control){
+      clearTimeout(task.plan.timer)
+      task.paused=control==='暂停'
+      task.info=task.paused?'等待恢复':'继续执行'
+      task.state=0
+      receipt='已'+control+'任务 '+key(task)
+      task.messages.push(['我',message,control],['总管',receipt])
+      if(!task.paused)runStep(task,task.plan.step)
+    }else receipt=supplement(task,message,member,control)
+    if(previousRole!==task.role)task.previousRole=previousRole
+  }else{
+    const taskTitle=work==='cleanup'?'整理电脑缓存':work==='video'?'用剪映制作照片短片':title.replace(/^新增一个登录功能/,'新增登录功能')
+    affected=repos.map(repo=>({id:nextId++,repo,state:0,title:taskTitle,role:owner,work,kind:work==='cleanup'?'整理':work==='video'?'创作':'需求',parent:parent&&key(parent),
+      info:owner?'已指派给'+roles[owner][0]:'等待总管分配',messages:[],request:message}))
+    if(parent?.plan){
+      const follow=affected[0]
+      follow.title=parent.title
+      follow.request=parent.request
+      follow.messages=[...parent.messages.filter(([author,,action])=>author==='我'&&!action),['我',message]]
+      if(selected)selected=follow.id
+    }
+    tasks.unshift(...affected)
+    receipt=(parent?key(parent)+' 已完成，已创建关联的后续任务。':'')+
+      '已交给'+roles[owner][0]+' · '+affected.map(t=>scopeName(t.repo)+' '+key(t)).join('、')
+  }
+  affected.forEach(refreshMemory)
+  const proposal=!control&&(task?.plan||!task&&planning)
+  for(const item of affected){
+    if(once){
+      item.routes??=new Map()
+      const target=member>=0?member:item.plan?.owner??item.role
+      item.routes.set(target,{engine:once.engine,model:once.model,effort:once.effort,strict:false})
+    }
+    if(proposal){
+      propose(item)
+      if(!task)item.messages.push(['总管','已将 '+key(item)+' 交给'+roles[item.role][0]+'。'])
+    }else if(once)receipt+='。本次使用 '+once.engine+'。'
+  }
+  lastTask=affected.length===1?affected[0]:undefined
+  if(proposal){
+    chat.push(['我',message])
+    for(const item of affected)reportProposal(item)
+  }else if(!selected||parent)chat.push(['我',message],['总管',receipt,affected])
+  if(affected.some(item=>item.plan)&&!selected&&isList())navigate('B')
+  if(lastTask&&!lastTask.plan&&(direct||task&&isList()&&/^(?:请)?(?:继续|接着|刚才|上一个任务)/.test(title)))selected=lastTask.id
+  if(!isList()){
+    render()
+    restore(scope())
+    const thread=app.querySelector('.thread')
+    thread.scrollTop=thread.scrollHeight
+    app.querySelector('#draft').focus()
+    return
+  }
+  // 看板保留用户查看的项目。新任务在筛选范围之外时也能从回执直接进入。
+  navigate('A')
+  const reply=app.querySelector('#reply')
+  reply.className='picker receipt'
+  reply.innerHTML=`<div class="flex choices">${icon('done')} ${task?'已'+(control||'补充'):'已创建'}
+    ${affected.map(t=>`<button type="button" data-action="open:${t.id}">${esc(scopeName(t.repo))} · ${key(t)}</button>`).join('')}
+    ${tool('dismiss','x','关闭回执')}</div>`
+  reply.hidden=false
+  app.querySelector('#draft').focus()
+}
+/** 从 text（剥离项目前缀的字符串）中读取明确的长期偏好。只在整句都是配置指令时返回角色配置列表。 */
+function preferenceRequest(text){
+  if(!/^(?:这个项目|项目)?\s*(?:以后|今后|默认)/.test(text))return
+  const clauses=text.replace(/^(?:这个项目|项目)?\s*(?:以后|今后|默认)/,'').replace(/[。！!]$/,'').split(/[，,、]/)
+  const rolesByName={总管:0,主力开发:1,开发:1,测试:2,测试验证:2,审核:3,代码审核:3,需求分析:4,分析:4,文档:5,文档整理:5,桌面助理:desktopRole}
+  const changes=[]
+  for(const raw of clauses){
+    const clause=raw.replace(/\s+/g,'').replace(/^所有/,'')
+    const first=/^(.+?)(?:任务)?都?(?:使用|用|改用)([a-z0-9.-]+)$/i.exec(clause)
+    const last=/^(?:使用|用|改用)([a-z0-9.-]+)(?:来|负责)?([\u4e00-\u9fff]+)$/i.exec(clause)
+    const name=first?.[1]??last?.[2]
+    const id=rolesByName[name]
+    const target=(first?.[2]??last?.[1])?.toLowerCase()
+    const engine=engines.find(item=>item.toLowerCase()===target)
+    if(!Number.isInteger(id)||!engine)return
+    changes.push({id,engine})
+  }
+  return changes
+}
+/** 解析 text（字符串）的单次模型指令，返回引擎、模型和去掉指令后的业务标题。 */
+function temporaryRequest(text){
+  const match=/^(?:这次|本次|这回)(?:任务)?\s*(?:使用|用|改用)\s*(Codex|Claude|Gemini|Antigravity|GPT-5\.4)\s*(?:来|，|,)?\s*(.*)$/i.exec(text)
+  if(!match)return
+  const engine=engines.find(item=>item.toLowerCase()===match[1].toLowerCase())
+  return {engine:engine||'Codex',model:engine?'':'GPT-5.4',effort:'',strict:false,content:match[2]}
+}
+/** 处理 message（用户原话）中的 changes（分工列表），repo 为项目编号或 0。保留其他角色和项目覆盖。 */
+function applyPreference(message,changes,repo){
+  for(const {id,engine} of changes)setRoute(repo,id,{engine,model:'',effort:'',strict:false})
+  const labels=changes.map(({id,engine})=>roles[id][0]+' 使用 '+engine)
+  const answer='已更新'+(repo?projects[repo]+' 项目':'全局')+'默认分工。'+labels.join('，')+'。'
+  chat.push(['我',message],['总管',answer])
+  drafts.delete(scope())
+  draft=''
+  navigate('B')
+  restore(scope())
+  retryBlocked()
+}
+/** 识别 text（本轮正文）中的独立桌面操作，返回模拟流程名。开发清理工具或视频功能仍属于项目需求。 */
+function desktopRequest(text){
+  if(/(?:开发|实现|新增|添加|设计|编写).*(?:工具|脚本|功能|接口|页面|模块|软件)|(?:如何|怎么)/.test(text))return
+  if(/(?:清理|清除|整理|清空).*(?:垃圾|电脑|磁盘|缓存|临时文件)|(?:电脑|磁盘).*(?:清理|垃圾)/.test(text))return 'cleanup'
+  if(/剪映|照片|相册|图片/.test(text)&&/视频|短片|成片|剪辑|剪成/.test(text))return 'video'
+}
+// 两组独立的示例材料，清单只保留可恢复的候选项。所有状态都局限于这一页。
+const cacheGroups=[{name:'浏览器图片缓存',size:320},{name:'过期更新包',size:180}]
+/** 根据 task（清理任务）勾选结果返回清单名称与合计体积，不推断实际可用磁盘空间。 */
+function cleanupSummary(task){
+  const rows=cacheGroups.filter((_,i)=>task.selection[i])
+  return {names:rows.map(row=>row.name).join('、'),size:rows.reduce((sum,row)=>sum+row.size,0)}
+}
+/** 按 task（个人任务）和 updates（逐轮补充的字符串数组）生成可确认的操作范围或剪辑分镜。 */
+function desktopOutline(task,updates){
+  const text=requirements(task).join(' ')
+  if(task.work==='cleanup'){
+    task.selection??=cacheGroups.map(()=>true)
+    const latest=updates.at(-1)??text
+    if(/只看|先别|不要动|只扫描|不清理/.test(latest))task.selection.fill(false)
+    else if(/只.*(?:浏览器|图片缓存)|保留.*更新包/.test(latest))task.selection=[true,false]
+    else if(/只.*更新包|保留.*(?:浏览器|缓存)/.test(latest))task.selection=[false,true]
+    return {basis:'模拟扫描 · 两组候选文件',goal:'清理可再生成的文件，保留恢复途径。',
+      flow:'核对勾选清单 → 移入废纸篓 → 对照原位置逐项复核',
+      scope:'仅处理下方勾选项，跳过文档、下载、照片和使用中的文件。保留废纸篓内容。',
+      checks:'清单与移入记录一致，每项都可以放回原处。',updates}
+  }
+  const format=text.match(/竖屏|横屏|9:16|16:9/g)?.at(-1)
+  const vertical=!format||format==='竖屏'||format==='9:16'
+  const seconds=Number(text.match(/\d+(?=\s*秒)/g)?.at(-1))||30
+  const fast=/快节奏|动感|卡点/.test(text.match(/快节奏|动感|卡点|慢节奏|舒缓|温柔/g)?.at(-1)??'')
+  const spec=seconds+' 秒 · '+(vertical?'竖屏 9:16':'横屏 16:9')
+  const shots=fast?'先闪切三个精彩瞬间，再按色彩衔接场景，结尾定格合照。':'用一张远景打开相册，缓慢推近人物和细节，最后用合照呼应开场。'
+  return {basis:'示例相册「旅行」 · 12 张照片 · 剪映',goal:'制作《一路拾光》 · '+spec,flow:shots,
+    scope:'仅用示例相册，在剪映新建可编辑草稿，另存一份 MP4。原片保留在本地。',
+    checks:'成片可播放，画幅与时长符合要求，人物主体完整，草稿可再次编辑。',updates,spec,shots}
+}
+/** 返回 task（任务对象）的执行阶段，每项依次为成员序号、步骤名与可见进度。 */
+function workflow(task){
+  if(task.work==='cleanup')return [[desktopRole,'核对','核对选中文件与原位置'],[desktopRole,'移入','将选中项移入废纸篓'],[desktopRole,'自检','核对移动记录与恢复路径']]
+  if(task.work==='video')return [[desktopRole,'选片','筛选清晰照片，安排镜头顺序'],[desktopRole,'剪辑','在剪映编排镜头并导出副本'],[desktopRole,'验片','检查首尾画面、时长与画幅']]
+  return [[task.plan.owner,'开发','正在实现方案'],[2,'测试','正在验证主流程和异常场景'],[3,'审核','正在核对需求和测试结果']]
+}
+/** 根据 title（任务标题）判断是否需要在实施前对齐方向。只读问题和进度查询走原会话入口。 */
+function needsPlan(title){
+  if(/^(?:分析|检查|审查|审核|解释|查看|对比|介绍|总结|看看|查询|为什么|如何)/.test(title))return false
+  return /新增|添加|增加|新建|实现|创建|开发|改造|重构|优化|调整|修改|修复|做一个|做个|设计|加一个|加个|登录功能|登陆功能/.test(title)
+}
+/** 用 task（模拟任务）的本项目资料和本轮要求生成待确认的目标、流程、范围与验收说明。 */
+function planOutline(task){
+  const requests=requirements(task)
+  const updates=requests.slice(1).map(line=>line.replace(/^@(?:BAN|AYT|P\d+)-\d+\s*/i,''))
+  if(task.work)return desktopOutline(task,updates)
+  const text=requests.join(' ')
+  const login=topic(task.title)==='登录'
+  const info=task.memory?.[0]
+  const basis=info?'参考项目记忆「'+info.title+'」':'参考 '+scopeName(task.repo)+' 的项目定位和现有流程'
+  let goal=task.title,loginMemory
+  let flow='先核对现有入口与受影响的模块，再实现「'+task.title+'」，最后回归相邻功能。'
+  let scope='沿用现有界面和数据结构，范围限定在本次需求。'
+  let checks='主流程符合要求，异常情况有反馈，原有功能可以正常使用。'
+  if(login){
+    let code=false,sms=false,wechat=false,password=true
+    for(const line of requests){
+      if(/验证码/.test(line))code=!/(?:取消|去掉|不要|不需要|不用|免除)(?:输入|使用|短信|登录)*验证码/.test(line)
+      if(/短信/.test(line))sms=!/(?:不要|不用|取消)短信/.test(line)
+      if(/微信/.test(line))wechat=!/(?:取消|不要|不需要)微信/.test(line)
+      if(/(?:不用|不要|取消|去掉|不需要)(?:账号)?密码|只用.*(?:验证码|微信)/.test(line))password=false
+      else if(/账号密码|密码登录/.test(line))password=true
+    }
+    const duration=text.match(/(?:有效期|有效|时效|改成|改为)?\s*([一二三四五六七八九十两\d]+\s*(?:分钟|秒钟|秒))/g)?.at(-1)?.match(/[一二三四五六七八九十两\d]+\s*(?:分钟|秒钟|秒)/)?.[0]
+    const method=[password?'账号密码':'',code?(sms?'短信验证码':'验证码'):''].filter(Boolean).join('和')
+    goal='用户可以通过'+([method,wechat?'微信':''].filter(Boolean).join('或')||'已有账号')+'登录，成功后回到原页面。'
+    const credentials=[password?'输入账号和密码':'',code?(sms?'获取并输入短信验证码':'输入验证码'):''].filter(Boolean).join(' → ')
+    const entry=[credentials,wechat?'通过微信授权':''].filter(Boolean).join('，或')
+    flow=[entry,'验证身份','建立会话并返回原页面'].filter(Boolean).join(' → ')
+    const validity=code&&duration?'验证码有效期为'+duration+'。':''
+    scope='复用现有账号体系。'+validity+'本次先完成登录，注册和找回密码另行安排。'
+    // 仅保留由固定选项生成的登录策略，排除原始消息、账号和验证码值。
+    loginMemory=goal+validity
+    checks='正确凭据可登录，错误凭据有提示，'+(code?'无效或过期的验证码会被拒绝，':'')+'会话过期后可以重新登录。'
+  }
+  return {basis,goal,flow,scope,checks,loginMemory,updates}
+}
+/** 将 task（任务）置于待确认。每次修订递增版本，旧的模拟执行计时器随之失效。 */
+function propose(task){
+  clearTimeout(task.plan?.timer)
+  const version=(task.plan?.version??0)+1
+  // 开发需求先交需求分析。桌面任务由同一成员检查、执行、自检，确认前仅展示范围。
+  const owner=task.work?desktopRole:task.plan?.owner??(task.role>=builtinCount?task.role:1)
+  task.plan={version,owner,step:-1}
+  task.previousRole=0
+  task.role=task.work?desktopRole:4
+  task.state=2
+  task.progress=undefined
+  task.paused=false
+  analysePlan(task)
+}
+/** 用 task（待确认任务）的实际负责人和模型生成清单或方案。模型不可用时保留原要求并等待。 */
+function analysePlan(task){
+  const {version}=task.plan
+  const route=binding(task.role,task.repo,task)
+  task.plan.block=route.blocked
+  if(route.blocked){
+    task.info=roles[task.role][0]+'使用的 '+route.engine+' 暂时不可用。'
+    return
+  }
+  task.info=(task.work==='cleanup'?'等待确认清单':'等待确认方案')+' · 第 '+version+' 版'
+  task.plan.model=engineLabel(task.role,task.repo,task)
+  task.plan.receipt=version===1?'请核对目标和流程。确认后，总管会安排开发、测试和审核。':'已根据你的补充更新方案，请核对第 '+version+' 版。'
+  if(task.work==='cleanup'&&version===1)task.plan.receipt='先看看清理清单。你可以取消勾选，或只保留扫描报告。'
+  if(task.work==='video'&&version===1)task.plan.receipt='先用示例相册预演分镜。可以直接告诉我想要的画幅、时长或节奏。'
+  task.plan.outline=planOutline(task)
+}
+/** 将 task 的方案按实际成员及其当时使用的模型显示在主会话。 */
+function reportProposal(task){
+  if(task.plan.block)chat.push(['总管',task.info,[task]])
+  else{
+    const {outline,version,receipt,model}=task.plan
+    const author=roles[task.role][0]
+    const exchange={time:Date.now(),input:requirements(task).at(-1),
+      output:['第 '+version+' 版',outline.goal,outline.flow,outline.scope,outline.checks].join('\n')}
+    task.messages.push([author,receipt,undefined,model,exchange])
+    chat.push([author,receipt,[task],model])
+  }
+}
+/** 渲染 task（任务）最新的对齐方案和模拟执行状态。detail 为是否位于任务详情的布尔值。 */
+function planPanel(task,detail=false){
+  const {version,step,outline,block}=task.plan
+  const start=step<0
+  const finished=task.state===3
+  const open=detail?'':`<button class="planOpen" data-action="open:${task.id}">查看任务 ${icon('next',13)}</button>`
+  const header=`<div class="flex planMeta">${projectDot(task.repo)} ${esc(scopeName(task.repo))} · ${key(task)}<span>${start?roles[task.role][0]:'已确认'} · 第 ${version} 版</span>${open}</div>`
+  const recovery=block?`<div class="flex planButtons"><button data-action="fixModel:${task.id}">模型设置</button>${block==='ask'?`<button class="primary" data-action="useBackup:${task.id}">本次切换可用模型</button>`:''}</div>`:''
+  if(start&&block)return `<section class="planBox ${detail?'inTask':'taskLink'}">${header}<b>${esc(task.title)}</b>${recovery}</section>`
+  const cleanup=task.work==='cleanup'
+  const summary=cleanup?`<p style="margin:10px 0 14px">${esc(outline.scope)}</p>`:task.work==='video'?`<dl><dt>成片</dt><dd>${esc(outline.goal)}</dd><dt>分镜</dt><dd>${esc(outline.shots)}</dd><dt>交付</dt><dd>${esc(outline.scope)}</dd></dl>`:`<dl><dt>目标</dt><dd>${esc(outline.goal)}</dd>
+    <dt>主要流程</dt><dd>${esc(outline.flow)}</dd><dt>默认范围</dt><dd>${esc(outline.scope)}</dd>
+    ${outline.updates.length?`<dt>补充要求</dt><dd>${outline.updates.map(esc).join('<br>')}</dd>`:''}
+    <dt>验收标准</dt><dd>${esc(outline.checks)}</dd></dl>`
+  const manifest=start&&cleanup?`<div class="manifest">${cacheGroups.map((item,i)=>`<label><input type="checkbox" data-cache="${task.id}" value="${i}" ${task.selection[i]?'checked':''}>${item.name}<small class="push">${item.size} MB</small></label>`).join('')}</div>`:''
+  const size=cleanup?cleanupSummary(task).size:0
+  const confirmLabel=cleanup?'移入废纸篓 · '+size+' MB':task.work==='video'?'按分镜模拟制作':'同意并开始'
+  const actions=start?`${manifest}<div class="planButtons flex">${cleanup?`<button data-action="scanOnly:${task.id}" data-version="${version}">仅保留报告</button>`:''}<button data-action="amend:${task.id}">${cleanup?'调整范围':'调整方案'}</button>
+    <button class="primary" data-action="agree:${task.id}" data-version="${version}" ${cleanup&&!size?'disabled':''}>${icon('done',15)}${confirmLabel}</button></div>`:''
+  const labels=workflow(task).map(([,name])=>name).concat('完成')
+  const progress=start?'':`<div class="planSteps flex">${labels.map((label,i)=>`<span class="${i<step||finished?'passed':i===step?'now':''}">${icon(i<step||finished?'done':i===step?'clock':'todo',14)}${label}</span>`).join('')}</div>
+    <p class="planResult">${esc(task.info)}</p>
+    ${recovery}
+    <details><summary>已确认的方案</summary>${summary}</details>`
+  return `<section class="planBox ${detail?'inTask':'taskLink'}">${header}
+    <div class="flex"><b class="grow">${esc(task.title)}</b>${status(task)}</div>
+    ${start?`<p class="planBasis">${esc(outline.basis)}${task.work?'':' · '+requirements(task).length+' 条需求'}</p>${summary}`:progress}
+    ${actions}</section>`
+}
+/** 从 task（模拟任务）的已确认版本生成本次交付。示例检查与真实环境中仍需核实的内容分开显示。 */
+function deliveryReport(task){
+  const outline=task.plan?.outline
+  if(task.work==='cleanup'){
+    const {names,size}=cleanupSummary(task)
+    if(!size)return {result:'已生成清理建议，文件仍在原处。',method:'仅查看了两组示例候选，共 500 MB。',checked:'跳过文档、照片、下载目录及使用中的文件。',
+      steps:['查看清单中的浏览器图片缓存 320 MB 和过期更新包 180 MB。','确认需要整理时，可以重新发起清理。'],limit:'本次移动 0 项，释放空间 0 MB。'}
+    return {result:'已将 '+size+' MB 的候选文件移入废纸篓。',method:'按确认清单处理了'+names+'，保留每项的原位置。',
+      checked:'移入记录与勾选范围一致，可从废纸篓放回。',steps:['在废纸篓核对'+names+'。','重新打开常用应用。如有异常，选择对应项目并点「放回」。'],
+      limit:'文件仍占用磁盘空间。清空废纸篓需要单独决定。'}
+  }
+  if(task.work==='video')return {result:'《一路拾光》 · '+outline.spec,method:outline.shots,
+    checked:'已核对首尾播放、画幅、时长和草稿可编辑性。',steps:['在剪映草稿箱打开《一路拾光》，检查人物裁切和镜头顺序。','播放导出副本「影片 / 一路拾光.mp4」，重点看转场和结尾停留时间。'],
+    limit:'示例交付位置，原型只展示分镜与回执。'}
+  if(outline?.loginMemory){
+    const code=outline.flow.includes('验证码')
+    const sms=outline.flow.includes('短信')
+    const wechat=outline.flow.includes('微信')
+    const duration=outline.scope.match(/验证码有效期为[^。]+。/)?.[0]??''
+    const steps=['退出登录，打开一个需要登录的页面，确认进入登录页。']
+    if(code)steps.push('先输入错误或过期的验证码，应看到提示并留在登录页。')
+    else if(outline.flow.includes('密码'))steps.push('输入错误密码，确认有提示且没有进入受保护的页面。')
+    steps.push(outline.flow.split(' → 验证身份')[0]+'，确认登录后回到刚才的页面。')
+    const external=[sms?'短信送达':code?'验证码服务':'',wechat?'微信授权':''].filter(Boolean)
+    return {result:outline.goal,method:'复用现有账号体系，记录登录前的访问地址。验证通过后建立会话并恢复该地址。'+duration,
+      checked:code?'正确验证码可登录，错误与过期验证码被拦截，登录后回跳正常。':'登录成功、原页恢复与会话过期后重新登录。',steps,
+      limit:'待实测 · '+[...external,'真实账号与线上环境'].join('、')}
+  }
+  return {result:task.title,method:outline?.flow??('本轮范围为'+(files[task.id]??task.kind)+'。'),
+    checked:task.add?'示例差异 +'+task.add+' / −'+task.del+'，可在任务详情核对。':'仅演示任务流转，缺少实际变更和测试记录。',
+    steps:['打开任务详情，在检查栏核对成果与差异。',outline?.checks??'对照原始要求逐项检查结果。'],limit:'实际效果待核实。'}
+}
+/** 在主会话和任务详情共用 task（任务）的结果快照。detail 为是否已处于详情，返回回执 HTML。 */
+function deliveryCard(task,detail=false){
+  const report=task.delivery
+  const outline=task.plan?.outline
+  const intro=task.work==='video'?'剪辑思路':task.work==='cleanup'?'处理范围':'改动方式'
+  return `<section data-report="${task.id}" class="delivery ${detail?'inTask':'taskLink'}">
+    <header class="flex">${projectDot(task.repo)}${esc(scopeName(task.repo))} · ${key(task)}
+      <span class="push stage">${icon('done',14)} 模拟交付</span></header>
+    <h3>${esc(report.result)}</h3>
+    <p><b>${intro}</b>${esc(report.method)}</p><p><b>模拟核对</b>${esc(report.checked)}</p>
+    <div class="try"><strong>你可以这样验证</strong><ol>${report.steps.map(item=>`<li>${esc(item)}</li>`).join('')}</ol></div>
+    <p class="limits">${esc(report.limit)}</p>
+    ${report.memory?`<small>${esc(report.memory)}</small>`:''}
+    ${outline?`<details><summary>${task.scanOnly?'扫描范围':'已确认的方案 · 第 '+task.plan.version+' 版'}</summary>
+      <p>${esc(outline.goal)}</p><p>${esc(outline.flow)}</p><p>${esc(outline.scope)}</p><p>${esc(outline.checks)}</p>${outline.updates.map(item=>`<p>${esc(item)}</p>`).join('')}</details>`:''}
+    <footer class="flex"><button data-action="records:${task.id}">${icon('chat',14)}任务对话记录</button>
+      ${detail?'<button data-action="B">返回主会话</button>':`<button data-action="open:${task.id}">任务详情 ${icon('next',13)}</button>`}
+      ${task.work==='cleanup'?'':`<button data-action="amend:${task.id}">继续调整</button>`}</footer></section>`
+}
+/** 将 task 的模拟结果一次写入两处会话，memory 为可选的项目记忆更新说明。 */
+function publishResult(task,memory=''){
+  task.delivery={...deliveryReport(task),memory}
+  task.info=task.delivery.result
+  const message=key(task)+' · '+(task.scanOnly?'已保留扫描报告。':task.work==='video'?'已整理剪映草稿与导出预览。':task.work==='cleanup'?'已按你勾选的范围处理。':'已整理本轮变更和验证步骤。')
+  task.messages.push(['总管',message])
+  chat.push(['总管',message,[task]])
+}
+/** 重新展示异步进度，保留正在输入的会话草稿、选区和已展开的上下文。 */
+function paintProgress(){
+  const input=app.querySelector('#draft')
+  const focused=document.activeElement===input
+  const start=input.selectionStart,end=input.selectionEnd
+  const {scrollLeft,scrollTop}=app.querySelector('.scroll')
+  const thread=app.querySelector('.thread')
+  const savedTop=thread?.scrollTop
+  const follow=thread&&thread.scrollHeight-thread.scrollTop-thread.clientHeight<30
+  const openedReports=[...app.querySelectorAll('.delivery details[open]')].map(el=>el.closest('.delivery').dataset.report)
+  const expanded=app.querySelector('#contextInfo:not([hidden])')
+  const role=app.querySelector('#receiver')?.value
+  const reply=app.querySelector('#reply')
+  const wasOpen=app.querySelector('aside.open')
+  const matching=!!mention
+  render()
+  if(wasOpen)app.querySelector('aside').classList.add('open')
+  for(const id of openedReports){
+    const details=app.querySelector(`[data-report="${id}"] details`)
+    if(details)details.open=true
+  }
+  if(expanded&&current())app.querySelector('.contextBox').innerHTML=taskContext(current(),Number(role),true)
+  if(!reply.hidden)app.querySelector('#reply').replaceWith(reply)
+  if(focused){
+    const next=app.querySelector('#draft')
+    next.focus({preventScroll:true})
+    next.setSelectionRange(start,end)
+    if(matching)showMentions()
+  }
+  app.querySelector('.scroll').scrollTo(scrollLeft,scrollTop)
+  if(thread&&!follow)app.querySelector('.thread').scrollTop=savedTop
+  if(thread&&follow)app.querySelector('.thread').scrollTop=app.querySelector('.thread').scrollHeight
+  // 后台任务进入下一阶段时同步当前演示记录，避免串入已打开的本机数据。
+  if(records.open&&records.querySelector('[data-source="demo"][aria-pressed="true"]')){
+    const list=records.querySelector('.logChoices')
+    const {scrollTop,scrollLeft}=list
+    const detail=records.querySelector('.logDetail')
+    const top=detail.scrollTop
+    const active=logGroups[logIndex]?.scope
+    logGroups=tasks.map(demoHistory)
+    logIndex=logGroups.findIndex(item=>item.scope===active)
+    filterLogs(records.querySelector('input').value)
+    list.scrollTo(scrollLeft,scrollTop)
+    detail.scrollTop=top
+  }
+}
+/** 执行 task（模拟任务）已确认版本的第 step 步。只推进模拟卡片，不启动外部客户端或执行交付。 */
+function runStep(task,step){
+  const plan=task.plan
+  if(!tasks.includes(task)||plan.step<0||task.paused||task.state===3)return
+  clearTimeout(plan.timer)
+  plan.step=step
+  plan.block=''
+  if(step===3){
+    task.state=3
+    task.progress=100
+    publishResult(task,task.work?'':completeMemory(task))
+    paintProgress()
+    return
+  }
+  const [id,,activity]=workflow(task)[step]
+  const route=binding(id,task.repo,task)
+  if(task.role!==id)task.previousRole=task.role
+  task.role=id
+  refreshMemory(task)
+  if(route.blocked){
+    task.state=route.blocked==='ask'?2:0
+    plan.block=route.blocked
+    task.info=route.engine+' 暂时不可用，'+(route.blocked==='ask'?'是否切换可用模型？':'等待恢复。')
+  }else if(tasks.filter(other=>other!==task&&other.state===1).length>=5){
+    task.state=0
+    task.info='方案已确认，正在等待运行名额'
+    plan.timer=setTimeout(()=>runStep(task,step),1200)
+  }else{
+    task.state=1
+    task.progress=[20,60,85][step]
+    task.info=roles[id][0]+' · '+activity+' · '+engineLabel(id,task.repo,task)
+    // 模拟成员在这一刻实际收到的简报与回复跟随消息保存，后续修订不会改写旧回合。
+    const outline=plan.outline
+    const instruction=task.work?task.work==='cleanup'?cleanupSummary(task).names:outline.goal:step===0?outline.goal:outline.checks
+    const result=deliveryReport(task)
+    const response=task.work?[outline.flow,result.method,result.checked][step]:[result.method,result.checked,'复核范围 · '+outline.checks+'\n'+result.limit][step]
+    task.messages.push([roles[id][0],activity+'。',undefined,engineLabel(id,task.repo,task),
+      {input:'第 '+plan.version+' 版 · '+instruction,output:response,time:Date.now()}])
+    plan.timer=setTimeout(()=>runStep(task,step+1),2600)
+  }
+  paintProgress()
+}
+/** 确认 task 最新的 version（数字）方案。只有明确同意才能从方案进入执行。 */
+function agreePlan(task,version){
+  if(!task?.plan||task.plan.block||task.plan.version!==version||task.plan.step!==-1)return notify('请核对最新方案')
+  if(!binding(task.plan.owner,task.repo).enabled)return notify('请先在班底管理中为该项目启用'+roles[task.plan.owner][0])
+  if(draft.trim())return notify('请先发送补充要求或清空草稿，再确认方案')
+  const cleanup=task.work==='cleanup'?cleanupSummary(task):null
+  if(cleanup&&!cleanup.size)return notify('请勾选要处理的项目，或仅保留报告')
+  const answer=cleanup?'同意将'+cleanup.names+'移入废纸篓。':'同意 '+key(task)+' 第 '+version+' 版方案，开始执行。'
+  task.messages.push(['我',answer,'同意'])
+  const dispatch=task.work?'已交给桌面助理，按顺序进行'+workflow(task).map(([,label])=>label).join('、')+'。':'已将确认的方案交给'+roles[task.plan.owner][0]+'，接下来由测试验证和代码审核接力。'
+  task.messages.push(['总管',dispatch])
+  chat.push(['我',answer],['总管',dispatch,[task]])
+  lastTask=task
+  task.plan.step=0
+  runStep(task,0)
+}
+/** 设置变化后重新检查已有阻塞，等待和询问都不能跳过方案确认。 */
+function retryBlocked(){
+  for(const task of tasks){
+    if(!task.plan?.block)continue
+    if(task.plan.step>=0){runStep(task,task.plan.step);continue}
+    analysePlan(task)
+    if(!task.plan.block)reportProposal(task)
+    paintProgress()
+  }
+}
+let nextId=130
+app.addEventListener('submit',event=>{
+  event.preventDefault()
+  submitRequest()
+})
+app.addEventListener('dragstart',event=>{
+  const card=event.target.closest('.card')
+  if(!card)return
+  stop();step=0
+  event.dataTransfer.setData('application/x-oncue',card.dataset.task)
+})
+app.addEventListener('dragover',event=>{
+  const col=event.target.closest('.column')
+  if(!col)return
+  event.preventDefault()
+  for(const node of app.querySelectorAll('.column'))node.classList.toggle('over',node===col)
+})
+app.addEventListener('dragend',()=>{
+  app.querySelector('.over')?.classList.remove('over')
+  const button=app.querySelector('.play')
+  if(button)button.innerHTML=icon('play',14)+'演示流转'
+})
+app.addEventListener('drop',event=>{
+  event.preventDefault()
+  const col=event.target.closest('.column')
+  const t=tasks.find(item=>item.id===Number(event.dataTransfer.getData('application/x-oncue')))
+  if(t&&col)move(t,Number(col.dataset.stage))
+})
+document.addEventListener('keydown',event=>{
+  const menu=app.querySelector('.projectMenu:popover-open')
+  if(menu){
+    // Esc 交给原生弹层，避免同时退出任务或关闭窄屏侧栏。
+    if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
+      event.preventDefault()
+      const items=[...menu.querySelectorAll('[role=menuitem]')]
+      const index=items.indexOf(document.activeElement)
+      if(event.key==='Home')items[0].focus()
+      else if(event.key==='End')items.at(-1).focus()
+      else items[(index+(event.key==='ArrowDown'?1:-1)+items.length)%items.length].focus()
+    }
+    return
+  }
+  if(event.isComposing||projectDialog.open||removal.open||teamDialog.open||memoryDialog.open||records.open)return
+  if(mention&&event.target.id==='draft'){
+    if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+      event.preventDefault()
+      highlight(mention.index+(event.key==='ArrowDown'?1:-1))
+      return
+    }
+    if(event.key==='Enter'&&mention.items.length){
+      event.preventDefault()
+      pickMention(mention.index)
+      return
+    }
+    if(['ArrowLeft','ArrowRight','Home','End','Tab'].includes(event.key))closeMentions()
+  }
+  if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){
+    event.preventDefault()
+    if(!isList())navigate('A')
+    restore(scope())
+    app.querySelector('#search').focus()
+    return
+  }
+  if(event.key==='Escape'){
+    if(mention)dismissMentions()
+    else if(!app.querySelector('#reply').hidden){
+      app.querySelector('#reply').hidden=true
+      app.querySelector('#draft').focus()
+    }
+    else if(app.querySelector('aside.open'))app.querySelector('aside').classList.remove('open')
+    else if(selected){selected=null;render();restore(scope())}
+    return
+  }
+  if(event.target.closest('input,textarea,[contenteditable]')||event.metaKey||event.altKey||event.ctrlKey)return
+  if(['ArrowLeft','ArrowRight'].includes(event.key)){
+    event.preventDefault();cycle(event.key==='ArrowLeft'?-1:1);restore(scope())
+  }
+})
+// 项目库保存事实，任务只保存选中的短条目和来源。超出预算时按整条舍弃，避免截掉否定和条件。
+const memoryDialog=document.querySelector('#memoryDialog')
+const libraries=new Map()
+const memoryBudget=600, memoryLimit=3, taskBudget=1200
+const modes={review:'提取后确认',auto:'自动更新',manual:'仅手动'}
+let memoryRepo=0,editingNote
+/** 用项目编号 repo 隔离原型记忆。返回该项目的偏好、候选、有效条目和归档。 */
+function memoryFor(repo){
+  if(!libraries.has(repo))libraries.set(repo,{mode:'auto',saved:[],pending:[],archive:[],soul:['','',''],history:[]})
+  return libraries.get(repo)
+}
+const soulFields=['项目定位','服务对象','取舍原则']
+memoryFor(1).soul=['用一个主会话协调多个本地项目，从提出需求到审核交付。','同时维护多个代码仓库的开发者和小团队。','项目边界清晰，交付由用户掌控。优先复用已有工作，重要决定可追溯。']
+memoryFor(2).soul=['让用户顺畅地完成登录、查询订单和导出明细。','经常检索订单、核对明细的运营同事。','保护账号安全，减少重复操作。登录恢复后尽量回到原来的工作位置。']
+memoryFor(1).saved=[
+  {title:'主会话项目切换',body:'点名项目时核对执行目录，切换项目后检查工作树和任务归属。'},
+  {title:'任务队列恢复',body:'恢复排队任务时核实前序回合的实际结果。',source:115}
+]
+memoryFor(2).saved=[
+  {title:'登录入口',body:'登录逻辑位于 src/login.ts。修改登录流程时检查过期后的跳转和原页面恢复。'},
+  {title:'订单列表',body:'订单筛选后需核对列表刷新次数，避免重复请求。',source:116}
+]
+/** 将条目 note 的主题和正文合成纯文本，供选取和计数共用。 */
+function noteText(note){return note.title+' · '+note.body}
+/** 根据 task（任务）和 note（条目）的主题与相邻字符匹配，返回命中说明。无关资料不填满剩余空间。 */
+function relevance(task,note){
+  const notes=requirements(task)
+  const query=[task.title,notes[0],...notes.slice(-3)].join(' ').toLowerCase()
+  const subject=topic(note.title)
+  if(subject&&query.includes(subject))return subject
+  const words=note.title.toLowerCase().match(/[a-z0-9_-]{2,}|[\u4e00-\u9fff]{2,}/g)??[]
+  for(const word of words){
+    if(query.includes(word))return word
+    if(!/^[\u4e00-\u9fff]+$/.test(word))continue
+    for(let i=0;i<word.length-1;i++){
+      const pair=word.slice(i,i+2)
+      if(!['项目','功能','任务','开发','分析','新增','修改','优化','需求','修复','支持','验证'].includes(pair)&&query.includes(pair))return pair
+    }
+  }
+  return ''
+}
+/** 为 task（任务）重建下次交接用的有限快照。手选优先，排除项不参与自动召回。 */
+function refreshMemory(task){
+  if(task.repo===personal){task.memory=[];return}
+  const saved=memoryFor(task.repo).saved
+  const chosen=task.chosen??[]
+  const sorted=[...chosen.map(title=>saved.find(item=>item.title===title)).filter(Boolean),...saved.filter(item=>!chosen.includes(item.title))]
+  task.memory=[]
+  let used=0
+  for(const item of sorted){
+    if(task.excluded?.includes(item.title))continue
+    const match=chosen.includes(item.title)?'手动选择':relevance(task,item)
+    const size=noteText(item).length+(used?1:0)
+    if(!match||used+size>memoryBudget)continue
+    task.memory.push({...item,reason:chosen.includes(item.title)?match:'匹配「'+match+'」'})
+    used+=size
+    if(task.memory.length===memoryLimit)break
+  }
+}
+/** 按接收角色 role（编号）生成 task 的下一轮交接文本和省略条数。任务目标和最新要求优先，原始会话留在任务里。 */
+function handoff(task,role){
+  const [goal,...updates]=requirements(task)
+  const from=role===task.role?task.previousRole:task.role
+  const summary=['目标 · '+goal,'阶段 · '+stages[task.state]+'，'+task.info]
+  if(from!==undefined&&from!==role)summary.push('交接 · '+roles[from][0]+' → '+roles[role][0])
+  if(task.plan?.step>=0){
+    const {version,outline}=task.plan
+    summary.push('已确认 · 需求分析第 '+version+' 版方案','验收 · '+outline.checks)
+    // 给最近一条补充保留空间，过长的通用流程会重复原始标题，原文可从方案卡查看。
+    const flow='流程 · '+outline.flow
+    if([...summary,flow,'补充 · '+(updates.at(-1)??'')].join('\n').length<=taskBudget)summary.push(flow)
+  }
+  if(files[task.id])summary.push('相关文件 · '+files[task.id])
+  if([2,3].includes(role))summary.push('核对 · '+(task.add?'差异 +'+task.add+' −'+task.del:'尚无差异统计')+'，请独立验证最新要求。')
+  const kept=[]
+  for(const text of updates.reverse()){
+    const line='补充 · '+text
+    if([...summary,line,...kept].join('\n').length>taskBudget)break
+    kept.unshift(line)
+  }
+  return {text:[...summary,...kept].join('\n'),omitted:updates.length-kept.length}
+}
+/** 返回任务 task 的上下文面板 HTML。role 是预览接收者编号，expanded 控制是否展开。 */
+function taskContext(task,role=task.role,expanded=false){
+  if(task.repo===personal)return '<p class="planBasis">个人任务 · 仅使用本次提供的材料</p>'
+  // 预览总是使用下一次交接的有效条目，已归档和已替换的旧版本立即退出。
+  refreshMemory(task)
+  const memory=task.memory??[]
+  const used=storedSize(memory)
+  const packet=handoff(task,role)
+  const soul=memoryFor(task.repo).soul.filter(Boolean).join('\n')
+  const payload=[profiles[role].duty,profiles[role].principle,soul,packet.text,...memory.map(noteText)].filter(Boolean).join('\n')
+  const others=memoryFor(task.repo).saved.filter(item=>!memory.some(note=>note.title===item.title))
+  return `<div class="contextBar">
+    <button class="contextToggle" data-action="context" aria-expanded="${expanded}" aria-controls="contextInfo">${icon('book',15)}任务上下文 · 引用 ${memory.length} 条记忆 ${icon('next',13)}</button>
+    ${task===sample?'':`<button data-action="extract">${icon('plus',14)}提取到项目记忆</button>`}</div>
+    <div class="contextInfo" id="contextInfo" ${expanded?'':'hidden'}>
+      <div class="flex"><b>交接预览</b><small id="packetSize">${payload.length} / 2800 字符</small><select class="push" id="receiver" aria-label="预览接收成员">
+        ${roles.map(([name],id)=>id===task.role||binding(id,task.repo).enabled?`<option value="${id}" ${id===role?'selected':''}>${name}</option>`:'').join('')}
+      </select></div>
+      <p>${esc(profiles[role].duty)}<br>${esc(profiles[role].principle)}</p>
+      <div class="flex"><b>项目灵魂 · ${esc(scopeName(task.repo))}</b><button class="push" data-action="memory:${task.repo}">维护</button></div>
+      <p>${esc(soul||'尚未设置')}</p>
+      <b>本任务 · ${packet.text.length} / ${taskBudget} 字符</b><p>${esc(packet.text)}</p>
+      ${packet.omitted?`<p class="alert">另有 ${packet.omitted} 条早期补充留在需求记录中，交接前请核对。</p>`:''}
+      <div class="flex"><b>项目记忆 · ${used} / ${memoryBudget} 字符</b><button class="push" data-action="refreshMemory">重新匹配</button></div>
+      <div class="meterTrack"><i style="width:${100*used/memoryBudget}%"></i></div>
+      ${memory.map((item,i)=>`<div class="memoryPick"><div class="flex"><b>${esc(item.title)}</b><small>${esc(item.reason)}</small><button class="push" data-action="exclude:${i}">排除</button></div><p>${esc(item.body)}</p></div>`).join('')||'<p>当前没有引用项目记忆。</p>'}
+      <details><summary>选择其他记忆 · ${others.length}</summary>
+        ${others.map(item=>`<div class="flex memoryPick"><span class="grow">${esc(item.title)}</span><button data-action="include:${memoryFor(task.repo).saved.indexOf(item)}">加入本任务</button></div>`).join('')}
+        <button data-action="memory:${task.repo}">管理项目记忆</button></details>
+    </div>`
+}
+/** 处理 action（手选、排除或重匹配字符串）与 id（对应列表序号），只操作当前任务 task。 */
+function adjustMemory(task,action,id){
+  const item=action==='exclude'?task.memory[id]:memoryFor(task.repo).saved[id]
+  if(action!=='refreshMemory'&&item){
+    task.chosen=(task.chosen??[]).filter(title=>title!==item.title)
+    task.excluded=(task.excluded??[]).filter(title=>title!==item.title)
+    if(action==='include')task.chosen.unshift(item.title)
+    else task.excluded.push(item.title)
+  }
+  refreshMemory(task)
+  const receiver=Number(app.querySelector('#receiver').value)
+  app.querySelector('.contextBox').innerHTML=taskContext(task,receiver,true)
+}
+app.addEventListener('change',event=>{
+  if(event.target.matches('[data-cache]')){
+    const input=event.target
+    const task=tasks.find(item=>item.id===Number(input.dataset.cache))
+    if(task?.work!=='cleanup'||task.plan.step!==-1)return
+    task.selection[Number(input.value)]=input.checked
+    const button=input.closest('.planBox').querySelector('[data-action^="agree:"]')
+    const {size}=cleanupSummary(task)
+    button.disabled=!size
+    button.innerHTML=icon('done',15)+'移入废纸篓 · '+size+' MB'
+  }
+  if(event.target.id==='receiver')app.querySelector('.contextBox').innerHTML=taskContext(current(),Number(event.target.value),true)
+})
+/** 根据 task（当前项目的模拟任务）提炼可复用信息，返回条目或空值。只用样例中的结构化线索自动生成事实。 */
+function extractNote(task){
+  const source=task.id
+  const title=task.title
+  if(/参考|借鉴|参照|对比|跨项目/.test(requirements(task).join(' ')))return null
+  if(task.plan?.outline?.loginMemory){
+    if(task.state!==3)return null
+    return {title:'登录方式',body:task.plan.outline.loginMemory,source}
+  }
+  if(/分析.*项目|项目.*分析/.test(title)){
+    const body=analysisSummary(task.repo)
+    return body?{title:'项目结构与入口',body,source}:null
+  }
+  if(task.id===120)return {title:'登录过期跳转',body:'登录状态过期后跳转到登录页，重新登录后恢复原访问页面。',source}
+  if(task.id===117)return {title:'检查栏折叠',body:'检查栏支持折叠，重新展开时保留上次使用的页签。',source}
+  if(task.id===116)return {title:'订单列表',body:'订单筛选后需核对列表刷新次数，避免重复请求。',source}
+  if(task.id===127)return {title:'订单导出',body:'订单明细支持导出为 CSV，调整列表字段时同步核对导出列。',source}
+  if(task.id===124)return {title:'项目归属',body:'主会话优先识别明确点名的目标项目，切换后重新核对任务和工作树。',source}
+  if(topic(title)==='登录'&&/^(新增|实现|开发|创建|添加)/.test(title)){
+    const code=title.match(/需输入(短信)?验证码/)?.[0]
+    const methods=[code?'登录'+code+'。':'',title.includes('微信登录')?'支持微信登录。':'']
+    return {title:'登录方式',body:methods.join('')||'项目提供登录功能，变更认证流程时需回归登录入口。',source}
+  }
+  return null
+}
+/** 计算 items（有效条目数组）合成的字符数，存储上限和交接预算分别核对。 */
+function storedSize(items){return items.map(noteText).join('\n').length}
+/** 将 note（条目）写入 lib（项目库）。previous 是可选的原条目。原子替换并归档旧版，返回是否成功。 */
+function storeNote(lib,note,previous){
+  const next=[note,...lib.saved.filter(item=>item!==previous)]
+  if(storedSize(next)>6000)return false
+  if(previous&&noteText(previous)!==noteText(note))lib.archive.unshift(previous)
+  lib.saved=next
+  lib.pending=lib.pending.filter(item=>item.source!==note.source)
+  return true
+}
+/** 在 task（任务）完成时执行项目偏好，返回状态文案。重复结论去重，冲突及已归档主题需要人工复核。 */
+function completeMemory(task){
+  const lib=memoryFor(task.repo)
+  if(lib.mode==='manual')return ''
+  const note=extractNote(task)
+  if(!note)return ''
+  const previous=lib.saved.find(item=>item.title===note.title)
+  if(previous?.body===note.body)return '已有相同项目记忆'
+  const conflict=previous||lib.archive.some(item=>item.title===note.title)||lib.pending.some(item=>item.title===note.title)
+  if(lib.mode==='auto'&&!conflict&&storeNote(lib,note))return '已更新项目记忆'
+  lib.pending=[note,...lib.pending.filter(item=>item.source!==task.id&&noteText(item)!==noteText(note))]
+  return '灵魂与记忆中有待确认的提取结果'
+}
+/** 打开 repo（项目编号 number）的灵魂与记忆，保留当前看板筛选。task（可选任务对象）仅用于同项目的手动提取。 */
+function openMemory(repo,task){
+  if(!projectIds().includes(repo)||task&&task.repo!==repo)return
+  stop()
+  const play=app.querySelector('.play')
+  if(play)play.innerHTML=icon('play',14)+'演示流转'
+  memoryRepo=repo
+  memoryPage()
+  memoryDialog.showModal()
+  if(task)editExtraction(task)
+}
+/** 从 task（任务对象）发起手动提取。可编辑确认，未完成任务不能被自动标成已实现。 */
+function editExtraction(task){
+  const lib=memoryFor(task.repo)
+  const saved=lib.saved.find(item=>item.source===task.id)
+  const draft=lib.pending.find(item=>item.source===task.id)??extractNote(task)
+  const note=draft??saved??{source:task.id,title:task.title.slice(0,48),body:''}
+  editNote(note,saved??lib.saved.find(item=>item.title===note.title))
+}
+/** 按 item（记忆对象）、index（序号）、kind（列表类型）生成带来源、复核和归档操作的条目 HTML。 */
+function memoryItem(item,index,kind){
+  const task=tasks.find(task=>task.id===item.source&&task.repo===memoryRepo)
+  const proposal=kind==='pending'
+  const old=proposal&&memoryFor(memoryRepo).saved.find(note=>note.title===item.title)
+  return `<article class="memoItem ${proposal?'proposal':''}"><b>${esc(item.title)}</b>
+    ${old?`<p>现有记录 · ${esc(old.body)}</p>`:''}<p>${esc(item.body)}</p>
+    <div class="memoryActions flex">
+      ${task?`<button class="source" data-memo="source:${task.id}">来源 · ${key(task)} ${icon('next',13)}</button>`:'<small>项目记录</small>'}
+      ${proposal?`<button data-memo="ignore:${index}">忽略</button><button class="primary" data-memo="review:${index}">核对并写入</button>`:
+        kind==='saved'?`<button data-memo="archive:${index}" class="removeNote">归档</button><button data-memo="edit:${index}">编辑</button>`:
+        `<button data-memo="restore:${index}">恢复</button>`}
+    </div></article>`
+}
+/** 显示项目灵魂、更新策略与记忆库，message 为可选状态字符串。 */
+function memoryPage(message=''){
+  editingNote=undefined
+  const lib=memoryFor(memoryRepo)
+  const info={review:'完成任务后提取可复用的结论，由你核对后写入。',auto:'完成任务后自动收录新结论。与现有记忆冲突的内容交给你核对。',manual:'仅在任务内点击「提取到项目记忆」时提取。'}
+  memoryDialog.innerHTML=`<header class="teamHead flex">${icon('book',20)}<h2 id="memoryHeading">灵魂与记忆</h2>
+    <select aria-label="选择记忆所属项目" id="memoryScope">${projectIds().map(id=>`<option value="${id}" ${id===memoryRepo?'selected':''}>${esc(projects[id])}${memoryFor(id).pending.length?' · 待确认':''}</option>`).join('')}</select>
+    <span class="push"></span><button class="icon" data-memo="close" aria-label="关闭项目记忆">${icon('x')}</button></header>
+    <div class="memoryBody"><div role="status">${esc(message)}</div>
+      <section class="soulCard">
+        <div class="flex">${icon('soul',20)}<h3>项目灵魂</h3><small>仅手动修改</small><button class="push" data-memo="soul">编辑灵魂</button></div>
+        <dl>${soulFields.map((field,i)=>`<dt>${field}</dt><dd>${esc(lib.soul[i]||'待补充')}</dd>`).join('')}</dl>
+      </section>
+      <div class="flex modeRow"><b>任务完成后</b>${Object.entries(modes).map(([mode,label])=>`<button data-memo="mode:${mode}" aria-pressed="${lib.mode===mode}">${label}</button>`).join('')}</div>
+      <p class="modeInfo">${info[lib.mode]}</p>
+      ${lib.pending.length?`<h3>待确认 · ${lib.pending.length}</h3>${lib.pending.map((item,i)=>memoryItem(item,i,'pending')).join('')}`:''}
+      <div class="flex memoryTools"><h3>项目记忆 · ${lib.saved.length}</h3>
+        <button data-memo="analyse">${icon('search',14)}模拟分析项目</button><button class="primary" data-memo="new">${icon('plus',14)}添加记忆</button></div>
+      <p class="modeInfo">已存 ${storedSize(lib.saved)} / 6000 字符。每次交接最多选 ${memoryLimit} 条相关记忆，共 ${memoryBudget} 字符。</p>
+      ${lib.saved.map((item,i)=>memoryItem(item,i,'saved')).join('')}
+      ${lib.archive.length?`<details><summary>已归档 · ${lib.archive.length}</summary>${lib.archive.map((item,i)=>memoryItem(item,i,'archive')).join('')}</details>`:''}
+      <p class="modeInfo">本页使用模拟数据，刷新后重置。</p>
+    </div>`
+  memoryDialog.scrollTop=0
+}
+/** 在当前项目编辑灵魂。index 是可选历史版本序号。只有明确提交才能替换，任务提取没有这个入口。 */
+function editSoul(index){
+  const lib=memoryFor(memoryRepo)
+  const values=lib.history[index]??lib.soul
+  memoryDialog.querySelector('#memoryScope').disabled=true
+  memoryDialog.querySelector('.memoryBody').innerHTML=`<form class="memoEditor" id="soulForm">
+    <h2>编辑项目灵魂</h2><p>每次交接都会带上这三点。每项限 120 字符，详细实现放在项目记忆里。</p>
+    ${soulFields.map((field,i)=>`<label>${field}<textarea name="line" rows="2" maxlength="120" placeholder="${['这个项目为什么存在？','谁在什么场景使用？','目标冲突时优先保住什么？'][i]}">${esc(values[i])}</textarea></label>`).join('')}
+    <div class="flex memoryActions"><button type="button" data-memo="back">取消</button><button class="primary">确认更新灵魂</button></div></form>
+    ${lib.history.length?`<details><summary>历史版本 · ${lib.history.length}</summary>${lib.history.map((old,i)=>`<div class="memoItem"><p>${esc(old.join('\n'))}</p><button data-memo="history:${i}">载入此版本</button></div>`).join('')}</details>`:''}`
+  memoryDialog.scrollTop=0
+}
+/** 编辑 note（候选或手填条目）并对照 previous（可选原条目）。确认前保留原任务与项目内容。 */
+function editNote(note={title:'',body:''},previous){
+  editingNote={note,previous}
+  const task=tasks.find(t=>t.repo===memoryRepo&&t.id===note.source)
+  memoryDialog.querySelector('#memoryScope').disabled=true
+  memoryDialog.querySelector('.memoryBody').innerHTML=`<form class="memoEditor" id="noteForm">
+    <h2>${task?'提取到项目记忆':previous?'编辑项目记忆':'添加项目记忆'}</h2>
+    <p>${task?esc(key(task)+' · '+stages[task.state]+' · '+task.title)+'<br>':''}只保存可复用的事实和约定。省略临时进度、凭据和其他项目资料。</p>
+    ${previous?`<p>现有版本 · ${esc(noteText(previous))}</p>`:''}
+    <label>主题<input name="title" maxlength="48" value="${esc(note.title)}" required></label>
+    <label>记忆内容<textarea name="body" rows="5" maxlength="320" placeholder="例如登录入口、验证码策略和回归检查点" required>${esc(note.body)}</textarea></label>
+    <p role="alert"></p><div class="flex memoryActions"><button type="button" data-memo="back">取消</button><button class="primary">确认写入</button></div></form>`
+  memoryDialog.scrollTop=0
+}
+/** 从 repo（项目编号）的示例文件列表构造分析摘要字符串，无依据时返回空串。 */
+function analysisSummary(repo){
+  const filesSeen=[...new Set(tasks.filter(t=>t.repo===repo).map(t=>files[t.id]).filter(Boolean))]
+  return filesSeen.length?'已识别的相关文件包括 '+filesSeen.join('、')+'。后续改动先核对相关入口。':''
+}
+/** 使用当前模拟项目已有的文件和任务生成分析卡，按该项目策略提取，不读取用户目录。 */
+function analyseProject(){
+  if(!binding(4,memoryRepo).enabled)return memoryPage('请先在班底管理中启用需求分析。')
+  const body=analysisSummary(memoryRepo)
+  const task={id:nextId++,repo:memoryRepo,role:4,state:3,title:'分析项目结构与入口',kind:'分析',info:body||'暂无模拟文件，可手动补充项目约定。',messages:[]}
+  refreshMemory(task)
+  tasks.unshift(task)
+  const message=completeMemory(task)
+  render()
+  restore(scope())
+  memoryPage(key(task)+' · '+(message||task.info))
+}
+memoryDialog.addEventListener('change',event=>{
+  if(event.target.id==='memoryScope'){memoryRepo=Number(event.target.value);memoryPage()}
+})
+memoryDialog.addEventListener('click',event=>{
+  const button=event.target.closest('[data-memo]')
+  if(!button)return
+  const [action,value]=button.dataset.memo.split(':')
+  const index=Number(value)
+  const lib=memoryFor(memoryRepo)
+  switch(action){
+    case 'close':memoryDialog.close();return
+    case 'back':memoryPage();return
+    case 'mode':lib.mode=value;memoryPage('已设为该项目的默认更新方式');return
+    case 'soul':editSoul();return
+    case 'history':editSoul(index);return
+    case 'analyse':analyseProject();return
+    case 'new':editNote();return
+    case 'edit':editNote(lib.saved[index],lib.saved[index]);return
+    case 'review':case 'restore':{
+      const note=action==='review'?lib.pending[index]:lib.archive[index]
+      editNote(note,lib.saved.find(item=>item.title===note.title))
+      return
+    }
+    case 'source':
+      memoryDialog.close()
+      selected=index
+      lastTask=current()
+      inspector=innerWidth>760
+      tab=0
+      render()
+      restore(scope())
+      return
+    case 'archive':lib.archive.unshift(...lib.saved.splice(index,1));break
+    case 'ignore':lib.pending.splice(index,1);break
+  }
+  memoryPage()
+  render()
+  restore(scope())
+})
+memoryDialog.addEventListener('submit',event=>{
+  event.preventDefault()
+  const form=event.target
+  const fields=new FormData(form)
+  const lib=memoryFor(memoryRepo)
+  if(form.id==='soulForm'){
+    const next=fields.getAll('line').map(value=>value.trim())
+    if(next.some((value,i)=>value!==lib.soul[i]))lib.history.unshift(lib.soul)
+    lib.soul=next
+    memoryPage('项目灵魂已更新，将用于后续交接。')
+  }else{
+    const {note,previous}=editingNote
+    const title=fields.get('title').trim(),body=fields.get('body').trim()
+    const alert=form.querySelector('[role=alert]')
+    if(!title||!body){alert.textContent='请填写主题和内容。';return}
+    if(lib.saved.some(item=>item!==previous&&item.title===title)){alert.textContent='已有同名记忆，请编辑原条目或修改主题。';return}
+    if(!storeNote(lib,{title,body,source:note.source},previous)){alert.textContent='已达到项目容量，请先归档旧条目。';return}
+    // 恢复操作才移除原归档。直接编辑时 note 和 previous 指向刚归档的旧版本。
+    if(note!==previous)lib.archive=lib.archive.filter(item=>item!==note)
+    memoryPage('已写入项目记忆，下一轮按相关性匹配。')
+  }
+  render()
+  restore(scope())
+})
+// 记录视图只读，按来源、任务和成员筛选。关闭页面时释放本机记录，绝不拼入模拟会话、模型输入或记忆。
+const records=document.querySelector('#records')
+let logGroups=[],logIndex=0,logAuthor='',logRequest=0
+/** 按任务对象 task 已有的消息生成演示记录。只有实际存下的角色回复参与筛选。 */
+function demoHistory(task){
+  const entries=[]
+  let input=task.request??task.title
+  for(const [author,body,,model,exchange] of task.messages){
+    if(author==='我'){input=body;continue}
+    entries.push({input:exchange?.input??input,time:exchange?.time,replies:[{author,model,output:exchange?.output??body}]})
+    input=''
+  }
+  if(!entries.length)entries.push({input,replies:[{author:roles[task.role][0],output:task.info}]})
+  return {scope:scopeName(task.repo)+' · '+key(task),title:task.title,entries}
+}
+/** 读取 row（宿主脱敏的单个回合）并返回成员回复数组。旧标题只作展示提示，索引无效时保留整段。 */
+function savedReplies(row){
+  if(row.replies?.length)return row.replies
+  const base={author:row.author||'未标注成员',model:[row.engine,row.model].filter(Boolean).join(' · '),output:row.output}
+  if(row.replies)return [base]
+  const chunks=row.output.split(/\n\n---\n\n(?=\*\*)/)
+  const replies=[{...base,output:chunks[0]}]
+  for(const chunk of chunks.slice(1)){
+    const match=/^\*\*(总管|主力开发|测试验证|代码审核|需求分析|文档整理|架构设计|发布核查) · ([^\n]+?)\*\*\n\n/.exec(chunk)
+    if(match)replies.push({author:match[1],model:match[2],output:chunk.slice(match[0].length),segment:true})
+    else replies.at(-1).output+='\n\n---\n\n'+chunk
+  }
+  return replies
+}
+/** 按 rows（倒序的只读回合数组）生成项目内任务分组。各回合保留共同的用户输入、操作和原文。 */
+function localHistory(rows){
+  const groups=new Map()
+  for(const row of rows){
+    if(!groups.has(row.group))groups.set(row.group,{key:row.group,project:row.project,scope:row.scope,
+      time:row.time,independent:row.independent,entries:[]})
+    const group=groups.get(row.group)
+    group.title=row.title||row.question.split('\n')[0].slice(0,100)||'回合 '+row.seq
+    group.entries.unshift({input:row.question,original:row.output,replies:savedReplies(row),time:row.time,
+      error:row.error,steps:row.steps,state:row.state,origin:row.source==='assignment'?'总管派发':
+        row.source==='schedule'?'定时任务':row.source==='user'?'我':'回合输入'})
+  }
+  return [...groups.values()]
+}
+/** 从 group（任务分组）提取按首次回复顺序去重的成员名数组。 */
+function logMembers(group){
+  return [...new Set(group.entries.flatMap(entry=>entry.replies.map(reply=>reply.author)))]
+}
+/** 用 author（成员名字符串）选择原型头像，未知成员使用通用图标，返回 HTML。 */
+function logFace(author){
+  const member=roles.findIndex(([name])=>name===author)
+  return member<0?icon('people'):`<span class="portrait">${avatar(member)}</span>`
+}
+/** 将 reply（单条已脱敏回复）转成 HTML。先转义正文，保留常用文本强调，不加载链接或远程图片。 */
+function logReply(reply){
+  const text=esc(reply.output||'该阶段没有保存回复正文。')
+    .replace(/^#{1,6} +(.+)$/gm,'<b>$1</b>')
+    .replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>').replace(/`([^`\n]+)`/g,'<code>$1</code>')
+  return `<div class="flex">${logFace(reply.author)}<b>${esc(reply.author)}</b><small>${esc(reply.model??'')}</small>
+    ${reply.time?`<time class="push">${new Date(reply.time).toLocaleTimeString('zh-CN')}</time>`:''}</div>
+    ${reply.segment?'<small>旧版正文分段 · 该阶段输入未单独保存</small>':''}
+    <p class="logAnswer">${text}</p>`
+}
+/** 渲染 entry（回合对象）。成员筛选保留该轮提问和可展开的完整记录。 */
+function logEntry(entry){
+  const replies=entry.replies.filter(reply=>!logAuthor||logAuthor===reply.author)
+  if(!replies.length)return ''
+  const time=entry.time?new Date(entry.time).toLocaleString('zh-CN',{hour12:false}):''
+  const states={ended:'已结束',failed:'失败',stopped:'已停止',interrupted:'已中断',attention:'待核实',cancelled:'已取消',running:'运行中',queued:'已排队',paused:'暂停'}
+  return `<article>
+    <div class="flex"><small>${esc(entry.origin??(entry.input?'本轮输入':'原型演示'))}</small><time class="push">${esc(time)}</time>
+      <small class="${entry.error?'minus':''}">${esc(states[entry.state]??'')}</small></div>
+    ${entry.input?`<p class="logQuestion">${esc(entry.input)}</p>`:''}
+    ${replies.map(logReply).join('')}
+    ${entry.error?`<p class="minus">${esc(entry.error)}</p>`:''}
+    ${entry.steps?.length?`<details><summary>本轮操作与验证 · ${entry.steps.length}</summary>${entry.steps.map(step=>
+      `<div class="logStep"><small>${esc(step.kind)}</small><p>${esc(step.title)}</p>${step.detail?`<pre>${esc(step.detail)}</pre>`:''}</div>`).join('')}</details>`:''}
+    ${entry.original?`<details><summary>查看完整回合输出</summary><pre>${esc(entry.original)}</pre></details>`:''}
+    </article>`
+}
+/** 展示当前记录分组，成员标签只筛选该任务下实际保存的消息。 */
+function showLog(){
+  const group=logGroups[logIndex]
+  const detail=records.querySelector('.logDetail')
+  if(!group){
+    detail.innerHTML=`<div class="logHint">${logGroups.length?'已加载的记录中没有匹配项。':'暂无对话记录。'}</div>`
+    return
+  }
+  const authors=['',...logMembers(group)]
+  if(!authors.includes(logAuthor))logAuthor=''
+  const info=group.key?(group.independent?'独立回合':group.entries.length+' 个回合'):'原型演示 · 模拟消息'
+  detail.innerHTML=`<div class="logTop"><h3>${esc(group.title)}</h3>
+    <small>${esc(group.scope)} · ${info}</small>
+    <div class="flex logTabs" role="group" aria-label="按成员查看">${authors.map((author,index)=>
+      `<button data-author="${index}" aria-pressed="${author===logAuthor}">${author?logFace(author):''}${esc(author||'全部对话')}</button>`).join('')}</div></div>
+    ${group.entries.map(logEntry).join('')}`
+  detail.scrollTop=0
+}
+/** 用已载入的真实项目和分组计数同步宽屏侧栏。只传选项下标，不把真实项目绑定到原型任务。 */
+function syncLogProjects(){
+  const panel=app.querySelector('.logProjects')
+  const select=records.querySelector('select')
+  if(!records.open||!select||select.hidden||select.disabled){panel.replaceChildren();return}
+  const counts=new Map([['',logGroups.length]])
+  for(const group of logGroups)counts.set(group.project,(counts.get(group.project)??0)+1)
+  panel.innerHTML=`<div class="groupTitle">本机项目<span class="push">对话组数</span></div>
+    <div class="filters">${[...select.options].map((option,index)=>`<div class="projectRow">
+      <button class="filter ${option.selected?'active':''}" data-log-project="${index}" aria-pressed="${option.selected}">
+        ${icon(index?'chat':'grid',16)}<span class="grow cut">${esc(option.text)}</span><span class="count">${counts.get(option.value)}</span>
+      </button></div>`).join('')}</div>`
+}
+/** 用 query（查询字符串）和当前项目下拉框筛选已读记录。仅在脱敏后的数据中查找。 */
+function filterLogs(query=''){
+  const matches=[]
+  const term=query.trim().toLowerCase()
+  const project=records.querySelector('select').value
+  logGroups.forEach((group,index)=>{
+    if(project&&group.project!==project)return
+    const found=!term||[group.title,group.scope].some(value=>value.toLowerCase().includes(term))||group.entries.some(entry=>
+      [entry.input,entry.error,entry.original,...entry.replies.flatMap(reply=>[reply.author,reply.model,reply.output])]
+        .some(value=>value?.toLowerCase().includes(term)))
+    if(found)matches.push(index)
+  })
+  if(!matches.includes(logIndex)){logIndex=matches[0];logAuthor=''}
+  records.querySelector('.logMeta small').textContent=matches.length+' 组对话'
+  records.querySelector('.logChoices').innerHTML=matches.map(index=>{
+    const item=logGroups[index]
+    const members=logMembers(item)
+    const date=item.time?new Date(item.time).toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'}):''
+    return `<button data-log="${index}" aria-pressed="${index===logIndex}">
+      <span class="flex"><small class="cut">${esc(item.scope)}</small><time class="push">${date}</time></span>
+      <b class="cut">${esc(item.title)}</b><span class="flex authorLine">${logFace(members[0])}
+        <span class="cut">${esc(members.join(' · '))}</span>
+        ${item.key?`<small class="push cut">${item.independent?'独立回合':item.entries.length+' 轮'}</small>`:''}</span></button>`
+  }).join('')
+  showLog()
+}
+let logRows=[],logOlder
+/** 查询一页本机记录。more（布尔值）表示加载早期回合，默认刷新。关闭或切换来源后丢弃旧应答。 */
+async function readRecords(more=false){
+  const request=++logRequest
+  const refresh=records.querySelector('[data-refresh]')
+  const older=records.querySelector('[data-older]')
+  const status=records.querySelector('[role=status]')
+  refresh.disabled=older.disabled=true
+  status.textContent='读取中…'
+  const result=await window.oncueHistory?.read(more?logOlder:undefined).catch(()=>null)
+  if(!records.open||request!==logRequest)return
+  refresh.disabled=older.disabled=false
+  if(!result){
+    status.textContent='读取失败'
+    if(!logRows.length)records.querySelector('.logDetail').innerHTML=window.oncueHistory?
+      '<div class="logHint">无法读取本机记录，请检查工作台数据目录和版本后刷新。</div>':
+      '<div class="logHint">在项目目录运行以下命令，即可在原型中查看本机对话。<code>node scripts/oncue-history.cjs</code></div>'
+    return
+  }
+  const active=logGroups[logIndex]?.key
+  logRows=more?logRows.concat(result.rows):result.rows
+  logOlder=result.older
+  older.hidden=logOlder===undefined
+  logGroups=localHistory(logRows)
+  const select=records.querySelector('select')
+  const chosen=select.value
+  const projects=new Map(logGroups.map(group=>[group.project,group.scope]))
+  select.replaceChildren(new Option('全部项目',''))
+  for(const [id,name] of projects)select.add(new Option(name,id))
+  if(projects.has(chosen))select.value=chosen
+  select.disabled=false
+  syncLogProjects()
+  records.querySelector('input').disabled=false
+  status.textContent='本机只读 · '+logRows.length+' 个回合'
+  // 第一次优先展示一组连续的真实问答，刷新时按稳定任务标识保留选择。
+  logIndex=active?logGroups.findIndex(group=>group.key===active):logGroups.findIndex(group=>group.entries.length>1)
+  filterLogs(records.querySelector('input').value)
+  records.querySelector('[data-log][aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'})
+}
+/** 在原型主区打开 source（local 本机只读或 demo 演示），id 为可选模拟任务编号。数据只在当前记录页驻留。 */
+async function openRecords(source,id){
+  logRequest++
+  const local=source==='local'
+  logGroups=[]
+  logRows=[]
+  logOlder=undefined
+  logIndex=0
+  logAuthor=''
+  records.innerHTML=`<header class="flex"><h2>Bot 对话记录</h2>
+    <div class="flex logSources"><button data-source="local" aria-pressed="${local}">本机记录</button>
+      <button data-source="demo" aria-pressed="${!local}">原型演示</button></div>
+    <span class="push"></span><span class="flex logStatus">${local?icon('lock',14):''}<span role="status">${local?'':'模拟消息'}</span></span>
+    <button class="icon" data-refresh aria-label="刷新对话记录" title="刷新对话记录" ${local?'':'hidden'}>${icon('refresh')}</button>
+    <button class="icon" data-mode aria-label="切换主题" title="切换主题">${icon(document.documentElement.classList.contains('light')?'moon':'sun')}</button>
+    <button class="icon" data-close aria-label="关闭对话记录" title="返回工作台 · Esc">${icon('x')}</button></header>
+    <div class="logLayout"><section class="logList">
+      <label class="flex logSearch">${icon('search',15)}<input type="search" aria-label="搜索对话记录" placeholder="搜索任务、成员或对话" ${local?'disabled':''}></label>
+      <div class="flex logMeta"><select aria-label="按项目筛选对话" disabled ${local?'':'hidden'}><option value="">全部项目</option></select><small></small></div>
+      <div class="logChoices"></div><button data-older hidden>加载更早对话</button></section>
+      <section class="logDetail"><div class="logHint">正在读取本机回合…</div></section></div>`
+  if(!records.open)records.show()
+  syncLogProjects()
+  if(local)return readRecords()
+  logGroups=tasks.map(demoHistory)
+  logIndex=Math.max(0,tasks.findIndex(task=>task.id===id))
+  filterLogs()
+  records.querySelector('[data-log][aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'})
+}
+records.addEventListener('close',()=>{
+  if(records.open)return
+  logRequest++
+  logRows=[]
+  logGroups=[]
+  records.replaceChildren()
+  syncLogProjects()
+})
+records.addEventListener('input',event=>{
+  if(event.target.matches('input,select')){
+    logAuthor=''
+    if(event.target.matches('select'))syncLogProjects()
+    filterLogs(records.querySelector('input').value)
+  }
+})
+// 原型保留左侧导航；键盘关闭要先于搜索框和底层会话的快捷键。
+window.addEventListener('keydown',event=>{
+  if(!records.open||event.isComposing)return
+  const find=(event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'
+  if(event.key!=='Escape'&&!find)return
+  event.preventDefault()
+  event.stopPropagation()
+  if(find)return records.querySelector('input').focus()
+  records.close()
+  const target=app.querySelector('[data-action=records]')
+  if(target.getClientRects().length)target.focus()
+  else app.querySelector('#menu button').focus()
+},true)
+records.addEventListener('click',event=>{
+  const button=event.target.closest('button')
+  if(!button)return
+  const data=button.dataset
+  if('close' in data)return records.close()
+  if('mode' in data){
+    const light=document.documentElement.classList.toggle('light')
+    button.innerHTML=icon(light?'moon':'sun')
+    const themeButton=app.querySelector('[data-action=theme]')
+    themeButton.outerHTML=tool('theme',light?'moon':'sun',light?'切换深色':'切换浅色')
+    return
+  }
+  if('refresh' in data)return readRecords()
+  if('older' in data)return readRecords(true)
+  if(data.source)return openRecords(data.source)
+  if(data.log!==undefined){
+    logIndex=Number(data.log)
+    logAuthor=''
+    records.querySelector('[data-log][aria-pressed=true]')?.setAttribute('aria-pressed','false')
+    button.setAttribute('aria-pressed','true')
+    showLog()
+  }else if(data.author!==undefined){
+    logAuthor=['',...logMembers(logGroups[logIndex])][Number(data.author)]
+    showLog()
+    records.querySelector('[data-author][aria-pressed=true]').focus({preventScroll:true})
+  }
+})
+tasks.forEach(refreshMemory)
+render()
+if(window.oncueHistory&&new URLSearchParams(location.search).get('records')==='local')openRecords('local')
+</script>
+</body>
+</html>

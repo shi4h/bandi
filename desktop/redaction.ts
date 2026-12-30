@@ -17,6 +17,21 @@ export function redactSecrets(text:string) {
   return redact(text,false)
 }
 
+/** 对 text（Git 补丁或摘要 string）返回脱敏文本。八进制末位会吞掉凭据前的单词边界。
+ * 仅为匹配还原 ASCII 字节，非 ASCII 字节视为分隔符。命中后隐藏整行，避免将解码出的控制符写回补丁。 */
+export function redactGit(text:string) {
+  if(!/\\[0-3][0-7]{2}/.test(text))return redactSecrets(text)
+  const safe=text.split('\n').map(line=>{
+    const decoded=line.replace(/\\\\|\\([0-3][0-7]{2})/g,(_,octal:string|undefined)=>{
+      if(!octal)return '\\'
+      const byte=parseInt(octal,8)
+      return byte<128?String.fromCharCode(byte):'�'
+    })
+    return decoded!==line&&redactSecrets(decoded)!==decoded?'[已隐藏]':line
+  })
+  return redactSecrets(safe.join('\n'))
+}
+
 /** 对 text（完整参考文件 string）保留行号并脱敏，返回可用于定位和截取的正文。 */
 export function redactReference(text:string) {
   return redact(text,true)
@@ -64,6 +79,10 @@ export function observeRiskFiles(state:VerificationState,paths:string[],diff:str
 
 /** 为旧 job（历史回合 Job）生成安全的展示和写回副本，保留旧库缺失路径时的复验语义。 */
 export function redactJobRisk(job:Job):Job {
+  // 旧记录的风险路径可能已安全，补丁和摘要仍需单独核对。
+  const diff=job.diff&&redactGit(job.diff)
+  const git=job.git&&redactGit(job.git)
+  if(diff!==job.diff||git!==job.git)job={...job,diff,git}
   const state=job.verification
   // 正常回合已经在采集时脱敏，列表刷新和进度写回无需再次对长差异进行分级。
   const files=Array.isArray(state?.files)?state.files:[]

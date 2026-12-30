@@ -1,13 +1,14 @@
 import {applyAuthorization} from '../shared/authorization'
 import {policyPending} from '../shared/policy'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowUp,CheckCircle2,ChevronRight,FileCode2,Folder,GitBranch,ListChecks,Settings2,Square,X} from 'lucide-react'
+import {ArrowUp,CheckCircle2,ChevronRight,FileCode2,Folder,GitBranch,ListChecks,PanelRightOpen,Settings2,Square,X} from 'lucide-react'
 import {roleSpecs} from '../shared/roles'
 import {agentRoles,approvalNotices,defaultPolicy,folderRequest,resolveRole,permissions,cliEngines,turnChoice,turnHint,newTaskBody,type AgentCommand,type AgentTask,type AgentPolicy,type AgentStart,type AgentView,type Approval,type Job} from '../shared/agent'
 import type {ToolSettings} from '../shared/local'
 import type {Workspace} from './DecisionPanel'
 import {CodeBlock,MessageBody} from './MessageBody'
 import {CommandPalette,projectChoices,projectLabel} from './CommandPalette'
+import {BotHistory,type HistoryTarget} from './BotHistory'
 import type {ThemeMode} from './themeMode'
 import {Inspector,type TerminalAccess} from './Inspector'
 import type {RenderNav} from './WorkspaceNav'
@@ -15,6 +16,11 @@ import logo from './logo.svg'
 import './agent.css'
 
 const mergeKey='oncue.notify.merge'
+const inspectorKey='oncue.inspector.collapsed'
+/** 读取本机宽窗检查栏折叠偏好（boolean），首次进入或存储不可用时展开。 */
+function readInspectorCollapsed() {
+  try {return localStorage.getItem(inspectorKey)==='true'}catch {return false}
+}
 /** 读取本机提示合并开关 boolean，存储不可用时默认开启。 */
 function readMerge() {
   try {return localStorage.getItem(mergeKey)!=='false'}catch {return true}
@@ -27,15 +33,16 @@ type Control=Extract<AgentCommand,{kind:'control'}>['action']
 const {lead,...selectableRoles}=agentRoles
 const options={auto:'自动分工',...selectableRoles}
 
-/** 检查 text（草稿）是否提及 name（项目名）。英文名仅匹配完整单词，避免短名称误选工作目录。 */
-function mentionsProject(text:string,name:string) {
+/** 判断 text（草稿字符串）是否提及 name（项目名字符串）。direct 为 true 时只认句首点名，保留英文单词边界。 */
+function mentionsProject(text:string,name:string,direct=false) {
   const literal=name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
-  return new RegExp('(?:^|[^a-z0-9_-])'+literal+'(?=$|[^a-z0-9_-])','i').test(text)
+  const prefix=direct?/^(?:请|我想|帮我|麻烦|看看|分析|了解|检查|查看|切换到|切到|打开|优化|修复|一下|项目|\s)*/:/(?:^|[^a-z0-9_-])/
+  return new RegExp(prefix.source+literal+'(?=$|[^a-z0-9_-])','i').test(text)
 }
 
-/** 根据 w（Workspace，主会话草稿和在册项目）、picked（string，可选固定目标）、last（可选 Job）、fallback（可选项目编号）返回本次目录和匹配项目。
- * 主会话和资料历史页共用。多项目交总管分工，目录由服务端从草稿复核。 */
-export function mainProject(w:Workspace,picked='',last?:Job,fallback='') {
+/** 根据 w（Workspace，草稿及在册项目）、picked（string，先前选择）、last（可选 Job）、fallback（新任务默认项目编号）
+ * 和 pinned（boolean，是否为当前草稿重新指定目标）返回本轮目录及候选。 */
+export function mainProject(w:Workspace,picked='',last?:Job,fallback='',pinned=false) {
   const d=w.data!,body=w.draft!.body.trim()
   const projects=d.chats.filter(c=>c.project)
   const folder=d.project?undefined:folderRequest(body)
@@ -47,7 +54,9 @@ export function mainProject(w:Workspace,picked='',last?:Job,fallback='') {
   const global=across||/^(?:总管|你好[！!。]?$|你是谁)|(?:所有|全部|各个|跨)(?:项目|任务)/.test(body)
   const automatic=mentions.length===1?mentions[0].chatId:mentions.length?'':fallback||recent||followUp||last?.project||
     (projects.length===1?projects[0].chatId:'')
-  let selected=d.project?d.chatId:picked||automatic
+  // 主会话点名另一项目时，旧任务只作默认目标。正文中仅作参考或引述的名称不解除聚焦。
+  const redirected=mentions.length>1||mentions.some(chat=>mentionsProject(body,chat.title,true))
+  let selected=d.project?d.chatId:redirected&&!pinned?automatic:picked||automatic
   if(!d.project&&(picked==='manager'||global))selected=''
   if(folder)selected=projects.find(c=>c.project?.path===path)?.chatId??''
   const project=projects.find(c=>c.chatId===selected)
@@ -148,7 +157,7 @@ function ProjectSettings({policy,save,close,theme,toggleTheme,merge,setMerge}:Ap
 
 /** 展示 job（Job），names 为本机项目映射。由 dispatch（分工编号回调）派发。file、answer、stop、resume 和 retry 分别查看文件、审批、停止、续接与重填。
  * control（Control 操作回调）管理已持久化的回合。返回 React 元素。 */
-function TaskRow({job,names,file,answer,stop,retry,resume,dispatch,control}:{job:Job;names:ReturnType<typeof projectChoices>;file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;control:(action:Control)=>void;
+function TaskRow({job,names,file,answer,stop,retry,resume,dispatch,control,history}:{job:Job;names:ReturnType<typeof projectChoices>;file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;control:(action:Control)=>void;history:()=>void;
   stop:()=>void;retry:()=>void;resume:()=>void}) {
   const project=names.get(job.project)
   const label=project?.duplicate?projectLabel(project):undefined
@@ -159,6 +168,7 @@ function TaskRow({job,names,file,answer,stop,retry,resume,dispatch,control}:{job
       <div className="row agentMeta"><b>OnCue</b>{!job.manager&&<span>{label??job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
         {job.scheduled&&<small>定时检查</small>}{job.tree&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
         <span className={'pill '+job.state}>{job.approvals.length?'待确认':job.phase===policyPending?policyPending:states[job.state]}</span>
+        <button className="link" onClick={history}>{job.taskId?'任务对话记录':'回合对话记录'}</button>
         {running&&<button className="link row" onClick={stop}><Square/>停止</button>}
         {job.replayable&&<>
           {(running||job.state==='queued')&&<button className="link" onClick={()=>control('pause')}>暂停</button>}
@@ -201,13 +211,22 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const d=w.data!,draft=w.draft!
   const projects=d.chats.filter(c=>c.project)
   const [picked,pick]=useState(d.project?d.chatId:'')
+  const [pinned,pinDraft]=useState(false)
   // 每次手选都有独立身份，即使又选中同一个项目，旧回执也不能消费这次选择。
   const [reference,refer]=useState<{project:string}>()
   const [view,setView]=useState<AgentView>()
   const [error,setError]=useState('')
   const [config,setConfig]=useState(false)
   const [merge,changeMerge]=useState(readMerge)
+  const [collapsed,setCollapsed]=useState(readInspectorCollapsed)
+  /** 用 value（boolean）设置宽窗折叠状态，焦点跟随开关移动，窄窗抽屉独立控制。 */
+  function collapseInspector(value:boolean) {
+    setCollapsed(value)
+    try {localStorage.setItem(inspectorKey,String(value))}catch { /* 只读环境仅在当前工作台生效。 */ }
+    requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>(value?'.restoreInspector':'.collapseInspector')?.focus())
+  }
   const [palette,showPalette]=useState(false)
+  const [history,showHistory]=useState<HistoryTarget>()
   useEffect(()=>{
     /** 接收 event（KeyboardEvent），输入框内也允许切换命令面板，尊重其他模态窗口。 */
     function shortcut(event:KeyboardEvent) {
@@ -221,8 +240,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   },[])
   const [fresh,newSession]=useState(false)
   const [worktree,toggleTree]=useState(false)
-  const [tree,setTree]=useState<{tree?:string;cwd?:string}>()
-  const [focus,setFocus]=useState<string>()
+  const [pickedTree,setTree]=useState<{tree?:string;cwd?:string}>()
+  const [pickedTask,setFocus]=useState<string>()
   const [summary,setSummary]=useState('')
   const [role,setRole]=useState<AgentStart['role']>('auto')
   const [engine,setEngine]=useState<AgentStart['engine']>('')
@@ -250,8 +269,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const newest=[...jobs].reverse()
   const last=newest.find(job=>job.origin===d.chatId&&!job.scheduled&&!job.manager)
   const tasks=view?.tasks??[]
+  const {folder,path,mentions,selected,project,choice,newTask}=mainProject(w,fresh?'':picked,last,fresh?picked:'',pinned)
+  // 草稿编辑期间暂时解除原项目的绑定。删除点名仍能回到原任务，受理后才消费旧选择。
+  const switchingProject=!d.project&&!!picked&&picked!=='manager'&&selected!==picked
+  const focus=switchingProject?undefined:pickedTask
+  const tree=switchingProject?undefined:pickedTree
   const focused=tasks.find(task=>task.id===focus)
-  const {folder,path,mentions,selected,project,choice,newTask}=mainProject(w,fresh?'':picked,last,fresh?picked:'')
   const creating=newTask||fresh||worktree
   const latestTask=tasks.find(task=>task.project===selected&&(!folder||!task.tree)&&(!tree||task.tree===tree.tree))
   const currentTask=creating?undefined:focused?.project===selected?focused:latestTask?.closed?undefined:latestTask
@@ -301,6 +324,9 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   useEffect(()=>{override({});setConfig(false)},[selected,path])
   // 在返回旧任务前丢弃上次的临时值。渲染和发送时也直接核对目标，避免等待 effect 的间隙串用。
   useLayoutEffect(()=>{setTurnPermission(undefined)},[target,continuing?.id])
+  useLayoutEffect(()=>{refer(undefined);toggleTree(false)},[selected])
+  // 在已有草稿上主动改选执行项目时，优先采用本次选择，直至发送或清空。
+  useLayoutEffect(()=>{if(!draft.body.trim())pinDraft(false)},[draft.body])
   useLayoutEffect(()=>{
     if(feed.current&&follow.current)feed.current.scrollTop=feed.current.scrollHeight
   },[view,summary])
@@ -348,18 +374,27 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     }
     // 主会话补充与草稿消费一同写库，切换任务或退出窗口后仍能按原任务继续。
     // 全部记录中即便只有一个运行回合，其他任务也可能保留授权。候选资格由宿主查完整队列。
-    const checkOthers=!d.project&&!focus&&!creating&&!manager&&!folder&&!choice&&
-      tasks.some(task=>task.project===selected&&!task.closed&&task.id!==active?.taskId)&&
-      applyAuthorization(draft.body,true).event.kind!=='none'
-    if(steering&&(d.project||!active.taskId)&&!checkOthers)return perform({kind:'steer',job:active.id})
+    const unfocused=!d.project&&!focus&&!creating&&!manager&&!folder&&applyAuthorization(draft.body,true).event.kind!=='none'
+    if(steering&&(d.project||!active.taskId)&&!unfocused) {
+      // 旧版回合没有任务编号，追加回执也不带最近项目，显式保留追加成功的目标。
+      if(await perform({kind:'steer',job:active.id})&&!d.project&&selected!==picked) {
+        pick(selected)
+        setFocus(undefined)
+        setTree(undefined)
+      }
+      return
+    }
+    // 可见列表只决定是否建议推断文字归属。即便只显示一个回合，宿主也会按 unfocused 核对所有撤销候选。
+    const checkOthers=unfocused&&(!active?.taskId||tasks.some(task=>task.project===selected&&!task.closed&&task.id!==active.taskId))
     const command:AgentStart={kind:'start',role,project:path?'draft':manager?'manager':selected,engine,worktree:!manager&&worktree,
+      unfocused:unfocused||undefined,
       tree:targetTree,taskId:manager||path?undefined:continuing?.id,fresh,reference:reference?.project,
       infer:!d.project&&!creating&&!focus&&!manager&&!folder&&!choice&&
         (checkOthers||!steering||working.filter(job=>job.project===selected).length>1),
       permission:chosen.permission!,review:!!chosen.review,test:!!chosen.test}
     if(await perform(command)) {
-      if(path||manager||creating&&!d.project){pick('');setTree(undefined)}
-      if(creating||path||manager)setFocus(undefined)
+      if(path||manager||switchingProject||creating&&!d.project){pick('');setTree(undefined)}
+      if(creating||path||manager||switchingProject)setFocus(undefined)
       // 只有受理成功才消费本次提交的权限和参考项目，失败时保留供重试。
       refer(value=>value===reference?undefined:value)
       setTurnPermission(value=>value===turnPermission?undefined:value)
@@ -407,6 +442,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     w.setTaskCenter(false)
     queue(undefined)
     setFocus(task?.id)
+    pinDraft(!!task&&!!draft.body.trim())
     pick(task?.project??'')
     setTree(task?.tree?{tree:task.tree}:undefined)
     refer(undefined)
@@ -453,15 +489,19 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     if(command==='command-palette')showPalette(value=>!value)
     else {showPalette(false);createTask()}
   }),[selected])
-  const commands=palette&&<CommandPalette projects={choices} tasks={tasks} close={()=>showPalette(false)} openProject={jumpProject} openTask={openTask}
+  /** 从左侧导航或命令面板打开当前工作空间的对话记录，保留主会话选择。 */
+  function openHistory(){showSources(false);showHistory({})}
+  const commands=history?<BotHistory workspace={w} target={history} close={()=>showHistory(undefined)}/>:palette&&<CommandPalette projects={choices} tasks={tasks} close={()=>showPalette(false)} openProject={jumpProject} openTask={openTask}
     actions={[{label:'新建任务',run:createTask},{label:'任务中心',run:()=>{
       if(d.project)void w.open(d,d.chats[0].chatId)
       w.setTaskCenter(true)
-    }},...(toggleTheme?[{label:'切换浅色/深色',run:toggleTheme}]:[]),
+    }},{label:'Bot 对话记录',run:openHistory},...(toggleTheme?[{label:'切换浅色/深色',run:toggleTheme}]:[]),
     ...(selected&&policy?[{label:'项目设置',run:()=>{w.setTaskCenter(false);setConfig(true)}}]:[])]}/>
   const navigation=<div className={'sourceList col'+(sources?' open':'')} onKeyDown={e=>{if(e.key==='Escape')showSources(false)}}>
     <button className="closePane" onClick={()=>showSources(false)}>关闭侧栏</button>
-    {nav(undefined,{tasks,current:currentTask?.id,open:task=>{showSources(false);openTask(task)}})}
+    {nav(undefined,{tasks,current:currentTask?.id,history:openHistory,open:task=>{showSources(false);openTask(task)}})}
+    {collapsed&&(!w.taskCenter||d.project)&&<button className="restoreInspector row topAction" aria-controls="task-inspector"
+      aria-expanded={false} onClick={()=>collapseInspector(false)}><PanelRightOpen/>展开任务检查栏</button>}
   </div>
   if(w.taskCenter&&!d.project)return <>{commands}{navigation}<main className="chat col agentCenter">
     <div className="top spread"><h2>任务中心</h2><div className="row">
@@ -513,6 +553,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             if(result.view){follow.current=false;setBefore(result.view.older);setOlder([...result.view.jobs,...older])}
           }}>加载更早记录</button>}
           {jobs.map(job=><TaskRow key={job.id} names={choices} job={job} file={path=>void file(job.project,path,job)}
+            history={()=>showHistory({project:job.project,taskId:job.taskId,job})}
             control={action=>void perform({kind:'control',job:job.id,action})}
             dispatch={async assignment=>{
               follow.current=true
@@ -552,7 +593,11 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
         <details className="agentTools" open={!!d.project}>
           <summary>{d.project?'执行选项':'项目上下文'}</summary>
           <div className="row">
-          {!d.project&&<><select aria-label="执行项目" value={folder?'':picked} disabled={!!folder} onChange={e=>{openTask();pick(e.target.value)}}>
+          {!d.project&&<><select aria-label="执行项目" value={folder||switchingProject?'':picked} disabled={!!folder} onChange={e=>{
+            openTask()
+            pick(e.target.value)
+            pinDraft(!!draft.body.trim())
+          }}>
             <option value="">自动 · {header}</option><option value="manager">OnCue 总管</option>{projectOptions}</select>
             {!!projects.length&&<select aria-label="参考项目" value={reference?.project??''}
               onChange={e=>refer(e.target.value?{project:e.target.value}:undefined)}><option value="">＋ 参考项目</option>{projectOptions}</select>}</>}
@@ -610,7 +655,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       </div>
     </main>
     <Inspector key={focus??selected} job={newest.find(job=>job.question!=='/compact'&&(focus?job.taskId===focus:!selected||job.project===selected))}
-      terminal={terminal} details={sidebar} close={drawer?()=>showDrawer(false):undefined}/>
+      terminal={terminal} details={sidebar} collapse={()=>collapseInspector(true)} close={drawer?()=>showDrawer(false):undefined}/>
     {config&&policy&&<ProjectSettings merge={merge} setMerge={value=>{
       changeMerge(value)
       try {localStorage.setItem(mergeKey,String(value))}catch { /* 只读环境仅在当前工作台生效。 */ }

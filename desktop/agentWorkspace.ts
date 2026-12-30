@@ -1,4 +1,4 @@
-import {display} from './redaction'
+import {clip,redactGit} from './redaction'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {lstatSync} from 'node:fs'
@@ -37,7 +37,7 @@ export async function gitSummary(root:Candidate) {
     const status=await git(root,['-c','core.quotePath=false','status','-sb','--untracked-files=normal'])
     const head=await git(root,['rev-parse','--verify','HEAD']).catch(()=>'')
     const changes=head?await git(root,['diff','--no-ext-diff','--no-textconv','--stat','HEAD','--']).catch(()=>''):''
-    return display([status,head&&'HEAD '+head,changes].filter(Boolean).join('\n'),10000)
+    return clip(redactGit([status,head&&'HEAD '+head,changes].filter(Boolean).join('\n')),10000)
   } catch {return ''}
 }
 

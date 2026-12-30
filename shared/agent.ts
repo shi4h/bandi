@@ -26,7 +26,8 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('dispatch'),job,assignment:z.uuid()}),
   z.strictObject({kind:z.literal('save'),project,policy:agentPolicy}),
   z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto',...dispatchRoles]),
-    reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
+    reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),unfocused:z.literal(true).optional(),
+    fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
     permission:agentPolicy.shape.permission,review:z.boolean(),test:z.boolean()}),
   z.strictObject({kind:z.literal('stop'),job}),
   z.strictObject({kind:z.literal('steer'),job}),
@@ -46,10 +47,14 @@ export type Assignment={delivery?:string;deliveryActions?:Action[];authorization
 export type LedgerTask={index:number;id:string;title:string;status:string;closed:boolean;goal?:string;phase:string;
   pending?:number;risk?:'low'|'medium'|'high';openQuestions?:number;lastResult?:string}
 export type ProjectSummary={tasks?:LedgerTask[];project:string;name:string;count:number;question?:string;phase?:string;result?:string;progress?:Pick<AgentTask,'id'|'title'|'status'|'closed'|'tree'>[]}
+/** 宿主生成的可见回复索引。start 和 end 指向同一份 Job.output，按 JS 字符串下标截取。 */
+export type ReplySection={role:string;engine:string;model:string;created:number;start:number;end:number}
 export type Job={authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
+  replies?:ReplySection[];
   manager?:boolean;sourceQuestion?:string;assignments?:Assignment[];source?:'user'|'assignment'|'schedule';
   engine:string;model:string;state:'queued'|'paused'|'cancelled'|'running'|'ended'|'failed'|'stopped'|'interrupted'|'attention';phase:string;
-  priority?:boolean;finished?:number;replayable?:boolean;resumed?:boolean;clarificationCount?:number;usedReference?:boolean;deliveryUnclear?:boolean;
+  priority?:boolean;finished?:number;replayable?:boolean;started?:boolean;resumed?:boolean;retryOf?:string;
+  predecessor?:{id:string;state:Job['state'];confirmed:boolean};clarificationCount?:number;usedReference?:boolean;deliveryUnclear?:boolean;
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
 export type AgentTask={id:string;project:string;title:string;tree?:string;choice?:TurnChoice;latest:string;rounds:number;

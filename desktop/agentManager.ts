@@ -1,4 +1,4 @@
-import {display,observeRiskFiles,redactContext,redactJobRisk,redactSecrets} from './redaction'
+import {clip,display,observeRiskFiles,redactContext,redactGit,redactJobRisk,redactSecrets} from './redaction'
 import {executionPolicySnapshot,policyDifferences,policyPending} from '../shared/policy'
 import {randomUUID} from 'node:crypto'
 import {agentPolicy,agentRoles,dispatchRoles,defaultPolicy,folderRequest,resolveRole,turnChoice,type TurnChoice,type AgentCommand,type AgentPolicy,type AgentReply,
@@ -150,7 +150,7 @@ export class AgentManager {
     const question=state.draft.body.trim()
     if(this.closed||!this.records.personalDefault||state.project||state.title!=='主会话'||state.pending||!question||
       this.records.sources.list(state,false).length)throw Error('请先核对主会话及手选资料。')
-    if(cmd.fresh||cmd.worktree||cmd.reference||cmd.project==='draft'||cmd.project==='manager'||question==='/compact')return cmd
+    if(cmd.fresh||cmd.worktree||cmd.project==='draft'||cmd.project==='manager'||question==='/compact')return cmd
     const root=this.root(state,cmd.project)
     if(newTaskBody(question,root.name)!==undefined)return cmd
     const tasks=this.tasks().filter(task=>task.project===cmd.project&&!task.closed)
@@ -159,6 +159,7 @@ export class AgentManager {
     const {event}=applyAuthorization(redactSecrets(question))
     const explicit=follow||event.kind!=='none'
     const restrict=event.kind!=='none'&&event.kind!=='grant'
+    if((cmd.reference||cmd.unfocused&&!cmd.infer)&&!restrict)return cmd
     // 仅撤销扩展到暂停、排队和待重试回合。项目页独立执行的回合没有任务索引，以回合编号挂起交付。
     const pending=restrict?this.queue.revocable(cmd.project):undefined
     const targets=tasks.filter(task=>task.active||pending?.has(task.id))
@@ -169,6 +170,8 @@ export class AgentManager {
       return {...cmd,taskId:targets[0]?.id,tree:task.tree,infer:false}
     }
     if(explicit&&count>1) {
+      // 全部是独立回合时没有可路由的任务编号。交给同步入口一次性收紧并消费纯撤销。
+      if(!targets.length&&restrictionOnly(question))return {...cmd,taskId:undefined,tree:undefined,infer:false}
       // 先在同一个事务中落下所有撤销，再允许模型决定文字归属。授权增加只可能来自后续受理的新回合。
       if(restrict) {
         const effects=atomic(this.db,()=>{
@@ -182,7 +185,7 @@ export class AgentManager {
         for(const apply of effects)apply?.()
       }
       if(control)throw Error('请在任务中心选择要控制的任务。')
-      if(turnChoice(question,root.name))return {...cmd,infer:false}
+      if(cmd.reference||cmd.unfocused&&!cmd.infer||turnChoice(question,root.name))return {...cmd,infer:false}
     } else if(!tasks.length||follow||turnChoice(question,root.name))return cmd
     const candidates=tasks.slice(0,progressLimit)
     const decision=serializeRouting(this.routing,()=>this.inferRoute(cmd,candidates,question))
@@ -402,6 +405,7 @@ export class AgentManager {
    * 返回受理或查询结果，长任务交由后台处理。 */
   handle(state:State,cmd:AgentCommand,requestId:string,versions?:ReadonlyMap<string,number>):AgentReply {
     if(this.closed||!this.records.personalDefault||(!state.project&&state.title!=='主会话'))return {error:'请切换到本机项目或主会话。'}
+    const restrictions=cmd.kind==='start'?new Map(versions):undefined
     try {
       if(cmd.kind==='list')return {view:this.list(state,cmd)}
       if(cmd.kind==='control')return this.control(state,cmd,requestId)
@@ -435,9 +439,9 @@ export class AgentManager {
           this.stop(item)
           return {accepted:true}
         }
-        const restricted=this.restrictDraft(state,cmd,requestId,versions)
+        const restricted=this.restrictDraft(state,cmd,requestId)
         if(restricted)return restricted
-        return this.start(state,cmd,requestId,undefined,undefined,versions)
+        return this.start(state,cmd,requestId,undefined,undefined,restrictions)
       }
       if(cmd.kind==='dispatch')return this.dispatch(state,cmd)
       if(cmd.kind==='save') {
@@ -472,38 +476,31 @@ export class AgentManager {
       return {accepted:true}
     } catch(error) {
       const reason=error instanceof Error?error.message:''
-      return {error:/^[\u4e00-\u9fff]/.test(reason)?reason:'当前操作不可用，请核对目录、文件和任务状态。'}
+      const message=/^[\u4e00-\u9fff]/.test(reason)?reason:'当前操作不可用，请核对目录、文件和任务状态。'
+      return {error:restrictions?.size?'交付限制已生效，业务追加失败。'+message:message}
     }
   }
 
-  /** 按 state（State 当前草稿）和 cmd（AgentStart 用户目标）处理跨页或非运行任务的撤销。
-   * requestId（string）用于追加步骤，versions 为路由前已记账的任务版本。返回已消费草稿的回执，需继续追加时返回 undefined。 */
-  private restrictDraft(state:State,cmd:AgentStart,requestId:string,versions?:ReadonlyMap<string,number>):AgentReply|undefined {
-    if(state.pending||cmd.fresh||cmd.worktree||cmd.reference||cmd.project==='manager'||cmd.project==='draft')return
-    const text=redactSecrets(state.draft.body.trim())
-    const {event}=applyAuthorization(text)
+  /** 按 state（State 当前草稿）和 cmd（AgentStart 用户目标）处理无任务编号的跨页撤销。
+   * requestId（string）用于追加步骤。返回已消费草稿的回执，需核对任务归属时返回 undefined。 */
+  private restrictDraft(state:State,cmd:AgentStart,requestId:string):AgentReply|undefined {
+    if(state.pending||cmd.taskId||cmd.fresh||cmd.worktree||cmd.reference&&!cmd.unfocused||cmd.project==='manager'||cmd.project==='draft')return
+    const {event}=applyAuthorization(redactSecrets(state.draft.body.trim()))
     if(event.kind==='none'||event.kind==='grant')return
-    const live=[...this.active.values()]
-    // 跨页面或旧视图可能把撤销作为 start 发送，目录占用检查之前先核对项目和工作树。
-    if(!cmd.taskId) {
-      const targets=live.filter(({job})=>job.project===cmd.project&&!job.scheduled&&
-        (state.project||!job.taskId)&&(!cmd.tree||job.tree===cmd.tree))
-      if(targets.length!==1)return
+    const targets=[...this.active.values()].filter(({job})=>job.project===cmd.project&&!job.scheduled&&
+      (state.project||!job.taskId)&&(!cmd.tree||job.tree===cmd.tree))
+    if(!state.project&&targets.length>1&&restrictionOnly(state.draft.body)) {
       this.root(state,cmd.project)
-      return this.steer(state,targets[0],requestId)
+      const effects=atomic(this.db,()=>{
+        this.consume(state)
+        return targets.map(item=>this.saveRestriction(item,state.draft.body))
+      })
+      for(const apply of effects)apply?.()
+      return {accepted:true,project:cmd.project}
     }
-    // 单独撤销只更新账本，避免覆盖失败回合的 latest 或唤醒暂停任务。混合业务消息仍由 start 受理。
-    if(state.project||live.some(item=>item.job.taskId===cmd.taskId)||!restrictionOnly(text))return
-    const applied=versions?.has(cmd.taskId)
-    if(!applied&&!this.queue.revocable(cmd.project).has(cmd.taskId))return
+    if(targets.length!==1)return
     this.root(state,cmd.project)
-    const target={project:cmd.project,taskId:cmd.taskId}
-    const apply=atomic(this.db,()=>{
-      this.consume(state)
-      if(!applied)return this.recordEvent(target,event).apply
-    })
-    apply?.()
-    return {accepted:true,project:cmd.project}
+    return this.steer(state,targets[0],requestId)
   }
 
   /** 向已核权的 item（Active）追加 state（State）中的草稿，requestId（string）标记步骤。
@@ -614,9 +611,9 @@ export class AgentManager {
       worktree:false,fresh:false,review:policy.review,test:policy.test},assignment.id,undefined,{plan,assignment,basis})
   }
 
-  /** 受理 state（已校验视图）下 cmd（执行配置）和 id（唯一请求号），scheduled（可选）为用户保存的定时检查，dispatch 为已确认的分工，versions 为可选的路由前收紧版本。
+  /** 受理 state（已校验视图）下 cmd（执行配置）和 id（唯一请求号），scheduled（可选）为用户保存的定时检查，dispatch 为已确认的分工，versions 记录本次用户消息已提交的收紧版本。
    * 返回任务号，提交成功后才允许启动进程。 */
-  private start(state:State,cmd:AgentStart,id:string,scheduled?:string,dispatch?:Dispatch,versions?:ReadonlyMap<string,number>):AgentReply {
+  private start(state:State,cmd:AgentStart,id:string,scheduled?:string,dispatch?:Dispatch,versions?:Map<string,number>):AgentReply {
     const question=scheduled??dispatch?.assignment.request??state.draft.body.trim()
     if(dispatch&&question==='/compact')throw Error('请由用户直接发送会话压缩指令。')
     if(!question||state.pending)throw Error('请填写需求并等待当前问答结束。')
@@ -657,12 +654,34 @@ export class AgentManager {
     const newTask=cmd.fresh||cmd.worktree||!!dispatch&&!dispatch.assignment.taskId||newBody!==undefined
     if(cmd.taskId&&(!managed||newTask))throw Error('请明确要继续的任务。')
     // 默认续接这个项目和工作树最后一次处理的任务。已完成时另开，绝不回退到更早的任务。
-    const prior=managed&&!newTask?this.db.prepare(`SELECT id,choice,closed,latest FROM local_projects.agent_tasks
+    const prior=managed&&!newTask?this.db.prepare(`SELECT id,choice,closed,latest,state FROM local_projects.agent_tasks
       WHERE scope=? AND project=? AND tree=? AND (? IS NULL OR id=?) ORDER BY latest DESC LIMIT 1`)
       .get(this.scope,cmd.project,cmd.tree??'',cmd.taskId??null,cmd.taskId??null):undefined
     if(cmd.taskId&&(!prior||prior.closed))throw Error('该任务已完成或不属于当前项目，请核对任务。')
     const previous=prior&&!prior.closed?prior:undefined
     const taskId=previous?String(previous.id):managed&&!compact?id:undefined
+    // 派发只认用户确认的原话。核实项目、任务及工作树后立即收紧，后续预检失败也不能回滚撤销。
+    const basis=dispatch?.basis??applyAuthorization(scheduled||manager||compact?'':redactSecrets(task))
+    const event=basis.event
+    if(versions&&previous&&taskId&&event.kind!=='none'&&event.kind!=='grant') {
+      const applied=versions.has(taskId)
+      const active=[...this.active.values()].some(item=>item.job.taskId===taskId)
+      // 撤销后权限可能已全部清空。再次撤销也不能替换失败回合，否则 latest 会使原任务失去重试资格。
+      const retryable=retryableStates.includes(String(previous.state))
+      if(applied||active||retryable||this.queue.revocable(cmd.project).has(taskId)) {
+        // 主会话显式传入 infer。旧调用省略此字段时，活动任务续写仍需返回可取消的排队回合。
+        const only=(!!cmd.taskId||retryable)&&(!active||cmd.infer!==undefined)&&restrictionOnly(task)
+        const entry=atomic(this.db,()=>{
+          if(only)this.consume(state)
+          if(!applied)return this.recordEvent({project:cmd.project,taskId},event)
+        })
+        if(entry) {
+          versions.set(taskId,entry.version)
+          entry.apply()
+        }
+        if(only)return {accepted:true,project:cmd.project}
+      }
+    }
     const occupied=this.occupied(root,cmd.project)
     if(managed&&!compact&&!previous&&!cmd.tree&&occupied&&policy.parallel&&gitProject(root))cmd={...cmd,worktree:true}
     const waiting=this.active.size>=5||(!cmd.worktree&&occupied)||!!taskId&&this.queue.pending(cmd.project,taskId)
@@ -702,8 +721,6 @@ export class AgentManager {
       source:dispatch?'assignment':scheduled?'schedule':'user',
       engine:writer.client.engine,model:writer.model,state:'running',phase:'正在准备',output:'',steps:[],diff:'',approvals:[],tokens:0,
       cwd:root.path,tree:cmd.tree,treeIdentity:cmd.tree?root.identity:undefined,scheduled:!!scheduled,riskFiles:[],verification:begin(policy.fixes)}
-    // 派发沿用宿主刚核对过的授权及原话。模型分工只作任务正文，不能充当授权依据。
-    const basis=dispatch?.basis??applyAuthorization(scheduled||manager||compact?'':redactSecrets(task))
     if(dispatch?.plan.source==='user')job.sourceQuestion=dispatch.plan.sourceQuestion
     job.authorizationRuleVersion=authorizationRuleVersion
     job.authorization=basis.authorization
@@ -711,6 +728,7 @@ export class AgentManager {
     job.deliveryUnclear=basis.deliveryUnclear
     job.policySnapshot=executionPolicySnapshot(policy,this.records)
     const spec:RunSpec={cmd,task,role,choice,identity:root.identity,policySnapshot:job.policySnapshot}
+    job.started=!waiting
     job.replayable=!!taskId&&!compact&&!cmd.reference
     if(cmd.reference)job.usedReference=true
     if(waiting){job.state='queued';job.phase='排队中'}
@@ -759,11 +777,12 @@ export class AgentManager {
    * 均在本次启动前核验。reference（string）只用于即时发送的对照选段。 */
   private launch(job:Job,root:Candidate,spec:RunSpec,policy:AgentPolicy,writer:Target,checks:{test?:Target;review?:Target},reference='') {
     // 旧版恢复记录只有展示快照，无法证明覆盖过的路径都是文档。
-    if(job.resumed&&!job.riskFiles)job.incompleteDiff=true
+    if((job.resumed||job.retryOf)&&!job.riskFiles)job.incompleteDiff=true
     const saved=verificationState.safeParse(job.verification??spec.verification)
     const state=saved.success?saved.data:begin(policy.fixes)
     job.verification=observeRiskFiles(state,job.riskFiles??filesFromDiff(job.diff),job.diff,job.authorization)
     job.riskFiles=job.verification.files
+    job.diff=redactGit(job.diff)
     const item:Active={job,root,stop:new AbortController(),answers:new Map(),dirty:false,
       reference:spec.cmd.reference?{project:spec.cmd.reference,threads:new Map()}:undefined}
     this.active.set(job.id,item)
@@ -808,10 +827,11 @@ export class AgentManager {
         verification.incompleteDiff=true
       }
       const next:Job={...job,policySnapshot:spec.policySnapshot,verification,riskFiles:job.riskFiles&&verification.files,
-        id,created:Date.now(),state:'queued',phase:'等待重试',resumed:true,clarificationCount:0,finished:undefined,
+        id,created:Date.now(),state:'queued',phase:'等待重试',started:false,resumed:false,retryOf:job.id,
+        predecessor:{id:job.id,state:job.state,confirmed:true},clarificationCount:0,finished:undefined,
         // 异常退出可能早于最后一次进度落库，重试必须保留独立验证。
         incompleteDiff:job.incompleteDiff||job.state==='interrupted',
-        error:undefined,output:'',steps:[],diff:'',git:undefined,tokens:0,priority:false}
+        error:undefined,output:'',replies:undefined,steps:[],diff:'',git:undefined,tokens:0,priority:false}
       if(job.tree&&job.treeIdentity) {
         spec.cmd={...spec.cmd,tree:job.tree,worktree:false}
         spec.identity=job.treeIdentity
@@ -833,7 +853,10 @@ export class AgentManager {
     }
     if(action==='resume'&&job.state==='paused') {
       recheckAuthorization(this.db,this.scope,job,spec.task)
-      job.state='queued';job.phase='等待继续';job.resumed=true;job.finished=undefined
+      // 只确认已经展示的前序异常。旧库缺少启动位时沿用续接核对，绝不凭 resumed 放行前序检查。
+      if(job.predecessor)job.predecessor.confirmed=true
+      job.resumed=job.started??true
+      job.state='queued';job.phase='等待继续';job.finished=undefined
     } else if(action==='pause'&&job.state==='queued') {
       job.state='paused';job.phase='已暂停'
     } else if(action==='cancel'&&['queued','paused'].includes(job.state)) {
@@ -852,7 +875,15 @@ export class AgentManager {
       const {cmd,role,choice}=spec
       if(job.state!=='queued')continue
       try {
-        if(!job.resumed&&row.previous&&row.previous!=='ended')throw Error('上一轮需要核实，请检查后继续。')
+        // 排队期间提前恢复无法确认未来的失败。重启后也要比对同一前序回合和终态。
+        if(row.previous&&row.previous!=='ended') {
+          const checked=job.predecessor
+          if(typeof row.previousId!=='string'||!retryableStates.includes(String(row.previous)))throw Error('无法核实上一轮的执行记录。')
+          if(checked?.confirmed!==true||checked.id!==row.previousId||checked.state!==row.previous) {
+            job.predecessor={id:row.previousId,state:row.previous as Job['state'],confirmed:false}
+            throw Error('上一轮需要核实，请检查后继续。')
+          }
+        }
         const state=this.records.locate({scopeId:this.scope,chatId:job.origin})
         const policy=this.options(job.project).policy
         const changes=policyDifferences(spec.policySnapshot,executionPolicySnapshot(policy,this.records))
@@ -891,12 +922,13 @@ export class AgentManager {
         job.model=writer.model
         if(tree)spec.cmd={...cmd,tree,worktree:false}
         recheckAuthorization(this.db,this.scope,job,spec.task)
-        if(job.resumed) {
+        if(job.resumed||job.retryOf) {
           spec.cmd={...spec.cmd,fresh:false}
           const prefix='这是用户要求继续的任务。先核实当前文件、进度和已执行操作，避免重复副作用。\n'
           if(!spec.task.startsWith(prefix))spec.task=prefix+spec.task
-          job.error=undefined
         }
+        job.error=undefined
+        job.started=true
         job.state='running';job.phase='正在准备'
         this.saveJob(job)
         this.launch(job,root,spec,policy,writer,checks)
@@ -940,7 +972,7 @@ export class AgentManager {
 
   /** 运行 item（当前任务）中的 target（角色和模型）阶段，prompt 为阶段要求，policy 为项目策略，
    * permission 为本次权限级别，slot 为可续接的线程键，fresh（boolean）指定新会话，asking（boolean）由宿主开启提问。
-   * 返回阶段正文和可选问题的 Promise。总管正文只供调用方完整解析，入库前需逐字段脱敏。 */
+   * 返回阶段正文、可选问题和原始报告判定的 Promise。总管正文只供调用方完整解析，入库前需逐字段脱敏。 */
   private async phase(item:Active,target:Target,prompt:string,policy:AgentPolicy,permission:AgentPolicy['permission'],slot?:string,fresh=false,asking=false) {
     const {job,root,stop}=item
     const {client,role,model}=target
@@ -954,6 +986,17 @@ export class AgentManager {
     if(job.taskId&&job.output&&(role==='test'||role==='review'))this.notify?.({job:job.id,phase:'正在'+agentRoles[role]})
     const prefix=job.output?job.output+'\n\n---\n\n**'+label+'**\n\n':role==='lead'?'**'+label+'**\n\n':''
     const phaseId=randomUUID()
+    const indexed=!!job.replies?.length||!job.output
+    const section={role:agentRoles[role],engine:client.engine,model,created:Date.now(),start:prefix.length,end:prefix.length}
+    /** 用 value（累计回复字符串）替换本阶段的展示正文。只保存宿主边界，模型正文中的标题不能创建角色。 */
+    function showReply(value:string) {
+      job.output=prefix+display(value)
+      // 旧回合在升级后续接时保留原始整段，避免用局部索引覆盖之前的成员。
+      if(!indexed)return
+      const replies=job.replies??=[]
+      if(replies.at(-1)!==section)replies.push(section)
+      section.end=job.output.length
+    }
     const previousDiff=job.diff
     let text='',history='',used=0,oversized=false
     const run:AgentRun={client,cwd:checkedRoot(root),model,permission,signal:stop.signal,prompt:redactSecrets(prompt),manager:job.manager,
@@ -978,7 +1021,7 @@ export class AgentManager {
           const tail=text.slice(start)
           if(questionMarker.startsWith(tail)||tail.startsWith(questionMarker))visible=text.slice(0,start).trimEnd()
         }
-        if(visible||history)job.output=prefix+display(history+visible)
+        if(visible||history)showReply(history+visible)
         item.dirty=true
       },
       step:step=>{
@@ -993,17 +1036,28 @@ export class AgentManager {
       },
       diff:diff=>{
         // 同一原生回合的更新是整份快照。展示只替换本阶段，风险核对保留所有已见路径。
-        const snapshot=display(diff,80000)
+        const snapshot=clip(redactGit(diff),80000)
         job.diff=[previousDiff,snapshot].filter(Boolean).join('\n').slice(0,80000)
         // 按完整文件头解码后再遮盖，避免不同凭据折成同一路径。超预算的末行可能只含部分凭据。
         const headers=diff.length<=80000?diff:diff.slice(0,Math.max(0,diff.lastIndexOf('\n',80000)))
         const files=filesFromDiff(headers)
         if(diff&&(!files.length||diff.length>80000))job.incompleteDiff=true
-        const observed=observeRiskFiles(job.verification!,files,snapshot,job.authorization)
+        // 展示有长度上限且可能隐藏整行。分级同时核对新增原文和前序阶段，保留超限后的高风险下限。
+        const prior=job.verification!
+        const evidence=previousDiff?previousDiff+'\n'+clip(diff,80000):clip(diff,80000)
+        const observed=observeRiskFiles(prior,files,evidence,job.authorization)
         if(job.incompleteDiff)observed.incompleteDiff=true
         if(observed.incompleteDiff)job.incompleteDiff=true
         job.verification=observed
         job.riskFiles=observed.files
+        // 测试或审核中才发现高风险时，沿用本轮已选检查与已消耗次数。暂停前就要保存新上限。
+        if(prior.assessment&&prior.risk!=='high'&&observed.risk==='high') {
+          const plan=verificationPlan({test:prior.checks.test!=='off',review:prior.checks.review!=='off',fixes:prior.maxFixes},observed.risk)
+          observed.maxFixes=plan.fixes
+          observed.exemption=undefined
+          this.persist(item)
+          this.updateContext(item,{risk:observed.risk,evidence:[{kind:'skip',verdict:'info',text:'风险升级：'+observed.reasons.join('；')}]})
+        }
         item.dirty=true
       },
       tokens:(value,contextTokens=value)=>{
@@ -1037,13 +1091,21 @@ export class AgentManager {
       if(!text&&history&&role!=='test'&&role!=='review')throw Error('未收到唯一完整的最终回答，请核对执行记录。')
       if(role==='lead')return {text,history:display(history)}
       const parsed=asking?parseQuestion(text):undefined
-      // 在展示截断前检查整份验证报告，避免后置的失败标记被首行通过掩盖。
-      const conflict=(role==='test'||role==='review')&&/^\[PASS\](?:\s|$)/.test(text.trimStart())&&/^\s*\[(?:FAIL|UNKNOWN)\](?:\s|$)/m.test(text)
-      const body=display(conflict?'[UNKNOWN] 最终报告结论冲突。\n'+text:parsed?.rest??text)
-      if(asking)job.output=prefix+display(history+body)
+      // 完整原文决定标记边界，展示截断可能把 [PASS]invalid 变成 [PASS]。
+      let verdict:'pass'|'fail'|'unknown'='unknown'
+      let body=display(parsed?.rest??text)
+      if(role==='test'||role==='review') {
+        const first=/^\s*\[(PASS|FAIL)\](?:\s|$)/.exec(text)?.[1]
+        // 后续标记即使紧跟标点或出现在列表、同行中也属于冲突，交给用户核实。
+        const conflict=first==='PASS'?/\[(FAIL|UNKNOWN)\]/i.test(text):first==='FAIL'&&/\[(PASS|UNKNOWN)\]/i.test(text)
+        if(conflict)body=display('[UNKNOWN] 最终报告结论冲突。\n'+text)
+        else if(first)verdict=first==='PASS'?'pass':'fail'
+        else if(/^\s*\[(PASS|FAIL)\](?:\s|$)/.test(body))body='[UNKNOWN] 首行标记无效。'
+      }
+      if(asking)showReply(history+body)
       const question=parsed?{rest:body,question:display(parsed.question,500),
         options:parsed.options?.map(option=>display(option,80))}:undefined
-      return {text:body,question}
+      return {text:body,question,verdict}
     } finally {
       item.run=undefined
       for(const reply of item.answers.values())reply('拒绝')
@@ -1205,6 +1267,7 @@ export class AgentManager {
         const plan=managerPlan(answer.text,projects,job.source==='user'?redactSecrets(task):undefined)
         job.sourceQuestion=plan.sourceQuestion
         job.output=display((answer.history??'')+plan.output)
+        job.replies=undefined // 总管整理后的整份正文替代流式方案，旧偏移已失效。
         job.assignments=plan.assignments?.map(row=>({...row,request:display(row.request,3000)}))
         return
       }
@@ -1270,7 +1333,7 @@ export class AgentManager {
           JSON.stringify(clarifications)+'\n请结合上述答复继续完成当前要求。':''
         return base(writer.role)+instructions+'\n'+request+reference+repair+history
       }
-      /** 执行首次工作或 repair（string 返修要求），返回 Promise<string | undefined>。
+      /** 执行首次工作或 repair（string 返修要求），异步返回阶段结果或 undefined。
        * 两阶段共用本轮提问次数；超限保留待处理状态，调用方必须在验证和交付前退出。 */
       const runWriter=async(repair='')=>{
         const prompt=writerPrompt(repair)
@@ -1293,7 +1356,7 @@ export class AgentManager {
           this.updateContext(item,{decisions:[{text:detail,by:'user'}]},asked.question)
           result=await this.sessionPhase(item,writer,writerPrompt(repair),policy,mode,slot,false,canAsk)
         }
-        return result.text
+        return result
       }
       /** 将 state（当前回合验证进度）与任务、队列规格一并保存，再允许进入下一阶段。 */
       const checkpoint=(state:VerificationState)=>{
@@ -1334,11 +1397,11 @@ export class AgentManager {
         checkpoint(assessed)
         return assessed
       }
-      /** 按 result（string 报告）首行记录 kind（测试或审核）的证据，返回正文和结论供返修及交付共用。
+      /** 按 result（阶段结果）的原文判定记录 kind（测试或审核）的证据，返回正文和结论供返修及交付共用。
        * 复核栏只展示本回合产生的步骤，任务包可跨回合合并，两者共用脱敏后的报告。 */
-      const recordReport=(kind:'test'|'review',result:string)=>{
-        const text=result.trim()
-        const verdict=/^\[PASS\](?:\s|$)/.test(text)?'pass':/^\[FAIL\](?:\s|$)/.test(text)?'fail':'unknown'
+      const recordReport=(kind:'test'|'review',result:{text:string;verdict?:'pass'|'fail'|'unknown'})=>{
+        const text=result.text.trim()
+        const verdict=result.verdict??'unknown'
         const detail=display(text,2000).trim()||'未返回报告'
         const title=agentRoles[kind]+' · '+{pass:'通过',fail:'未通过',unknown:'待核实'}[verdict]
         const state=({pass:'done',fail:'failed',unknown:'pending'} as const)[verdict]
@@ -1357,19 +1420,25 @@ export class AgentManager {
           return
         }
         const reports:ReturnType<typeof recordReport>[]=[]
-        const context=request+'\n仅验证，禁止提交、推送、发布或删除。已执行阶段的报告，仅供核对：'+answer.slice(-12000)
+        const context=request+'\n仅验证，禁止提交、推送、发布或删除。已执行阶段的报告，仅供核对：'+answer.text.slice(-12000)
         if(plan.test&&test) {
           const result=await this.phase(item,test,base('test')+context+'\n根据改动选择并运行相关测试。'+verdictRule,policy,mode)
-          reports.push(recordReport('test',result.text))
+          reports.push(recordReport('test',result))
         }
         if(plan.review&&review) {
           // ACP 的只读模式可能禁用终端。提供本轮差异和测试记录，审核方仍要独立核对实际文件。
-          const evidence=JSON.stringify({tests:reports[0]?.text.slice(-4000),diff:redactSecrets(job.diff).slice(-16000),git:await gitSummary(item.root)})
-          const reviewPrompt=base('review')+context+'\n本轮验证资料（仅供核对）：'+evidence+'\n'+readOnly+
-            '你仅负责审核。用文件工具独立核对实际文件和所附差异，结合已有测试证据给出结论。第一行仅写 [PASS]、[FAIL] 或 [UNKNOWN]，再列出依据和修复意见。'+
-            (risk==='high'?'\n本次为高风险改动，请重点核对：'+reasons.join('；'):'')
-          const result=await this.phase(item,review,reviewPrompt,policy,'read')
-          reports.push(recordReport('review',result.text))
+          // 审核期间首次升级时，旧范围的通过结论需按高风险再核对一次。失败和未知仍按原结论处理。
+          for(;;) {
+            const observed=job.verification!
+            const evidence=JSON.stringify({tests:reports[0]?.text.slice(-4000),diff:redactSecrets(job.diff).slice(-16000),git:await gitSummary(item.root)})
+            const reviewPrompt=base('review')+context+'\n本轮验证资料（仅供核对）：'+evidence+'\n'+readOnly+
+              '你仅负责审核。用文件工具独立核对实际文件和所附差异，结合已有测试证据给出结论。第一行仅写 [PASS]、[FAIL] 或 [UNKNOWN]，再列出依据和修复意见。'+
+              (observed.risk==='high'?'\n本次为高风险改动，请重点核对：'+observed.reasons.join('；'):'')
+            const result=await this.phase(item,review,reviewPrompt,policy,'read')
+            if(observed.risk!=='high'&&job.verification!.risk==='high'&&result.verdict==='pass')continue
+            reports.push(recordReport('review',result))
+            break
+          }
         }
         const problems=reports.filter(report=>report.verdict!=='pass')
         const next=planNext(job.verification!,read)

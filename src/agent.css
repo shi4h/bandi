@@ -119,8 +119,16 @@ dialog.codePreview{width:min(900px,90vw);height:fit-content;max-height:85vh;marg
 .macWindow .agentDesk .bottom{padding-inline:clamp(12px,2vw,32px)}
 .macWindow .agentDesk .agentMeta{flex-wrap:wrap}
 .macWindow .agentDesk .mobileJobs,.macWindow .closePane{display:none}
+.inspectorTop .collapseInspector{margin-left:auto;align-self:stretch;padding:4px 6px}
+.collapseInspector:hover{background:var(--bg-hover)}
+.sourceList .restoreInspector{flex:none;margin:6px 10px;gap:8px;min-height:32px}
+@media(width >= 1024px){
+  .frame.macWindow:has(.restoreInspector){grid-template-columns:var(--sidebar-width) minmax(0,1fr)}
+  .sourceList:has(.restoreInspector)~.inspector{display:none}
+}
 .triageBar{background:var(--sys-amber-soft);color:var(--amber);padding:7px 16px;font-size:13px;text-align:left;border-block:1px solid var(--amber-border)}
 @media(width < 1024px){
+  .macWindow .collapseInspector,.macWindow .restoreInspector{display:none}
   .frame.macWindow{grid-template-columns:minmax(0,1fr)}
   .macWindow .agentCenter{grid-column:1}
   .macWindow .agentDesk .mobileJobs,.macWindow .closePane{display:flex}

@@ -61,13 +61,15 @@ export class AgentQueue {
     return new Set(rows.map(row=>String(row.task)))
   }
 
-  /** 按优先级返回各任务队首的回合 UUID 和前序状态。暂停及尚在执行的前序禁止被补充需求越过。 */
+  /** 按优先级返回队首回合及其直接前序的 UUID 和状态。核对凭据只对同一任务内的这一次结果有效。 */
   ready() {
-    return this.db.prepare(`SELECT j.id,r.project,r.task,
-      (SELECT p.state FROM local_projects.agent_runs p WHERE p.task=r.task AND p.seq<r.seq ORDER BY p.seq DESC LIMIT 1) previous
+    return this.db.prepare(`SELECT j.id,r.project,r.task,prior.id previousId,p.state previous
       FROM local_projects.agent_runs r JOIN local_projects.jobs j ON j.seq=r.seq
-      WHERE r.scope=? AND r.state='queued' AND NOT EXISTS(SELECT 1 FROM local_projects.agent_runs p
-        WHERE p.task=r.task AND p.seq<r.seq AND p.state IN ('running','queued','paused'))
+      LEFT JOIN local_projects.agent_runs p ON p.seq=(SELECT max(a.seq) FROM local_projects.agent_runs a
+        WHERE a.scope=r.scope AND a.project=r.project AND a.task=r.task AND a.seq<r.seq)
+      LEFT JOIN local_projects.jobs prior ON prior.seq=p.seq AND prior.scope=r.scope AND prior.project=r.project
+      WHERE r.scope=? AND r.state='queued' AND NOT EXISTS(SELECT 1 FROM local_projects.agent_runs earlier
+        WHERE earlier.task=r.task AND earlier.seq<r.seq AND earlier.state IN ('running','queued','paused'))
       ORDER BY r.priority DESC,r.seq`).all(this.scope)
   }
 

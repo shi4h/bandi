@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
-import {Bell,ChevronRight,Folder,LayoutList,LogOut,MessageSquare,Plus,Search,Users,X} from 'lucide-react'
+import {Bell,ChevronRight,Folder,History,LayoutList,LogOut,MessageSquare,Plus,Search,Users,X} from 'lucide-react'
 import {turnHint,type AgentTask} from '../shared/agent'
 import type {Chat} from '../desktop/records'
 import type {OrgView} from '../shared/org'
@@ -10,7 +10,7 @@ import './workspaceNav.css'
 
 type Scopes=OrgView['scopes']
 type Binding={view:OrgView,busy:boolean,select:(id:string)=>void}
-type SourceList={tasks:AgentTask[];current?:string;open:(task:AgentTask)=>void}
+type SourceList={tasks:AgentTask[];current?:string;open:(task:AgentTask)=>void;history:()=>void}
 export type RenderNav=(binding?:Binding,source?:SourceList)=>ReactNode
 type Props={
   scopes:Scopes,active?:string,busy:boolean,select:(id:string)=>void,query:string
@@ -175,6 +175,8 @@ export function WorkspaceNav(props:Menu) {
             <span className="flex">{chat.title}</span></button>
           {isFirst&&props.showCenter&&!keyword&&<button className={'nav'+(props.center?' active':'')} disabled={busy||!!props.lockedChat}
             onClick={()=>props.showCenter?.(chat.chatId)}><span className="navBadge inbox"><LayoutList/></span><span className="flex">任务中心</span></button>}
+          {isFirst&&props.source&&!keyword&&<button className="nav" disabled={busy} onClick={props.source.history}>
+            <span className="navBadge inbox"><History/></span><span className="flex">Bot 对话记录</span></button>}
           {isFirst&&home&&!keyword&&<>
             <div className="navInbox row">
               <button aria-label="工作总览" className={'nav flex'+(overview?' active':'')} disabled={busy}
