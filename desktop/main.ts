@@ -1,4 +1,6 @@
 import {app,dialog,shell,BrowserWindow,ipcMain,utilityProcess,Notification,Menu,type IpcMainInvokeEvent} from 'electron'
+import {execFile} from 'node:child_process'
+import {existsSync} from 'node:fs'
 import {PersonalDesk} from './personalDesk'
 import {redactSecrets} from './redaction'
 import {deskActions} from '../shared/personalDesk'
@@ -235,6 +237,26 @@ async function intent(event:IpcMainInvokeEvent,raw:unknown) {
     if(typeof __CLI_SETTINGS__!=='boolean'||!__CLI_SETTINGS__)return {requestId:parsed.data.requestId,error:'INVALID_REQUEST'}
     const reply=await ask(parsed.data)
     if(reply.agent?.view)reply.agent.view.notificationFailed=notificationFailed
+    // 仅由主进程执行外部打开，绝对路径在回传渲染进程前必须移除。
+    if(parsed.data.command.kind==='reveal'&&reply.agent) {
+      const location=reply.agent.location
+      delete reply.agent.location
+      if(location&&reply.agent.accepted) {
+        try {
+          check(event)
+          if(parsed.data.command.app==='finder') {
+            if(parsed.data.command.path)shell.showItemInFolder(location)
+            else await shell.openPath(location)
+          } else {
+            const editor=process.platform==='darwin'
+              ?(['Cursor','Visual Studio Code'].find(name=>existsSync(`/Applications/${name}.app`)))
+              :undefined
+            if(editor)execFile('open',['-a',editor,location],()=>void 0)
+            else await shell.openPath(location)
+          }
+        } catch {return {requestId:parsed.data.requestId,agent:{error:'外部打开失败，请检查系统应用设置。'}}}
+      }
+    }
     return reply
   }
   return ask(parsed.data)

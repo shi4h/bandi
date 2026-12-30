@@ -12,6 +12,10 @@
 .boardSearch input::placeholder,.boardComposer input::placeholder{color:var(--dim)}
 .boardSearch:focus-within,.boardComposer:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--pale)}
 .boardTools{gap:3px;flex:none;margin-left:auto}
+.engineHealth{gap:6px;padding:4px 9px;border-radius:999px;font-size:12px;color:var(--ink-secondary);background:var(--bg-card);border:1px solid var(--line);margin-right:6px;white-space:nowrap}
+.engineHealth:hover{border-color:var(--accent-border);color:var(--ink)}
+.engineHealth .healthDot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--amber)}
+.engineHealth.ok .healthDot{background:var(--green)}
 .boardCapacity{font-size:12px;color:var(--ink-secondary);font-variant-numeric:tabular-nums;white-space:nowrap;gap:8px;padding-right:14px;margin-right:5px;border-right:1px solid var(--line)}
 .boardMeter{display:flex;gap:3px}
 .boardMeter i{width:4px;height:13px;border-radius:2px;background:var(--line-strong)}

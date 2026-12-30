@@ -206,7 +206,7 @@ function App() {
     <InboxPage nav={nav()} desk={shell.desk} compare={shell.showBrief}/>{overlay}</div></>
   if(agent&&d&&settings.tools)return <><div className="ambientBg" aria-hidden="true"/><div className="page">
     {header(scope)}<div className="frame macWindow"><AgentBoard theme={theme} toggleTheme={toggleTheme} nav={nav} terminal={shell.terminal} key={d.chatId} workspace={w} tools={settings.tools}
-      onTeam={settings.manage} questions={()=>setQuestions(d.chatId)}/></div>{overlay}</div></>
+      onTeam={settings.manage} onEngines={settings.openSettings} questions={()=>setQuestions(d.chatId)}/></div>{overlay}</div></>
   return <><div className="ambientBg" aria-hidden="true"/><div className={'page'+(collapsed?' collapsed':'')}>
     {header(scope)}
     <div className="frame">{window.organization?nav():<nav className="side col">

@@ -24,6 +24,14 @@ export class LocalProjects {
     return directory(path)
   }
 
+  /** 返回主会话粘贴截图使用的宿主隔离附件目录（string），首次使用时以 0700 权限创建并核实非软链。 */
+  attachmentDir():string {
+    const base=this.managerRoot().path
+    const path=join(base,'attachments')
+    mkdirSync(path,{recursive:true,mode:0o700})
+    return directory(path).path
+  }
+
   /** 只列出 scope（string，个人范围）下 bot（string，任职编号）仍有目录关联的聊天，返回 Chat[]。 */
   list(scope:string,bot:string):Chat[] {
     const rows=this.db.prepare(`SELECT c.id,c.revision,f.path,f.identity FROM local_projects.folders f

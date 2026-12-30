@@ -70,6 +70,26 @@ if(scene==='deliver') {
     cwd:'/demo/server',authorization:{commit:true,push:true},proposal:{body,status:'pending',version:3,role:'development',
       permission:'ask',worktree:false,delivery:{commit:true,push:true,branch:'dev-20261228'}}})
 }
+if(scene==='multiDiff') {
+  const sampleDiff=[
+    'diff --git a/src/login.ts b/src/login.ts',
+    '--- a/src/login.ts',
+    '+++ b/src/login.ts',
+    '@@ -1,2 +1,3 @@',
+    '-export const a=1',
+    '+export const a=2',
+    '+export const b=3',
+    'diff --git a/src/button.css b/src/button.css',
+    '--- a/src/button.css',
+    '+++ b/src/button.css',
+    '@@ -1 +1 @@',
+    '-.btn{color:red}',
+    '+.btn{color:blue}'
+  ].join('\n')
+  last.diff=sampleDiff
+  last.added=3
+  last.removed=2
+}
 if(scene==='verifying') {
   Object.assign(tasks[0],{active:first.id,role:first.role,engine:first.engine})
   Object.assign(first,{state:'running',phase:'测试验证 · Gemini / test-1'})
@@ -288,8 +308,8 @@ function Workbench() {
   const workspace={draft,update,recentProject,data:{chats:listed,...chats[projectPage?1:0],defaultEngine:'Codex'},
     taskCenter:center,setTaskCenter:setCenter,projectPaths:[],agent,changeProject}
   return <div className="page"><div className="frame macWindow">
-    <AgentBoard workspace={workspace} tools={{roles:{},versions:scene==='result'?{Gemini:'mock'}:{}}} theme={theme} terminal={{projects:[]}}
-      onTeam={role=>window.openedRole=role} toggleTheme={()=>setTheme(theme==='light'?'dark':'light')}
+    <AgentBoard workspace={workspace} tools={{choice:scene==='result'?'Gemini':'Codex',roles:{},versions:scene==='result'?{Gemini:'1.2.3'}:{Codex:'0.10.0'}}} theme={theme} terminal={{projects:[]}}
+      onTeam={role=>window.openedRole=role} onEngines={()=>window.openedEngines=true} toggleTheme={()=>setTheme(theme==='light'?'dark':'light')}
       nav={(_,source)=><WorkspaceNav chats={listed} scopes={[]} chatId="home" source={source} showCenter={()=>setCenter(true)}
         changeProject={changeProject}/>}/>
   </div></div>

@@ -1,4 +1,4 @@
-import {contextBridge,ipcRenderer} from 'electron'
+import {contextBridge,ipcRenderer,webUtils} from 'electron'
 import type {LocalBridge} from '../shared/local'
 
 let listening=false
@@ -43,6 +43,9 @@ if(typeof __CLI_SETTINGS__==='boolean'&&__CLI_SETTINGS__){
     const relay=()=>listener()
     ipcRenderer.on('agent-change',relay)
     return ()=>{ipcRenderer.off('agent-change',relay)}
+  }
+  bridge.getFilePath=file=>{
+    try {return webUtils.getPathForFile(file)}catch {return ''}
   }
 }
 const workbench=typeof __WORKBENCH__!=='undefined'&&__WORKBENCH__

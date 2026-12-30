@@ -132,6 +132,7 @@ export interface LocalBridge {
   personalDesk?:(command:import('./personalDesk').DeskCommand)=>Promise<import('./personalDesk').DeskReply>
   onMenuCommand?:(listener:(command:MenuCommand)=>void)=>()=>void
   onAgentChange?:(listener:()=>void)=>()=>void
+  getFilePath?:(file:File)=>string
   tools?:(op:ToolOperation)=>Promise<ToolSettings>
   readonly nativeWindowControls:boolean
   projectRun?:(op:'status'|'begin'|'stop')=>Promise<ProjectStatus>

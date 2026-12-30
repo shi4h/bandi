@@ -1,7 +1,7 @@
 import {applyAuthorization,parseDeliveryRequest} from '../shared/authorization'
 import {policyPending} from '../shared/policy'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowUp,CheckCircle2,ChevronDown,ChevronRight,FileCode2,Folder,GitBranch,ListChecks,PanelRightOpen,Plus,Search,Settings2,Square,X} from 'lucide-react'
+import {ArrowUp,CheckCircle2,ChevronDown,ChevronRight,ClipboardList,ExternalLink,FileCode2,Folder,FolderOpen,GitBranch,Image as ImageIcon,ListChecks,PanelRightOpen,Plus,Search,Settings2,Square,X,Zap} from 'lucide-react'
 import {roleSpecs} from '../shared/roles'
 import {agentRoles,approvalNotices,defaultPolicy,folderRequest,resolveRole,permissions,cliEngines,turnChoice,turnHint,newTaskBody,type AgentCommand,type AgentTask,type AgentPolicy,type AgentStart,type AgentView,type Approval,type Job} from '../shared/agent'
 import type {ToolSettings} from '../shared/local'
@@ -22,12 +22,14 @@ import type {ThemeMode} from './themeMode'
 import {Inspector,type InspectorTab,type TerminalAccess} from './Inspector'
 import {TaskRow,jobStates as states} from './TaskRow'
 import {ProjectSettingsDialog} from './ProjectSettingsDialog'
+import {DeliverDialog} from './DeliverDialog'
 import type {RenderNav} from './WorkspaceNav'
 import logo from './logo.svg'
 import './agent.css'
 
 const mergeKey='oncue.notify.merge'
 const inspectorKey='oncue.inspector.collapsed'
+const fastModeKey='oncue.composer.fastMode'
 /** 读取本机宽窗检查栏折叠偏好（boolean），首次进入默认按需收起，让主对话更宽敞。 */
 function readInspectorCollapsed() {
   try {
@@ -35,13 +37,19 @@ function readInspectorCollapsed() {
     return saved===null?true:saved==='true'
   }catch {return true}
 }
+/** 读取本机快速直跑偏好（boolean），默认 false（先出方案）。 */
+function readFastMode() {
+  try {return localStorage.getItem(fastModeKey)==='true'}catch {return false}
+}
 /** 读取本机提示合并开关 boolean，存储不可用时默认开启。 */
 function readMerge() {
   try {return localStorage.getItem(mergeKey)!=='false'}catch {return true}
 }
 
 type Appearance={theme?:ThemeMode;toggleTheme?:()=>void}
-type AgentProps=Appearance&{nav:RenderNav;terminal:TerminalAccess;workspace:Workspace;tools:ToolSettings;questions:()=>void;onTeam?:(role?:keyof typeof agentRoles)=>void}
+type AgentProps=Appearance&{nav:RenderNav;terminal:TerminalAccess;workspace:Workspace;tools:ToolSettings;questions:()=>void;onTeam?:(role?:keyof typeof agentRoles)=>void;onEngines?:()=>void}
+type TaskToast={id:string;task:AgentTask;projectName:string;status:string;detail:string}
+type ImageAttachment={path:string;name:string;preview:string}
 const {lead,owner,...selectableRoles}=agentRoles
 const options={auto:'自动分工',...selectableRoles}
 const confirmWords=/^(?:确认|确认执行|同意|好|好的|可以|行|开始|开始吧|按这个做|按方案执行|就这么办|执行吧|ok|yes)[。！!~\s]*$/i
@@ -116,7 +124,7 @@ function TaskList({tasks,names,current,open,expanded=false}:{tasks:AgentTask[];n
 }
 
 /** 返回项目与主会话执行界面。nav（RenderNav）提供项目导航，terminal（TerminalAccess）提供受权终端入口。workspace 为当前绑定，tools 为本机设置，questions 切回原资料问答。 */
-export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggleTheme,onTeam}:AgentProps) {
+export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggleTheme,onTeam,onEngines}:AgentProps) {
   const d=w.data!,draft=w.draft!
   const jump=d.project?undefined:w.boardJump?.current
   const [board,setBoard]=useState<BoardView>(jump?.view??'chat')
@@ -134,6 +142,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const [error,setError]=useState('')
   const [config,setConfig]=useState(false)
   const [merge,changeMerge]=useState(readMerge)
+  const [fastMode,setFastMode]=useState(readFastMode)
+  const [deliverTarget,setDeliverTarget]=useState<AgentTask>()
+  const [toasts,setToasts]=useState<TaskToast[]>([])
+  const seenTasks=useRef<Map<string,string>|null>(null)
+  const [dragging,setDragging]=useState(false)
+  const [attachments,setAttachments]=useState<ImageAttachment[]>([])
   const [collapsed,setCollapsed]=useState(readInspectorCollapsed)
   const [inspectorTab,setInspectorTab]=useState<{tab:InspectorTab;seq:number}>()
   /** 用 value（boolean）设置宽窗折叠状态，焦点跟随开关移动，窄窗抽屉独立控制。 */
@@ -311,10 +325,33 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   useLayoutEffect(()=>{setTurnPermission(undefined)},[target,continuing?.id])
   useLayoutEffect(()=>{refer(undefined);toggleTree(false)},[selected])
   // 在已有草稿上主动改选执行项目时，优先采用本次选择，直至发送或清空。
-  useLayoutEffect(()=>{if(!draft.body.trim())pinDraft(false)},[draft.body])
+  useLayoutEffect(()=>{if(!draft.body.trim()){pinDraft(false);setAttachments([])}},[draft.body])
   useLayoutEffect(()=>{
     if(feed.current&&follow.current)feed.current.scrollTop=feed.current.scrollHeight
   },[view,summary,receipt])
+  // 监听后台非聚焦任务的状态完成/卡审批跃迁，弹出非侵入轻提示。
+  useEffect(()=>{
+    if(!tasks.length)return
+    const prev=seenTasks.current
+    const nextMap=new Map(tasks.map(task=>[task.id,task.status]))
+    seenTasks.current=nextMap
+    if(!prev)return
+    const arrived:TaskToast[]=[]
+    for(const task of tasks) {
+      const beforeStatus=prev.get(task.id)
+      if((beforeStatus==='执行中'||beforeStatus==='排队中')&&['待验收','待确认','失败','待处理','待核实'].includes(task.status)&&(board!=='chat'||focus!==task.id)) {
+        const p=choices.get(task.project)
+        const projectName=p?projectLabel(p):'项目'
+        const diff=task.added!==undefined||task.removed!==undefined?` (+${task.added??0} −${task.removed??0})`:''
+        arrived.push({id:task.id+':'+Date.now(),task,projectName,status:task.status,detail:(task.displayTitle??task.title)+diff})
+      }
+    }
+    if(!arrived.length)return
+    setToasts(current=>[...arrived,...current.filter(item=>!arrived.some(a=>a.task.id===item.task.id))].slice(0,2))
+    const ids=new Set(arrived.map(item=>item.id))
+    const timer=setTimeout(()=>setToasts(current=>current.filter(item=>!ids.has(item.id))),8000)
+    return ()=>clearTimeout(timer)
+  },[tasks])
   /** 刷新操作结果。command 为任务或偏好指令，返回 Promise<boolean>，失败时保留编辑状态。 */
   async function perform(command:Parameters<Workspace['agent']>[0]) {
     if(command.kind==='stop')setStopping(command.job)
@@ -384,7 +421,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     // 可见列表只决定是否建议推断文字归属。即便只显示一个回合，宿主也会按 unfocused 核对所有撤销候选。
     const checkOthers=unfocused&&(!active?.taskId||tasks.some(task=>task.project===selected&&!task.closed&&task.id!==active.taskId))
     const command:AgentStart={kind:'start',role,project:path?'draft':manager?'manager':selected,engine,worktree:!manager&&worktree,
-      unfocused:unfocused||undefined,plan:!d.project||undefined,manual:!d.project&&pinned||undefined,
+      unfocused:unfocused||undefined,plan:!d.project&&(!fastMode||!!delivery)||undefined,manual:!d.project&&pinned||undefined,
       tree:autoDelivery?tree?.tree:targetTree,taskId:manager||path||autoDelivery?undefined:continuing?.id,
       expected:focus&&!creating&&!manager&&!folder?focused?.latest:undefined,
       deliveryFor:manager?undefined:deliveryFor,reopen:continuing?.closed?continuing.latest:undefined,fresh,reference:reference?.project,
@@ -426,6 +463,71 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     const result=await w.agent({kind:'file',project:id,tree:job?.tree,path:relative.startsWith(cwd+'/')?relative.slice(cwd.length+1):relative})
     if(result.file!==undefined)setPreview({path,source:result.file})
     else setError(result.error??'文件不可读。')
+  }
+  /** 调用宿主安全外部打开：支持在编辑器或 Finder 打开当前项目、工作树或单文件。 */
+  async function reveal(app:'finder'|'editor',targetPath?:string,job?:Job) {
+    const targetProject=job?.project??selected
+    if(!targetProject||targetProject==='manager')return
+    const cleanPath=targetPath?.replace(/:\d+(?::\d+)?$|#L\d+$/,'').replace(/^\.\//,'')
+    const result=await w.agent({kind:'reveal',project:targetProject,tree:job?.tree??tree?.tree,path:cleanPath||undefined,app})
+    if(result.error)setError(result.error)
+  }
+  /** 处理拖放文件或文件夹：项目内转为相对路径，项目外保留完整路径。 */
+  function handleDrop(event:React.DragEvent) {
+    event.preventDefault()
+    setDragging(false)
+    if(locked)return
+    const root=project?.project?.path
+    const paths:string[]=[]
+    for(const item of Array.from(event.dataTransfer.files)) {
+      const raw=window.bandi.getFilePath?.(item)??''
+      if(!raw)continue
+      if(root&&raw.startsWith(root+'/'))paths.push(raw.slice(root.length+1))
+      else paths.push(/\s/.test(raw)?`"${raw}"`:raw)
+    }
+    if(!paths.length) {
+      const text=event.dataTransfer.getData('text/plain').trim()
+      if(text)paths.push(text)
+    }
+    if(!paths.length)return
+    const addition=paths.join(' ')
+    const next=(draft.body?(draft.body.endsWith(' ')||draft.body.endsWith('\n')?draft.body:draft.body+' '):'')+addition+' '
+    if(next.length<=64000)w.update({body:next})
+    editor.current?.focus()
+  }
+  /** 处理剪贴板粘贴截图：上传至宿主隔离目录并附带路径标签，方便多模态 CLI 直接读取。 */
+  function handlePaste(event:React.ClipboardEvent<HTMLTextAreaElement>) {
+    if(locked)return
+    const items=Array.from(event.clipboardData?.items??[])
+    const imageItem=items.find(item=>['image/png','image/jpeg','image/webp'].includes(item.type))
+    if(!imageItem)return
+    const blob=imageItem.getAsFile()
+    if(!blob)return
+    event.preventDefault()
+    const mime=imageItem.type as 'image/png'|'image/jpeg'|'image/webp'
+    const reader=new FileReader()
+    reader.onload=async()=>{
+      const dataUrl=typeof reader.result==='string'?reader.result:''
+      const comma=dataUrl.indexOf(',')
+      if(comma<0)return
+      const data=dataUrl.slice(comma+1)
+      const result=await w.agent({kind:'attachImage',mime,data})
+      if(result.error||!result.attachment){setError(result.error??'截图粘贴失败，请重试。');return}
+      const {path:savedPath,name}=result.attachment
+      setAttachments(prev=>[...prev,{path:savedPath,name,preview:dataUrl}])
+      const tag=`[截图附件: ${savedPath}]`
+      const base=current.current.draft?.body??''
+      const next=(base?base+'\n':'')+tag
+      if(next.length<=64000)w.update({body:next})
+    }
+    reader.readAsDataURL(blob)
+  }
+  /** 移除已粘贴的截图附件并同步从草稿中删除对应路径标记。 */
+  function removeAttachment(targetPath:string) {
+    setAttachments(prev=>prev.filter(item=>item.path!==targetPath))
+    const tag=`[截图附件: ${targetPath}]`
+    const next=draft.body.replace('\n'+tag,'').replace(tag,'').trimStart()
+    if(next!==draft.body)w.update({body:next})
   }
   /** 将 body（问题正文）放入当前输入框，用户再次发送前不执行。 */
   function fill(body:string) {
@@ -594,7 +696,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const running=view?.running??view?.busy.length
   if(board!=='chat'&&!d.project)return <>{commands}{navigation}
     <TaskBoard key={board} view={board} tasks={tasks} jobs={jobs} names={choices} running={running}
-      theme={theme} toggleTheme={toggleTheme} project={boardProject} onProject={setBoardProject}
+      theme={theme} toggleTheme={toggleTheme} tools={tools} onEngines={onEngines??(()=>onTeam?.())}
+      project={boardProject} onProject={setBoardProject}
       open={openTask} locate={(job,approval)=>{resume(job);setDestination({job,approval})}} perform={perform}
       onChat={()=>switchBoard('chat',boardProject)} showNav={()=>showSources(true)}
       create={()=>{switchBoard('chat',boardProject);newSession(true)}}
@@ -616,6 +719,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const sidebar=<><div className="tabs spread"><b className="on">任务与项目</b></div>
     <div className="details"><section className="detailCard">
       {!d.project&&<><h3>OnCue 总管</h3><p>{projects.length} 个项目 · {runningCount} 项执行中 · {approvalCount} 项待确认</p>
+        {!!view?.tokens&&<p className="small">累计用量 · {view.tokens.toLocaleString()} tokens</p>}
         <button className="link" onClick={()=>{openTask();setSummary('任务进度')}}>查看全部项目进度</button></>}
       {!manager&&<><h3>执行目录</h3><b className="row"><Folder/>{header}</b></>}
       <p className="explain projectPath" title={directory}><bdi dir="ltr">{directory}</bdi></p>
@@ -659,7 +763,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           <span>{header}</span>{changedPermission&&<small>{permissions[effective]}</small>}<ChevronDown size={12}/>
         </button>:<span className="tag">{d.project?'项目智能体':'总管'}</span>}
       </div>
-      <div className="row"><BoardTools running={running} theme={theme} toggleTheme={toggleTheme}/>{!d.project&&<button className="topAction row" onClick={createTask}>＋ 新任务</button>}
+      <div className="row"><BoardTools running={running} theme={theme} toggleTheme={toggleTheme} tools={tools} onEngines={onEngines??(()=>onTeam?.())}/>{!d.project&&<button className="topAction row" onClick={createTask}>＋ 新任务</button>}
         <button className="boardIcon" aria-label="命令面板" title="搜索项目、任务或命令 (⌘K)" onClick={()=>showPalette(true)}><Search size={16}/></button>
         {selected&&<button className="topAction row" onClick={()=>setConfig(true)} disabled={!policy}><Settings2/>项目设置</button>}
         {collapsed&&<button className="restoreInspector row topAction" aria-label="展开任务检查栏" aria-controls="task-inspector" aria-expanded={false}
@@ -681,6 +785,10 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           <div className="spread">本轮权限{permissionButton}</div>
           {policy&&permission!==effective&&<small>项目限制为{permissions[effective]}</small>}
           {treeOption}
+          {selected&&<div className="row turnRevealRow">
+            <button type="button" className="link row" onClick={()=>void reveal('editor')}><ExternalLink size={13}/>编辑器打开</button>
+            <button type="button" className="link row" onClick={()=>void reveal('finder')}><FolderOpen size={13}/>Finder 打开</button>
+          </div>}
         </>}
       </div>}
       {!!notices.length&&<button className="triageBar" onClick={()=>locate(notices[0].job,notices[0].approval)}>待你确认 {notices.length} 项</button>}
@@ -699,7 +807,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
               latest={!!task} file={path=>void file(job.project,path,job)}
               perform={perform} manage={manage} openSource={openSource} fileGrant={view?.fileGrants?.[job.id]}
               inspectDiff={job.diff?()=>{resume(job);openInspector('差异')}:undefined}
-              commit={canCommit?()=>{openTask(task);fill('提交刚才修改的代码')}:undefined}
+              commit={canCommit?()=>setDeliverTarget(task):undefined}
               finish={canFinish?async()=>{
                 if(await perform({kind:'finish',project:task.project,taskId:task.id,latest:task.latest,closed:true}))openTask()
               }:undefined}
@@ -737,8 +845,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
         {!d.project&&<div className="agentHint taskContext" aria-label="当前任务">
           {focused&&<button className="link" onClick={()=>openTask()}>全部记录</button>}
           {currentTask?<><i className="repoDot" style={{background:projectTone(currentTask.project)}}/><strong title={currentTask.title}>{currentTitle.length>24?currentTitle.slice(0,24)+'…':currentTitle}</strong><span className="taskStatusTag">{currentTask.consultation?'咨询':currentTask.status}</span>
-            {!active&&!currentTask.pending&&!currentTask.proposal&&!draft.body&&!stoppedDelivery&&!!(currentTask.added||currentTask.removed)&&
-              <button className="link" title="填入提交指令，发送后自动预检" onClick={()=>{openTask(currentTask);fill('提交刚才修改的代码')}}>提交代码</button>}
+            {!active&&!currentTask.pending&&!currentTask.proposal&&!stoppedDelivery&&!!(currentTask.added||currentTask.removed)&&
+              <button className="link" title="打开受控交付确认，保留当前草稿" onClick={()=>setDeliverTarget(currentTask)}>提交代码</button>}
             {!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
               if(await perform({kind:'finish',project:currentTask.project,taskId:currentTask.id,latest:currentTask.latest,closed:!currentTask.closed})) {
                 if(currentTask.closed)openTask(currentTask)
@@ -747,6 +855,13 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             }}>{currentTask.closed?'重新打开':'标记完成'}</button>}
             <button className="link row" title="开启一项新任务" onClick={createTask}><Plus size={12}/>新任务</button></>:!manager&&<strong>新任务 · {header}</strong>}
           {fresh&&<button className="link" onClick={()=>newSession(false)}>取消新建</button>}
+          <button type="button" className={'modeChip row'+(fastMode?' fast':'')} aria-pressed={fastMode}
+            title={fastMode?'快速直跑：新任务跳过方案确认直接执行（提交推送仍走受控预检）':'先出方案：改动任务先拟定方案，确认后再执行'}
+            onClick={()=>{
+              const next=!fastMode
+              setFastMode(next)
+              try {localStorage.setItem(fastModeKey,String(next))}catch { /* 当前会话生效 */ }
+            }}>{fastMode?<><Zap size={12}/>快速直跑</>:<><ClipboardList size={12}/>先出方案</>}</button>
         </div>}
         {quickConfirmProposal&&pendingProposalJob?.taskId&&pendingProposalJob.proposal&&<div className="agentHint quickConfirmBar spread" role="status">
           <span>检测到待确认{pendingProposalJob.proposal.delivery?'交付':'方案'} v{pendingProposalJob.proposal.version}，可直接点击确认：</span>
@@ -780,11 +895,21 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
         {creating&&active&&policy?.parallel&&!worktree&&!d.project&&<div className="agentHint">当前目录忙，Git 项目将从 HEAD 创建独立分支和工作树。</div>}
         {error&&<div className="agentHint warm spread" role="alert">{error}<button onClick={()=>setError('')}><X/></button></div>}
         {w.dirty&&!w.error&&w.reason==='草稿尚未保存'&&<p className="agentHint warm" role="alert">{w.reason}</p>}
-        <div className={d.project?'compose':'compose mainCompose'}>
+        {!!attachments.length&&<div className="agentHint attachmentBar row" aria-label="已附加截图">
+          {attachments.map(item=><span key={item.path} className="attachmentChip row">
+            <img src={item.preview} alt={item.name}/><span><ImageIcon size={12}/>{item.name}</span>
+            <button type="button" aria-label={'移除截图 '+item.name} onClick={()=>removeAttachment(item.path)}><X size={12}/></button>
+          </span>)}
+        </div>}
+        <div className={(d.project?'compose':'compose mainCompose')+(dragging?' dragging':'')}
+          onDragOver={event=>{event.preventDefault();if(!locked)setDragging(true)}}
+          onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node))setDragging(false)}}
+          onDrop={handleDrop}>
           {!d.project&&<RoleAvatar role={focused?.role??'总管'} size={29}/>}
           <textarea ref={editor} aria-label="草稿" maxLength={64000} readOnly={locked}
             {...(d.project?{value:draft.body,onChange:(e:React.ChangeEvent<HTMLTextAreaElement>)=>w.update({body:e.target.value})}:picker.field)}
-            placeholder={d.project?'描述要完成的工作，或输入 /compact 压缩 Codex 上下文…':continuing?.closed?'发送后重新打开并继续这项任务…':continuing?'补充这项任务的要求…':'告诉总管你想做什么…'}
+            placeholder={d.project?'描述要完成的工作，或输入 /compact 压缩 Codex 上下文…':continuing?.closed?'发送后重新打开并继续这项任务…':continuing?'补充这项任务的要求（可拖入文件或粘贴截图）…':'告诉总管你想做什么（可拖入文件或粘贴截图）…'}
+            onPaste={handlePaste}
             onKeyDown={event=>{
               if(picker.handleKey(event))return
               if(event.key!=='Enter'||event.nativeEvent.isComposing||event.keyCode===229||event.shiftKey||event.metaKey||event.ctrlKey)return
@@ -812,8 +937,34 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     </main>
     <Inspector key={focus??selected} job={inspectedJob}
       file={inspectedJob?path=>void file(inspectedJob.project,path,inspectedJob):undefined}
+      onReveal={(selected&&!manager)||inspectedJob?(app,filePath)=>void reveal(app,filePath,inspectedJob):undefined}
       preferredTab={inspectorTab}
       terminal={terminal} details={sidebar} collapse={()=>collapseInspector(true)} close={drawer?()=>showDrawer(false):undefined}/>
+    {!!toasts.length&&<div className="taskToasts col" aria-live="polite" aria-label="后台任务通知">
+      {toasts.map(item=><div key={item.id} className="taskToast row">
+        <i className="repoDot" style={{background:projectTone(item.task.project)}}/>
+        <div className="flex">
+          <b>{item.projectName} · {item.status}</b>
+          <small>{item.detail}</small>
+        </div>
+        <button type="button" className="btn primary" onClick={()=>{
+          setToasts(prev=>prev.filter(row=>row.id!==item.id))
+          openTask(item.task)
+        }}>{item.status==='待确认'?'立即处理':'立即查看'}</button>
+        <button type="button" className="center" aria-label="关闭通知" onClick={()=>setToasts(prev=>prev.filter(row=>row.id!==item.id))}><X size={14}/></button>
+      </div>)}
+    </div>}
+    {deliverTarget&&<DeliverDialog task={deliverTarget}
+      projectName={localName(deliverTarget.project,choices.get(deliverTarget.project)?.title??'项目')}
+      hasDraft={!!draft.body.trim()}
+      close={()=>setDeliverTarget(undefined)}
+      onFillDraft={()=>{openTask(deliverTarget);fill('提交刚才修改的代码')}}
+      onSubmit={async opts=>{
+        const ok=await perform({kind:'deliver',project:deliverTarget.project,taskId:deliverTarget.id,
+          latest:deliverTarget.latest,push:opts.push,branch:opts.branch})
+        if(ok)openTask(deliverTarget)
+        return ok
+      }}/>}
     {config&&policy&&<ProjectSettingsDialog tools={tools} merge={merge} setMerge={value=>{
       changeMerge(value)
       try {localStorage.setItem(mergeKey,String(value))}catch { /* 只读环境仅在当前工作台生效。 */ }

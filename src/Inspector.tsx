@@ -1,7 +1,8 @@
 import {useEffect,useState,type ReactNode} from 'react'
-import {PanelRightClose} from 'lucide-react'
+import {ExternalLink,FolderOpen,PanelRightClose} from 'lucide-react'
 import {agentRoles,verificationStepPrefix,type Job} from '../shared/agent'
-import {CodeBlock,MessageBody} from './MessageBody'
+import {MessageBody} from './MessageBody'
+import {DiffViewer} from './DiffViewer'
 import './inspector.css'
 
 export type TerminalAccess={projects:{id:string;name:string}[];open:(id:string)=>void}
@@ -9,7 +10,7 @@ export type InspectorTab='差异'|'成果'|'终端'|'复核'|'任务'
 
 /** 以 job（可选 Job）渲染检查栏，details（ReactNode）保留任务操作，terminal（TerminalAccess）只列宿主授权项目。
  * collapse（无参回调）折叠宽窗检查栏，close（可选无参回调）关闭窄窗抽屉，返回 React 元素。 */
-export function Inspector({job,details,terminal,file,preferredTab,collapse,close}:{job?:Job;details:ReactNode;terminal:TerminalAccess;file?:(path:string)=>void;preferredTab?:{tab:InspectorTab;seq:number};collapse:()=>void;close?:()=>void}) {
+export function Inspector({job,details,terminal,file,onReveal,preferredTab,collapse,close}:{job?:Job;details:ReactNode;terminal:TerminalAccess;file?:(path:string)=>void;onReveal?:(app:'finder'|'editor',path?:string)=>void;preferredTab?:{tab:InspectorTab;seq:number};collapse:()=>void;close?:()=>void}) {
   const tabs:InspectorTab[]=terminal.projects.length?['差异','成果','终端','复核','任务']:['差异','成果','复核','任务']
   const [tab,select]=useState<InspectorTab>(()=>(job?.diff?'差异':job?.output?'成果':'差异'))
   useEffect(()=>{
@@ -28,12 +29,16 @@ export function Inspector({job,details,terminal,file,preferredTab,collapse,close
   return <aside id="task-inspector" className="inspector agentAside col" aria-label="任务检查栏">
     <div className="inspectorTop row" role="group" aria-label="检查内容">
       {tabs.map(name=><button key={name} aria-pressed={activeTab===name} onClick={()=>select(name)}>{name}</button>)}
+      {onReveal&&<>
+        <button className="boardIcon" title="在编辑器中打开当前项目" aria-label="在编辑器中打开项目" onClick={()=>onReveal('editor')}><ExternalLink size={14}/></button>
+        <button className="boardIcon" title="在 Finder 中打开当前项目" aria-label="在 Finder 中打开项目" onClick={()=>onReveal('finder')}><FolderOpen size={14}/></button>
+      </>}
       <button className="collapseInspector center" title="收起任务检查栏" aria-expanded={true}
         aria-controls="task-inspector" onClick={collapse}><PanelRightClose/></button>
       {close&&<button className="closePane" onClick={close}>关闭任务</button>}
     </div>
     <div className="inspectorBody" key={activeTab}>
-      {activeTab==='差异'&&(job?.diff?<CodeBlock source={job.diff} lang="diff"/>:<p className="mute">当前回合暂无代码差异</p>)}
+      {activeTab==='差异'&&(job?.diff?<DiffViewer source={job.diff} onReveal={onReveal?(path,app)=>onReveal(app,path):undefined}/>:<p className="mute">当前回合暂无代码差异</p>)}
       {activeTab==='成果'&&(job?.output?<MessageBody text={job.output} file={job.manager?undefined:file}/>:<p className="mute">暂无成果</p>)}
       {activeTab==='终端'&&(terminal.projects.length?<><h3>选择组织项目</h3>
         {terminal.projects.map(project=><button key={project.id} className="jobLink" onClick={()=>terminal.open(project.id)}>

@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {CheckCircle2,RefreshCw,RotateCcw,Settings2,Terminal,X} from 'lucide-react'
+import {CheckCircle2,RefreshCw,RotateCcw,Settings2,Sparkles,Terminal,X,Zap} from 'lucide-react'
 import {cliEngines,roleSettings,type RoleSettings,type ToolSettings,type ToolOperation} from '../shared/local'
 import {ownerRoute} from '../shared/policy'
 import {agentRoles} from '../shared/agent'
@@ -24,11 +24,33 @@ const modelSuggestions:Record<string,string[]>={
 type Routes=NonNullable<AgentPolicy['roles']>
 type RoutingProps={value:Routes;tools:ToolSettings;change:(value:Routes)=>void;disabled?:boolean;project?:boolean;editPrompt?:(role:AgentRole)=>void}
 
+/** 按本机已检测客户端生成快捷分工预设。fast 为省钱提速档，strong 为全强攻坚档，reset 为全部跟随默认。 */
+function buildRolePreset(tools:ToolSettings,mode:'fast'|'strong'|'reset'):Routes {
+  const empty={engine:'' as const,model:''}
+  if(mode==='reset')return {development:empty,review:empty}
+  const has=(name:typeof cliEngines[number])=>!!tools.versions[name]
+  const strongEngine:''|typeof cliEngines[number]=has('Codex')?'Codex':has('Gemini')?'Gemini':has('Antigravity')?'Antigravity':''
+  const fastEngine:''|typeof cliEngines[number]=has('Gemini')?'Gemini':has('Antigravity')?'Antigravity':has('Codex')?'Codex':''
+  const strongModel=strongEngine==='Codex'?'gpt-5.4':strongEngine==='Gemini'?'gemini-2.5-pro':''
+  const fastModel=fastEngine==='Gemini'?'gemini-2.5-flash':fastEngine==='Codex'?'gpt-5.2':''
+  const strongRoute=strongEngine?{engine:strongEngine,model:strongModel}:empty
+  const fastRoute=fastEngine?{engine:fastEngine,model:fastModel}:empty
+  if(mode==='fast')return {
+    lead:fastRoute,owner:fastRoute,analysis:fastRoute,docs:fastRoute,test:fastRoute,
+    development:strongRoute,review:strongRoute,architect:strongRoute,release:fastRoute
+  }
+  return {
+    lead:strongRoute,owner:strongRoute,analysis:strongRoute,docs:strongRoute,test:strongRoute,
+    development:strongRoute,review:strongRoute,architect:strongRoute,release:strongRoute
+  }
+}
+
 /** 渲染角色分工。value（Routes）为分工，tools（ToolSettings）为客户端，change 回写编辑副本，
  * disabled 和 project（可选 boolean）控制锁定和项目范围，editPrompt（可选回调）打开本机成员设置。 */
 export function RoleRoutes({value,tools,change,disabled,project=false,editPrompt}:RoutingProps) {
   const hasExtra=extraRoles.some(role=>!!value[role]?.engine||!!value[role]?.model)
   const [showExtra,setShowExtra]=useState(hasExtra)
+  const anyLocal=cliEngines.some(name=>!!tools.versions[name])
   const renderRole=(role:AgentRole)=>{
     const route=value[role]??{engine:'',model:''},label=agentRoles[role]
     const inherited=project?(role==='owner'?ownerRoute({lead:value.lead},tools.roles):tools.roles[role]):undefined
@@ -58,6 +80,15 @@ export function RoleRoutes({value,tools,change,disabled,project=false,editPrompt
     </section>
   }
   return <>
+    {!project&&<div className="rolePresets row" role="group" aria-label="快捷分工预设">
+      <small>快捷预设</small>
+      <button type="button" className="btn" disabled={disabled||!anyLocal} onClick={()=>change(buildRolePreset(tools,'fast'))}>
+        <Zap size={13}/>省钱提速档</button>
+      <button type="button" className="btn" disabled={disabled||!anyLocal} onClick={()=>change(buildRolePreset(tools,'strong'))}>
+        <Sparkles size={13}/>全强攻坚档</button>
+      <button type="button" className="link" disabled={disabled} onClick={()=>change(buildRolePreset(tools,'reset'))}>
+        <RotateCcw size={13}/>全部跟随默认</button>
+    </div>}
     {Object.entries(modelSuggestions).map(([engine,items])=><datalist key={engine} id={'models-'+engine}>
       {items.map(model=><option key={model} value={model}/>)}
     </datalist>)}
@@ -224,5 +255,5 @@ export function useEngineSettings(w:Workspace) {
       return true
     }}/>}
   </>
-  return {tools,button,panel,manage}
+  return {tools,button,panel,manage,openSettings:()=>open(false)}
 }

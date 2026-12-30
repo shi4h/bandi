@@ -1,6 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {ArrowLeft,Check,ChevronRight,CircleCheck,CircleDashed,Clock3,Columns3,Inbox,List,Menu,Moon,Pause,Play,Plus,Search,Sun} from 'lucide-react'
 import type {AgentCommand,AgentTask,Approval,Job} from '../shared/agent'
+import {cliEngines,type ToolSettings} from '../shared/local'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {boardTasks,projectTone,taskElapsed,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
 import {deliveryStopped} from './TaskReport'
@@ -9,7 +10,7 @@ import type {ThemeMode} from './themeMode'
 import './taskBoard.css'
 
 export type {BoardView} from './boardTasks'
-type Tools={running?:number;theme?:ThemeMode;toggleTheme?:()=>void}
+type Tools={running?:number;theme?:ThemeMode;toggleTheme?:()=>void;tools?:ToolSettings;onEngines?:()=>void}
 type Props=Tools&{
   view:Exclude<BoardView,'chat'>;tasks:AgentTask[];jobs:Job[];names:ReturnType<typeof projectChoices>
   project?:string;onProject:(project:string)=>void;open:(task:AgentTask)=>void;locate:(job:Job,approval:Approval)=>void
@@ -28,16 +29,26 @@ function readReduced() {
 }
 
 /** 展示 running（可选 number，宿主全局活动数）、theme（可选 ThemeMode）与 toggleTheme（可选切换回调）。返回顶栏工具。 */
-export function BoardTools({running,theme,toggleTheme}:Tools) {
+export function BoardTools({running,theme,toggleTheme,tools,onEngines}:Tools) {
   const [reduced,setReduced]=useState(readReduced)
   const motionLabel=reduced?'启用动效':'精简动效'
   const themeLabel=theme==='light'?'切换深色':'切换浅色'
+  const readyEngines=tools?cliEngines.filter(name=>!!tools.versions[name]):[]
+  const activeReady=!!tools&&(tools.choice==='relay'?false:!!tools.versions[tools.choice])
+  const healthLabel=tools?(tools.choice==='relay'?'中转模式':activeReady?`${tools.choice} 就绪`:`${tools.choice} 未就绪`):''
+  const healthTitle=tools?(readyEngines.length
+    ?`已就绪客户端：${readyEngines.map(n=>`${n} v${tools.versions[n]}`).join(' · ')}（点击管理或重检）`
+    :'未检测到可用本机 CLI 客户端，点击打开引擎设置'):''
   /** 切换窗口动效并保存本机偏好。存储只读时仍立即生效。 */
   function toggleMotion() {
     setReduced(!reduced)
     try {localStorage.setItem(motionKey,String(!reduced))}catch { /* 当前页内生效 */ }
   }
   return <div className="boardTools row" data-reduced={reduced}>
+    {tools&&<button type="button" className={'engineHealth row'+(activeReady?' ok':' warn')} aria-label={'引擎状态：'+healthLabel}
+      title={healthTitle} onClick={onEngines}>
+      <i className="healthDot" aria-hidden="true"/><span>{healthLabel}</span>
+    </button>}
     <span className="boardCapacity row" title="全部项目的运行名额">
       <span className="boardMeter" aria-hidden="true">{Array.from({length:capacity},(_,i)=><i key={i} data-active={i<(running??0)}/>)}</span>
       {running??'–'} / {capacity} 运行中
@@ -244,7 +255,7 @@ export function TaskBoard(props:Props) {
       <h2>{views[view]}</h2>
       <label className="boardSearch row"><Search/><input aria-label="搜索任务" placeholder="搜索任务或成员" type="search" value={search}
         onChange={event=>setSearch(event.target.value)}/></label>
-      <BoardTools running={props.running} theme={props.theme} toggleTheme={props.toggleTheme}/>
+      <BoardTools running={props.running} theme={props.theme} toggleTheme={props.toggleTheme} tools={props.tools} onEngines={props.onEngines}/>
       <button className="btn primary boardCreate" aria-label="新建任务" onClick={create}><Plus/><span>新建任务</span></button>
     </header>
     {props.notice}

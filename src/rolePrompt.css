@@ -1,4 +1,8 @@
 .engineSettings.rolePromptEditor{color:var(--ink);overflow-wrap:anywhere}
+.rolePresets{gap:6px;flex-wrap:wrap;align-items:center;padding:8px 10px;margin:10px 0 12px;border-radius:10px;background:var(--bg-card-subtle);border:1px solid var(--line)}
+.rolePresets small{color:var(--ink-secondary);font-size:12px;margin-right:2px}
+.rolePresets .btn{display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:4px 9px}
+.rolePresets .link{display:inline-flex;align-items:center;gap:4px;font-size:12px;margin-left:auto}
 .rolePromptEditor::backdrop{background:var(--bg-backdrop);backdrop-filter:blur(4px)}
 .rolePromptEditor h2 .roleAvatar{flex-shrink:0}
 .rolePromptEditor section{margin:18px 0;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--bg-card-subtle)}

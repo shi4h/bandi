@@ -2,7 +2,8 @@ import {clip,display,observeRiskFiles,redactContext,redactGit,redactJobRisk,reda
 import {executionPolicySnapshot,ownerRoute,policyDifferences,policyPending} from '../shared/policy'
 import {ProjectMemory} from './projectMemory'
 import {randomUUID} from 'node:crypto'
-import {sep} from 'node:path'
+import {writeFileSync} from 'node:fs'
+import {join,sep} from 'node:path'
 import {digest} from './checkoutGitScope'
 import {flowCandidates,flowPrompt,flowProposal,stepRoot,workspaceVersion} from './ownerFlow'
 import {flowBinding,type FlowStep} from '../shared/ownerFlow'
@@ -34,7 +35,7 @@ import {buildPhaseBase,renderRecent} from './contextPrompt'
 import {appendAuthorization,ensureAuthLedger,recheckAuthorization,refreshAuthorization,restrictJob} from './authLedger'
 import {AgentQueue,retryableStates,type RunSpec} from './agentQueue'
 import {queryJobPage} from './agentHistory'
-import {readCheckoutTextSync} from './checkoutFiles'
+import {readCheckoutTextSync,resolveCheckoutItem} from './checkoutFiles'
 import {projectContext} from './projectContext'
 import {atomic} from './queueRecords'
 import {managerPlan,managerPrompt,projectReply,projectDispatch,projectRouting,type RoutedBrief,routeFallback,routingPrompt,routingTarget,serializeRouting} from './managerPlan'
@@ -711,6 +712,50 @@ export class AgentManager {
         checkedRoot(root)
         return {file:text}
       }
+      if(cmd.kind==='reveal') {
+        const root=this.checkout(state,cmd.project,cmd.tree)
+        const base=checkedRoot(root)
+        const location=cmd.path?resolveCheckoutItem(base,cmd.path):base
+        checkedRoot(root)
+        return {accepted:true,location}
+      }
+      if(cmd.kind==='attachImage') {
+        const dir=this.records.projects?.attachmentDir()
+        if(!dir)throw Error('当前模式不支持图片附件。')
+        const bytes=Buffer.from(cmd.data,'base64')
+        if(!bytes.length||bytes.length>10*1024*1024)throw Error('图片大小超过 10 MB 限制。')
+        const valid=cmd.mime==='image/png'
+          ?bytes.length>=8&&bytes[0]===0x89&&bytes[1]===0x50&&bytes[2]===0x4e&&bytes[3]===0x47&&bytes[4]===0x0d&&bytes[5]===0x0a&&bytes[6]===0x1a&&bytes[7]===0x0a
+          :cmd.mime==='image/jpeg'
+            ?bytes.length>=3&&bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff
+            :bytes.length>=12&&bytes.subarray(0,4).toString('ascii')==='RIFF'&&bytes.subarray(8,12).toString('ascii')==='WEBP'
+        if(!valid)throw Error('不支持的图片格式，仅支持 PNG、JPEG 或 WebP。')
+        const ext=cmd.mime==='image/png'?'.png':cmd.mime==='image/jpeg'?'.jpg':'.webp'
+        const name='paste-'+randomUUID().slice(0,12)+ext
+        const target=join(dir,name)
+        writeFileSync(target,bytes,{mode:0o600,flag:'wx'})
+        return {accepted:true,attachment:{path:target,name}}
+      }
+      if(cmd.kind==='deliver') {
+        if(state.project)throw Error('请回到主会话发起快捷交付。')
+        this.root(state,cmd.project)
+        const row=this.db.prepare(`SELECT t.tree,t.closed,j.id latestJob,j.running,json_extract(j.body,'$.state') state,
+          json_extract(j.body,'$.proposal.status') proposal FROM local_projects.agent_tasks t
+          JOIN local_projects.jobs j ON j.seq=t.latest AND j.scope=t.scope AND j.project=t.project
+          WHERE t.scope=? AND t.project=? AND t.id=?`).get(this.scope,cmd.project,cmd.taskId)
+        if(!row||String(row.latestJob)!==cmd.latest)throw Error('任务已有新进展，请刷新后再提交代码。')
+        if(Number(row.running)||['running','queued','paused'].includes(String(row.state))||
+          ['pending','drafting'].includes(String(row.proposal))||this.queue.pending(cmd.project,cmd.taskId))
+          throw Error('该任务正在执行或仍有待确认事项，暂不能发起提交。')
+        const base=cmd.push?'提交并推送代码':'提交代码'
+        const text=cmd.branch?`${base}到 ${cmd.branch} 分支`:base
+        if(!parseDeliveryRequest(text))throw Error('分支名格式无效，请检查后重试。')
+        const policy=this.options(cmd.project).policy
+        const tree=String(row.tree||'')||undefined
+        return this.start(state,{kind:'start',project:cmd.project,role:'auto',engine:'',permission:policy.permission,
+          taskId:cmd.taskId,tree,plan:true,deliveryFor:cmd.latest,reopen:Number(row.closed)?cmd.latest:undefined,
+          fresh:false,worktree:false,review:policy.review,test:policy.test},requestId,undefined,undefined,undefined,text)
+      }
       const item=this.active.get(cmd.job)
       if(!item)throw Error('该任务已结束，请刷新。')
       if(!item.job.manager||state.chatId!==item.job.project)this.root(state,item.job.project)
@@ -992,8 +1037,8 @@ export class AgentManager {
 
   /** 受理 state（已校验视图）下 cmd（执行配置）和 id（唯一请求号），scheduled（可选）为用户保存的定时检查，dispatch 为已确认的分工，versions 记录本次用户消息已提交的收紧版本。
    * 返回任务号，提交成功后才允许启动进程。 */
-  private start(state:State,cmd:AgentStart,id:string,scheduled?:string,dispatch?:Dispatch,versions?:Map<string,number>):AgentReply {
-    const question=scheduled??dispatch?.assignment.request??state.draft.body.trim()
+  private start(state:State,cmd:AgentStart,id:string,scheduled?:string,dispatch?:Dispatch,versions?:Map<string,number>,directText?:string):AgentReply {
+    const question=scheduled??dispatch?.assignment.request??directText??state.draft.body.trim()
     if(dispatch&&question==='/compact')throw Error('请由用户直接发送会话压缩指令。')
     if(!question||state.pending)throw Error('请填写需求并等待当前问答结束。')
     // 页面只提交“使用草稿”意图，服务从当前修订重新提取目录，禁止通过 IPC 夹带工作路径。
@@ -1227,7 +1272,7 @@ export class AgentManager {
         dispatch.assignment.started=true
         this.db.prepare('UPDATE local_projects.jobs SET body=? WHERE scope=? AND id=?')
           .run(JSON.stringify(dispatch.plan),this.scope,dispatch.plan.id)
-      } else if(!scheduled)this.consume(state)
+      } else if(!scheduled&&!directText)this.consume(state)
       return entry?.apply
     })
     apply?.()

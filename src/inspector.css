@@ -8,3 +8,19 @@
 .inspectorBody>.mute{text-align:center;margin:18vh auto 0}
 .inspectorBody .codeBlock pre{max-height:none}
 .inspectorBody>.tabs{padding:0;height:36px}
+.diffViewer{gap:10px}
+.diffOverview{font-size:12px;color:var(--ink-secondary);padding:6px 10px;border-radius:9px;background:var(--bg-card);border:1px solid var(--line)}
+.diffAdd{color:var(--green);font-style:normal;font-weight:600;font-variant-numeric:tabular-nums}
+.diffDel{color:var(--danger);font-style:normal;font-weight:600;font-variant-numeric:tabular-nums}
+.diffToc{display:grid;gap:2px;padding:6px;border-radius:10px;background:var(--bg-card);border:1px solid var(--line);max-height:170px;overflow:auto;scrollbar-width:thin}
+.diffTocItem{padding:5px 8px;border-radius:7px;font-size:12px;gap:8px;text-align:left;color:var(--ink)}
+.diffTocItem:hover{background:var(--bg-hover)}
+.diffPath{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,monospace;font-size:12px;min-width:0}
+.diffFileBlock{border:1px solid var(--line);border-radius:10px;background:var(--bg-card);overflow:hidden}
+.diffFileBlock .codeBlock{margin:0;border:0;border-radius:0}
+.diffFileHead{padding:6px 8px;gap:6px;border-bottom:1px solid var(--line);background:var(--bg-card-subtle)}
+.diffFileToggle{gap:6px;text-align:left;min-width:0;padding:2px 4px;border-radius:6px;color:var(--ink)}
+.diffFileToggle:hover{background:var(--bg-hover)}
+.diffFileToggle small{margin-left:auto;flex:none;display:inline-flex;gap:5px}
+.diffFileActions{gap:2px;flex:none}
+.diffFileActions .boardIcon{width:24px;height:24px;padding:0;display:grid;place-items:center}

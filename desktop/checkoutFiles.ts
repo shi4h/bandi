@@ -42,6 +42,14 @@ export function permittedPath(root:string,path:string) {
   catch {return false}
 }
 
+/** 校验并返回 root（已核验根目录，string）内 path（相对路径，string）对应的真实普通文件或目录路径。
+ * 拒绝链接、越界段、隐藏敏感名与嵌套仓库，供宿主安全外部打开复用。 */
+export function resolveCheckoutItem(root:string,path:string):string {
+  const item=resolveItem(root,path)
+  if(!item||(!item.info.isFile()&&!item.info.isDirectory()))throw Error('SOURCE_CHANGED')
+  return item.target
+}
+
 /** 元数据指纹同时绑定检出路径和相对位置。同名同内容的两份副本或被原位替换的新对象不能共用旧入口。 */
 function stamp(target:string,info:BigIntStats) {
   return createHash('sha256').update([target,info.dev,info.ino,info.birthtimeNs,info.mtimeNs,info.ctimeNs,info.size].join('/')).digest('hex')

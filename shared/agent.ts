@@ -51,7 +51,10 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('steer'),job}),
   z.strictObject({kind:z.literal('answer'),job,approval:z.uuid(),value:z.string().max(5000)}),
   z.strictObject({kind:z.literal('revokeFileGrant'),task:job,approval:z.uuid()}),
-  z.strictObject({kind:z.literal('file'),project,tree:job.optional(),path:z.string().min(1).max(4096)})
+  z.strictObject({kind:z.literal('file'),project,tree:job.optional(),path:z.string().min(1).max(4096)}),
+  z.strictObject({kind:z.literal('deliver'),project,taskId:job,latest:job,push:z.boolean(),branch:z.string().trim().max(128).optional()}),
+  z.strictObject({kind:z.literal('reveal'),project,tree:job.optional(),path:z.string().min(1).max(4096).optional(),app:z.enum(['finder','editor'])}),
+  z.strictObject({kind:z.literal('attachImage'),mime:z.enum(['image/png','image/jpeg','image/webp']),data:z.string().min(1).max(14_000_000)})
 ])
 export type AgentCommand=z.infer<typeof agentCommand>
 export type AgentStart=Extract<AgentCommand,{kind:'start'}>
@@ -104,7 +107,7 @@ export type AgentTask={id:string;project:string;title:string;consultation?:boole
 export type AgentView={jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
   fileGrants?:Record<string,string>;
   pendingMemory?:Record<string,number>;running?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
-export type AgentReply={advice?:ScheduleAdvice[];audit?:DeliveryAudit;memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;accepted?:boolean;target?:string;project?:string}
+export type AgentReply={advice?:ScheduleAdvice[];audit?:DeliveryAudit;memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;attachment?:{path:string;name:string};accepted?:boolean;target?:string;project?:string}
 
 /** 按 jobs（回合快照数组）的顺序返回回合与审批配对列表。merge（boolean）只合并同一回合内同一请求的重复提醒。 */
 export function approvalNotices<T extends Pick<Job,'id'|'approvals'>>(jobs:T[],merge:boolean) {
