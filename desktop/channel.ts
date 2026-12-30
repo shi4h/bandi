@@ -58,14 +58,19 @@ export class Channel {
       const parsed=actions.safeParse(raw)
       if(!parsed.success||parsed.data.op!=='agent')return {requestId:'',error:'INVALID_REQUEST'}
       const action=parsed.data,command=action.command
-      if(command.kind!=='audit'&&(command.kind!=='start'||!command.infer&&!command.unfocused))return this.handle(action,paths)
+      const asyncAgent=command.kind==='audit'||command.kind==='gitInspect'||command.kind==='gitCommit'||command.kind==='gitPush'
+      if(!asyncAgent&&(command.kind!=='start'||!command.infer&&!command.unfocused))return this.handle(action,paths)
       const {requestId,viewId,scopeId,chatId}=action
       const key=JSON.stringify([viewId,scopeId,chatId])
       if(this.closed||paths.length||key!==this.bound||!this.records.agents)return {requestId,error:'SCOPE_DENIED'}
       try {
         const state=this.records.locate(action)
-        if(command.kind==='audit') {
-          const agent=await this.records.agents.audit(state,command)
+        if(asyncAgent) {
+          const agent=command.kind==='audit'
+            ?await this.records.agents.audit(state,command)
+            :command.kind==='gitInspect'
+              ?await this.records.agents.gitInspect(state,command)
+              :await this.records.agents.gitCommit(state,command)
           if(this.closed||key!==this.bound)return {requestId,error:'SCOPE_DENIED'}
           return {requestId,viewId,agent}
         }

@@ -1,7 +1,8 @@
 import {realpathSync} from 'node:fs'
 import {isAbsolute,relative} from 'node:path'
 import {z} from 'zod'
-import {permittedPath} from '../checkoutFiles'
+import {permittedWorkspaceEdit} from '../checkoutFiles'
+import {isSafeLocalTestCommand} from '../safeCommands'
 import {historyText,type AgentPolicy,type Approval,type Step} from '../../shared/agent'
 import type {Client} from './cliSession'
 import {agentRpc,ContextFullError,type Payload} from './agentRpc'
@@ -14,7 +15,7 @@ const managerNote='你是 OnCue 总管。直接回答用户、协调项目和跟
 export type AgentRun={client:Client;cwd:string;model:string;permission:AgentPolicy['permission'];mcp:boolean;manager?:boolean;
   prompt:string;session?:string;signal:AbortSignal;valid:()=>boolean;sessionReady:(id:string)=>void;
   text:(s:string,history?:string)=>void;step:(step:Step)=>void;diff:(diff:string)=>void;tokens:(tokens:number,contextTokens?:number)=>void;
-  ask:(approval:Omit<Approval,'id'|'fileScope'>,checkFiles?:()=>boolean)=>Promise<string>;steer?:(text:string)=>Promise<void>}
+  ask:(approval:Omit<Approval,'id'|'fileScope'|'commandScope'>,checkFiles?:()=>boolean,checkCommand?:()=>boolean)=>Promise<string>;steer?:(text:string)=>Promise<void>}
 
 // 只从当前 Codex 工具事件的原始变更清单识别普通写入，不能用已截断的标题、补丁或模型理由推断路径。
 const fileRequest=z.strictObject({threadId:key,turnId:key,itemId:key,startedAtMs:z.number().optional(),
@@ -35,7 +36,7 @@ function localEdit(cwd:string,path:string) {
   // 先拒绝点段再取相对路径，避免跨链接的上级路径被词法归一化。
   if(path.split(/[/\\]/).includes('..'))return false
   const name=isAbsolute(path)?relative(cwd,path):path
-  return !isAbsolute(name)&&permittedPath(cwd,name)
+  return !isAbsolute(name)&&permittedWorkspaceEdit(cwd,name)
 }
 
 /** 按客户端提供的 item（工具事件）和 done（是否结束）生成展示步骤。只记录命令、路径和限长输出。 */
@@ -100,7 +101,12 @@ async function codexApproval(run:AgentRun,method:string,p:Payload,tools:Map<stri
   const paths=tool?.paths
   const checkFiles=!command&&paths&&turn&&p.turnId===turn&&fileRequest.safeParse(p).success
     ?()=>tools.get(itemId)===tool&&paths.every(path=>localEdit(run.cwd,path)):undefined
-  const answer=await run.ask({title:command?'允许执行此命令？':'允许修改文件？',detail,options:['拒绝','允许一次']},checkFiles)
+  const cmdText=typeof p.command==='string'?p.command:typeof tool?.step.title==='string'?tool.step.title:''
+  const cmdCwd=typeof p.cwd==='string'?p.cwd:undefined
+  const checkCommand=command&&turn&&p.turnId===turn&&!p.additionalPermissions&&!p.networkApprovalContext&&p.grantRoot==null&&
+    isSafeLocalTestCommand(cmdText,run.cwd,cmdCwd)
+    ?()=>isSafeLocalTestCommand(cmdText,run.cwd,cmdCwd):undefined
+  const answer=await run.ask({title:command?'允许执行此命令？':'允许修改文件？',detail,options:['拒绝','允许一次']},checkFiles,checkCommand)
   const accepted=answer==='允许一次'&&run.valid()&&(command||tools.get(itemId)===tool)
   return {decision:accepted?'accept':'decline'}
 }

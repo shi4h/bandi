@@ -1,10 +1,11 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
-import {ArrowLeft,Check,ChevronRight,CircleCheck,CircleDashed,Clock3,Columns3,Inbox,List,Menu,Moon,Pause,Play,Plus,Search,Sun} from 'lucide-react'
+import {ArrowLeft,Check,CheckCheck,ChevronRight,CircleCheck,CircleDashed,Clock3,Columns3,Inbox,List,Menu,Moon,Pause,Play,Plus,Search,Sun} from 'lucide-react'
 import type {AgentCommand,AgentTask,Approval,Job} from '../shared/agent'
 import {cliEngines,type ToolSettings} from '../shared/local'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {boardTasks,projectTone,taskElapsed,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
 import {deliveryStopped} from './TaskReport'
+import {summarizeApproval} from './TaskRow'
 import {RoleAvatar} from './RoleAvatar'
 import type {ThemeMode} from './themeMode'
 import './taskBoard.css'
@@ -148,20 +149,35 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
       <small>{request?entry.job.question:[entry.phase,entry.engine].filter(Boolean).join(' · ')}</small>
       <ChevronRight/>
     </button>
-    {perform&&request&&<div className="pendingBody">
-      {entry.approval.detail&&<p className="pendingDetail">{entry.approval.detail}</p>}
-      <div className="row pendingActions">
-        {entry.approval.options.map(option=><button key={option} className={'btn'+(option.includes('允许')||option==='继续'?' primary':'')} disabled={busy}
-          onClick={()=>void run({kind:'answer',job:entry.job.id,approval:entry.approval.id,value:option})}>{option}</button>)}
+    {perform&&request&&(()=>{
+      const parsed=summarizeApproval(entry.approval,entry.job.cwd)
+      const hasAlways=entry.approval.options.some(option=>option.includes('始终'))
+      return <div className="pendingBody">
+        {parsed.summary&&<p className="pendingDetail">{parsed.summary}</p>}
+        {parsed.files&&<ul className="permissionFiles" aria-label="涉及修改的文件">
+          {parsed.files.slice(0,5).map(file=><li key={file} title={file}>{file}</li>)}
+          {parsed.files.length>5&&<li className="moreFiles">等共 {parsed.files.length} 个文件</li>}
+        </ul>}
+        {parsed.extra&&<details className="permissionDiff">
+          <summary>{parsed.files?'查看具体代码改动':'查看详细说明'}</summary>
+          <pre>{parsed.extra}</pre>
+        </details>}
+        <div className="row pendingActions">
+          {entry.approval.options.map(option=>{
+            const primary=hasAlways?option.includes('始终'):(option.includes('允许')||option==='继续')
+            return <button key={option} className={'btn'+(primary?' primary':'')} disabled={busy}
+              onClick={()=>void run({kind:'answer',job:entry.job.id,approval:entry.approval.id,value:option})}>{option}</button>
+          })}
+        </div>
+        {entry.approval.input&&<form className="row pendingInput" onSubmit={event=>{
+          event.preventDefault()
+          if(reply.trim())void run({kind:'answer',job:entry.job.id,approval:entry.approval.id,value:reply})
+        }}>
+          <input className="flex" value={reply} aria-label="快捷答复" placeholder="输入答复内容后回车…" onChange={e=>setReply(e.target.value)}/>
+          <button className="btn primary" disabled={busy||!reply.trim()}>答复</button>
+        </form>}
       </div>
-      {entry.approval.input&&<form className="row pendingInput" onSubmit={event=>{
-        event.preventDefault()
-        if(reply.trim())void run({kind:'answer',job:entry.job.id,approval:entry.approval.id,value:reply})
-      }}>
-        <input className="flex" value={reply} aria-label="快捷答复" placeholder="输入答复内容后回车…" onChange={e=>setReply(e.target.value)}/>
-        <button className="btn primary" disabled={busy||!reply.trim()}>答复</button>
-      </form>}
-    </div>}
+    })()}
     {perform&&!request&&proposal&&job?.taskId&&<div className="pendingBody">
       <p className="pendingDetail">{delivery
         ?`分支 ${delivery.branch??'当前分支'} · ${deliveryActions||'授权已撤销'} · ${proposal.body?.scope??job.name}`
@@ -230,7 +246,22 @@ export function TaskBoard(props:Props) {
   const {view,tasks,jobs,names,project='',onProject,open,onChat,locate,create,showNav}=props
   const [search,setSearch]=useState('')
   const [status,setStatus]=useState('')
+  const [pendingTab,setPendingTab]=useState<'all'|'action'|'review'>('all')
+  const [batching,setBatching]=useState(false)
   const [list,setList]=useState(false)
+  const searchInput=useRef<HTMLInputElement>(null)
+  useEffect(()=>{
+    /** 在看板/队列/待确认页按 / 快速聚焦搜索框，避免打断表单或弹窗输入。 */
+    function onKey(event:KeyboardEvent) {
+      if(event.key!=='/'||event.metaKey||event.ctrlKey||event.altKey||event.isComposing)return
+      const tag=(document.activeElement as HTMLElement|null)?.tagName
+      if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||document.querySelector('dialog[open]'))return
+      event.preventDefault()
+      searchInput.current?.focus()
+    }
+    window.addEventListener('keydown',onKey)
+    return ()=>window.removeEventListener('keydown',onKey)
+  },[])
   const {rows,requests,decisions}=boardTasks(tasks,jobs)
   const keyword=search.trim().toLowerCase()
   /** 根据 id（string，宿主项目编号）返回本机项目名，同名时附目录。 */
@@ -245,15 +276,31 @@ export function TaskBoard(props:Props) {
     (!keyword||[name(task.project),task.id,task.title,task.displayTitle,task.deliveryStage,status,phase,member,engine].join(' ').toLowerCase().includes(keyword)))
   const waiting=requests.filter(({job,member,approval})=>(!project||job.project===project)&&
     (!keyword||[name(job.project),job.question,member,approval.title].join(' ').toLowerCase().includes(keyword)))
-  const entries=view==='pending'?[...waiting,...visible]:visible
+  const reviewable=view==='pending'?visible.filter(entry=>entry.task.status==='待验收'&&!entry.task.closed&&!entry.task.active&&!entry.task.pending&&!entry.task.consultation):[]
+  const actionDecisions=view==='pending'?visible.filter(entry=>!reviewable.includes(entry)):visible
+  const actionCount=waiting.length+actionDecisions.length
+  const reviewCount=reviewable.length
+  const entries=view==='pending'
+    ?(pendingTab==='action'?[...waiting,...actionDecisions]:pendingTab==='review'?reviewable:[...waiting,...visible])
+    :visible
   const area=useStageChanges(visible)
-  const empty=keyword||selected?'没有匹配的任务':view==='pending'?'暂无待确认事项':'暂无任务'
+  const empty=keyword||selected?'没有匹配的任务':view==='pending'?(pendingTab==='action'?'暂无审批或方案待确认':pendingTab==='review'?'暂无待验收任务':'暂无待确认事项'):'暂无任务'
+  /** 批量归档当前筛选下的全部可验收任务。 */
+  async function finishAllReviewable() {
+    if(!props.perform||batching||!reviewable.length)return
+    setBatching(true)
+    try {
+      for(const entry of reviewable) {
+        await props.perform({kind:'finish',project:entry.task.project,taskId:entry.task.id,latest:entry.task.latest,closed:true})
+      }
+    } finally {setBatching(false)}
+  }
   return <main className="chat col agentCenter boardDesk">
     <header className="boardTop row">
       <button className="boardIcon navOpener" aria-label="侧栏" onClick={showNav}><Menu/></button>
       <button className="boardIcon" title="返回主会话" aria-label="返回主会话" onClick={onChat}><ArrowLeft/></button>
       <h2>{views[view]}</h2>
-      <label className="boardSearch row"><Search/><input aria-label="搜索任务" placeholder="搜索任务或成员" type="search" value={search}
+      <label className="boardSearch row"><Search/><input ref={searchInput} aria-label="搜索任务" placeholder="搜索任务或成员（按 / 聚焦）" type="search" value={search}
         onChange={event=>setSearch(event.target.value)}/></label>
       <BoardTools running={props.running} theme={props.theme} toggleTheme={props.toggleTheme} tools={props.tools} onEngines={props.onEngines}/>
       <button className="btn primary boardCreate" aria-label="新建任务" onClick={create}><Plus/><span>新建任务</span></button>
@@ -267,7 +314,14 @@ export function TaskBoard(props:Props) {
       {view!=='pending'&&<select aria-label="筛选状态" value={selected} onChange={event=>setStatus(event.target.value)}>
         <option value="">所有状态</option>{allStatuses.map(item=><option key={item}>{item}</option>)}
       </select>}
+      {view==='pending'&&<div className="pendingFilterTabs row" role="group" aria-label="待办分类">
+        <button type="button" className="pendingTab" aria-pressed={pendingTab==='all'} onClick={()=>setPendingTab('all')}>全部 {actionCount+reviewCount}</button>
+        <button type="button" className="pendingTab" aria-pressed={pendingTab==='action'} onClick={()=>setPendingTab('action')}>审批与方案 {actionCount}</button>
+        <button type="button" className="pendingTab" aria-pressed={pendingTab==='review'} onClick={()=>setPendingTab('review')}>待验收 {reviewCount}</button>
+      </div>}
       <small aria-live="polite">{entries.length} 项</small>
+      {view==='pending'&&props.perform&&reviewCount>=2&&pendingTab!=='action'&&<button type="button" className="btn batchFinishBtn row" disabled={batching}
+        onClick={()=>void finishAllReviewable()}><CheckCheck size={14}/>{batching?'正在处理…':`全部标记完成 (${reviewCount})`}</button>}
       {view==='board'&&<div className="row boardMode">
         <button aria-label="看板" title="看板" aria-pressed={!list} className="boardIcon" onClick={()=>setList(false)}><Columns3/></button>
         <button aria-label="列表" title="列表" aria-pressed={list} className="boardIcon" onClick={()=>setList(true)}><List/></button>

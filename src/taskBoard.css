@@ -22,6 +22,11 @@
 .boardMeter i[data-active=true]{background:var(--green)}
 .boardFilters{padding:14px var(--board-pad) 6px;flex-wrap:wrap;gap:8px}
 .boardFilters select{font-size:13px;background:var(--bg-card);max-width:min(42vw,290px);min-width:0;border-color:var(--line);color:var(--ink-secondary);text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.pendingFilterTabs{gap:3px;padding:2px;border-radius:9px;background:var(--bg-card-subtle);border:1px solid var(--line)}
+.pendingTab{font-size:12px;padding:4px 10px;border-radius:7px;color:var(--ink-secondary);white-space:nowrap}
+.pendingTab:hover{color:var(--ink)}
+.pendingTab[aria-pressed=true]{background:var(--bg-card);color:var(--accent-text);font-weight:600;box-shadow:var(--shadow-card)}
+.batchFinishBtn{margin-left:auto;gap:5px;font-size:12.5px;padding:5px 11px;white-space:nowrap}
 .boardMode{margin-left:auto;gap:2px}
 .boardDesk .taskExplorer{min-height:0;flex:1;padding:0 var(--board-pad) 14px;overflow:auto;scrollbar-width:thin;outline-offset:-3px}
 .boardColumns{display:grid;grid-template-columns:repeat(4,minmax(200px,1fr));gap:15px;min-height:100%}

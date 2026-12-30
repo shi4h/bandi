@@ -18,7 +18,7 @@ function segments(path:string) {
 }
 
 /** 逐层核对真实对象，拒绝链接和独立的嵌套检出。删除项可以没有末端路径，仍要检查所有存在的祖先。 */
-function resolveItem(root:string,path:string,showBoundary=false) {
+function resolveItem(root:string,path:string,showBoundary=false,allowNested=false) {
   const parts=segments(path)
   let current=root
   for(const [index,part] of parts.entries()) {
@@ -31,7 +31,7 @@ function resolveItem(root:string,path:string,showBoundary=false) {
     if (relative(current,realpathSync.native(current))!=='') throw Error('SCOPE_DENIED')
     // 单独仓库仅在上一级列表标出入口。即使绑定了父目录，也必须独立选择嵌套检出才能浏览。
     const nested=info.isDirectory()&&!!lstatSync(join(current,'.git'),{throwIfNoEntry:false})
-    if (nested&&(!showBoundary||!final)) throw Error('SCOPE_DENIED')
+    if (nested&&!allowNested&&(!showBoundary||!final)) throw Error('SCOPE_DENIED')
     if (final) return {target:current,info,nested}
   }
 }
@@ -40,6 +40,16 @@ function resolveItem(root:string,path:string,showBoundary=false) {
 export function permittedPath(root:string,path:string) {
   try {resolveItem(root,path);return true}
   catch {return false}
+}
+
+/** 为工作区普通文件写入复验路径：单仓项目仍拦截嵌套 Git 仓库，多仓工作区（根目录无 .git）允许进入普通子仓目录，
+ * 但同样严格拒绝上级越界、软硬链接、.git 内部文件与敏感隐藏项。 */
+export function permittedWorkspaceEdit(root:string,path:string) {
+  try {
+    const multiRepo=!lstatSync(join(root,'.git'),{throwIfNoEntry:false})
+    resolveItem(root,path,false,multiRepo)
+    return true
+  } catch {return false}
 }
 
 /** 校验并返回 root（已核验根目录，string）内 path（相对路径，string）对应的真实普通文件或目录路径。

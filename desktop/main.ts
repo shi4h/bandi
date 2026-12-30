@@ -78,8 +78,11 @@ function ask(cmd:CheckoutWire|{op:string;requestId?:string;paths?:string[];organ
       cmd.op==='delivery'&&'command' in cmd&&cmd.command&&'op' in cmd.command&&cmd.command.op==='handoff'
     // 等待上限不代表允许重发。服务关闭或迟到仍撤销原应答，其余本地操作沿用短时限。
     const routing=cmd.op==='agent'&&'command' in cmd&&cmd.command&&'infer' in cmd.command&&cmd.command.infer
-    // 归属判断串行执行，窗口等待时间还需覆盖前一轮排队及本轮最多 45 秒的判断。
-    const timer=setTimeout(fail,acquiring?110_000:routing?120_000:8000)
+    const gitPush=cmd.op==='agent'&&'command' in cmd&&cmd.command&&'kind' in cmd.command&&
+      (cmd.command.kind==='gitCommit'||cmd.command.kind==='gitPush')
+    const gitScan=cmd.op==='agent'&&'command' in cmd&&cmd.command&&'kind' in cmd.command&&cmd.command.kind==='gitInspect'
+    // 归属判断串行执行，窗口等待时间还需覆盖前一轮排队及本轮最多 45 秒的判断；本地 Git 提交推送需覆盖网络同步时间。
+    const timer=setTimeout(fail,acquiring?110_000:routing?120_000:gitPush?210_000:gitScan?20_000:8000)
     replies.set(seq,value=>{clearTimeout(timer);replies.delete(seq);value?resolve(value):fail()})
     try {worker.postMessage({seq,cmd})} catch {clearTimeout(timer);fail()}
   })

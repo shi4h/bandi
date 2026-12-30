@@ -51,8 +51,14 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('steer'),job}),
   z.strictObject({kind:z.literal('answer'),job,approval:z.uuid(),value:z.string().max(5000)}),
   z.strictObject({kind:z.literal('revokeFileGrant'),task:job,approval:z.uuid()}),
+  z.strictObject({kind:z.literal('revokeCommandGrant'),task:job,approval:z.uuid()}),
   z.strictObject({kind:z.literal('file'),project,tree:job.optional(),path:z.string().min(1).max(4096)}),
   z.strictObject({kind:z.literal('deliver'),project,taskId:job,latest:job,push:z.boolean(),branch:z.string().trim().max(128).optional()}),
+  z.strictObject({kind:z.literal('gitInspect'),project,taskId:job.optional(),tree:job.optional()}),
+  z.strictObject({kind:z.literal('gitPush'),project,taskId:job,tree:job.optional(),repo:z.string().min(1).max(200),
+    branch:z.string().min(1).max(1024),upstream:z.string().min(1).max(1024),head:z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)}),
+  z.strictObject({kind:z.literal('gitCommit'),project,taskId:job.optional(),tree:job.optional(),message:z.string().trim().min(1).max(300),push:z.boolean(),
+    files:z.array(z.strictObject({repo:z.string().min(1).max(200),path:z.string().min(1).max(4096)})).min(1).max(200)}),
   z.strictObject({kind:z.literal('reveal'),project,tree:job.optional(),path:z.string().min(1).max(4096).optional(),app:z.enum(['finder','editor'])}),
   z.strictObject({kind:z.literal('attachImage'),mime:z.enum(['image/png','image/jpeg','image/webp']),data:z.string().min(1).max(14_000_000)})
 ])
@@ -64,7 +70,8 @@ export type Step={id:string;title:string;detail?:string;state:'active'|'done'|'f
 // 宿主生成的验证步骤使用独立编号前缀。客户端工具步骤始终以宿主的阶段 UUID 开头。
 export const verificationStepPrefix='verification:'
 export const allowTaskFiles='始终允许'
-export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn'}
+export const allowTaskCommands='始终允许测试命令'
+export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';commandScope?:'task'|'turn'}
 export type Assignment={delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;
   id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
 export type LedgerTask={index:number;id:string;title:string;status:string;closed:boolean;goal?:string;phase:string;
@@ -105,9 +112,15 @@ export type AgentTask={id:string;project:string;title:string;consultation?:boole
   role?:string;engine?:string;added?:number;removed?:number;
   status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
 export type AgentView={jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
-  fileGrants?:Record<string,string>;
+  fileGrants?:Record<string,string>;commandGrants?:Record<string,string>;
   pendingMemory?:Record<string,number>;running?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
-export type AgentReply={advice?:ScheduleAdvice[];audit?:DeliveryAudit;memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;attachment?:{path:string;name:string};accepted?:boolean;target?:string;project?:string}
+export type GitFileChange={repo:string;path:string;status:'M'|'A'|'D'|'?'|'U';added?:number;removed?:number;fromTask:boolean;scratch:boolean;staged:boolean}
+export type GitRepoSummary={repo:string;branch:string;upstream?:string;ahead:number;behind:number;conflicts:number;files:GitFileChange[];
+  pendingPush?:{head:string;paths:string[]}}
+export type GitInspectResult={repos:GitRepoSummary[];suggestedMessage?:string}
+export type GitCommitRepoResult={repo:string;branch:string;commit:string;files:number;pushed:boolean;rebased?:boolean;warning?:string}
+export type GitCommitResult={results:GitCommitRepoResult[]}
+export type AgentReply={advice?:ScheduleAdvice[];audit?:DeliveryAudit;memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}
 
 /** 按 jobs（回合快照数组）的顺序返回回合与审批配对列表。merge（boolean）只合并同一回合内同一请求的重复提醒。 */
 export function approvalNotices<T extends Pick<Job,'id'|'approvals'>>(jobs:T[],merge:boolean) {

@@ -968,7 +968,7 @@ test('验证码问题的实时阶段显示审核成员、活动时间和操作�
   assert.equal(await card.getAttribute('data-working'),'true')
 })
 
-test('已完成卡显示耗时，提交代码弹出原生快捷交付确认且不覆盖草稿，仍支持改用草稿自定义',async()=>{
+test('已完成卡显示耗时，提交代码弹出 0 Token 勾选文件本地直提且不覆盖草稿，仍支持改用草稿自定义',async()=>{
   await open('closedDelivery')
   await button('项目看板').click()
   const card=page.locator('[data-task="task0"]')
@@ -980,11 +980,12 @@ test('已完成卡显示耗时，提交代码弹出原生快捷交付确认且�
   await button('提交代码').click()
   const dialog=page.getByRole('dialog',{name:'快捷交付确认'})
   await dialog.waitFor()
-  assert.equal(await lastCommand(),undefined)
-  await dialog.getByRole('radio',{name:/提交并推送/}).click()
-  await dialog.getByPlaceholder('留空则使用当前分支').fill('dev')
-  await dialog.getByRole('button',{name:'开始预检并提交推送'}).click()
-  assert.deepEqual(await lastCommand(),{kind:'deliver',project:'proj',taskId:'task0',latest:'job0',push:true,branch:'dev'})
+  // 默认只勾选本任务业务代码文件（src/login.ts），自动排除 .scratch/note.md 和无关配置
+  await dialog.getByRole('button',{name:/提交并推送 \(1 个文件\)/}).click()
+  assert.deepEqual(await lastCommand(),{kind:'gitCommit',project:'proj',taskId:'task0',tree:undefined,
+    message:'更新登录入口',push:true,files:[{repo:'aztagent',path:'src/login.ts'}]})
+  await dialog.getByText(/已自动同步远端新提交并推送成功/).waitFor()
+  await dialog.getByRole('button',{name:'完成'}).click()
   assert.equal(await page.getByLabel('草稿').inputValue(),'稍后再写的需求草稿')
 
   await page.getByLabel('草稿').fill('')
@@ -1039,6 +1040,77 @@ test('自动交付续接 · 冲突只显示具体决策和重新核对入口，�
     await open(scene)
     assert.doesNotMatch(await page.getByLabel('交付待处理').innerText(),/继续提交/)
     assert.equal(await button('重试').count(),0)
+    assert.equal(await lastCommand(),undefined)
+  }
+})
+
+test('快捷提交 · 已提交但未推送时可核对文件并仅推送同一提交',async()=>{
+  await open('pendingPush')
+  await button('项目看板').click()
+  await page.locator('[data-task="task0"]').click()
+  await send('提交并推送代码')
+  const dialog=page.getByRole('dialog',{name:'快捷交付确认'})
+  await dialog.getByText('src/app.ts').waitFor()
+  assert.equal(await lastCommand(),undefined)
+  await dialog.getByRole('button',{name:'仅推送'}).click()
+  assert.deepEqual(await lastCommand(),{kind:'gitPush',project:'proj',taskId:'task0',tree:undefined,
+    repo:'agent',branch:'dev',upstream:'origin/dev',head:'a'.repeat(40)})
+  await dialog.getByText(/已推送至远端/).waitFor()
+})
+
+test('快照重叠 · 旧卡与任务栏直接打开当前文件清单，不重跑原预检',async()=>{
+  await open('snapshotConflict',900)
+  const card=page.getByLabel('交付待处理')
+  assert.doesNotMatch(await card.innerText(),/跳过该笔记|重新检查并继续/)
+  await page.getByLabel('草稿').fill('保留这段草稿')
+  await card.getByRole('button',{name:'选择文件提交'}).click()
+  const dialog=page.getByRole('dialog',{name:'快捷交付确认'})
+  await dialog.getByRole('button',{name:'提交并推送 (1 个文件)'}).waitFor()
+  const repos=dialog.locator('.deliverRepoCard')
+  assert.equal(await repos.count(),5)
+  assert.ok(await repos.evaluateAll(cards=>cards.every(card=>card.scrollHeight<=card.clientHeight+1)))
+  assert.deepEqual(await page.evaluate(()=>window.lastGitScan),{kind:'gitInspect',project:'proj',taskId:'task0',tree:undefined})
+  await dialog.getByRole('button',{name:'取消'}).click()
+  await page.getByLabel('当前任务',{exact:true}).getByRole('button',{name:'提交代码'}).click()
+  await dialog.waitFor()
+  assert.equal(await lastCommand(),undefined)
+  assert.equal(await page.getByLabel('草稿').inputValue(),'保留这段草稿')
+})
+
+test('快捷提交 · 发送或回车先选文件，按原话区分本地和推送，指定分支仍由宿主核对',async()=>{
+  await open('snapshotConflict')
+  const draft=page.getByLabel('草稿')
+  const dialog=page.getByRole('dialog',{name:'快捷交付确认'})
+  await send('提交并推送代码')
+  assert.equal(await page.evaluate(()=>window.lastGitScan),undefined)
+  await page.locator('.deliveryPickChips').getByRole('button',{name:'登录入口'}).click()
+  await draft.fill('那只提交我们这次修改的代码')
+  await draft.press('Enter')
+  await dialog.getByRole('button',{name:'仅本地提交 (1 个文件)'}).waitFor()
+  await dialog.getByRole('button',{name:'取消'}).click()
+  assert.equal(await draft.inputValue(),'那只提交我们这次修改的代码')
+  await send('提交并推送代码')
+  await dialog.waitFor()
+  assert.equal(await lastCommand(),undefined)
+  await dialog.getByRole('button',{name:'提交并推送 (1 个文件)'}).click()
+  assert.deepEqual(await lastCommand(),{kind:'gitCommit',project:'proj',taskId:'task0',tree:undefined,
+    message:'更新登录入口',push:true,files:[{repo:'aztagent',path:'src/login.ts'}]})
+  await button('完成').click()
+  assert.equal(await draft.inputValue(),'')
+  await send('提交并推送代码到dev')
+  assert.equal((await lastCommand()).kind,'start')
+})
+
+test('快捷提交 · 无任务归属的文件不默认选中，有 Git 冲突的仓库禁止提交',async()=>{
+  for(const scene of ['unknownFiles','gitConflict']) {
+    await open(scene)
+    await button('项目看板').click()
+    await page.locator('[data-task="task0"]').click()
+    await send('提交代码')
+    const dialog=page.getByRole('dialog',{name:'快捷交付确认'})
+    await dialog.getByText('src/login.ts').waitFor()
+    assert.equal(await dialog.getByRole('button',{name:/仅本地提交/}).isDisabled(),true)
+    assert.equal(await dialog.locator('input:checked').count(),scene==='unknownFiles'?0:1)
     assert.equal(await lastCommand(),undefined)
   }
 })
@@ -1240,4 +1312,42 @@ test('UX · 检查栏支持按文件目录审阅差异、折叠与外部打开�
   assert.deepEqual(await lastCommand(),{kind:'reveal',project:'proj',tree:undefined,path:'src/login.ts',app:'editor'})
   await body.getByRole('button',{name:'全部折叠'}).click()
   await body.getByRole('button',{name:'全部展开'}).waitFor()
+})
+
+test('UX · 方案审阅引导条快捷修订芯片与执行中可视化阶段进度条',async()=>{
+  await open('proposal')
+  const guide=page.locator('.proposalGuideBar')
+  await guide.waitFor()
+  await guide.getByRole('button',{name:'补充单元测试'}).click()
+  assert.equal(await page.getByLabel('草稿').inputValue(),'请修订方案：补充单元测试。')
+
+  await open('verifying')
+  const pipeline=page.getByLabel('执行阶段进度')
+  await pipeline.waitFor()
+  assert.ok(await pipeline.locator('li').count()>=3)
+  assert.equal(await pipeline.locator('[aria-current="step"]').count(),1)
+})
+
+test('UX · 待我确认分类筛选、/ 快捷搜索与命令面板高频直达动作',async()=>{
+  await open('proposal')
+  await button('待我确认').click()
+  const tabs=page.getByRole('group',{name:'待办分类'})
+  await tabs.waitFor()
+  await tabs.getByRole('button',{name:/审批与方案/}).click()
+  assert.equal(await page.locator('.pendingCard').count(),1)
+  await tabs.getByRole('button',{name:/待验收/}).click()
+  await page.getByText('暂无待验收任务').waitFor()
+
+  await page.keyboard.press('/')
+  assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'搜索任务')
+
+  await button('返回主会话').click()
+  await page.evaluate(()=>localStorage.removeItem('oncue.composer.fastMode'))
+  await open('emptyTarget')
+  await button('命令面板').click()
+  const palette=page.getByRole('dialog',{name:'命令面板'})
+  await palette.getByLabel('搜索命令、项目或任务').fill('快速直跑')
+  await palette.getByRole('option',{name:/切换为快速直跑模式/}).click()
+  await button('快速直跑').waitFor()
+  await page.evaluate(()=>localStorage.removeItem('oncue.composer.fastMode'))
 })

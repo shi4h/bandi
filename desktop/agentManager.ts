@@ -9,7 +9,7 @@ import {flowCandidates,flowPrompt,flowProposal,stepRoot,workspaceVersion} from '
 import {flowBinding,type FlowStep} from '../shared/ownerFlow'
 import {confirmedLocalCommit} from '../shared/deliveryEvidence'
 import {approvalText,cardTitle,matchingProposal,personalRequest,projectIntent,proposalInstructions,repairRequest} from './proposal'
-import {agentPolicy,agentRoles,allowTaskFiles,dispatchRoles,defaultPolicy,folderRequest,resolveRole,turnChoice,type TurnChoice,type AgentCommand,type AgentPolicy,type AgentReply,
+import {agentPolicy,agentRoles,allowTaskCommands,allowTaskFiles,dispatchRoles,defaultPolicy,folderRequest,resolveRole,turnChoice,type TurnChoice,type AgentCommand,type AgentPolicy,type AgentReply,
   historyText,type CallTrace,mentionsProject,proposalBody,type ProposalRecord,
   newTaskBody,taskTitle,verificationStepPrefix,type AgentTask,type AgentStart,type AgentView,type Assignment,type ProjectSummary,type Job,type Step} from '../shared/agent'
 import type {CliEngine} from '../shared/local'
@@ -35,6 +35,7 @@ import {buildPhaseBase,renderRecent} from './contextPrompt'
 import {appendAuthorization,ensureAuthLedger,recheckAuthorization,refreshAuthorization,restrictJob} from './authLedger'
 import {AgentQueue,retryableStates,type RunSpec} from './agentQueue'
 import {queryJobPage} from './agentHistory'
+import {executeQuickCommit,inspectTaskGit,pushExistingCommit} from './quickCommit'
 import {readCheckoutTextSync,resolveCheckoutItem} from './checkoutFiles'
 import {projectContext} from './projectContext'
 import {atomic} from './queueRecords'
@@ -106,6 +107,7 @@ export class AgentManager {
   private readonly active=new Map<string,Active>()
   // 仅在本次工作台进程中有效。主会话按任务，独立项目页按回合，审批编号用来拒绝迟到的撤销。
   private readonly fileGrants=new Map<string,{project:string;tree?:string;identity:string;approval:string}>()
+  private readonly commandGrants=new Map<string,{project:string;tree?:string;identity:string;approval:string}>()
   private readonly timer:ReturnType<typeof setInterval>
   private readonly scope:string
   private readonly db:Records['db']
@@ -313,9 +315,10 @@ export class AgentManager {
     return this.queue.pending(id)||[...this.active.values()].some(item=>item.job.project===id||item.reference?.project===id)
   }
 
-  /** 项目移除或权限档位变化时清理 project（项目 UUID）下所有临时文件许可，重新导入需重新确认。 */
+  /** 项目移除或权限档位变化时清理 project（项目 UUID）下所有临时文件与测试命令许可，重新导入需重新确认。 */
   clearFileGrants(project:string) {
     for(const [task,grant] of this.fileGrants)if(grant.project===project)this.fileGrants.delete(task)
+    for(const [task,grant] of this.commandGrants)if(grant.project===project)this.commandGrants.delete(task)
   }
 
   /** 返回 id（项目聊天 UUID）对应的偏好及下一次定时执行时间。 */
@@ -551,14 +554,21 @@ export class AgentManager {
     }catch { /* 项目离线时仍允许查看任务和修改定时设置。 */ }
     // 每个任务只在最近可见回合显示一次撤销入口。与历史步骤分开投影，避免旧记录恢复许可。
     const fileGrants:Record<string,string>={}
-    const shown=new Set<string>()
+    const commandGrants:Record<string,string>={}
+    const shown=new Set<string>(),shownCmd=new Set<string>()
     for(const job of jobs) {
       const task=job.taskId??job.id,grant=this.fileGrants.get(task)
-      if(!grant||shown.has(task)||grant.project!==job.project||grant.tree!==job.tree)continue
-      fileGrants[job.id]=grant.approval
-      shown.add(task)
+      if(grant&&!shown.has(task)&&grant.project===job.project&&grant.tree===job.tree) {
+        fileGrants[job.id]=grant.approval
+        shown.add(task)
+      }
+      const cGrant=this.commandGrants.get(task)
+      if(cGrant&&!shownCmd.has(task)&&cGrant.project===job.project&&cGrant.tree===job.tree) {
+        commandGrants[job.id]=cGrant.approval
+        shownCmd.add(task)
+      }
     }
-    return {jobs:jobs.reverse(),fileGrants,project,taskId:cmd.taskId,tasks:cmd.before?undefined:tasks?.filter(task=>!task.consultation),
+    return {jobs:jobs.reverse(),fileGrants,commandGrants,project,taskId:cmd.taskId,tasks:cmd.before?undefined:tasks?.filter(task=>!task.consultation),
       conversations:cmd.before?undefined:tasks?.filter(task=>task.consultation),
       // 聚焦视图只返回当前任务的正文。总览仍需按所有可见回合尚未答复的请求编号计数。
       pendingApprovals:running.reduce((total,item)=>total+(item.job.manager?0:item.answers.size),0),
@@ -611,6 +621,53 @@ export class AgentManager {
     return {audit}
   }
 
+  /** 按 cmd（gitInspect 或 gitPush 意图）的项目、工作树与任务，从本机历史返回任务路径集合与建议说明。 */
+  private gitTask(cmd:Extract<AgentCommand,{kind:'gitInspect'|'gitPush'}>) {
+    const taskFiles=new Set<string>()
+    let suggestedMessage:string|undefined
+    if(cmd.taskId) {
+      const taskRow=this.db.prepare(`SELECT title FROM local_projects.agent_tasks WHERE scope=? AND project=? AND id=? AND tree=?`)
+        .get(this.scope,cmd.project,cmd.taskId,cmd.tree??'')
+      if(!taskRow)throw Error('任务或工作树已变化，请重新打开。')
+      const jobRows=this.db.prepare(`SELECT body FROM local_projects.jobs WHERE scope=? AND project=? AND json_extract(body,'$.taskId')=? ORDER BY seq DESC LIMIT 20`)
+        .all(this.scope,cmd.project,cmd.taskId)
+      for(const row of jobRows) {
+        const job:Job=JSON.parse(String(row.body))
+        if(job.tree!==cmd.tree)continue
+        if(!suggestedMessage&&job.cardTitle)suggestedMessage=job.cardTitle
+        if(job.diff)for(const path of filesFromDiff(job.diff))taskFiles.add(path)
+        if(job.verification?.files)for(const path of job.verification.files)taskFiles.add(path)
+      }
+      if(!suggestedMessage&&taskRow?.title)suggestedMessage=String(taskRow.title).slice(0,80)
+    }
+    return {taskFiles,suggestedMessage}
+  }
+
+  /** 扫描 state（State）中 cmd（gitInspect 意图）绑定的项目和工作树，返回 Promise<AgentReply> 文件与待推送清单。 */
+  async gitInspect(state:State,cmd:Extract<AgentCommand,{kind:'gitInspect'}>):Promise<AgentReply> {
+    if(this.closed||!this.records.personalDefault)throw Error('工作台服务未就绪。')
+    const root=this.checkout(state,cmd.project,cmd.tree)
+    checkedRoot(root)
+    const {taskFiles,suggestedMessage}=this.gitTask(cmd)
+    const gitInspect=await inspectTaskGit(root,taskFiles,suggestedMessage)
+    return {gitInspect}
+  }
+
+  /** 按 state（当前 State）绑定仓库，cmd（gitCommit 或 gitPush 意图）选择提交文件或仅推送已有提交。
+   * 返回 Promise<AgentReply>。Git 用户目录只取宿主已核实的项目索引配置。 */
+  async gitCommit(state:State,cmd:Extract<AgentCommand,{kind:'gitCommit'|'gitPush'}>):Promise<AgentReply> {
+    if(this.closed||!this.records.personalDefault)throw Error('工作台服务未就绪。')
+    const root=this.checkout(state,cmd.project,cmd.tree)
+    checkedRoot(root)
+    if(this.occupied(root,cmd.project))throw Error('当前项目正在执行任务，请等待结束后再提交代码。')
+    const home=this.records.projects?.home
+    const gitCommit=cmd.kind==='gitPush'
+      ?await pushExistingCommit(root,cmd,this.gitTask(cmd).taskFiles,home)
+      :await executeQuickCommit(root,{message:cmd.message,push:cmd.push,files:cmd.files},home)
+    this.emitChange()
+    return {accepted:true,gitCommit}
+  }
+
   /** 执行 cmd（已校验的 AgentCommand），state（当前聊天）、requestId（请求 UUID）均来自已绑定视图。versions 是宿主预收紧的任务版本映射。
    * 返回受理或查询结果，长任务交由后台处理。 */
   handle(state:State,cmd:AgentCommand,requestId:string,versions?:ReadonlyMap<string,number>):AgentReply {
@@ -622,7 +679,7 @@ export class AgentManager {
         if(cmd.action==='clear')this.advice.clear(cmd.project)
         return {accepted:true,advice:this.advice.read(cmd.project,this.options(cmd.project).policy,this.records)}
       }
-      if(cmd.kind==='audit')throw Error('请从工作台异步核验。')
+      if(cmd.kind==='audit'||cmd.kind==='gitInspect'||cmd.kind==='gitCommit'||cmd.kind==='gitPush')throw Error('请从工作台异步调用。')
       if(cmd.kind==='list')return {view:this.list(state,cmd)}
       if(cmd.kind==='trace') {
         // 只允许读取与列表相同的工作空间、在册项目和当前视图，历史回合不能指定目录。
@@ -648,6 +705,14 @@ export class AgentManager {
         this.emitChange()
         return {accepted:true}
       }
+      if(cmd.kind==='revokeCommandGrant') {
+        const grant=this.commandGrants.get(cmd.task)
+        if(grant?.approval!==cmd.approval)throw Error('命令许可已变化，请刷新。')
+        this.root(state,grant.project)
+        this.commandGrants.delete(cmd.task)
+        this.emitChange()
+        return {accepted:true}
+      }
       if(cmd.kind==='proposal')return this.decide(state,cmd,requestId)
       if(cmd.kind==='forget') {
         this.root(state,cmd.project)
@@ -666,6 +731,7 @@ export class AgentManager {
           .run(Number(cmd.closed),this.scope,cmd.project,cmd.taskId,this.scope,cmd.project,cmd.latest)
         if(!result.changes)throw Error('任务正在执行或已有新进展，请刷新后重试。')
         this.fileGrants.delete(cmd.taskId)
+        this.commandGrants.delete(cmd.taskId)
         return {accepted:true}
       }
       if(cmd.kind==='start') {
@@ -747,6 +813,8 @@ export class AgentManager {
         if(Number(row.running)||['running','queued','paused'].includes(String(row.state))||
           ['pending','drafting'].includes(String(row.proposal))||this.queue.pending(cmd.project,cmd.taskId))
           throw Error('该任务正在执行或仍有待确认事项，暂不能发起提交。')
+        if(['interrupted','failed','stopped','cancelled'].includes(String(row.state)))
+          throw Error('上一轮执行因中断或异常未正常结束，请先继续完成并核对改动后再提交，或直接在编辑器提交。')
         const base=cmd.push?'提交并推送代码':'提交代码'
         const text=cmd.branch?`${base}到 ${cmd.branch} 分支`:base
         if(!parseDeliveryRequest(text))throw Error('分支名格式无效，请检查后重试。')
@@ -1644,9 +1712,9 @@ export class AgentManager {
           this.saveThread(item,slot,session)
         }
       },
-      ask:(request,checkFiles)=>new Promise(resolve=>{
+      ask:(request,checkFiles,checkCommand)=>new Promise(resolve=>{
         if(stop.signal.aborted||job.scheduled||job.proposal||job.plan&&permission==='read'&&!request.input)return resolve('拒绝')
-        // checkFiles 仅来自适配器核实的原生文件事件。模型提问、命令和交付阶段都不能获取或使用此许可。
+        // checkFiles 与 checkCommand 仅来自适配器核实的原生事件。模型提问和交付阶段都不能获取或使用此许可。
         const task=job.taskId??job.id
         const owner=item.parent??item
         const parent=owner.job
@@ -1658,6 +1726,14 @@ export class AgentManager {
             return item.run===run&&run.valid()&&checkFiles()&&this.options(job.project).policy.permission!=='read'
           } catch {return false}
         }
+        /** 在申请和确认两个时点复验当前命令是否属于安全白名单本地测试/构建命令，返回 boolean。 */
+        const canRememberCommand=()=>{
+          if(!checkCommand||request.input||permission==='read'||client.engine!=='Codex'||job.manager||item.delivering||
+            role==='lead')return false
+          try {
+            return item.run===run&&run.valid()&&checkCommand()&&this.options(job.project).policy.permission!=='read'
+          } catch {return false}
+        }
         const eligible=canRemember()
         const grant=this.fileGrants.get(task)
         if(eligible&&grant?.project===job.project&&grant.tree===job.tree&&grant.identity===root.identity) {
@@ -1665,27 +1741,39 @@ export class AgentManager {
           item.dirty=true
           return resolve('允许一次')
         }
+        const eligibleCmd=!eligible&&canRememberCommand()
+        const cmdGrant=this.commandGrants.get(task)
+        if(eligibleCmd&&cmdGrant?.project===job.project&&cmdGrant.tree===job.tree&&cmdGrant.identity===root.identity) {
+          appendStep(job,{id:randomUUID(),source:'approval',title:'本地测试/构建命令 · 按已授权范围自动允许',state:'done'})
+          item.dirty=true
+          return resolve('允许一次')
+        }
         const id=randomUUID()
-        const options=eligible?[...request.options,allowTaskFiles]:request.options
+        const options=eligible?[...request.options,allowTaskFiles]:eligibleCmd?[...request.options,allowTaskCommands]:request.options
         pauseClock(parent)
-        parent.approvals.push({...request,id,options,fileScope:eligible?(job.taskId?'task':'turn'):undefined,detail:display(request.detail,50000)})
+        parent.approvals.push({...request,id,options,
+          fileScope:eligible?(job.taskId?'task':'turn'):undefined,
+          commandScope:eligibleCmd?(job.taskId?'task':'turn'):undefined,
+          detail:display(request.detail,50000)})
         this.notify?.({job:job.id,phase:'待确认'})
         this.emitChange()
         // 父回合负责接收界面答复，子阶段同时登记自己的待答项，异常退出时只释放本阶段的申请。
         item.answers.set(id,answer=>{
-          const remember=eligible&&answer===allowTaskFiles
-          // 审批等待期间可能替换补丁、目录或客户端。核验失败保留逐次确认模式。
-          const expired=remember&&!canRemember()
+          const rememberFile=eligible&&answer===allowTaskFiles
+          const rememberCmd=eligibleCmd&&answer===allowTaskCommands
+          // 审批等待期间可能替换补丁、命令、目录或客户端。核验失败保留逐次确认模式。
+          const expired=(rememberFile&&!canRemember())||(rememberCmd&&!canRememberCommand())
           if(expired)answer='拒绝'
-          else if(remember)this.fileGrants.set(task,{project:job.project,tree:job.tree,identity:root.identity,approval:id})
+          else if(rememberFile)this.fileGrants.set(task,{project:job.project,tree:job.tree,identity:root.identity,approval:id})
+          else if(rememberCmd)this.commandGrants.set(task,{project:job.project,tree:job.tree,identity:root.identity,approval:id})
           owner.answers.delete(id)
           item.answers.delete(id)
           parent.approvals=parent.approvals.filter(a=>a.id!==id)
           if(!parent.approvals.length&&!stop.signal.aborted)parent.runningSince=Date.now()
           item.dirty=true
           appendStep(parent,{id,source:request.input?'answer':'approval',title:request.input?'补充信息':'操作许可 · '+answer,state:'done'})
-          resolve(remember&&!expired?'允许一次':answer)
-          if(expired)throw Error('文件申请已变化，已拒绝本次修改。')
+          resolve((rememberFile||rememberCmd)&&!expired?'允许一次':answer)
+          if(expired)throw Error(rememberFile?'文件申请已变化，已拒绝本次修改。':'命令申请已变化，已拒绝本次执行。')
         })
         if(item.parent)owner.answers.set(id,item.answers.get(id)!)
       })}
@@ -2531,7 +2619,10 @@ export class AgentManager {
       if(job.proposal?.status==='pending')job.phase=job.proposal.delivery?'待确认交付':'待确认方案'
       if(job.proposal?.status==='superseded')job.phase='方案已修订'
       this.active.delete(job.id)
-      if(!job.taskId||outcome==='failed'||item.stop.signal.aborted)this.fileGrants.delete(job.taskId??job.id)
+      if(!job.taskId||outcome==='failed'||item.stop.signal.aborted) {
+        this.fileGrants.delete(job.taskId??job.id)
+        this.commandGrants.delete(job.taskId??job.id)
+      }
       this.totals.clear()
       if(!compact&&outcome==='ended'&&!job.manager&&!job.proposal&&!cmd.reference&&!item.stop.signal.aborted) {
         // 记忆与来源回合的终态一并提交，避免崩溃后出现只有记忆、没有成功证据的记录。
@@ -2548,6 +2639,7 @@ export class AgentManager {
   /** 停止 item（当前任务），废弃全部待批许可并通知对应原生进程。 */
   private stop(item:Active) {
     this.fileGrants.delete(item.job.taskId??item.job.id)
+    this.commandGrants.delete(item.job.taskId??item.job.id)
     item.stop.abort()
     for(const reply of item.answers.values())reply('拒绝')
   }

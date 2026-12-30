@@ -60,17 +60,25 @@ export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish}:{jo
     const target=job.confirmedPlan!.delivery!
     const actions=[target.commit&&job.authorization?.commit&&'提交',target.push&&job.authorization?.push&&'推送'].filter(Boolean).join('并')
     const revoked=!actions||job.deliveryUnclear||job.deliveryIssue?.kind==='revoked'
-    const reason=job.deliveryIssue?.reason??legacyReason(report||job.output)
+    const rawReason=job.deliveryIssue?.reason??legacyReason(report||job.output)
+    const missingSnapshot=rawReason.includes('缺少完整的原任务文本补丁')
+    const needsConflictChoice=rawReason.includes('冲突需要确定业务逻辑')
+    const reason=missingSnapshot
+      ?'未找到上一轮完整的改动快照（通常是因为上次开发曾中断，或中途手动改动过文件）。建议先继续完成本任务收尾，或点击右上角在编辑器中手动提交。'
+      :needsConflictChoice
+        ?'任务记录里的改动有重叠，自动合并已暂停。'+(commit?'可以选择文件，按工作区当前内容整份提交。':rawReason)
+        :rawReason
     return <section className="detailCard taskReport" aria-label="交付待处理">
-      <div className="spread"><b>{revoked?'交付已暂停':'交付预检受阻'}</b><small>{target.branch??'当前分支'} · {revoked?'需重新授权':actions}</small></div>
+      <div className="spread"><b>{revoked?'交付已暂停':commit?'上次自动提交已暂停':'暂时无法自动提交'}</b><small>{target.branch??'当前分支'} · {revoked?'需重新授权':actions}</small></div>
       <p>{revoked?'授权已收紧，请在原任务重新说明交付要求。':reason}</p>
-      {retry&&<div className="row">
-        {!revoked&&<button className="btn primary" disabled={busy} onClick={async()=>{
+      {(retry||commit)&&<div className="row">
+        {commit&&!revoked&&<button className="btn primary" onClick={commit}>选择文件提交</button>}
+        {retry&&!commit&&!revoked&&!missingSnapshot&&<button className="btn primary" disabled={busy} onClick={async()=>{
           if(busy)return
           setBusy(true)
           try {await retry()}finally {setBusy(false)}
         }}>{busy?'正在重新检查…':job.deliveryIssue?'重新检查并继续'+actions:'自动处理并继续'+actions}</button>}
-        <button className="link" onClick={resume}>补充处理要求</button>
+        <button className={missingSnapshot?'btn primary':'link'} onClick={resume}>{missingSnapshot?'继续收尾当前任务':needsConflictChoice?'回复保留逻辑':'补充处理要求'}</button>
       </div>}
       <details><summary>完整预检记录</summary><MessageBody text={job.output} file={file}/></details>
     </section>

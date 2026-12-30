@@ -1,5 +1,5 @@
 import {useLayoutEffect,useRef,useState} from 'react'
-import {FolderOpen,X} from 'lucide-react'
+import {ArrowDown,ArrowUp,FolderOpen,X} from 'lucide-react'
 import {deskActions,deskBudget,deskLimits,type DeskAction,type DeskPreview,type DeskReply} from '../shared/personalDesk'
 import './personalDesk.css'
 
@@ -101,6 +101,9 @@ export function PersonalDesk({action,close,done}:{action:DeskAction;close:()=>vo
       {preview.files.length>1&&<div className="spread" style={{marginBlock:'4px 6px'}}>
         <small>共 {preview.files.length} 项（最多可选 {video?deskLimits.photos:deskLimits.files} 项）</small>
         <div className="row">
+          {action==='cleanup'&&<button type="button" className="link" disabled={busy} onClick={()=>{
+            choose(preview.files.map((f,i)=>f.size>=1024*1024?i:-1).filter(i=>i>=0).slice(0,deskLimits.files))
+          }}>仅选 &gt;1 MB</button>}
           <button type="button" className="link" disabled={busy} onClick={()=>{
             const limit=video?deskLimits.photos:deskLimits.files
             choose(preview.files.slice(0,limit).map((_,i)=>i))
@@ -109,10 +112,24 @@ export function PersonalDesk({action,close,done}:{action:DeskAction;close:()=>vo
         </div>
       </div>}
       {preview.files.length?<div className="deskSelection">{preview.files.map((file,i)=>{
-        const selected=indices.includes(i)
-        return <label key={i} className="row"><input type="checkbox" disabled={busy||video&&!selected&&indices.length>=deskLimits.photos} checked={selected}
-          onChange={()=>choose(selected?indices.filter(index=>i!==index):[...indices,i].sort((a,b)=>a-b))}/>
-          <span className="flex">{file.name}</span><small>{video&&selected?'镜头 '+(indices.indexOf(i)+1):action==='organize'?file.category:Math.ceil(file.size/1024)+' KB'}</small></label>
+        const pos=indices.indexOf(i)
+        const selected=pos>=0
+        function move(delta:-1|1) {
+          const nextPos=pos+delta
+          if(nextPos<0||nextPos>=indices.length)return
+          const next=[...indices]
+          ;[next[pos],next[nextPos]]=[next[nextPos],next[pos]]
+          choose(next)
+        }
+        return <div key={i} className="row deskFileRow">
+          <label className="row flex"><input type="checkbox" disabled={busy||video&&!selected&&indices.length>=deskLimits.photos} checked={selected}
+            onChange={()=>choose(selected?indices.filter(index=>i!==index):video?[...indices,i]:[...indices,i].sort((a,b)=>a-b))}/>
+            <span className="flex">{file.name}</span><small>{video&&selected?'镜头 '+(pos+1):action==='organize'?file.category:Math.ceil(file.size/1024)+' KB'}</small></label>
+          {video&&selected&&indices.length>1&&<span className="row deskOrderBtns">
+            <button type="button" className="boardIcon" aria-label={'上移镜头 '+file.name} title="上移镜头" disabled={busy||pos===0} onClick={()=>move(-1)}><ArrowUp size={12}/></button>
+            <button type="button" className="boardIcon" aria-label={'下移镜头 '+file.name} title="下移镜头" disabled={busy||pos===indices.length-1} onClick={()=>move(1)}><ArrowDown size={12}/></button>
+          </span>}
+        </div>
       })}</div>:<p role="status">没有符合条件的文件。</p>}
       {blocked&&<p className="warm" role="alert">{blocked}</p>}
       <footer className="spread"><span>已选 {indices.length} 项{budget&&' · '+deskSize(budget.source)}

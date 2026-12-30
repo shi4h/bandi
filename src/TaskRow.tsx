@@ -1,5 +1,5 @@
 import {useEffect,useId,useRef,useState} from 'react'
-import {Ellipsis,History,Square} from 'lucide-react'
+import {Check,Ellipsis,History,Square} from 'lucide-react'
 import {parseDeliveryRequest} from '../shared/authorization'
 import {policyPending} from '../shared/policy'
 import {agentRoles,type AgentCommand,type Approval,type Job} from '../shared/agent'
@@ -14,13 +14,69 @@ import {TaskMemory} from './ProjectMemory'
 export const jobStates={queued:'排队中',paused:'已暂停',cancelled:'已取消',running:'执行中',ended:'回合结束',failed:'执行异常',attention:'待处理',stopped:'已停止',interrupted:'待核实'}
 export type JobControl=Extract<AgentCommand,{kind:'control'}>['action']
 
+/** 精简审批说明：把长绝对路径与原始 diff 分离为易懂摘要 + 可折叠代码细节，减轻普通用户阅读负担。 */
+export function summarizeApproval(approval:Approval,cwd?:string):{summary?:string;files?:string[];extra?:string} {
+  const raw=(approval.detail??'').trim()
+  if(!raw)return {}
+  const lines=raw.split('\n')
+  const isFile=(approval.title??'').includes('修改文件')||lines.some(line=>line.startsWith('修改 '))
+  const shorten=(path:string)=>{
+    const clean=path.trim()
+    if(cwd&&clean.startsWith(cwd+'/'))return clean.slice(cwd.length+1)
+    if(clean.startsWith('/')) {
+      const parts=clean.split('/').filter(Boolean)
+      return parts.length>3?parts.slice(-3).join('/'):clean
+    }
+    return clean
+  }
+  if(isFile) {
+    const idx=lines.findIndex(line=>line.startsWith('修改 '))
+    if(idx>=0) {
+      const rawList=lines[idx].slice(3).trim()
+      const files=rawList.split(/[、,]\s*/).map(shorten).filter(Boolean)
+      const before=lines.slice(0,idx).filter(line=>line.trim()&&line.trim()!==cwd).join('\n')
+      const after=lines.slice(idx+1).join('\n').trim()
+      return {summary:before||undefined,files:files.length?files:undefined,extra:after||undefined}
+    }
+  }
+  const filtered=lines.filter(line=>line.trim()!==cwd).map(line=>{
+    const trimmed=line.trim()
+    if(cwd&&trimmed.startsWith(cwd+'/'))return '目录：'+trimmed.slice(cwd.length+1)
+    return line
+  })
+  const text=filtered.join('\n').trim()||raw
+  const bodyLines=text.split('\n')
+  if(bodyLines.length>4||text.length>220) {
+    return {summary:bodyLines.slice(0,2).join('\n'),extra:raw}
+  }
+  return {summary:text}
+}
+
 /** 为 job（string 回合编号）的 approval（Approval 当前请求）渲染表单。answer 将用户选择交回宿主核验。 */
-export function ApprovalForm({job,approval,answer}:{job:string;approval:Approval;answer:(value:string)=>void}) {
+export function ApprovalForm({job,cwd,approval,answer}:{job:string;cwd?:string;approval:Approval;answer:(value:string)=>void}) {
   const [value,setValue]=useState('')
+  const parsed=summarizeApproval(approval,cwd)
+  const hasAlways=approval.options.some(option=>option.includes('始终'))
   return <div id={'approval-'+job+'-'+approval.id} className="permissionBox">
-    <b>{approval.title}</b><pre>{approval.detail}</pre>
-    <div className="row">{approval.options.map(option=><button className={'btn'+(option.includes('允许')||option==='继续'?' primary':'')} key={option} onClick={()=>answer(option)}>{option}</button>)}
-      {approval.fileScope&&<small>始终允许仅限本{approval.fileScope==='task'?'任务':'回合'}当前目录内的普通文件新增和修改，可随时撤销。</small>}
+    <div className="spread permissionHead">
+      <b>{approval.title}</b>
+      {parsed.files&&<small className="permissionCount">涉及 {parsed.files.length} 个文件</small>}
+    </div>
+    {parsed.summary&&<p className="permissionSummary">{parsed.summary}</p>}
+    {parsed.files&&<ul className="permissionFiles" aria-label="涉及修改的文件">
+      {parsed.files.slice(0,6).map(file=><li key={file} title={file}>{file}</li>)}
+      {parsed.files.length>6&&<li className="moreFiles">等共 {parsed.files.length} 个文件</li>}
+    </ul>}
+    {parsed.extra&&<details className="permissionDiff">
+      <summary>{parsed.files?'查看具体代码改动':'查看详细说明'}</summary>
+      <pre>{parsed.extra}</pre>
+    </details>}
+    <div className="row">{approval.options.map(option=>{
+      const primary=hasAlways?option.includes('始终'):(option.includes('允许')||option==='继续')
+      return <button className={'btn'+(primary?' primary':'')} key={option} onClick={()=>answer(option)}>{option}</button>
+    })}
+      {approval.fileScope&&<small>点「始终允许」后，本{approval.fileScope==='task'?'任务':'回合'}当前目录内的普通文件修改将自动放行，可随时恢复逐次确认。</small>}
+      {approval.commandScope&&<small>点「始终允许测试命令」后，本{approval.commandScope==='task'?'任务':'回合'}内安全的本地测试、类型检查与构建命令将自动放行，可随时撤销。</small>}
     </div>
     {approval.input&&<form className="row" onSubmit={event=>{event.preventDefault();if(value.trim())answer(value)}}>
       <input className="flex" value={value} aria-label="补充信息" onChange={event=>setValue(event.target.value)}/>
@@ -28,7 +84,25 @@ export function ApprovalForm({job,approval,answer}:{job:string;approval:Approval
   </div>
 }
 
-/** 显示 job（运行中的 Job）当前阶段的实际回调与静默时长，返回进度行。等待审批时由审批表单接管。 */
+/** 根据 job（运行中的 Job）推断阶段流水线节点与当前索引，用于可视化阶段进度条。 */
+function runStages(job:Job):{labels:string[];current:number} {
+  if(job.flow&&job.flow.length>0) {
+    const runningIndex=job.flow.findIndex(step=>step.status==='running')
+    const firstPending=job.flow.findIndex(step=>step.status==='pending'||step.status==='blocked')
+    const current=runningIndex>=0?runningIndex:firstPending>=0?firstPending:job.flow.length-1
+    return {labels:job.flow.map(step=>step.label),current}
+  }
+  if(job.proposal?.status==='drafting')return {labels:['需求分析','方案拟定'],current:1}
+  if(job.confirmedPlan?.delivery)return {labels:['交付预检','执行交付','提交核验'],current:job.deliveryRequest?1:0}
+  const labels=job.confirmedPlan?['方案确认','开发实现','测试验证','代码审核']:['理解需求','执行处理','结果核验']
+  const text=(job.activity?.stage??job.phase??'')+' '+(job.role??'')
+  if(/审核|审查|复核|review/i.test(text))return {labels,current:labels.length-1}
+  if(/测试|验证|test/i.test(text))return {labels,current:Math.min(2,labels.length-1)}
+  if(/开发|修复|实现|编写|执行/.test(text))return {labels,current:1}
+  return {labels,current:job.confirmedPlan?1:0}
+}
+
+/** 显示 job（运行中的 Job）当前阶段的实际回调、阶段进度条与静默时长，返回进度行。等待审批时由审批表单接管。 */
 export function RunActivity({job}:{job:Job}) {
   const [now,tick]=useState(Date.now)
   useEffect(()=>{
@@ -42,7 +116,17 @@ export function RunActivity({job}:{job:Job}) {
   const waiting=idle>=10000
   const action=activity?.action
   const label=waiting?'等待'+stage+'返回':activity?.writing?stage+' · 正在输出回复':action?stage+' · 最新操作':stage
+  const pipeline=runStages(job)
   return <div className="runActivity" aria-label="实时进展">
+    <ol className="runPipeline row" aria-label="执行阶段进度">
+      {pipeline.labels.map((name,i)=>{
+        const state=i<pipeline.current?'done':i===pipeline.current?'active':'todo'
+        return <li key={name+':'+i} className={'runStage row '+state} aria-current={state==='active'?'step':undefined}>
+          <span className="stageDot" aria-hidden="true">{state==='done'?<Check size={10}/>:i+1}</span>
+          <span>{name}</span>
+        </li>
+      })}
+    </ol>
     <div className="row"><b>{label}</b>{!!activity?.operations&&<span>本阶段 {activity.operations} 项操作</span>}
       <span>已运行 {formatElapsed(elapsed)}</span>
       {waiting&&<span>{activity?.updated?'上次更新于 '+formatElapsed(idle)+'前':'本阶段已等待 '+formatElapsed(idle)}</span>}
@@ -52,14 +136,26 @@ export function RunActivity({job}:{job:Job}) {
 }
 
 type TaskRowProps={
-  job:Job;latest:boolean;fileGrant?:string;names:ReturnType<typeof projectChoices>
+  job:Job;latest:boolean;fileGrant?:string;commandGrant?:string;names:ReturnType<typeof projectChoices>
   file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;control:(action:JobControl)=>void;history:()=>void
   perform:(command:AgentCommand)=>Promise<boolean>;manage:(project:string,job?:string)=>void;openSource:(project:string,task:string)=>void
   stop:()=>void;retry:()=>void;resume:()=>void;inspectDiff?:()=>void;commit?:()=>void;finish?:()=>Promise<void>|void
 }
 
+/** 为已确认方案或快捷交付的回合生成通俗易懂的用户气泡文案，避免暴露内部版本号（如「重试 v5」）。 */
+function confirmedLabel(job:Job) {
+  const plan=job.confirmedPlan
+  if(!plan)return job.question
+  if(plan.delivery) {
+    const actions=[plan.delivery.commit&&'提交',plan.delivery.push&&'推送'].filter(Boolean).join('并')||'交付'
+    const branch=plan.delivery.branch?`（${plan.delivery.branch}）`:''
+    return (job.retryOf?`重新检查并${actions}`:`${actions}代码`)+branch
+  }
+  return job.retryOf?'重新执行方案':'确认执行方案'
+}
+
 /** 展示 job（Job），采用三层降噪：精简抬头、核心结论/决策卡、折叠技术明细。 */
-export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish}:TaskRowProps) {
+export function TaskRow({job,latest,fileGrant,commandGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish}:TaskRowProps) {
   const menuId=useId()
   const menuRef=useRef<HTMLDivElement>(null)
   const project=names.get(job.project)
@@ -73,13 +169,22 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
   const showRetry=canReplay&&!running&&!oldDelivery&&!deliveryStopped(job)&&(!job.confirmedPlan?.delivery||latest&&!job.deliveryRequest)&&
     ['attention','failed','interrupted','stopped','cancelled'].includes(job.state)
   const hasSecondary=showPause||showRaise||(showCancel&&job.phase!==policyPending)
+  // 已确认的纯交付占位卡不含执行正文和步骤，收敛成极简一行避免占据整屏对话空间。
+  if(job.proposal?.delivery&&job.proposal.status==='confirmed'&&!job.output&&!job.steps.length&&!job.error&&!job.approvals.length) {
+    const actions=[job.proposal.delivery.commit&&'提交',job.proposal.delivery.push&&'推送'].filter(Boolean).join('并')
+    return <article id={'job-'+job.id} className="agentJob compactDeliveryNote row" aria-label={label}>
+      <span className="pill ended">已发起{actions||'交付'}</span>
+      <span>{job.proposal.delivery.branch??'当前分支'}</span>
+      <small>{new Date(job.created).toLocaleTimeString()}</small>
+    </article>
+  }
   /** 执行次要菜单动作前先关闭弹层。 */
   function pickMenu(action:()=>void) {
     menuRef.current?.hidePopover()
     action()
   }
   return <article id={'job-'+job.id} className="agentJob" aria-label={label}>
-    <div className="row userRow outgoing"><span className="userBadge">{job.source==='assignment'?'总管':job.scheduled?'定时':job.source==='user'?'我':'历史'}</span><div className="flex"><div className="user">{job.confirmedPlan?(job.retryOf?'重试':job.confirmedPlan.delivery?'确认交付':'确认执行方案')+' v'+job.confirmedPlan.version:job.question}</div></div></div>
+    <div className="row userRow outgoing"><span className="userBadge">{job.source==='assignment'?'总管':job.scheduled?'定时':job.source==='user'?'我':'历史'}</span><div className="flex"><div className="user">{confirmedLabel(job)}</div></div></div>
     <div className="row agent"><RoleAvatar role={stageOwner(job).role} size={running?40:32} working={running&&!job.approvals.length}/><div className="flex">
       <div className="row agentMeta"><b>OnCue</b>{!job.manager&&<span>{label??job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
         {job.scheduled&&<small>定时检查</small>}{job.tree&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
@@ -87,6 +192,8 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
         <button className="link center" aria-label="查看调用详情与对话记录" title="查看调用详情与对话记录" onClick={history}><History size={15}/></button>
         {fileGrant&&<button className="link" title="已允许当前目录内的普通文件新增和修改"
           onClick={()=>void perform({kind:'revokeFileGrant',task:job.taskId??job.id,approval:fileGrant})}>恢复逐次确认</button>}
+        {commandGrant&&<button className="link" title="已允许本任务内安全的本地测试与构建命令"
+          onClick={()=>void perform({kind:'revokeCommandGrant',task:job.taskId??job.id,approval:commandGrant})}>恢复命令确认</button>}
         {running&&<button className="link row" onClick={stop}><Square/>停止</button>}
         {canReplay&&job.state==='paused'&&<button className="link" onClick={()=>control('resume')}>恢复执行</button>}
         {showCancel&&job.phase===policyPending&&<button className="link" onClick={()=>control('cancel')}>取消执行</button>}
@@ -109,7 +216,7 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
           <p>{step.failure||step.output||agentRoles[step.role]}</p>
         </details>)}
       </section>}
-      {job.audit&&<DeliveryFacts job={job}/>}
+      {!running&&job.state!=='queued'&&job.audit&&!(job.audit.state==='unknown'&&(!job.deliveryRequest||deliveryStopped(job)))&&<DeliveryFacts job={job}/>}
       {(job.confirmedPlan||job.repair)&&job.finished?<TaskReport job={job} file={file} resume={resume}
         inspectDiff={job.diff?inspectDiff:undefined} commit={commit} finish={finish}
         retry={latest&&job.replayable?()=>perform({kind:'control',job:job.id,action:'retry'}):undefined}/>:
@@ -128,21 +235,39 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
           {task.phase&&<small>{task.phase}{task.result?' · '+task.result:''}</small>}
         </section>
       })}
-      {job.approvals.map(a=><ApprovalForm key={a.id} job={job.id} approval={a} answer={value=>answer(a.id,value)}/>)}
+      {job.approvals.map(a=><ApprovalForm key={a.id} job={job.id} cwd={job.cwd} approval={a} answer={value=>answer(a.id,value)}/>)}
       {job.error&&!((job.confirmedPlan||job.repair)&&job.finished)&&<p role="alert" className="warm">{job.error==='ACP 回合未正常结束，请检查客户端。'?
         '这次 ACP 调用未完成，旧记录未保存具体原因。':job.error}</p>}
       <div className="jobDetailsGroup">
-        {job.coordination&&<details className="jobSteps jobPlan">
-          <summary>{job.coordination.source==='owner'?'项目负责人':'规则分工'} · {job.coordination.role==='owner'?'直接处理':agentRoles[job.coordination.role]}</summary>
+        {job.coordination?.source==='owner'&&<details className="jobSteps jobPlan">
+          <summary>项目负责人 · {job.coordination.role==='owner'?'直接处理':agentRoles[job.coordination.role]}</summary>
           <p>{job.coordination.reason}</p>
           {job.hasTrace&&<button className="link" onClick={history}>查看实际调用</button>}
         </details>}
-        {!!job.steps.length&&<details className="jobSteps"><summary>{job.steps.length>=150?'最近 ':''}{job.steps.length} 项操作{!running&&' · '+job.steps.at(-1)?.title}</summary>
-          {job.steps.map(step=><details key={step.id}><summary>{({active:'执行中',done:'完成',failed:'失败',pending:'待核实'})[step.state]} · {step.title}</summary>
-            {step.detail&&<pre>{step.detail}</pre>}</details>)}</details>}
-        {!job.manager&&!job.proposal&&<TaskMemory job={job} manage={manage} openTask={openSource}/>}
-        {job.diff&&<details className="jobSteps"><summary>查看本轮差异{job.added!==undefined||job.removed!==undefined?` (+${job.added??0} −${job.removed??0})`:''}</summary><CodeBlock source={job.diff} lang="diff"/></details>}
-        {job.git&&<details className="jobSteps"><summary>Git 状态 · {job.git.split('\n')[0]}</summary><pre>{job.cwd+'\n'+job.git}</pre></details>}
+        {(()=>{
+          const memCount=job.memoryUse?.notes.length??0
+          const hasTech=!!job.steps.length||!!job.diff||!!job.git||memCount>0||job.coordination?.source==='rule'
+          if(!hasTech)return null
+          const parts:string[]=[]
+          if(job.steps.length)parts.push(`${job.steps.length>=150?'最近 ':''}${job.steps.length} 项操作`)
+          if(job.diff&&(job.added!==undefined||job.removed!==undefined))parts.push(`+${job.added??0} −${job.removed??0}`)
+          else if(job.diff)parts.push('含代码差异')
+          if(memCount>0)parts.push(`引用 ${memCount} 条记忆`)
+          return <details className="jobSteps jobSummaryDetails">
+            <summary>执行详情{parts.length?'（'+parts.join(' · ')+'）':''}</summary>
+            {job.coordination?.source==='rule'&&<details className="jobSteps jobPlan">
+              <summary>自动分工 · {job.coordination.role==='owner'?'直接处理':agentRoles[job.coordination.role]}</summary>
+              <p>{job.coordination.reason}</p>
+              {job.hasTrace&&<button className="link" onClick={history}>查看实际调用</button>}
+            </details>}
+            {!!job.steps.length&&<details className="jobSteps"><summary>{job.steps.length>=150?'最近 ':''}{job.steps.length} 项操作{!running&&' · '+job.steps.at(-1)?.title}</summary>
+              {job.steps.map(step=><details key={step.id}><summary>{({active:'执行中',done:'完成',failed:'失败',pending:'待核实'})[step.state]} · {step.title}</summary>
+                {step.detail&&<pre>{step.detail}</pre>}</details>)}</details>}
+            {!job.manager&&!job.proposal&&<TaskMemory job={job} manage={manage} openTask={openSource}/>}
+            {job.diff&&<details className="jobSteps"><summary>查看本轮差异{job.added!==undefined||job.removed!==undefined?` (+${job.added??0} −${job.removed??0})`:''}</summary><CodeBlock source={job.diff} lang="diff"/></details>}
+            {job.git&&<details className="jobSteps"><summary>Git 状态 · {job.git.split('\n')[0]}</summary><pre>{job.cwd+'\n'+job.git}</pre></details>}
+          </details>
+        })()}
       </div>
       {!running&&<div className="row jobFoot"><small>{new Date(job.created).toLocaleString()}{job.tokens>0?' · 本轮合计 '+job.tokens.toLocaleString()+' tokens':''}{job.finished?' · 耗时 '+formatElapsed(job.elapsedMs??job.finished-job.created):''}</small>
         {!job.manager&&!job.tree&&<button className="link" onClick={resume}>{job.consultation?'继续咨询':job.taskId?'继续任务':'在此项目继续'}</button>}

@@ -1,7 +1,7 @@
 import {applyAuthorization,parseDeliveryRequest} from '../shared/authorization'
 import {policyPending} from '../shared/policy'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowUp,CheckCircle2,ChevronDown,ChevronRight,ClipboardList,ExternalLink,FileCode2,Folder,FolderOpen,GitBranch,Image as ImageIcon,ListChecks,PanelRightOpen,Plus,Search,Settings2,Square,X,Zap} from 'lucide-react'
+import {ArrowDown,ArrowUp,CheckCircle2,ChevronDown,ChevronRight,ClipboardList,ExternalLink,FileCode2,Folder,FolderOpen,GitBranch,Image as ImageIcon,ListChecks,PanelRightOpen,Plus,Search,Settings2,Square,X,Zap} from 'lucide-react'
 import {roleSpecs} from '../shared/roles'
 import {agentRoles,approvalNotices,defaultPolicy,folderRequest,resolveRole,permissions,cliEngines,turnChoice,turnHint,newTaskBody,type AgentCommand,type AgentTask,type AgentPolicy,type AgentStart,type AgentView,type Approval,type Job} from '../shared/agent'
 import type {ToolSettings} from '../shared/local'
@@ -53,6 +53,25 @@ type ImageAttachment={path:string;name:string;preview:string}
 const {lead,owner,...selectableRoles}=agentRoles
 const options={auto:'自动分工',...selectableRoles}
 const confirmWords=/^(?:确认|确认执行|同意|好|好的|可以|行|开始|开始吧|按这个做|按方案执行|就这么办|执行吧|ok|yes)[。！!~\s]*$/i
+// 只补充当前任务的口语表达。整句匹配，避免把条件、问题或指定分支截断成提交请求。
+const commitIntent=/^(?:那|请|帮我|麻烦|直接|就)?\s*(?:只|仅)?提交(?:一下)?(?:我们|咱们)?(?:刚才|刚刚|这次|本次|当前)?(?:修改|改动|改)?的?(?:代码|文件|改动|变更)(?:并推送)?[。！!]?$/
+
+/** 判断 task（AgentTask）能否选择工作区文件，返回 boolean。进行中和执行中断的任务先处理原回合。 */
+function readyForCommit(task:AgentTask) {
+  return !task.active&&!task.pending&&!task.proposal&&!['待核实','失败','已停止','已取消'].includes(task.status)
+}
+
+/** 根据 task（AgentTask）和 latest（可选 Job，任务最新回合）判断能否从卡片打开文件清单，返回 boolean。
+ * 快照重叠发生在只读预检，当前回合通常没有增删统计。已撤销、指定分支和已执行的交付不可从旧卡续接。 */
+function canSelectFiles(task:AgentTask,latest?:Job) {
+  if(!readyForCommit(task))return false
+  if(latest&&deliveryStopped(latest)) {
+    const target=latest.confirmedPlan?.delivery
+    return !task.closed&&latest.deliveryIssue?.kind==='scope'&&!!target?.commit&&!target.branch&&
+      !!latest.authorization?.commit&&!latest.deliveryUnclear&&latest.deliveryIssue.reason.startsWith('冲突需要确定业务逻辑')
+  }
+  return !!(task.added||task.removed)
+}
 
 
 /** 根据 w（Workspace，草稿及在册项目）、picked（string，先前选择）、last（可选 Job）、fallback（新任务默认项目编号）
@@ -143,11 +162,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const [config,setConfig]=useState(false)
   const [merge,changeMerge]=useState(readMerge)
   const [fastMode,setFastMode]=useState(readFastMode)
-  const [deliverTarget,setDeliverTarget]=useState<AgentTask>()
+  const [deliverTarget,setDeliverTarget]=useState<{task:AgentTask;push:boolean;request?:string}>()
   const [toasts,setToasts]=useState<TaskToast[]>([])
   const seenTasks=useRef<Map<string,string>|null>(null)
   const [dragging,setDragging]=useState(false)
   const [attachments,setAttachments]=useState<ImageAttachment[]>([])
+  const [scrolledUp,setScrolledUp]=useState(false)
   const [collapsed,setCollapsed]=useState(readInspectorCollapsed)
   const [inspectorTab,setInspectorTab]=useState<{tab:InspectorTab;seq:number}>()
   /** 用 value（boolean）设置宽窗折叠状态，焦点跟随开关移动，窄窗抽屉独立控制。 */
@@ -233,7 +253,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const deliveryTask=autoDelivery&&subject?(intended.length===1?intended[0]:undefined):continuing??latestTask
   const deliveryFor=delivery&&!creating&&!reference&&!deliveryTask?.active&&!deliveryTask?.pending&&!deliveryTask?.proposal&&
     (!subject||deliveryTask?.title.includes(subject))?deliveryTask?.latest:undefined
-  const stoppedDelivery=jobs.some(job=>currentTask?.latest===job.id&&deliveryStopped(job)&&!currentTask.closed)
+  const currentJob=jobs.find(job=>currentTask?.latest===job.id)
   const assignment=choice&&'error' in choice?choice:choice?{...continuing?.choice,...choice}:continuing?.choice
   const manager=!d.project&&!folder&&!selected
   const policy=!selected?defaultPolicy:view?.project===selected?view.policy:undefined
@@ -247,6 +267,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     setTurnPermission({target,task:continuing?.id,value})
   }
   const active=view?.jobs.find(job=>job.project===(manager?d.chatId:selected)&&(job.state==='running'||job.state==='attention'&&job.approvals.length>0)&&job.tree===targetTree)
+  // 普通交付复用宿主的完整句解析。弹窗仅查询 Git，提交与推送由用户核对分支、文件后另行确认。
+  const quickCommitPrompt=!d.project&&!folder&&!reference&&!attachments.length&&!active&&!!currentTask?.latest&&
+    !currentTask.closed&&!currentTask.consultation&&readyForCommit(currentTask)&&(!focus||focused?.id===currentTask.id)&&
+    (delivery?delivery.commit&&!delivery.branch&&!delivery.subject:commitIntent.test(draft.body.trim()))
+  const pickCommitTask=quickCommitPrompt&&!focus&&tasks.some(task=>task.project===selected&&!task.consultation&&
+    task.id!==currentTask.id&&(!tree||task.tree===tree.tree)&&(!task.closed||task.tree!==currentTask.tree))
   const working=newest.filter(job=>!job.manager&&(job.state==='running'||job.approvals.length))
   const notices=approvalNotices(working,merge)
   const [epoch,reload]=useState(0)
@@ -299,9 +325,9 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     return ()=>{live=false;off?.();if(timer)clearTimeout(timer)}
   },[epoch,inspectedProject,summary,focus,d.chats])
   useEffect(()=>{setOlder([]);setBefore(undefined)},[focus])
-  // 仅在进入任务或目标版本变化后核实一次。轮询状态刷新不重复扫描 Git。
+  // 仅在进入任务或目标版本变化后核实一次。轮询状态刷新及执行/排队中不重复扫描 Git。
   useEffect(()=>{
-    if(!focused?.latest||focused.active||focused.pending||focused.proposal||focused.consultation)return
+    if(!focused?.latest||focused.active||focused.pending||focused.proposal||focused.consultation||['执行中','排队中'].includes(focused.status))return
     let live=true
     void current.current.agent({kind:'audit',project:focused.project,taskId:focused.id,latest:focused.latest}).then(reply=>{
       if(live&&reply.audit)reload(n=>n+1)
@@ -386,6 +412,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     if(folder&&'error' in folder)return setError(folder.error)
     if(manager&&reference&&!overview)return setError('请指定执行项目后再引用其他项目。')
     if(w.busy||stoppingHere||(!policy&&!overview)){queue({body:draft.body,target,task:continuing?.id,reference});return}
+    if(quickCommitPrompt&&currentTask) {
+      if(pickCommitTask)return setError('有多个任务或工作树，请点选要提交的任务。')
+      setError('')
+      setDeliverTarget({task:currentTask,push:delivery?.push??draft.body.includes('并推送'),request:draft.body})
+      return
+    }
     follow.current=true
     if(overview) {
       setSummary(draft.body)
@@ -663,14 +695,25 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   }}/>:memory?<MemoryDialog key={memory.project+memory.job} workspace={w} project={memory.project} job={memory.job}
     close={()=>{setMemory(undefined);reload(n=>n+1)}} openTask={openSource}/>:history?<BotHistory workspace={w} target={history}
     openTask={openTask} showNav={()=>showSources(true)} close={()=>showHistory(undefined)}/>:palette&&<CommandPalette projects={choices} tasks={tasks} close={()=>showPalette(false)} openProject={jumpProject} openTask={openTask}
-    actions={[{label:'新建任务',run:createTask},{label:'待我确认',run:()=>switchBoard('pending')},{label:'项目看板',run:()=>switchBoard('board')},
+    actions={[
+    ...(notices.length?[{label:`处理下一项待确认 (${notices.length})`,run:()=>locate(notices[0].job,notices[0].approval)}]:[]),
+    {label:'新建任务',run:createTask},{label:'待我确认',run:()=>switchBoard('pending')},{label:'项目看板',run:()=>switchBoard('board')},
     {label:'成员队列',run:()=>switchBoard('members')},{label:'Bot 对话记录',run:openHistory},
+    ...(!d.project?[{label:fastMode?'切换为先出方案模式':'切换为快速直跑模式',run:()=>{
+      const next=!fastMode
+      setFastMode(next)
+      try {localStorage.setItem(fastModeKey,String(next))}catch { /* 当前会话生效 */ }
+    }}]:[]),
+    {label:collapsed?'展开任务检查栏':'收起任务检查栏',run:()=>collapseInspector(!collapsed)},
+    ...(selected&&!manager?[{label:'在编辑器中打开当前项目',run:()=>void reveal('editor')},
+      {label:'在 Finder 中打开当前项目',run:()=>void reveal('finder')}]:[]),
     {label:'任务中心',run:()=>{
       if(d.project)void w.open(d,d.chats[0].chatId)
       setBoard('chat')
       w.setTaskCenter(true)
     }},{label:d.project?'问答与资料':'资料与历史',run:questions},
     ...(!d.project&&window.bandi.personalDesk?(Object.keys(deskActions) as DeskAction[]).map(action=>({label:deskActions[action],run:()=>setPersonal({action})})):[]),
+    ...(onEngines?[{label:'AI 引擎与客户端设置',run:onEngines}]:[]),
     ...(onTeam?[{label:'班底管理',run:()=>onTeam()}]:[]),...(toggleTheme?[{label:'切换浅色/深色',run:toggleTheme}]:[]),
     ...(selected&&policy?[{label:'项目设置',run:()=>{setBoard('chat');w.setTaskCenter(false);setConfig(true)}},
       {label:'管理灵魂与记忆',run:()=>manage(selected)}]:[])]}/>
@@ -754,6 +797,11 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const inspectedJob=newest.find(job=>job.question!=='/compact'&&(focus?job.taskId===focus:!selected||job.project===selected))
   const pendingProposalJob=!creating&&currentTask?newest.find(job=>job.taskId===currentTask.id&&job.proposal?.status==='pending'&&job.state==='attention'):undefined
   const quickConfirmProposal=!!pendingProposalJob&&confirmWords.test(draft.body.trim())
+  /** 打开 task（AgentTask）的文件确认窗。若 latest（可选 Job）为受阻回合，沿用仍有效的推送选择。 */
+  function selectFiles(task:AgentTask,latest?:Job) {
+    const push=latest&&deliveryStopped(latest)?!!(latest.confirmedPlan?.delivery?.push&&latest.authorization?.push):true
+    setDeliverTarget({task,push})
+  }
   return <>
     {commands}{navigation}
     <main className="chat col agentDesk"><div className="top spread">
@@ -793,7 +841,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       </div>}
       {!!notices.length&&<button className="triageBar" onClick={()=>locate(notices[0].job,notices[0].approval)}>待你确认 {notices.length} 项</button>}
       {w.error&&<div className="warning spread">{w.error}<button className="link" onClick={()=>void w.open(d)}>重新连接</button></div>}
-      <section className="feed col" ref={feed} onScroll={e=>{const node=e.currentTarget;follow.current=node.scrollHeight-node.clientHeight-node.scrollTop<64}}>
+      <section className="feed col" ref={feed} onScroll={e=>{
+        const node=e.currentTarget
+        const gap=node.scrollHeight-node.clientHeight-node.scrollTop
+        follow.current=gap<64
+        setScrolledUp(gap>240)
+      }}>
         {jobs.length||summary||receipt&&!focus?<div className="history">
           {(older.length?before:view?.older)&&<button className="link" onClick={async()=>{
             const result=await w.agent({kind:'list',project:selected||undefined,taskId:focus,before:before??view?.older})
@@ -801,13 +854,13 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           }}>加载更早记录</button>}
           {jobs.map(job=>{
             const task=tasks.find(row=>row.latest===job.id&&!row.closed&&!row.active&&!row.pending)
-            const canCommit=!!task&&!task.proposal&&!deliveryStopped(job)&&!!(task.added||task.removed)
+            const canCommit=!!task&&canSelectFiles(task,job)
             const canFinish=!!task&&!task.consultation&&!task.proposal
             return <TaskRow key={job.id} names={choices} job={job}
               latest={!!task} file={path=>void file(job.project,path,job)}
-              perform={perform} manage={manage} openSource={openSource} fileGrant={view?.fileGrants?.[job.id]}
+              perform={perform} manage={manage} openSource={openSource} fileGrant={view?.fileGrants?.[job.id]} commandGrant={view?.commandGrants?.[job.id]}
               inspectDiff={job.diff?()=>{resume(job);openInspector('差异')}:undefined}
-              commit={canCommit?()=>setDeliverTarget(task):undefined}
+              commit={canCommit?()=>selectFiles(task,job):undefined}
               finish={canFinish?async()=>{
                 if(await perform({kind:'finish',project:task.project,taskId:task.id,latest:task.latest,closed:true}))openTask()
               }:undefined}
@@ -841,12 +894,17 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           }}>{text}<ChevronRight/></button>)}
         </div>}
       </section>
+      {scrolledUp&&jobs.length>0&&<button type="button" className="scrollLatestBtn row" onClick={()=>{
+        follow.current=true
+        setScrolledUp(false)
+        feed.current?.scrollTo({top:feed.current.scrollHeight,behavior:'smooth'})
+      }}><ArrowDown size={14}/>{working.length?'查看实时进展':'回到最新'}</button>}
       <div className="bottom">
         {!d.project&&<div className="agentHint taskContext" aria-label="当前任务">
           {focused&&<button className="link" onClick={()=>openTask()}>全部记录</button>}
           {currentTask?<><i className="repoDot" style={{background:projectTone(currentTask.project)}}/><strong title={currentTask.title}>{currentTitle.length>24?currentTitle.slice(0,24)+'…':currentTitle}</strong><span className="taskStatusTag">{currentTask.consultation?'咨询':currentTask.status}</span>
-            {!active&&!currentTask.pending&&!currentTask.proposal&&!stoppedDelivery&&!!(currentTask.added||currentTask.removed)&&
-              <button className="link" title="打开受控交付确认，保留当前草稿" onClick={()=>setDeliverTarget(currentTask)}>提交代码</button>}
+            {!active&&canSelectFiles(currentTask,currentJob)&&
+              <button className="link" title="选择要提交的文件，保留当前草稿" onClick={()=>selectFiles(currentTask,currentJob)}>提交代码</button>}
             {!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
               if(await perform({kind:'finish',project:currentTask.project,taskId:currentTask.id,latest:currentTask.latest,closed:!currentTask.closed})) {
                 if(currentTask.closed)openTask(currentTask)
@@ -856,12 +914,16 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             <button className="link row" title="开启一项新任务" onClick={createTask}><Plus size={12}/>新任务</button></>:!manager&&<strong>新任务 · {header}</strong>}
           {fresh&&<button className="link" onClick={()=>newSession(false)}>取消新建</button>}
           <button type="button" className={'modeChip row'+(fastMode?' fast':'')} aria-pressed={fastMode}
-            title={fastMode?'快速直跑：新任务跳过方案确认直接执行（提交推送仍走受控预检）':'先出方案：改动任务先拟定方案，确认后再执行'}
+            title={fastMode?'快速直跑：新任务跳过方案确认直接执行':'先出方案：改动任务先拟定方案，确认后再执行'}
             onClick={()=>{
               const next=!fastMode
               setFastMode(next)
               try {localStorage.setItem(fastModeKey,String(next))}catch { /* 当前会话生效 */ }
             }}>{fastMode?<><Zap size={12}/>快速直跑</>:<><ClipboardList size={12}/>先出方案</>}</button>
+        </div>}
+        {quickCommitPrompt&&!pickCommitTask&&<div className="agentHint quickConfirmBar spread" role="status">
+          <span>按回车选择要提交的文件</span>
+          <button type="button" className="btn primary" disabled={locked||!!pending} onClick={()=>void submit()}>打开快速提交</button>
         </div>}
         {quickConfirmProposal&&pendingProposalJob?.taskId&&pendingProposalJob.proposal&&<div className="agentHint quickConfirmBar spread" role="status">
           <span>检测到待确认{pendingProposalJob.proposal.delivery?'交付':'方案'} v{pendingProposalJob.proposal.version}，可直接点击确认：</span>
@@ -870,6 +932,13 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
               taskId:pendingProposalJob.taskId!,job:pendingProposalJob.id,version:pendingProposalJob.proposal!.version})
             if(ok)w.update({body:''})
           }}>{pendingProposalJob.proposal.delivery?'确认交付':'确认执行方案'} v{pendingProposalJob.proposal.version}</button>
+        </div>}
+        {!quickConfirmProposal&&pendingProposalJob?.taskId&&pendingProposalJob.proposal&&!pendingProposalJob.proposal.delivery&&<div className="agentHint proposalGuideBar row" role="status">
+          <span>正在审阅方案 v{pendingProposalJob.proposal.version} · 输入修改意见即可直接修订</span>
+          {!draft.body.trim()&&<div className="row revisionChips">
+            {['缩小修改范围','补充单元测试','保持向后兼容'].map(chip=><button key={chip} type="button" className="revisionChip"
+              onClick={()=>{w.update({body:`请修订方案：${chip}。`});editor.current?.focus()}}>{chip}</button>)}
+          </div>}
         </div>}
         {d.project&&<details className="agentTools" open>
           <summary>执行选项</summary>
@@ -885,8 +954,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
         {worktree&&!manager&&<p className="agentHint">将在项目旁从 HEAD 创建独立工作树与 oncue 分支。</p>}
         {reference&&<p className="agentHint">参考项目的说明及相关代码片段将随本次需求提供给模型。</p>}
         {choice&&assignment&&<p className="agentHint" role="status">任务分工　{turnHint(assignment)}</p>}
-        {delivery&&!manager&&!w.sending&&<div className="agentHint" role="status">{deliveryFor?'发送后自动预检 · ':'交付确认 · '}{delivery.commit?'提交':''}{delivery.push?delivery.commit?'并推送':'推送':''} · {delivery.branch??'当前分支'}</div>}
-        {autoDelivery&&error&&/选择|点选/.test(error)&&<div className="agentHint deliveryPickChips row">
+        {delivery&&!quickCommitPrompt&&!manager&&!w.sending&&<div className="agentHint" role="status">{deliveryFor?'发送后自动预检 · ':'交付确认 · '}{delivery.commit?'提交':''}{delivery.push?delivery.commit?'并推送':'推送':''} · {delivery.branch??'当前分支'}</div>}
+        {(autoDelivery||pickCommitTask)&&error&&/选择|点选/.test(error)&&<div className="agentHint deliveryPickChips row">
           <span>点选要交付的任务：</span>
           {tasks.filter(row=>row.project===selected).slice(0,6).map(task=><button key={task.id} type="button" className="btn"
             onClick={()=>openTask(task)}>{task.displayTitle??task.title}{task.tree?' · 工作树 '+task.tree.slice(0,8):''}</button>)}
@@ -954,17 +1023,15 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
         <button type="button" className="center" aria-label="关闭通知" onClick={()=>setToasts(prev=>prev.filter(row=>row.id!==item.id))}><X size={14}/></button>
       </div>)}
     </div>}
-    {deliverTarget&&<DeliverDialog task={deliverTarget}
-      projectName={localName(deliverTarget.project,choices.get(deliverTarget.project)?.title??'项目')}
-      hasDraft={!!draft.body.trim()}
-      close={()=>setDeliverTarget(undefined)}
-      onFillDraft={()=>{openTask(deliverTarget);fill('提交刚才修改的代码')}}
-      onSubmit={async opts=>{
-        const ok=await perform({kind:'deliver',project:deliverTarget.project,taskId:deliverTarget.id,
-          latest:deliverTarget.latest,push:opts.push,branch:opts.branch})
-        if(ok)openTask(deliverTarget)
-        return ok
-      }}/>}
+    {deliverTarget&&<DeliverDialog task={deliverTarget.task} initialPush={deliverTarget.push}
+      projectName={localName(deliverTarget.task.project,choices.get(deliverTarget.task.project)?.title??'项目')}
+      hasDraft={!!draft.body.trim()&&!deliverTarget.request}
+      agent={cmd=>w.agent(cmd)}
+      onCommitted={()=>{
+        if(deliverTarget.request&&current.current.draft?.body===deliverTarget.request)w.update({body:''})
+      }}
+      close={()=>{setDeliverTarget(undefined);reload(n=>n+1)}}
+      onFillDraft={()=>{openTask(deliverTarget.task);if(!draft.body.trim())fill('提交刚才修改的代码')}}/>}
     {config&&policy&&<ProjectSettingsDialog tools={tools} merge={merge} setMerge={value=>{
       changeMerge(value)
       try {localStorage.setItem(mergeKey,String(value))}catch { /* 只读环境仅在当前工作台生效。 */ }

@@ -382,9 +382,11 @@ function ProjectOwner({project,label,group,pending,source,busy}:{project:string;
     </summary>
     <div className="ownerOverview">
       {task?<>
-        <button className="link" disabled={busy} onClick={()=>source.open(task)}>{task.displayTitle??task.title}</button>
-        <small>{[task.deliveryStage,task.status].filter(Boolean).join(' · ')}</small>
-        {plan&&<p>{plan.source==='owner'?'负责人安排':'规则分工'} · {plan.role==='owner'?'直接处理':agentRoles[plan.role]}<br/>{plan.reason}</p>}
+        <div className="spread ownerTaskRow">
+          <button className="link" disabled={busy} onClick={()=>source.open(task)}>{task.displayTitle??task.title}</button>
+          <small>{task.deliveryStage||task.status}</small>
+        </div>
+        {plan?.source==='owner'&&<p>负责人安排 · {plan.role==='owner'?'直接处理':agentRoles[plan.role]}<br/>{plan.reason}</p>}
       </>:<p>可在主会话交代第一项任务。</p>}
       {source.onTeam&&<button className="link" disabled={busy} onClick={()=>source.onTeam?.('owner')}>班底模型与提示词</button>}
       {problem&&<small role="alert">{problem}</small>}

@@ -10,7 +10,7 @@ import {atomic} from './queueRecords'
 /** 仅在 Mac 手动入口挂载。项目索引与个人聊天共用事务，原工作台库沿用自己的版本和表结构。 */
 export class LocalProjects {
   /** db（DatabaseSync）为个人库，folder（string）为应用数据目录，home（string）为宿主核实的用户目录。 */
-  constructor(private db:DatabaseSync,private folder:string,private home?:string) {
+  constructor(private db:DatabaseSync,private folder:string,readonly home?:string) {
     db.prepare('ATTACH DATABASE ? AS local_projects').run(join(folder,'local-projects-v1.sqlite'))
     db.exec(`CREATE TABLE IF NOT EXISTS local_projects.folders(
       scope TEXT NOT NULL,chat TEXT PRIMARY KEY,identity TEXT NOT NULL,path TEXT,UNIQUE(scope,identity));

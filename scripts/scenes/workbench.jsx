@@ -52,14 +52,21 @@ if(scene==='liveActivity') {
   Object.assign(first,{state:'running',phase:'代码审核 · Antigravity',runningSince:since,
     activity:{stage:'代码审核',operations:185,since,updated:Date.now()-22000,action:'读取登录入口'}})
 }
-if(['legacyBlocked','conflict','revokedDelivery','staleDelivery'].includes(scene)) {
+if(['legacyBlocked','conflict','snapshotConflict','revokedDelivery','staleDelivery'].includes(scene)) {
   const output='正在核对任务…\n[BLOCKED]\n'+('清单详情'.repeat(400))+'\n### 3. 交付阻塞项\n暂存区含其他任务文件'
   Object.assign(tasks[0],{status:'待处理',phase:'交付待处理',added:10,latest:scene==='staleDelivery'?'other':first.id})
   Object.assign(first,{state:'attention',origin:'home',replayable:true,finished:2300,output,
     question:'提交代码',confirmedPlan:{version:3,delivery:{commit:true,push:false},body:{goal:'提交代码'}},
     authorization:{commit:scene!=='revokedDelivery',push:false},
     deliveryIssue:scene==='conflict'?{kind:'scope',reason:'登录入口的两处修改重叠，请确认要保留的逻辑。'}:undefined})
+  if(scene==='snapshotConflict') {
+    tasks[0].added=0
+    first.confirmedPlan.delivery.push=true
+    first.authorization.push=true
+    first.deliveryIssue={kind:'scope',reason:'冲突需要确定业务逻辑：src/login.ts 第 2 段，请说明要保留的行为。'}
+  }
 }
+if(['unknownFiles','gitConflict','pendingPush'].includes(scene))Object.assign(tasks[0],{latest:first.id,status:'待验收'})
 if(scene==='closedDelivery'||scene==='audited') {
   Object.assign(tasks[0],{closed:true,status:'已完成',phase:'待处理',added:23,removed:4,elapsedMs:65000,latest:first.id})
   Object.assign(first,{state:'attention',origin:'home',hasTrace:true})
@@ -228,6 +235,32 @@ function Workbench() {
       window.adviceQueries??=[]
       window.adviceQueries.push(command)
       return {advice:command.action==='clear'?[]:[{kind:'repair',role:'development',passed:1,failed:2,engine:'Codex',model:'',check:'test',reason:'建议核对回归用例'}]}
+    }
+    if(command.kind==='gitInspect') {
+      window.lastGitScan=command
+      if(scene==='pendingPush')return {gitInspect:{repos:[{repo:'agent',branch:'dev',upstream:'origin/dev',
+        ahead:1,behind:0,conflicts:0,files:[],pendingPush:{head:'a'.repeat(40),paths:['src/app.ts']}}]}}
+      const otherRepos=scene==='snapshotConflict'?Array.from({length:4},(_,index)=>{
+        const repo='module-'+index
+        const files=Array.from({length:5},(_,i)=>({repo,path:'local-'+i+'.json',status:'M',fromTask:false,scratch:false,staged:false}))
+        return {repo,branch:'dev',ahead:0,behind:0,conflicts:0,files}
+      }):[]
+      return {gitInspect:{suggestedMessage:'更新登录入口',repos:[{
+        repo:'aztagent',branch:'dev',ahead:0,behind:1,conflicts:scene==='gitConflict'?1:0,
+        files:[
+          {repo:'aztagent',path:'src/login.ts',status:'M',added:12,removed:3,fromTask:scene!=='unknownFiles',scratch:false,staged:false},
+          {repo:'aztagent',path:'.scratch/note.md',status:'M',added:2,removed:0,fromTask:true,scratch:true,staged:false},
+          {repo:'aztagent',path:'local.config.json',status:'M',added:1,removed:1,fromTask:false,scratch:false,staged:false}
+        ]
+      },...otherRepos]}}
+    }
+    if(command.kind==='gitPush') {
+      window.commands.push(command)
+      return {accepted:true,gitCommit:{results:[{repo:'agent',branch:'dev',commit:'aaaaaaaa',files:1,pushed:true}]}}
+    }
+    if(command.kind==='gitCommit') {
+      window.commands.push(command)
+      return {accepted:true,gitCommit:{results:[{repo:'aztagent',branch:'dev',commit:'abc1234',files:command.files.length,pushed:command.push,rebased:command.push}]}}
     }
     if(command.kind==='audit') {
       // 核验和读取调用详情均为独立查询，草稿消费与写入命令另行留痕。
