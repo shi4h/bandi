@@ -100,7 +100,8 @@ export class MacCli {
     this.preferences=join(directory,'personal-engine.json')
     this.clients=discover(this.home)
     const info=lstatSync(this.preferences,{throwIfNoEntry:false})
-    if(info?.isFile()&&info.nlink===1&&info.size<8192) {
+    // 8 位成员各可补充 1200 字，兼容 JSON 转义及 UTF-8 多字节文本，同时保留偏好文件上限。
+    if(info?.isFile()&&info.nlink===1&&info.size<=65536) {
       try {
         const saved=JSON.parse(readFileSync(this.preferences,'utf8'))
         // 旧版只存引擎字符串，首次主动保存时再写入带分工的结构。
@@ -108,6 +109,12 @@ export class MacCli {
         if(choice==='relay'||cliEngines.includes(choice))this.choice=choice
         const roles=roleSettings.safeParse(saved.roles)
         if(roles.success)this.roles=roles.data
+        else if(saved.roles&&typeof saved.roles==='object'&&!Array.isArray(saved.roles)) {
+          // 单独损坏的补充提示不应重置有效的模型分工。
+          const {prompts,...routes}=saved.roles
+          const previous=roleSettings.safeParse(routes)
+          if(previous.success)this.roles=previous.data
+        }
       } catch { /* 损坏配置只回到默认选项，启动时始终不发问题。 */ }
     } else if(!info)this.choice=this.clients.keys().next().value??'Codex'
     this.register()
@@ -132,7 +139,25 @@ export class MacCli {
     }
   }
 
-  /** 处理 operation（ToolOperation，查询、检测、默认引擎或角色分工），返回 ToolSettings。执行中拒绝切换，分工原子保存。 */
+  /** 从 op（ToolOperation 中已验证的对象）生成新的角色偏好 RoleSettings。
+   * 单人提示词只更新该成员，旧窗口只提交模型路由时保留已保存的提示。 */
+  private updateRoles(op:Exclude<ToolOperation,string>):RoleSettings {
+    if('kind' in op) {
+      const {prompts:previous,...routes}=this.roles
+      const prompts={...previous}
+      if(op.prompt)prompts[op.role]=op.prompt
+      else delete prompts[op.role]
+      return Object.keys(prompts).length?{...routes,prompts}:routes
+    }
+    const {prompts=this.roles.prompts,...routes}=op
+    for(const route of Object.values(routes)) {
+      const engine=route?.engine
+      if(engine&&!this.clients.get(engine)?.current())throw Error('CLIENT')
+    }
+    return prompts?{...routes,prompts}:routes
+  }
+
+  /** 处理 operation（ToolOperation，查询、检测、默认引擎、角色分工或补充提示），返回 ToolSettings。执行中拒绝切换，偏好原子保存。 */
   settings(operation:ToolOperation):ToolSettings {
     const op=toolOperation.parse(operation)
     const busy=!!this.records.agents?.running||this.providers.list(this.scopeId).some(row=>row.busy)||this.relay.status().state==='checking'
@@ -140,12 +165,8 @@ export class MacCli {
       if(op==='scan')this.clients=discover(this.home)
       else {
         const choice=typeof op==='string'?op:this.choice
-        const roles=typeof op==='string'?this.roles:op
+        const roles=typeof op==='string'?this.roles:this.updateRoles(op)
         if(typeof op==='string'&&op!=='relay'&&!this.clients.get(op)?.current())throw Error('CLIENT')
-        if(typeof op!=='string')for(const route of Object.values(roles)) {
-          const engine=route?.engine
-          if(engine&&!this.clients.get(engine)?.current())throw Error('CLIENT')
-        }
         const file=this.preferences+'.'+randomUUID()
         try {
           writeFileSync(file,JSON.stringify({choice,roles}),{flag:'wx',mode:0o600})
@@ -154,7 +175,9 @@ export class MacCli {
         this.choice=choice
         this.roles=roles
       }
-      this.register()
+      // 单独修改文字不切换问答客户端，也不撤销用户已看到的引擎选择。
+      if(typeof op==='object'&&'kind' in op)this.records.personalRoles=this.local?this.roles:undefined
+      else this.register()
     }
     const versions:ToolSettings['versions']={}
     for(const [engine,client] of this.clients) {

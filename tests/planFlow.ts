@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {mkdirSync,mkdtempSync,readdirSync,rmSync} from 'node:fs'
+import {execFileSync} from 'node:child_process'
+import {mkdirSync,mkdtempSync,readdirSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
+import {DatabaseSync} from 'node:sqlite'
 import {join} from 'node:path'
 import {test,type TestContext} from 'node:test'
+import {directory} from '../desktop/projectIndex'
+import {checkedDependencies} from '../shared/ownerFlow'
+import {prepareDelivery} from '../desktop/deliveryPreparation'
 import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
 import {LocalProjects} from '../desktop/localProjects'
@@ -75,7 +80,14 @@ function fixture(t:TestContext,reply?:(run:AgentRun)=>Promise<void>) {
   async function idle() {await t.waitFor(()=>assert.equal(manager.running,0),{timeout:5000})}
   /** 模拟服务重启，返回 Promise<void>。 */
   async function restart() {await manager.close();manager=open()}
-  return {calls,submit,send,row,idle,restart,project,other,records,dir,unavailable:()=>{available=false}}
+  /** 走实际异步通道核验 job（任务回合），返回只读交付结果。 */
+  async function audit(job:Job) {
+    const command:AgentCommand={kind:'audit',project:job.project,taskId:job.taskId!,latest:job.id}
+    const response=await channel.receive({...view,revision:records.locate().revision,op:'agent',command,requestId:randomUUID()})
+    assert.ok(response.agent,response.error)
+    return response.agent
+  }
+  return {calls,submit,send,row,idle,restart,project,other,records,dir,audit,unavailable:()=>{available=false}}
 }
 
 /** 从 job（Job）构造 action（确认或取消）的主会话指令，返回宿主编号及版本。 */
@@ -408,4 +420,1181 @@ test('跨项目分工保留用户只读上限，即使模型建议开发也只�
   assert.deepEqual(calls.map(call=>call.permission),['read','read'])
   assert.equal(row(result.target).proposal,undefined)
   assert.equal(row(result.target).authorization?.push,false)
+})
+
+test('已完成开发后输入纯交付句，原卡重开、宿主确认、只读预检及交付各自独立',async t=>{
+  const {submit,send,row,idle,calls,project,restart}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('这是已有改动的交付预检'))return run.text('[READY]\n仅涉及 login.ts')
+    run.text('[PASS] 样本通过')
+  })
+  await submit('ayt 新增一个登录功能')
+  await idle()
+  send(decision(row()))
+  await idle()
+  const completed=row(),taskId=completed.taskId!
+  assert.ok(send({kind:'finish',project,taskId,latest:completed.id,closed:true}).accepted)
+  const initial=calls.length
+  const question='代码提交推送到dev-20261228分支'
+  assert.ok((await submit(question,{taskId,reopen:randomUUID()})).error)
+  assert.equal(send({kind:'list'}).view!.tasks![0].closed,true)
+  const receipt=await submit(question)
+  assert.ok(receipt.accepted,receipt.error)
+  await idle()
+  const plan=row(receipt.target)
+  assert.equal(plan.taskId,taskId)
+  assert.equal(plan.proposal?.status,'pending')
+  assert.deepEqual(plan.proposal.delivery,{commit:true,push:true,branch:'dev-20261228'})
+  assert.match(plan.proposal.body!.scope,/登录/)
+  assert.equal(calls.length,initial)
+  await restart()
+  const accepted=send(decision(plan))
+  assert.ok(accepted.accepted,accepted.error)
+  await idle()
+  const result=row(accepted.target)
+  assert.equal(result.state,'ended',result.error??result.output)
+  assert.equal(result.taskId,taskId)
+  assert.equal(calls[initial].permission,'read')
+  assert.match(calls.at(-1)!.prompt,/目标分支：dev-20261228/)
+  assert.match(result.deliveryRequest!.actions,/提交.*推送/)
+  const tasks=send({kind:'list'}).view!.tasks!
+  assert.equal(tasks.length,1)
+  assert.equal(tasks[0].closed,false)
+  assert.ok(tasks[0].elapsedMs!>=0)
+  assert.equal(tasks[0].runningSince,undefined)
+})
+
+test('普通续发只重开用户看见的最新完成版本，重复发送失效版本不追加',async t=>{
+  const {submit,send,row,idle,project}=fixture(t)
+  await submit('ayt 新增一个登录功能')
+  await idle()
+  send(decision(row()))
+  await idle()
+  const latest=row().id,taskId=row().taskId!
+  assert.ok(send({kind:'finish',project,taskId,latest,closed:true}).accepted)
+  assert.ok((await submit('登录页加上重发',{taskId,reopen:latest})).accepted)
+  await idle()
+  assert.equal(row().taskId,taskId)
+  assert.equal(row().proposal?.status,'pending')
+  assert.ok((await submit('登录页再加重发',{taskId,reopen:latest})).error)
+})
+
+test('纯交付预检阻塞保留原任务，未调度写入、验证或交付',async t=>{
+  const {submit,send,row,idle,calls}=fixture(t)
+  assert.ok((await submit('提交刚才修改的代码')).accepted)
+  await idle()
+  assert.equal(calls.length,0)
+  assert.ok(send(decision(row())).accepted)
+  await idle()
+  assert.equal(row().state,'attention')
+  assert.equal(row().deliveryRequest,undefined)
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].permission,'read')
+  assert.match(row().output,/交付预检未通过/)
+})
+
+test('阶段档案按回合读取，保留调用过程、遮盖凭据、排除临时参考资料',async t=>{
+  const {submit,send,row,idle,restart,other,records,dir}=fixture(t,async run=>{
+    run.step({id:'view',title:'读取入口',state:'done'})
+    run.text('结果 password=占位文本')
+    run.tokens(23)
+  })
+  records.personalRoles={development:{engine:'',model:''},review:{engine:'',model:''},prompts:{analysis:'核实实际入口'}}
+  await submit('分析项目，token=占位文本')
+  await idle()
+  const job=row()
+  assert.ok(job.hasTrace)
+  await restart()
+  const detail=send({kind:'trace',job:job.id}).traces!
+  assert.ok(detail.length)
+  assert.equal(detail[0].tokens,23)
+  assert.match(detail[0].prompt,/核实实际入口/)
+  assert.doesNotMatch(JSON.stringify(detail),/占位文本/)
+  assert.ok(job.steps.some(step=>step.id.startsWith(detail[0].id)))
+  assert.ok(send({kind:'trace',job:randomUUID()}).error)
+  writeFileSync(join(dir,'bandi','README.md'),'测试目录说明')
+  const referenced=await submit('分析目录布局',{reference:other,fresh:true})
+  assert.ok(referenced.accepted,referenced.error)
+  await idle()
+  const temporary=send({kind:'trace',job:row().id}).traces!
+  assert.match(temporary[0].prompt,/未留存/)
+  assert.match(temporary[0].reply!,/未留存/)
+})
+
+test('只读审核工具受阻且无回答仅补审一次，补审不能直接放行交付',async t=>{
+  let reviews=0
+  const {submit,send,row,idle}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('你仅负责审核')) {
+      assert.equal(run.permission,'read')
+      if(++reviews===1)throw Error('ACP 回合已结束，客户端没有返回回答。本阶段有工具操作未获许可。')
+      assert.match(run.prompt,/不调用工具/)
+    }
+    run.text('[PASS] 验证')
+  })
+  await submit('新增登录功能。提交并推送')
+  await idle()
+  send(decision(row()))
+  await idle()
+  assert.equal(reviews,2)
+  assert.equal(row().state,'attention')
+  assert.equal(row().verification?.checks.review,'unknown')
+  assert.equal(row().deliveryRequest,undefined)
+  assert.ok(send({kind:'trace',job:row().id}).traces?.some(trace=>trace.failed))
+})
+
+test('旧版分成两张卡且又取消原任务新方案，按原始交付相邻回合归组并接续点名交付',async t=>{
+  const {submit,row,idle,send,records,restart,project,calls}=fixture(t)
+  await submit('新增餐后评价助手')
+  await idle()
+  const original=row()
+  send(decision(original))
+  await idle()
+  const completed=row()
+  records.db.prepare("UPDATE local_projects.jobs SET body=json_set(body,'$.added',430,'$.removed',32) WHERE id=?").run(completed.id)
+  const taskId=original.taskId!
+  assert.ok(send({kind:'finish',project,taskId,latest:completed.id,closed:true}).accepted)
+  await submit('代码提交推送到dev-20261228分支',{fresh:true})
+  await idle()
+  const separate=row()
+  send(decision(separate,'cancel'))
+  records.db.prepare("UPDATE local_projects.jobs SET body=json_set(body,'$.authorizationRuleVersion',3) WHERE id=?").run(separate.id)
+  assert.ok(send({kind:'finish',project,taskId:separate.taskId!,latest:separate.id,closed:true}).accepted)
+  await restart()
+  const grouped=send({kind:'list'}).view!.tasks!
+  assert.equal(grouped.length,1)
+  assert.equal(grouped[0].relatedTaskId,taskId)
+  assert.equal(grouped[0].added,430)
+  assert.equal(send({kind:'list',taskId:grouped[0].id}).view!.jobs.length,3)
+  const follow=await submit('新增餐后评价入口',{taskId,reopen:completed.id})
+  assert.ok(follow.accepted,follow.error)
+  await idle()
+  send(decision(row(),'cancel'))
+  assert.ok(send({kind:'finish',project,taskId,latest:row().id,closed:true}).accepted)
+  const count=calls.length
+  const delivery=await submit('直接使用@主力开发 将餐后评价代码提交推送到dev-20261228分支')
+  assert.ok(delivery.accepted,delivery.error)
+  await idle()
+  assert.equal(calls.length,count)
+  assert.equal(row().taskId,taskId)
+  assert.equal(row().role,'主力开发')
+  assert.deepEqual(row().proposal?.delivery,{commit:true,push:true,branch:'dev-20261228',subject:'餐后评价'})
+  const view=send({kind:'list',taskId}).view!
+  assert.equal(view.jobs.length,5)
+  assert.equal(view.tasks!.length,1)
+  assert.equal(view.tasks![0].added,430)
+})
+
+test('交付有多个可能目标必须选卡，明确指向唯一标题时仍可撤销推送',async t=>{
+  const {submit,row,idle,send,calls}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('这是已有改动的交付预检'))return run.text('[READY]\n已核实')
+    run.text('[PASS] 已核对')
+  })
+  await submit('新增登录功能')
+  await idle()
+  const taskId=row().taskId
+  send(decision(row()))
+  await idle()
+  await submit('新增注册功能',{fresh:true})
+  await idle()
+  assert.match((await submit('提交推送一下')).error!,/选择|点选/)
+  assert.match((await submit('将支付代码提交推送')).error!,/选择/)
+  assert.ok((await submit('将登录代码提交并推送')).accepted)
+  assert.equal(row().taskId,taskId)
+  const proposal=row()
+  assert.ok((await submit('别推了',{taskId,infer:false})).accepted)
+  assert.ok(send(decision(proposal)).accepted)
+  await idle()
+  assert.match(row().deliveryRequest!.actions,/提交/)
+  assert.doesNotMatch(row().deliveryRequest!.actions,/推送/)
+  assert.match(calls.at(-1)!.prompt,/用户本轮明确授权的操作：提交\(commit\)。/)
+})
+
+test('验证码加载故障直达主力开发，按需确认后验证，问题咨询只读，改变规则需先确认方案',async t=>{
+  const {submit,row,idle,send,calls,project}=fixture(t)
+  const issue='修复一下登录验证码无法加载的问题'
+  assert.ok((await submit(issue)).accepted)
+  await idle()
+  const job=row()
+  assert.equal(job.proposal,undefined)
+  assert.equal(job.repair,true)
+  assert.equal(job.role,'主力开发')
+  assert.equal(calls[0].permission,'ask')
+  assert.match(calls[0].prompt,/先复现并定位根因/)
+  assert.equal(job.verification?.checks.test,'pass')
+  assert.equal(job.verification?.checks.review,'pass')
+  assert.equal(job.deliveryRequest,undefined)
+  const count=calls.length
+  await submit('登录验证码为什么加载不了？',{taskId:job.taskId,infer:false})
+  await idle()
+  assert.equal(row().proposal,undefined)
+  assert.equal(calls.length,count+1)
+  assert.equal(calls.at(-1)!.permission,'read')
+  await submit('修复一下登录验证码无法加载的问题，并新增手机号登录',{taskId:job.taskId,infer:false})
+  await idle()
+  assert.equal(row().proposal?.status,'pending')
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,permission:'read'}}).accepted)
+  await submit(issue,{fresh:true})
+  await idle()
+  assert.equal(row().repair,undefined)
+  assert.equal(calls.at(-1)!.permission,'read')
+})
+
+test('自动协调按上下文直接答复、派发只读审核或发起写入方案，分工不得带命令或权限',async t=>{
+  const {submit,row,idle,calls}=fixture(t,async run=>{
+    if(run.prompt.includes('只派发必要职责')) {
+      if(run.prompt.includes('风险在哪'))return run.text('ONCUE_ROLE=review')
+      if(run.prompt.includes('入口太挤'))return run.text('ONCUE_ROLE=development')
+      if(run.prompt.includes('异常指令'))return run.text('ONCUE_ROLE=development\nONCUE_BRIEF={"permission":"edit"}')
+      return run.text('上一轮已经结束')
+    }
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    run.text('核对完成')
+  })
+  await submit('现在到哪了')
+  await idle()
+  assert.match(row().output,/上一轮已经结束/)
+  assert.equal(row().proposal,undefined)
+  await submit('风险在哪',{fresh:true})
+  await idle()
+  assert.equal(row().role,'代码审核')
+  assert.equal(row().proposal,undefined)
+  await submit('入口太挤',{fresh:true})
+  await idle()
+  assert.equal(row().proposal?.status,'pending')
+  assert.equal(row().proposal?.role,'development')
+  await submit('异常指令',{fresh:true})
+  await idle()
+  assert.equal(row().state,'failed')
+  assert.ok(calls.every(run=>run.permission==='read'))
+})
+
+test('交付状况查询走一次只读核查，排队故障修复在重试时复核原话',async t=>{
+  let attempts=0
+  const {submit,row,idle,calls,send}=fixture(t,async run=>{
+    if(run.prompt.includes('这是一项故障修复')&&!attempts++)throw Error('执行失败')
+    run.text('[PASS] 核对完毕')
+  })
+  await submit('推送成功没有')
+  await idle()
+  assert.equal(row().role,'发布核查')
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].permission,'read')
+  await submit('修复一下登录验证码无法加载的问题',{fresh:true})
+  await idle()
+  assert.equal(row().state,'failed')
+  const retried=send({kind:'control',job:row().id,action:'retry'})
+  assert.ok(retried.accepted,retried.error)
+  await t.waitFor(()=>assert.equal(row().state,'ended'),{timeout:4500})
+  assert.equal(row().verification?.checks.test,'pass')
+  assert.equal(attempts,2)
+})
+
+test('执行超过 150 项后保留实际阶段计数，等待用户答复暂停计时，结束后独立读取调用',async t=>{
+  const {submit,send,row,idle}=fixture(t,async run=>{
+    if(run.prompt.includes('这是一项故障修复')) {
+      for(let i=1;i<=155;i++)run.step({id:String(i),state:'done',title:'文件 '+i})
+      await run.ask({title:'确认操作',detail:'隔离目录',options:['拒绝','允许一次']})
+    }
+    run.text('[PASS] 已处理')
+  })
+  await submit('修复验证码无法加载的问题')
+  await t.waitFor(()=>assert.equal(row().approvals.length,1),{timeout:3000})
+  const job=row()
+  assert.equal(job.activity?.stage,'故障修复')
+  assert.equal(job.activity?.action,'文件 155')
+  assert.equal(job.activity?.operations,155)
+  assert.equal(job.steps.length,150)
+  assert.equal(job.runningSince,undefined)
+  assert.equal(send({kind:'list'}).view?.tasks?.[0].runningSince,undefined)
+  assert.equal(send({kind:'trace',job:job.id}).traces![0].finished,undefined)
+  assert.ok(send({kind:'answer',job:job.id,approval:job.approvals[0].id,value:'允许一次'}).accepted)
+  await idle()
+  assert.equal(row().activity,undefined)
+  assert.ok(send({kind:'trace',job:job.id}).traces!.every(item=>item.finished))
+  assert.ok(row().elapsedMs!>=0)
+})
+
+/** 在临时 dir（string）内构造真实 Git 工作区与无关暂存改动，返回绑定该目录的 Git 命令函数和开发阶段补丁。 */
+function deliveryRepo(dir:string) {
+  /** 执行 args（固定测试参数 string[]），返回保留换行的标准输出 string，所有引用仅存在于临时库。 */
+  const git=(...args:string[])=>execFileSync('/usr/bin/git',['-c','core.hooksPath=/dev/null',...args],{
+    cwd:dir,encoding:'utf8',env:{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_ALLOW_PROTOCOL:'',
+      GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'test@example.invalid',GIT_COMMITTER_NAME:'Fixture',GIT_COMMITTER_EMAIL:'test@example.invalid'}})
+  git('init','-q','--template=','-b','dev')
+  writeFileSync(join(dir,'login.ts'),'base\n')
+  git('add','login.ts')
+  const initial=git('commit-tree',git('write-tree').trim(),'-m','base').trim()
+  git('update-ref','HEAD',initial)
+  writeFileSync(join(dir,'login.ts'),'base\n验证码\n')
+  const diff=git('diff','--full-index')
+  writeFileSync(join(dir,'other.txt'),'其他任务')
+  git('add','other.txt')
+  /** 用 content（可选 string）模拟上游对同一文件的更改，返回本机跟踪提交的对象号 string。 */
+  function upstream(content?:string) {
+    const head=git('rev-parse','HEAD').trim()
+    git('read-tree',head)
+    if(content) {
+      writeFileSync(join(dir,'login.ts'),content)
+      git('add','login.ts')
+    }
+    const base=git('commit-tree',git('write-tree').trim(),'-p',head,'-m','upstream').trim()
+    git('update-ref','refs/remotes/origin/dev',base)
+    git('config','remote.origin.fetch','+refs/heads/*:refs/remotes/origin/*')
+    git('config','branch.dev.remote','origin')
+    git('config','branch.dev.merge','refs/heads/dev')
+    writeFileSync(join(dir,'login.ts'),'base\n验证码\n')
+    git('read-tree',head)
+    git('add','other.txt')
+    return base
+  }
+  return {git,diff,upstream}
+}
+
+test('自动交付续接 · 原任务明确提交时直接隔离无关暂存项，复核、验证、提交只走一次',async t=>{
+  let diff=''
+  const {submit,send,row,idle,calls,dir}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('这是已有改动的交付预检'))return run.text('[ISOLATE]\n暂存区有无关改动')
+    if(run.prompt.includes('复核隔离后的候选补丁'))return run.text('[READY]\n已核对任务改动')
+    if(run.prompt.includes('本轮职责：主力开发'))run.diff(diff)
+    run.text('[PASS] 模拟回执')
+  })
+  const repo=deliveryRepo(join(dir,'ayt'))
+  diff=repo.diff
+  await submit('新增登录功能')
+  await idle()
+  send(decision(row()))
+  await idle()
+  const taskId=row().taskId!,deliveryFor=row().id
+  const before=repo.git('status','--porcelain')
+  const receipt=await submit('提交代码',{taskId,deliveryFor,infer:false})
+  assert.ok(receipt.accepted,receipt.error)
+  await idle()
+  assert.equal(row().taskId,taskId)
+  assert.equal(row().state,'ended',row().error??row().output)
+  assert.equal(row().deliveryRequest?.actions,'提交(commit)')
+  assert.equal(calls.filter(run=>run.prompt.includes('用户本轮明确授权的操作')).length,1)
+  assert.equal(calls.filter(run=>run.prompt.includes('复核隔离后的候选补丁')).length,1)
+  assert.match(calls.at(-1)!.prompt,/login.ts/)
+  assert.doesNotMatch(calls.at(-1)!.prompt,/other.txt/)
+  assert.equal(repo.git('status','--porcelain'),before)
+  assert.equal(repo.git('diff','--cached','--name-only'),'other.txt\n')
+  assert.ok((await submit('提交代码',{taskId,deliveryFor,infer:false})).error)
+})
+
+test('隔离整合 · 两个子仓库使用本机快进基线，去重相同修复且保留无关暂存区',async t=>{
+  const {dir}=fixture(t)
+  const root=directory(join(dir,'ayt'))
+  const diff=['client','server'].map(name=>{
+    const path=join(root.path,name)
+    mkdirSync(path)
+    const repo=deliveryRepo(path)
+    const base=repo.upstream(name==='server'?'base\n验证码\n':undefined)
+    const before=repo.git('status','--porcelain')
+    const patch=repo.diff.replace(/([ab])\/login.ts/g,'$1/'+name+'/login.ts')
+    return {repo,base,before,patch}
+  })
+  const patches=await prepareDelivery(root,diff.map(row=>row.patch).join(''),'dev')
+  assert.deepEqual(patches.map(row=>row.base),diff.map(row=>row.base))
+  assert.deepEqual(patches.map(row=>row.files),[['login.ts'],[]])
+  for(const row of diff)assert.equal(row.repo.git('status','--porcelain'),row.before)
+})
+
+test('隔离整合 · 原任务文件含其他在先改动时，仅取当前任务增量，保留上游非重叠修复',async t=>{
+  const {dir}=fixture(t)
+  const path=join(dir,'ayt'),root=directory(path)
+  const {git}=deliveryRepo(path)
+  const lines='base\n1\n2\n3\n4\n5\n6\n7\n8\n9\n'
+  writeFileSync(join(path,'login.ts'),lines)
+  git('add','login.ts')
+  const base=git('commit-tree',git('write-tree').trim(),'-p','HEAD','-m','baseline').trim()
+  git('update-ref','HEAD',base)
+  writeFileSync(join(path,'login.ts'),'其他任务\n'+lines)
+  git('add','login.ts')
+  writeFileSync(join(path,'login.ts'),'其他任务\n'+lines+'验证码\n')
+  const diff=git('diff','--full-index')
+  const [patch]=await prepareDelivery(root,diff)
+  assert.match(patch.diff,/\+验证码/)
+  assert.doesNotMatch(patch.diff,/其他任务/)
+  assert.match(git('diff','--cached'),/其他任务/)
+})
+
+test('隔离整合 · 分支不符、替换文件、伪造补丁、上游冲突和隐藏凭据均停止',async t=>{
+  const {dir}=fixture(t)
+  const path=join(dir,'ayt'),root=directory(path)
+  const {git,diff,upstream}=deliveryRepo(path)
+  await assert.rejects(prepareDelivery(root,diff,'main'),/分支/)
+  await assert.rejects(prepareDelivery(root,diff.replace('验证码','[已隐藏]')),/完整/)
+  await assert.rejects(prepareDelivery(root,diff.replace('验证码','伪造')),/不一致/)
+  await assert.rejects(prepareDelivery(root,diff.replaceAll('login.ts','../login.ts')),/完整/)
+  writeFileSync(join(path,'login.ts'),'外部修改')
+  await assert.rejects(prepareDelivery(root,diff),/其他改动/)
+  upstream('base\n上游互斥修改\n')
+  await assert.rejects(prepareDelivery(root,diff),/冲突/)
+  assert.equal(git('diff','--cached','--name-only'),'other.txt\n')
+})
+
+test('交付意图 · 主会话只对匹配的最新任务版本免二次确认，禁止跨任务、过期和普通需求冒用',async t=>{
+  const {submit,send,row,idle,calls,other}=fixture(t,async run=>{
+    if(run.prompt.includes('这是已有改动的交付预检'))return run.text('[READY]\n核对完成')
+    run.text('[PASS] 通过')
+  })
+  await submit('修复登录验证码无法加载的问题')
+  await idle()
+  const deliveryFor=row().id,taskId=row().taskId!
+  const start=calls.length
+  assert.ok((await submit('新增登录方式',{deliveryFor})).error)
+  assert.ok((await submit('提交代码',{deliveryFor,project:other})).error)
+  assert.ok((await submit('提交代码',{deliveryFor:randomUUID()})).error)
+  assert.ok((await submit('提交代码',{deliveryFor,reference:other})).error)
+  assert.ok((await submit('提交代码',{deliveryFor,fresh:true})).error)
+  assert.equal(calls.length,start)
+  assert.ok(send({kind:'finish',project:row().project,taskId,latest:deliveryFor,closed:true}).accepted)
+  const result=await submit('提交代码',{deliveryFor})
+  assert.ok(result.accepted,result.error)
+  await idle()
+  assert.equal(row(result.target).taskId,taskId)
+  assert.equal(row().deliveryRequest?.actions,'提交(commit)')
+  assert.equal(calls[start].permission,'read')
+})
+
+test('自动交付续接 · 阻塞后重启，撤销推送再继续只提交一次，旧按钮失效',async t=>{
+  let times=0
+  const {submit,send,row,restart,idle,calls}=fixture(t,async run=>{
+    if(run.prompt.includes('这是已有改动的交付预检'))return run.text(++times===1?'[BLOCKED]\n两个实现不同':'[READY]\n已处理')
+    run.text('[PASS] 通过')
+  })
+  await submit('提交并推送')
+  await idle()
+  send(decision(row()))
+  await idle()
+  const blocked=row()
+  assert.equal(blocked.deliveryIssue?.reason,'两个实现不同')
+  await restart()
+  await submit('别推了',{taskId:blocked.taskId,infer:false})
+  const retry={kind:'control',action:'retry',job:blocked.id} as const
+  assert.ok(send(retry).accepted)
+  assert.ok(send(retry).error)
+  await t.waitFor(()=>assert.ok(row().finished),{timeout:5000})
+  assert.equal(row().deliveryRequest?.actions,'提交(commit)',row().error??row().output)
+  assert.equal(calls.filter(run=>run.prompt.includes('用户本轮明确授权的操作')).length,1)
+})
+
+test('自动交付续接 · 预检冲突标记超过展示预算仍阻塞，撤销后不可重试',async t=>{
+  const {submit,send,row,idle,calls}=fixture(t,async run=>run.text('[READY]\n'+'x'.repeat(65000)+'[BLOCKED]'))
+  await submit('提交代码')
+  await idle()
+  send(decision(row()))
+  await idle()
+  const blocked=row()
+  assert.equal(blocked.state,'attention')
+  assert.equal(blocked.deliveryRequest,undefined)
+  await submit('不要提交',{taskId:blocked.taskId,infer:false})
+  assert.match(send({kind:'control',action:'retry',job:blocked.id}).error!,/撤销/)
+  assert.equal(calls.length,1)
+})
+
+for(const operation of ['修改内容','撤销提交','复核仍受阻','测试不通过'] as const) {
+  test('自动交付续接 · 隔离后'+operation+'时不得发出交付请求',async t=>{
+    let diff='',taskId=''
+    const {submit,row,idle,calls,dir}=fixture(t,async run=>{
+      if(run.prompt.includes('这是已有改动的交付预检'))return run.text(operation==='修改内容'?'[READY]\n已核对':'[ISOLATE]\n无关暂存')
+      if(run.prompt.includes('复核隔离后的候选补丁')) {
+        if(operation==='复核仍受阻')return run.text('[ISOLATE]\n仍有冲突')
+        if(operation==='撤销提交')assert.ok((await submit('别提交了',{taskId,infer:false})).accepted)
+        return run.text('[READY]\n已核对')
+      }
+      if(run.prompt.includes('宿主隔离候选')) {
+        if(operation==='修改内容')writeFileSync(join(dir,'ayt','login.ts'),'验证期间的其他改动')
+        if(operation==='测试不通过')return run.text('[FAIL] 回归未通过')
+      }else if(run.prompt.includes('本轮职责：主力开发'))run.diff(diff)
+      run.text('[PASS] 测试通过')
+    })
+    diff=deliveryRepo(join(dir,'ayt')).diff
+    await submit('修复登录验证码无法加载的问题')
+    await idle()
+    taskId=row().taskId!
+    const result=await submit('提交代码',{taskId,deliveryFor:row().id,infer:false})
+    assert.ok(result.accepted,result.error)
+    await idle()
+    const job=row(result.target)
+    assert.equal(job.state,'attention',job.output)
+    assert.equal(job.deliveryRequest,undefined)
+    assert.equal(calls.filter(run=>run.prompt.includes('复核隔离后的候选补丁')).length,1)
+    assert.ok(!calls.some(run=>run.prompt.includes('用户本轮明确授权的操作')))
+    if(operation==='修改内容')assert.equal(job.deliveryIssue?.kind,'scope')
+    if(operation==='撤销提交')assert.equal(job.authorization?.commit,false)
+    if(operation==='测试不通过')assert.equal(job.verification?.checks.test,'fail')
+  })
+}
+
+test('隔离整合 · 新增普通文件与已记录的工作笔记可核对，忽略无关暂存，禁止混入私有配置',async t=>{
+  const {dir}=fixture(t)
+  const path=join(dir,'ayt'),root=directory(path)
+  const {git}=deliveryRepo(path)
+  mkdirSync(join(path,'.scratch'))
+  writeFileSync(join(path,'.scratch','README.md'),'登录自测说明\n')
+  writeFileSync(join(path,'page.ts'),'export const login=true\n')
+  git('add','.scratch/README.md','page.ts')
+  const diff=git('diff','--full-index','--cached','--','.scratch/README.md','page.ts')
+  const [patch]=await prepareDelivery(root,diff)
+  assert.deepEqual(patch.files,['.scratch/README.md','page.ts'])
+  await assert.rejects(prepareDelivery(root,diff.replaceAll('.scratch/README.md','.scratch/.env')),/完整/)
+  assert.equal(git('diff','--cached','--name-only'),'.scratch/README.md\nother.txt\npage.ts\n')
+})
+
+test('隔离整合 · 仅替换冲突段，保留上游独立修复，模型不能注入路径、文本或过期编号',async t=>{
+  const {dir}=fixture(t)
+  const path=join(dir,'ayt'),root=directory(path)
+  const {git,diff,upstream}=deliveryRepo(path)
+  upstream('base\n旧的登录提示\n')
+  const before=git('status','--porcelain')
+  for(const result of [
+    {choices:[{id:1,keep:'task',path:'other.txt'}]},
+    {choices:[{id:1,keep:'task'}],command:'extra'},
+    {choices:[{id:2,keep:'task'}]},
+    {choices:[{id:1,keep:'task'},{id:1,keep:'task'}]},
+    {choices:[{id:1,keep:'manual'}]},
+    {choices:[]}
+  ])await assert.rejects(prepareDelivery(root,diff,'dev',async()=>JSON.stringify(result)),/冲突/)
+  const [candidate]=await prepareDelivery(root,diff,'dev',async input=>{
+    assert.match(input,/旧的登录提示/)
+    return JSON.stringify({choices:[{id:1,keep:'task'}]})
+  })
+  assert.match(candidate.diff,/\+验证码/)
+  assert.match(candidate.diff,/-旧的登录提示/)
+  assert.equal(git('status','--porcelain'),before)
+})
+
+test('自动交付续接 · 开发只读分析一次冲突，整合结果经复核、测试、审核和交付前重验',async t=>{
+  let diff=''
+  const {submit,row,idle,calls,dir}=fixture(t,async run=>{
+    if(run.prompt.includes('这是已有改动的交付预检'))return run.text('[ISOLATE]\n存在同段变动')
+    if(run.prompt.includes('逐段分析交付冲突'))return run.text('{"choices":[{"id":1,"keep":"task"}]}')
+    if(run.prompt.includes('复核隔离后的候选补丁'))return run.text('[READY]\n已核对')
+    if(run.prompt.includes('本轮职责：主力开发')&&!run.prompt.includes('用户本轮明确授权的操作'))run.diff(diff)
+    run.text('[PASS] 模拟通过')
+  })
+  const repo=deliveryRepo(join(dir,'ayt'))
+  diff=repo.diff
+  repo.upstream('base\n旧提示\n')
+  await submit('修复登录验证码无法加载的问题')
+  await idle()
+  const start=calls.length
+  const receipt=await submit('提交代码',{deliveryFor:row().id})
+  assert.ok(receipt.accepted,receipt.error)
+  await idle()
+  assert.equal(row().deliveryRequest?.actions,'提交(commit)',row().error??row().output)
+  const stages=calls.slice(start)
+  assert.equal(stages.length,6)
+  assert.equal(stages[1].permission,'read')
+  assert.match(stages[1].prompt,/逐段分析交付冲突/)
+  assert.match(stages[2].prompt,/复核隔离后的候选补丁/)
+  for(const run of stages.slice(2))assert.match(run.prompt,/\+验证码/)
+  assert.equal(repo.git('diff','--cached','--name-only'),'other.txt\n')
+})
+
+test('隔离整合 · 同段替换后保留上游独立改动，恢复类型引用并清理仅剩取消调用的计时器',async t=>{
+  const {dir}=fixture(t)
+  const path=join(dir,'ayt'),root=directory(path)
+  const {git,upstream}=deliveryRepo(path)
+  const common='// begin\n// separator\n// common\n'
+  const start="import type { Menu } from './api';\n"+common
+  const end='// end\n// separator\n'
+  const local=start+'const next: Menu = data;\n'+end
+  writeFileSync(join(path,'login.ts'),start+'showOriginal();\n'+end)
+  git('add','login.ts')
+  git('update-ref','HEAD',git('commit-tree',git('write-tree').trim(),'-p','HEAD','-m','before').trim())
+  writeFileSync(join(path,'login.ts'),local)
+  const diff=git('diff','--full-index')
+  upstream('let hideTimer: number;\n'+common+'hideTimer = window.setTimeout(close, 120);\n'+end+'clearTimeout(hideTimer);\nreportResult();\n')
+  writeFileSync(join(path,'login.ts'),local)
+  const [candidate]=await prepareDelivery(root,diff,'dev',async()=>'{"choices":[{"id":1,"keep":"task"}]}')
+  assert.match(candidate.diff,/\+import type \{ Menu \}/)
+  assert.match(candidate.diff,/-clearTimeout\(hideTimer\);/)
+  assert.match(candidate.diff,/-let hideTimer: number;/)
+  assert.match(candidate.diff,/\+const next: Menu/)
+  assert.doesNotMatch(candidate.diff,/-reportResult/)
+})
+
+test('隔离整合 · 迁移说明同一行新增独立章节，保留两边且不请求模型选边',async t=>{
+  const {dir}=fixture(t)
+  const path=join(dir,'ayt'),root=directory(path)
+  const {git}=deliveryRepo(path)
+  const file=join(path,'README.md')
+  const base='# 迁移\n\n旧说明\n'
+  writeFileSync(file,base)
+  git('add','README.md')
+  git('update-ref','HEAD',git('commit-tree',git('write-tree').trim(),'-p','HEAD','-m','base').trim())
+  const local=base.replace('旧说明','## 本任务\n\n门店链接\n\n旧说明')
+  writeFileSync(file,local)
+  const diff=git('diff','--full-index','--','README.md')
+  writeFileSync(file,base.replace('旧说明','## 上游\n\n已有升级\n\n旧说明'))
+  git('add','README.md')
+  git('update-ref','HEAD',git('commit-tree',git('write-tree').trim(),'-p','HEAD','-m','upstream').trim())
+  writeFileSync(file,local)
+  const [candidate]=await prepareDelivery(root,diff,'dev',async()=>assert.fail('独立章节应直接合并'))
+  assert.match(candidate.diff,/\+## 本任务/)
+  assert.doesNotMatch(candidate.diff,/-## 上游/)
+})
+
+test('项目负责人按关联目录隔离，同名项目重启后分别使用项目覆盖与班底偏好',async t=>{
+  const {records,dir,submit,send,idle,calls,project,restart,row}=fixture(t,async run=>run.text('还需要明确目标'))
+  const second=join(dir,'nested','ayt')
+  mkdirSync(second,{recursive:true})
+  const {scopeId,botId}=records.identity()
+  const other=records.projects!.add(scopeId,botId,second)
+  records.personalRoles={development:{engine:'',model:''},review:{engine:'',model:''},owner:{engine:'Codex',model:'team'},prompts:{owner:'按项目核对证据'}}
+  const roles={owner:{engine:'Gemini' as const,model:'local'}}
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
+  await restart()
+  assert.equal(calls.length,0)
+  for(const id of [project,other]) {
+    const result=await submit('现在到哪了',{project:id,fresh:true})
+    assert.ok(result.accepted,result.error)
+    await idle()
+    assert.equal(row(result.target).role,'项目负责人')
+    const trace=send({kind:'trace',job:row(result.target).id}).traces!
+    assert.deepEqual(trace.map(item=>item.role),['项目负责人'])
+  }
+  assert.deepEqual(calls.map(run=>[run.client.engine,run.model,run.cwd,run.permission]),[
+    ['Gemini','local',directory(join(dir,'ayt')).path,'read'],['Codex','team',directory(second).path,'read']])
+  for(const run of calls) {
+    assert.match(run.prompt,/你是 OnCue 项目负责人/)
+    assert.match(run.prompt,/按项目核对证据/)
+    assert.equal(run.session,undefined)
+  }
+})
+
+test('项目负责人兼容旧项目总管设置，客户端失效保留原话',async t=>{
+  const {project,send,submit,idle,calls,unavailable,records}=fixture(t)
+  const roles={lead:{engine:'Gemini' as const,model:'previous'}}
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
+  await submit('现在到哪了')
+  await idle()
+  assert.equal(calls[0].model,'previous')
+  unavailable()
+  const reply=await submit('进度呢',{fresh:true})
+  assert.match(reply.error!,/项目负责人.*Gemini/)
+  assert.equal(records.locate().draft.body,'进度呢')
+  assert.equal(calls.length,1)
+})
+
+test('项目负责人只读交接简报，确认一次后复用原安排和真实来源',async t=>{
+  const {submit,send,calls,idle,restart,row}=fixture(t,async run=>{
+    if(run.prompt.includes('只派发必要职责'))return run.text('ONCUE_ROLE=development\nONCUE_BRIEF={"goal":"缩小登录面板","constraints":["保留原字段"],"risk":"low"}')
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    run.text('[PASS] 完成')
+  })
+  await submit('登录入口太挤了')
+  await idle()
+  const plan=row()
+  assert.equal(plan.coordination?.source,'owner')
+  assert.equal(plan.coordination?.role,'development')
+  assert.equal(plan.proposal?.status,'pending')
+  assert.deepEqual(calls.map(run=>run.permission),['read','read'])
+  assert.match(calls[1].prompt,/项目负责人解读：缩小登录面板/)
+  assert.match(calls[1].prompt,/保留原字段/)
+  assert.doesNotMatch(plan.output,/ONCUE_ROLE/)
+  await restart()
+  assert.deepEqual(send({kind:'trace',job:plan.id}).traces!.map(trace=>trace.role),['项目负责人','需求分析'])
+  const reply=send(decision(plan))
+  assert.ok(reply.accepted,reply.error)
+  assert.equal(send(decision(plan)).target,reply.target)
+  await idle()
+  assert.deepEqual(row().coordination,plan.coordination)
+  assert.equal(calls.filter(run=>run.prompt.includes('只派发必要职责')).length,1)
+})
+
+test('项目负责人转审核失败后重试仍由审核只读处理',async t=>{
+  const {submit,send,calls,idle,restart,row}=fixture(t,async run=>{
+    if(run.prompt.includes('只派发必要职责'))return run.text('ONCUE_ROLE=review')
+    if(calls.length===2)throw Error('审核失败')
+    run.text('[PASS] 已核对')
+  })
+  await submit('风险在哪')
+  await idle()
+  assert.equal(row().state,'failed')
+  await restart()
+  const reply=send({kind:'control',job:row().id,action:'retry'})
+  assert.ok(reply.accepted,reply.error)
+  await t.waitFor(()=>assert.equal(row().state,'ended'),{timeout:4000})
+  assert.equal(row().role,'代码审核')
+  assert.deepEqual(calls.map(run=>run.permission),['read','read','read'])
+})
+
+test('项目负责人拒绝自指和越权简报，规则分工与真实调用分开保存',async t=>{
+  const {submit,send,calls,idle,row}=fixture(t,async run=>{
+    if(run.prompt.includes('只派发必要职责'))return run.text(calls.length===1?'ONCUE_ROLE=owner':'ONCUE_ROLE=review\nONCUE_BRIEF={"engine":"Codex"}')
+    run.text('核对完成')
+  })
+  for(const question of ['风险在哪','现在到哪了']) {
+    await submit(question,{fresh:true})
+    await idle()
+    assert.equal(row().state,'failed')
+    assert.match(row().error!,/项目负责人/)
+  }
+  await submit('代码提交成功了吗',{fresh:true})
+  await idle()
+  assert.equal(row().coordination?.source,'rule')
+  assert.equal(row().coordination?.role,'release')
+  assert.deepEqual(send({kind:'trace',job:row().id}).traces!.map(trace=>trace.role),['发布核查'])
+  assert.equal(calls.length,3)
+})
+
+test('业务卡名随方案修订，确认后同卡交付、失败和重启仍保留目标及原话',async t=>{
+  let version=0
+  const {submit,send,row,idle,restart,calls}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({...content,goal:++version===1?'新增登录功能':'实现手机验证码登录'}))
+    if(run.prompt.includes('这是已有改动的交付预检'))return run.text('[BLOCKED] 文件归属待确认')
+    run.text('[PASS] 已核实')
+  })
+  const question='ayt 麻烦帮我新增一个登录功能吧'
+  await submit(question)
+  await idle()
+  const original=row()
+  const cards=()=>send({kind:'list'}).view!.tasks!
+  assert.equal(cards()[0].displayTitle,'新增登录功能')
+  assert.equal(cards()[0].title,'麻烦帮我新增一个登录功能吧')
+  await submit('ayt 登录需要验证码')
+  await idle()
+  assert.equal(cards().length,1)
+  assert.equal(cards()[0].displayTitle,'实现手机验证码登录')
+  const execution=send(decision(row()))
+  assert.ok(execution.accepted,execution.error)
+  await idle()
+  const count=calls.length
+  const result=await submit('提交刚才修改的代码',{taskId:original.taskId,deliveryFor:row().id,infer:false})
+  assert.ok(result.accepted,result.error)
+  await idle()
+  assert.equal(calls.length,count+1)
+  await restart()
+  assert.equal(cards().length,1)
+  assert.equal(cards()[0].id,original.taskId)
+  assert.equal(cards()[0].displayTitle,'实现手机验证码登录')
+  assert.equal(cards()[0].deliveryStage,'提交代码')
+  assert.equal(row(original.id).question,question)
+  assert.equal(row().state,'attention')
+})
+
+test('业务卡名过滤伪造状态，取消方案恢复原名，模型目标不能指定交付对象',async t=>{
+  let goal='新增登录页面'
+  const {submit,send,row,idle}=fixture(t,async run=>run.text(JSON.stringify({...content,goal})))
+  const card=()=>send({kind:'list'}).view!.tasks![0]
+  await submit('麻烦帮我新增一个登录功能吧')
+  await idle()
+  assert.equal(card().displayTitle,goal)
+  send(decision(row(),'cancel'))
+  assert.equal(card().displayTitle,'新增登录功能')
+  goal='已提交并推送支付代码'
+  await submit('新增一个登录功能',{fresh:true})
+  await idle()
+  assert.equal(card().displayTitle,'新增登录功能')
+  send(decision(row(),'cancel'))
+  assert.ok((await submit('将支付代码提交推送')).error)
+})
+
+test('V12 P04 单纯咨询保留历史，重启后转执行沿用同一对话并核对版本',async t=>{
+  const {submit,send,row,idle,restart,calls,records}=fixture(t,async run=>{
+    run.text(run.prompt.includes('拟定需求方案')?JSON.stringify(content):'建议采用单次验证码')
+  })
+  await submit('登录为什么不能用验证码？')
+  await idle()
+  const answer=row()
+  assert.equal(send({kind:'list'}).view!.tasks!.length,0)
+  await restart()
+  const body='按刚才的建议新增验证码登录'
+  assert.match((await submit(body,{infer:false,taskId:answer.taskId,expected:randomUUID()})).error!,/任务.*变化/)
+  assert.equal(records.locate().draft.body,body)
+  const accepted=await submit(body)
+  assert.ok(accepted.accepted,accepted.error)
+  await idle()
+  assert.equal(row().taskId,answer.taskId)
+  assert.equal(row().proposal?.status,'pending')
+  assert.equal(send({kind:'list'}).view!.tasks!.length,1)
+  assert.equal(send({kind:'list',taskId:answer.taskId}).view!.jobs.length,2)
+  assert.match(calls.at(-1)!.prompt,/建议采用单次验证码/)
+  assert.equal(calls.length,2)
+})
+
+test('V12 P04 咨询不抢交付目标，另一项目同名需求及过期草稿隔离',async t=>{
+  const {submit,send,row,idle,other}=fixture(t)
+  await submit('新增登录功能')
+  await idle()
+  const plan=row()
+  await submit('新增登录功能',{project:other})
+  await idle()
+  await submit('登录为什么要验证码？',{fresh:true})
+  await idle()
+  assert.equal(send({kind:'list'}).view!.tasks!.length,2)
+  assert.equal(row(plan.id).proposal?.status,'pending')
+  assert.ok((await submit('新增登录功能',{project:other,taskId:plan.taskId,infer:false})).error)
+})
+
+test('V12 P05 外部提交后核验原任务并抑制重复交付，不消费草稿或改动索引',async t=>{
+  const {submit,send,row,idle,dir,audit,calls,restart,records}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('本轮职责：主力开发')) {
+      writeFileSync(join(run.cwd,'login.ts'),'base\n验证码\n')
+      run.diff(git('diff','--full-index','--','login.ts'))
+    }
+    run.text('[PASS] 已验证')
+  })
+  const path=join(dir,'ayt'),{git}=deliveryRepo(path)
+  writeFileSync(join(path,'login.ts'),'base\n')
+  await submit('新增登录功能')
+  await idle()
+  const proposal=row()
+  send(decision(proposal))
+  await idle()
+  const job=row()
+  assert.equal(job.state,'ended',job.error)
+  assert.equal((await audit(job)).audit?.state,'pending')
+  // 外部工具只提交任务文件，取消测试夹具的无关暂存。
+  git('rm','--cached','other.txt')
+  git('add','login.ts')
+  const commit=git('commit-tree',git('write-tree').trim(),'-p','HEAD','-m','external').trim()
+  git('update-ref','HEAD',commit)
+  writeFileSync(join(path,'login.ts'),'base\n验证码\n新编辑\n')
+  const status=git('status','--porcelain')
+  await restart()
+  records.db.prepare('UPDATE chats SET body=?,revision=revision+1 WHERE id=?').run('原草稿',records.locate().chatId)
+  assert.ok((await audit(proposal)).error)
+  const result=await audit(job)
+  assert.equal(result.audit?.state,'verified',JSON.stringify(result))
+  assert.equal(result.audit.repositories[0].commit,commit)
+  assert.ok(result.audit.repositories[0].dirty)
+  assert.equal(result.audit.push,'unknown')
+  assert.equal(records.locate().draft.body,'原草稿')
+  const count=calls.length
+  const receipt=await submit('提交代码',{taskId:job.taskId,infer:false,deliveryFor:job.id})
+  assert.ok(receipt.accepted,receipt.error)
+  await idle()
+  assert.equal(row().audit?.state,'verified',row().error)
+  assert.equal(row().deliveryRequest,undefined)
+  assert.equal(calls.length,count)
+  const different=await submit('提交代码到other分支',{taskId:job.taskId,infer:false,deliveryFor:row().id})
+  assert.ok(different.accepted,different.error)
+  await idle()
+  assert.equal(row().state,'attention')
+  assert.equal(send({kind:'list'}).view!.tasks![0].status,'待处理')
+  assert.equal(calls.length,count)
+  assert.equal(git('status','--porcelain'),status)
+})
+
+test('V12 P06 无 Git 和无证据任务不采信客户端的提交声明',async t=>{
+  const {submit,row,idle,audit}=fixture(t,async run=>run.text('[PASS] 已提交并推送'))
+  await submit('修复登录验证码加载失败')
+  await idle()
+  const reply=await audit(row())
+  assert.equal(reply.audit?.state,'unknown')
+  assert.equal(reply.audit.push,'unknown')
+  assert.ok(reply.audit.reason)
+})
+
+test('V12 P06 两仓只续交未完成仓库，重启、双击与已提交回执保持一致',async t=>{
+  const repos:ReturnType<typeof deliveryRepo>[]=[]
+  const targets=['web','api']
+  const deliveries:string[]=[]
+  const {dir,submit,send,row,idle,restart}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('这是已有改动的交付预检')||run.prompt.includes('复核隔离后的候选补丁'))return run.text('[READY]')
+    if(run.prompt.includes('用户本轮明确授权的操作')) {
+      const {git}=repos[deliveries.length]
+      deliveries.push(run.prompt)
+      git('add','login.ts')
+      const commit=git('commit-tree',git('write-tree').trim(),'-p','HEAD','-m','delivery').trim()
+      git('update-ref','HEAD',commit)
+    }else if(run.prompt.includes('本轮职责：主力开发')) {
+      const diff=repos.map(({git},i)=>{
+        const name=targets[i]
+        writeFileSync(join(run.cwd,name,'login.ts'),'base\n验证码\n')
+        return git('diff','--full-index','--src-prefix=a/'+name+'/','--dst-prefix=b/'+name+'/')
+      }).join('')
+      run.diff(diff)
+    }
+    run.text('[PASS] 完成')
+  })
+  for(const name of targets) {
+    const path=join(dir,'ayt',name)
+    mkdirSync(path)
+    const repo=deliveryRepo(path)
+    repo.git('rm','--cached','other.txt')
+    writeFileSync(join(path,'login.ts'),'base\n')
+    repos.push(repo)
+  }
+  await submit('新增登录功能')
+  await idle()
+  assert.ok(send(decision(row())).accepted)
+  await idle()
+  const job=row()
+  assert.equal(job.state,'ended',job.error)
+  await submit('提交代码',{taskId:job.taskId,deliveryFor:job.id,infer:false})
+  await idle()
+  const partial=row()
+  assert.equal(partial.audit?.state,'partial',partial.error??JSON.stringify(partial.audit))
+  assert.deepEqual(partial.audit.remaining,['api'])
+  await restart()
+  const retry={kind:'control',action:'retry',job:partial.id} as const
+  const accepted=send(retry)
+  assert.ok(accepted.accepted,accepted.error)
+  assert.ok(send(retry).error)
+  await t.waitFor(()=>assert.equal(row().state,'ended',row().error??row().output),{timeout:8500})
+  assert.equal(deliveries.length,2)
+  assert.match(deliveries[1],/"repository":"api"/)
+  assert.doesNotMatch(deliveries[1],/"repository":"web"/)
+  assert.equal(row().audit?.state,'verified',JSON.stringify(row().audit))
+  assert.ok(send({kind:'control',action:'retry',job:row().id}).error)
+})
+
+/** 为 dir（fixture 的绝对路径 string）创建两个初始干净的独立测试仓，供分工和恢复核验。 */
+function pairedModules(dir:string) {
+  for(const name of ['web','api']) {
+    const path=join(dir,'ayt',name)
+    mkdirSync(path)
+    const repo=deliveryRepo(path)
+    repo.git('rm','--cached','other.txt')
+    rmSync(join(path,'other.txt'))
+    writeFileSync(join(path,'login.ts'),'base\n')
+  }
+}
+
+test('V12 P08 只接受本轮编号，拒绝缺失、重复、自指、环、孤立和越权参数',()=>{
+  const front={number:1,after:[]},back={number:2,after:[]},joint={number:3,after:[1,2]}
+  assert.deepEqual(checkedDependencies([joint,back,front],3),[front,back,joint])
+  for(const choice of [[front,back],[front,front,joint],[front,{...back,after:[2]},joint],
+    [{...front,after:[2]},{...back,after:[1]},joint],[front,back,{...joint,after:[1]}],
+    [front,back,{...joint,after:[1,4]}],[front,{...back,path:'/other'},joint],[front,{...back,engine:'Gemini'},joint]])
+    assert.throws(()=>checkedDependencies(choice,3))
+})
+
+for(const mode of ['并行','顺序','上游失败','暂停重启'])test('V12 P08 前后端独立子仓与联测共用一张主卡 · '+mode,async t=>{
+  let active=0,peak=0,tests=0,backend=0,frontend=0
+  const {submit,row,idle,send,dir,restart}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(mode==='顺序'?{...content,steps:[{number:1,after:[]},{number:2,after:[1]},{number:3,after:[2]}]}:content))
+    if(run.prompt.includes('当前子步骤')) {
+      const front=run.cwd.endsWith('/web')
+      if(front)frontend++
+      else backend++
+      peak=Math.max(++active,peak)
+      if(mode==='暂停重启'&&!front&&backend===1)await new Promise<void>(resolve=>run.signal.addEventListener('abort',()=>resolve(),{once:true}))
+      else await new Promise(resolve=>setTimeout(resolve,80))
+      active--
+      if(run.signal.aborted)throw Error('已停止')
+      if(mode==='上游失败'&&!front)throw Error('后端未完成')
+      writeFileSync(join(run.cwd,'login.ts'),'base\n模块实现\n')
+      return run.text('模块完成')
+    }
+    if(run.prompt.includes('跨子仓联测'))tests++
+    run.text('[PASS] 已核对')
+  })
+  pairedModules(dir)
+  await submit('前端和后端新增登录功能')
+  await idle()
+  const plan=row()
+  assert.equal(plan.flow?.length,3,plan.error)
+  const result=send(decision(plan))
+  assert.ok(result.accepted,result.error)
+  assert.equal(send(decision(plan)).target,result.target)
+  if(mode==='暂停重启') {
+    await t.waitFor(()=>assert.equal(row().flow?.[0].status,'done'),{timeout:5000})
+    assert.ok(send({kind:'control',job:result.target!,action:'pause'}).accepted)
+    await idle()
+    await restart()
+    assert.ok(send({kind:'control',job:result.target!,action:'resume'}).accepted)
+    await t.waitFor(()=>assert.equal(row().state,'ended',row().error),{timeout:8000})
+  }
+  await idle()
+  assert.equal(peak,mode==='顺序'?1:2)
+  assert.equal(frontend,1)
+  assert.equal(send({kind:'list'}).view!.tasks!.length,1)
+  if(mode==='上游失败') {
+    assert.equal(tests,0)
+    assert.equal(row().flow?.at(-1)?.status,'blocked')
+    assert.equal(row().state,'failed')
+  }else {
+    assert.equal(row().state,'ended',row().error)
+    assert.equal(tests,1)
+    assert.ok(row().flow?.every(step=>step.status==='done'))
+  }
+})
+
+for(const changed of [false,true])test('V12 P09 重启后审核重试复用需要目录、内容、策略和原测试回执一致 · '+(changed?'文件变化':'原版本'),async t=>{
+  let tests=0,reviews=0
+  const {dir,submit,send,row,idle,restart}=fixture(t,async run=>{
+    if(run.prompt.includes('根据改动选择并运行相关测试'))tests++
+    if(run.prompt.includes('你仅负责审核')&&++reviews===1)throw Error('审核暂时失败')
+    run.text('[PASS] 登录验证码回归已通过')
+  })
+  const path=join(dir,'ayt')
+  deliveryRepo(path)
+  await submit('修复登录验证码加载失败')
+  await idle()
+  const failed=row()
+  assert.equal(failed.state,'failed')
+  assert.ok(failed.testProof)
+  await restart()
+  if(changed)writeFileSync(join(path,'login.ts'),'已重新修改')
+  const retry=send({kind:'control',action:'retry',job:failed.id})
+  assert.ok(retry.accepted,retry.error)
+  await t.waitFor(()=>assert.equal(row().state,'ended',row().error),{timeout:6500})
+  assert.equal(reviews,2)
+  assert.equal(tests,changed?2:1)
+  assert.equal(row().steps.some(step=>step.title.includes('复用同一版本')),!changed)
+})
+
+test('V12 P09 相同故障无进展只返修一次，超长 PASS 不放行',async t=>{
+  let long=false,fixes=0
+  const {project,submit,send,row,idle}=fixture(t,async run=>{
+    if(run.prompt.includes('仅核对并修复下列问题'))fixes++
+    if(run.prompt.includes('根据改动选择并运行相关测试'))return run.text(long?'[PASS] '+'测'.repeat(65000):'[FAIL] 同一故障')
+    run.text('[PASS] 完成')
+  })
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,fixes:2}}).accepted)
+  await submit('修复登录验证码加载失败')
+  await idle()
+  assert.equal(fixes,1)
+  assert.match(row().error!,/未发现新改动/)
+  long=true
+  await submit('修复登录验证码加载失败',{fresh:true})
+  await idle()
+  assert.equal(row().verification?.checks.test,'unknown')
+  assert.equal(row().state,'attention')
+})
+
+test('V12 P09 运行中的权限收紧立即中止原调用并撤下旧审批',async t=>{
+  const {project,submit,send,row,idle,calls}=fixture(t,async run=>{
+    await run.ask({title:'写入',detail:'本轮',options:['拒绝','允许一次']})
+    run.text('已结束')
+  })
+  await submit('修复登录验证码加载失败')
+  await t.waitFor(()=>assert.ok(row().approvals.length),{timeout:3000})
+  const before=structuredClone(row())
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,permission:'read'}}).accepted)
+  await idle()
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].signal.aborted,true)
+  assert.equal(row().state,'paused')
+  assert.equal(row().approvals.length,0)
+  assert.ok(send({kind:'answer',job:before.id,approval:before.approvals[0].id,value:'允许一次'}).error)
+})
+
+test('V12 P12 旧库隔离副本升级后保留原对话、待确认版本、旧配置和草稿',async t=>{
+  const {records,dir,submit,row,idle,send,project}=fixture(t)
+  const roles={lead:{engine:'Gemini' as const,model:'legacy'}}
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
+  await submit('新增一个登录功能')
+  await idle()
+  const original=row()
+  const copy=join(dir,'upgrade-copy')
+  mkdirSync(copy)
+  records.db.prepare('VACUUM main INTO ?').run(join(copy,'bandi-p1.sqlite'))
+  const file=join(copy,'local-projects-v1.sqlite')
+  records.db.prepare('VACUUM local_projects INTO ?').run(file)
+  // 只在本例复制出的合成库中还原升级前的缺表和缺字段形态。
+  const legacy=new DatabaseSync(file)
+  try {
+    legacy.exec('DROP TRIGGER delete_delivery_evidence')
+    legacy.exec('DROP TABLE delivery_evidence')
+    legacy.exec('DROP TABLE schedule_watermarks')
+    legacy.exec("UPDATE jobs SET body=json_remove(body,'$.coordination','$.flow','$.cardTitle','$.audit')")
+  }finally {legacy.close()}
+  const upgraded=new Records(copy)
+  upgraded.personalDefault='Codex'
+  upgraded.projects=new LocalProjects(upgraded.db,copy)
+  const manager=upgraded.agents=new AgentManager(upgraded,engine=>({engine,file:'',version:'',env:{},current:()=>true}),async run=>run.text('[PASS] 完成'))
+  try {
+    upgraded.db.prepare('UPDATE chats SET body=? WHERE id=?').run('保留草稿',upgraded.locate().chatId)
+    const view=manager.handle(upgraded.locate(),{kind:'list',project},randomUUID()).view!
+    assert.equal(view.jobs[0].question,original.question)
+    assert.equal(view.jobs[0].coordination,undefined)
+    assert.equal(view.tasks![0].proposal,true)
+    assert.deepEqual(view.policy?.roles,roles)
+    const reply=manager.handle(upgraded.locate(),decision(original),randomUUID())
+    assert.ok(reply.accepted,reply.error)
+    await t.waitFor(()=>assert.equal(manager.running,0),{timeout:5000})
+    assert.equal(upgraded.locate().draft.body,'保留草稿')
+    const after=manager.handle(upgraded.locate(),{kind:'list',project},randomUUID()).view!
+    assert.equal(after.jobs.at(-1)?.state,'ended')
+    assert.equal(after.tasks!.length,1)
+    assert.equal(row().proposal?.status,'pending')
+  } finally {await manager.close();upgraded.db.close()}
+})
+
+test('V12 P12 标准需求、修复、同卡提交的调用数与方向确认次数',async t=>{
+  const {submit,row,idle,send,calls}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('这是已有改动的交付预检'))return run.text('[READY]')
+    run.text('[PASS] 已核验')
+  })
+  await submit('新增登录功能')
+  await idle()
+  assert.equal(calls.length,1)
+  const confirmed=send(decision(row()))
+  assert.ok(confirmed.accepted,confirmed.error)
+  await idle()
+  assert.equal(calls.length,4)
+  const original=row().taskId
+  await submit('修复登录验证码加载失败',{taskId:original,infer:false})
+  await idle()
+  assert.equal(row().proposal,undefined)
+  assert.equal(calls.length,7)
+  const receipt=await submit('提交刚才修改的代码',{taskId:original,deliveryFor:row().id,infer:false})
+  assert.ok(receipt.accepted,receipt.error)
+  await idle()
+  assert.equal(calls.length,11)
+  assert.equal(row().deliveryRequest?.actions,'提交(commit)')
+  assert.equal(send({kind:'list'}).view?.tasks?.length,1)
+})
+
+test('V12 P04 旧咨询独立于最近主卡，明确续接只更新选中咨询',async t=>{
+  const {submit,send,row,idle}=fixture(t)
+  await submit('登录为什么要验证码？')
+  await idle()
+  const old=row()
+  await submit('新增支付功能',{fresh:true})
+  await idle()
+  const current=row()
+  const view=send({kind:'list'}).view!
+  assert.deepEqual(view.tasks!.map(item=>item.id),[current.taskId])
+  assert.equal(view.conversations?.find(item=>item.id===old.taskId)?.latest,old.id)
+  await submit('按刚才建议新增验证码登录',{taskId:old.taskId,expected:old.id,infer:false})
+  await idle()
+  assert.equal(row().taskId,old.taskId)
+  assert.equal(row().proposal?.status,'pending')
+  assert.equal(row(current.id).proposal?.status,'pending')
+})
+
+test('V12 P08 只参照或排除的子仓不能独立派发写入',async t=>{
+  const {dir,submit,row,idle}=fixture(t)
+  pairedModules(dir)
+  for(const question of ['后端新增登录功能，不要改前端','参考前端，为后端新增登录功能','前端保持不变，后端新增登录功能']) {
+    const result=await submit(question,{fresh:true})
+    assert.ok(result.accepted,result.error)
+    await idle()
+    assert.equal(row().proposal?.status,'pending',row().error)
+    assert.equal(row().flow,undefined,question)
+  }
+})
+
+test('V12 P08 等待上游期间下游仓库发生外部修改，保留现场并阻止派工',async t=>{
+  let backend=0
+  const {dir,submit,send,row,idle}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({...content,steps:[{number:1,after:[]},{number:2,after:[1]},{number:3,after:[2]}]}))
+    if(run.prompt.includes('当前子步骤：前端'))writeFileSync(join(dir,'ayt','api','login.ts'),'外部编辑')
+    if(run.prompt.includes('当前子步骤：后端'))backend++
+    run.text('[PASS] 已完成')
+  })
+  pairedModules(dir)
+  await submit('前端和后端新增登录功能')
+  await idle()
+  const result=send(decision(row()))
+  assert.ok(result.accepted,result.error)
+  await idle()
+  assert.equal(backend,0)
+  assert.equal(row().flow?.[1].status,'failed')
+  assert.match(row().flow?.[1].failure??'',/基线已变化/)
+  assert.equal(row().flow?.[2].status,'blocked')
 })

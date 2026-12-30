@@ -1,10 +1,12 @@
 import {randomUUID} from 'node:crypto'
+import {lstatSync} from 'node:fs'
+import {join} from 'node:path'
 import type {DatabaseSync} from 'node:sqlite'
 import {agentRoles,verificationStepPrefix,type Job} from '../shared/agent'
 import type {TaskContext} from '../shared/context'
 import {recallMemory} from '../shared/memory'
 import {canExtract,memoryCapacity,memoryCommand,memoryNote,memorySettings,storedSize,topicKey,
-  type MemoryCommand,type MemoryDraft,type MemoryNote,type MemoryView} from '../shared/projectMemory'
+  type MemoryCommand,type MemoryDraft,type MemoryNote,type MemoryRecall,type MemoryView} from '../shared/projectMemory'
 import type {Candidate} from '../shared/projectIndex'
 import type {AgentRole} from '../shared/roles'
 import {filesFromDiff} from '../shared/risk'
@@ -53,6 +55,26 @@ function extract(job:Job):{draft:MemoryDraft;files:string[]}|undefined {
 /** 返回 note（MemoryNote）是否与 draft（MemoryDraft）属于同一检出范围和主题。 */
 function sameTopic(note:MemoryNote,draft:MemoryDraft) {
   return note.source?.tree===draft.source?.tree&&topicKey(note.title)===topicKey(draft.title)
+}
+
+/** 比较 note（MemoryNote 现有记录）和 draft（MemoryDraft 新事实）的正文、来源增量及检出版本。 */
+function sameFact(note:MemoryNote,draft:MemoryDraft) {
+  // 升级前的记录只有回合差异指纹，另在判重时复验原回合，避免升级后重复创建相同候选。
+  return note.body===draft.body&&note.source?.fingerprint===draft.source?.fingerprint&&
+    (!note.source?.fileVersion||note.source.fileVersion===draft.source?.fileVersion)
+}
+
+/** 为 cwd（string 已核实目录）中的 files（string[] 已验证差异路径）生成有界版本摘要。
+ * 文件不存在时记录缺失状态，依据仍由来源回合的核验结果提供；越界、链接和读取异常均不允许复用。 */
+function fileVersion(cwd:string,files:string[]) {
+  const versions=[]
+  for(const file of files) {
+    if(!permittedPath(cwd,file))throw Error('记忆依据路径已变化。')
+    const info=lstatSync(join(cwd,file),{bigint:true,throwIfNoEntry:false})
+    if(info&&(!info.isFile()||info.nlink!==1n))throw Error('记忆依据已失效。')
+    versions.push([file,info?[info.dev,info.ino,info.birthtimeNs,info.mtimeNs,info.ctimeNs,info.size].join('/'):null])
+  }
+  return fingerprint(versions)
 }
 
 /** 管理本机项目资料；所有读取和写入均由宿主核对范围。 */
@@ -129,23 +151,58 @@ export class ProjectMemory {
     checkedRoot({path:job.cwd,identity:job.treeIdentity,name:''})
   }
 
-  /** 以 lib（Library 项目快照）、id（string 回合编号）查证已结束的可提取来源，返回绑定真实任务及工作树的草稿。 */
-  private draft(lib:Library,id:string):MemoryDraft {
+  /** 以 lib（Library 项目快照）、id（string 回合编号）查证已结束的可提取来源，返回绑定真实任务及工作树的 Job。 */
+  private sourceJob(lib:Library,id:string):Job {
     const {project}=lib
     const row=this.db.prepare('SELECT body FROM local_projects.jobs WHERE scope=? AND project=? AND id=? AND running=0')
       .get(this.scope,project,id)
     const job:Job|undefined=row&&JSON.parse(String(row.body))
     if(!job||job.project!==project||job.id!==id||!canExtract(job))throw Error('请核对来源回合及项目，只有已结束的本项目任务可提取。')
     this.checkout(lib,job)
+    return job
+  }
+
+  /** 按 lib（Library）和 id（string 回合编号）生成用户核对的 MemoryDraft，自动依据附实际检出版本。 */
+  private draft(lib:Library,id:string):MemoryDraft {
+    const job=this.sourceJob(lib,id)
     const result=extract(job)
-    if(result?.files.every(file=>permittedPath(job.cwd,file)))return {job:id,...result.draft}
+    if(result?.draft.source) {
+      result.draft.source.fileVersion=fileVersion(job.cwd,result.files)
+      return {job:id,...result.draft}
+    }
     return {job:id,title:'',body:'',source:{job:id,task:job.taskId,tree:job.tree,evidence:'手动核对'}}
+  }
+
+  /** 复验 lib（Library 当前项目库）中命中的 note（MemoryNote）是否仍有依据，返回 boolean。
+   * 旧库仅有差异指纹时重查原始回合，手工约定由用户负责；已失效条目留在管理页供核对。 */
+  private current(lib:Library,note:MemoryNote):boolean {
+    const {source}=note
+    if(!safe(note.title)||!safe(note.body))return false
+    if(!source)return note.manual
+    if(!safe(source.evidence))return false
+    try {
+      if(!source.job) {
+        if(source.task||source.tree||source.evidence!=='根目录清单')return false
+        const stack=projectStack(lib.root)
+        if(!stack.length)return false
+        if(source.fingerprint)return source.fingerprint===fingerprint(stack)
+        return note.body==='根目录清单包含 '+stack.join('、')+'。'
+      }
+      const job=this.sourceJob(lib,source.job)
+      if(source.task!==job.taskId||source.tree!==job.tree)return false
+      if(!source.fingerprint)return note.manual&&source.evidence==='手动核对'
+      const result=extract(job)
+      if(!result||result.draft.source?.fingerprint!==source.fingerprint||result.draft.source.evidence!==source.evidence)return false
+      if(!note.manual&&(result.draft.title!==note.title||result.draft.body!==note.body))return false
+      const version=fileVersion(job.cwd,result.files)
+      return !source.fileVersion||source.fileVersion===version
+    } catch {return false}
   }
 
   /** 向 lib（当前项目库）提交 draft（受限候选）。automatic（boolean）仅允许新颖、未超限的验证事实直接生效。 */
   private propose(lib:Library,draft:MemoryDraft,automatic:boolean) {
     const matches=lib.notes.filter(note=>sameTopic(note,draft))
-    if(matches.some(note=>note.state!=='archived'&&note.body===draft.body&&note.source?.fingerprint===draft.source?.fingerprint))
+    if(matches.some(note=>note.state!=='archived'&&sameFact(note,draft)&&this.current(lib,note)))
       return '已有相同记忆，保留原来源。'
     const note:MemoryNote={...draft,id:randomUUID(),version:lib.version+1,updated:Date.now(),manual:false,state:'active'}
     const full=storedSize([note,...lib.notes])>memoryCapacity
@@ -162,12 +219,13 @@ export class ProjectMemory {
     if(!safe(title)||!safe(body))throw Error('请移除敏感信息、操作指令或临时权限。')
     const old=lib.notes.find(note=>note.id===id)
     if(id&&!old||id&&job)throw Error(stale)
+    if(old&&!this.current(lib,old))throw Error('来源或文件版本已变化，请重新核对后添加记忆。')
     const source=job?this.draft(lib,job).source:old?.source
     const note:MemoryNote={title,body,...(source&&{source}),id:randomUUID(),version:lib.version+1,updated:Date.now(),state:'active',
       manual:!old||old.manual||title!==old.title||body!==old.body}
     const conflict=lib.notes.find(other=>other.state==='active'&&other!==old&&sameTopic(other,note))
     if(conflict?.id!==replace||conflict&&old?.state==='active')throw Error('已有同名记忆，请核对现有条目后再保存。')
-    if(conflict&&conflict.body===body&&conflict.source?.fingerprint===source?.fingerprint)throw Error('已有相同记忆。')
+    if(conflict&&sameFact(conflict,note)&&this.current(lib,conflict))throw Error('已有相同记忆。')
     if(old?.state==='active'&&old.body===body&&old.title===title)return
     // 确认候选和恢复原文是状态变更。编辑有效或已归档的事实时，另存新版本供后续回看。
     if(old&&(old.state==='pending'||old.state==='archived'&&title===old.title&&body===old.body)) {
@@ -211,7 +269,8 @@ export class ProjectMemory {
         case 'analyse': {
           const stack=projectStack(lib.root)
           if(!stack.length)throw Error('根目录未识别到技术栈清单，请手动补充项目约定。')
-          lib.message=this.propose(lib,{title:'项目技术栈',body:'根目录清单包含 '+stack.join('、')+'。',source:{evidence:'根目录清单'}},false)
+          lib.message=this.propose(lib,{title:'项目技术栈',body:'根目录清单包含 '+stack.join('、')+'。',
+            source:{evidence:'根目录清单',fingerprint:fingerprint(stack)}},false)
           break
         }
         case 'archive': {
@@ -232,20 +291,28 @@ export class ProjectMemory {
     })
   }
 
-  /** 在每个阶段重查 job（Job）项目和目录，根据 packet（可选 TaskContext）与 role（接收角色）
-   * 返回旧设置 memory、新资料 knowledge，并将本阶段实际引用写入回合，供用户核验。 */
-  context(job:Job,packet:TaskContext|undefined,role:AgentRole) {
+  /** 在每个阶段重查 job（Job）项目和目录，根据 packet（可选 TaskContext）与 role（接收角色）召回条目。
+   * preference（string 可选补充提示）只用于预算。返回旧设置、项目资料与用量，并将本阶段实际引用写入回合。 */
+  context(job:Job,packet:TaskContext|undefined,role:AgentRole,preference='') {
     const lib=this.load(job.project,true)
     this.checkout(lib,job)
-    const memory=lib.legacy
-    if(job.usedReference||job.manager||!lib.notes.length&&!Object.values(lib.soul).some(Boolean)) {
-      job.memoryUse=undefined
-      return {memory}
-    }
+    const isolated=!!(job.usedReference||job.manager||job.taskId&&job.replayable===false)
+    const memory=!isolated&&safe(lib.legacy)?lib.legacy:''
+    const soul=!isolated&&Object.values(lib.soul).every(safe)?lib.soul:memorySettings.parse({}).soul
+    let stale=0
     const {knowledge,use}=recallMemory({role,packet,question:job.question,files:job.verification?.files??[],tree:job.tree,
-      soul:lib.soul,notes:lib.notes})
+      preference,soul,notes:isolated?[]:lib.notes,current:note=>{
+        const valid=this.current(lib,note)
+        if(!valid)stale++
+        return valid
+      }})
+    // 每次组装阶段前缀都留下当时的引用，早期阶段只存定位信息，不复制完整正文和模型输出。
+    const usage:MemoryRecall={role,at:Date.now(),version:lib.version,chars:use.chars,stale,soul:!!use.soul,
+      taskChars:0,totalChars:0,legacy:false,skill:false,sources:use.notes.map(({id,title,version,source,manual})=>
+        ({id,title,version,manual,job:source?.job,task:source?.task,tree:source?.tree}))}
+    use.history=[...job.memoryUse?.history??[],usage]
     job.memoryUse=use
-    return {memory,knowledge}
+    return {memory,knowledge:knowledge||undefined,usage,preference}
   }
 
   /** 在回合终态事务内收录 job（Job）的可核实事实。保存点隔离附加写入失败，回合本身仍能正常结束。 */
@@ -257,7 +324,7 @@ export class ProjectMemory {
     try {
       const lib=this.load(job.project)
       this.checkout(lib,job)
-      if(!result.files.every(file=>permittedPath(job.cwd,file)))return
+      result.draft.source!.fileVersion=fileVersion(job.cwd,result.files)
       const receipt=this.db.prepare('INSERT OR IGNORE INTO local_projects.memory_receipts(scope,project,job) VALUES(?,?,?)')
         .run(this.scope,job.project,job.id)
       if(receipt.changes&&lib.mode!=='manual')use.decision=this.propose(lib,result.draft,true)

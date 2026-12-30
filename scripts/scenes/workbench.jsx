@@ -1,5 +1,5 @@
 import {createRoot} from 'react-dom/client'
-import {useState} from 'react'
+import {useLayoutEffect,useState} from 'react'
 import {AgentBoard} from '../../src/AgentBoard'
 import {WorkspaceNav} from '../../src/WorkspaceNav'
 import {defaultPolicy,verificationStepPrefix} from '../../shared/agent'
@@ -22,11 +22,53 @@ const jobs=tasks.map((task,i)=>({
   steps:[],approvals:[],state:'ended',created:1234+i,role:'主力开发',engine:'Codex',name:chats.find(chat=>chat.chatId===task.project).title
 }))
 const [first,last]=jobs
+const conversations=[]
+if(scene==='consultation') {
+  Object.assign(first,{origin:'home',role:'需求分析',consultation:true})
+  Object.assign(last,{origin:'home'})
+  conversations.push({...tasks.shift(),choice:undefined,latest:first.id,consultation:true,status:'待验收'})
+}
+if(scene==='owner') {
+  const coordination={source:'owner',role:'review',reason:'按任务记录安排只读核查'}
+  Object.assign(first,{coordination,role:'代码审核',origin:'home',hasTrace:true})
+  Object.assign(tasks[0],{coordination,title:'麻烦看一下登录入口',displayTitle:'核查登录入口',status:'待验收',latest:first.id})
+  Object.assign(tasks[1],{displayTitle:'更新接口文档',deliveryStage:'提交代码',status:'待处理',latest:last.id})
+}
 if(scene==='removeActive') {
   chats.splice(2)
   tasks.pop()
   jobs.pop()
   first.origin='home'
+}
+if(scene==='ownerFlow') {
+  const flow=[{id:'front',label:'前端',after:[],role:'development',status:'done',output:'登录入口已调整'},
+    {id:'back',label:'后端',after:[],role:'development',status:'failed',failure:'验证码接口缺少配置'},
+    {id:'join',label:'联测',after:[1,2],role:'test',status:'blocked'}]
+  Object.assign(first,{flow,origin:'home',state:'failed',error:'上游未完成',confirmedPlan:{version:1,body:{goal:'验证码登录'}}})
+}
+if(scene==='liveActivity') {
+  const since=Date.now()-80000
+  Object.assign(tasks[0],{active:first.id,role:first.role,engine:first.engine,runningSince:since})
+  Object.assign(first,{state:'running',phase:'代码审核 · Antigravity',runningSince:since,
+    activity:{stage:'代码审核',operations:185,since,updated:Date.now()-22000,action:'读取登录入口'}})
+}
+if(['legacyBlocked','conflict','revokedDelivery','staleDelivery'].includes(scene)) {
+  const output='正在核对任务…\n[BLOCKED]\n'+('清单详情'.repeat(400))+'\n### 3. 交付阻塞项\n暂存区含其他任务文件'
+  Object.assign(tasks[0],{status:'待处理',phase:'交付待处理',added:10,latest:scene==='staleDelivery'?'other':first.id})
+  Object.assign(first,{state:'attention',origin:'home',replayable:true,finished:2300,output,
+    question:'提交代码',confirmedPlan:{version:3,delivery:{commit:true,push:false},body:{goal:'提交代码'}},
+    authorization:{commit:scene!=='revokedDelivery',push:false},
+    deliveryIssue:scene==='conflict'?{kind:'scope',reason:'登录入口的两处修改重叠，请确认要保留的逻辑。'}:undefined})
+}
+if(scene==='closedDelivery'||scene==='audited') {
+  Object.assign(tasks[0],{closed:true,status:'已完成',phase:'待处理',added:23,removed:4,elapsedMs:65000,latest:first.id})
+  Object.assign(first,{state:'attention',origin:'home',hasTrace:true})
+}
+if(scene==='deliver') {
+  const body={goal:'登录交付',scope:'仅限登录入口',acceptance:'核对提交号',logic:'核对已完成代码'}
+  Object.assign(first,{state:'attention',phase:'待确认交付',role:'主力开发',question:'代码提交推送到dev-20261228分支',
+    cwd:'/demo/server',authorization:{commit:true,push:true},proposal:{body,status:'pending',version:3,role:'development',
+      permission:'ask',worktree:false,delivery:{commit:true,push:true,branch:'dev-20261228'}}})
 }
 if(scene==='verifying') {
   Object.assign(tasks[0],{active:first.id,role:first.role,engine:first.engine})
@@ -118,6 +160,11 @@ if(scene==='compact') {
   last.source='assignment'
   jobs.push({...last,id:'compact',source:undefined,question:'/compact',output:'压缩回执'})
 }
+if(scene==='fileApproval') {
+  first.state='running'
+  first.approvals=[{id:'edit',title:'允许修改文件？',detail:'修改登录入口',fileScope:'task',options:['拒绝','允许一次','始终允许']}]
+  last.approvals=[{id:'command',title:'允许执行此命令？',detail:'echo ok',options:['拒绝','允许一次']}]
+}
 if(scene==='notice') {
   for(const job of jobs)job.approvals=[{id:'ask',title:'读取'+job.question,options:['拒绝']}]
   last.approvals.push({...last.approvals[0]})
@@ -151,10 +198,34 @@ function Workbench() {
   const [recentProject,setRecentProject]=useState('proj')
   const [listed,list]=useState(chats)
   const [theme,setTheme]=useState('light')
+  useLayoutEffect(()=>{document.documentElement.dataset.theme=theme},[theme])
   const [center,setCenter]=useState(false)
   const [draft,update]=useState({body:''})
   /** 根据 command（AgentCommand）返回合成快照或模拟受理结果，成功时消费本轮草稿。 */
   async function agent(command) {
+    if(command.kind==='advice') {
+      if(scene!=='owner')return {advice:[]}
+      window.adviceQueries??=[]
+      window.adviceQueries.push(command)
+      return {advice:command.action==='clear'?[]:[{kind:'repair',role:'development',passed:1,failed:2,engine:'Codex',model:'',check:'test',reason:'建议核对回归用例'}]}
+    }
+    if(command.kind==='audit') {
+      // 核验和读取调用详情均为独立查询，草稿消费与写入命令另行留痕。
+      window.auditQueries??=[]
+      window.auditQueries.push(command)
+      if(scene!=='audited')return {}
+      const audit={state:'verified',push:'unknown',checkedAt:1000,repositories:[{repository:'.',branch:'dev',commit:'1'.repeat(40),dirty:true}]}
+      first.audit=audit
+      return {audit}
+    }
+    if(scene==='owner'&&command.kind==='trace')return {traces:[
+      {id:'one',role:'项目负责人',stage:'项目负责人',engine:'Gemini',created:1000,finished:1100,prompt:'核实项目目标',reply:'ONCUE_ROLE=review',permission:'read'},
+      {id:'two',role:'代码审核',stage:'代码审核',engine:'Codex',created:1200,finished:1300,prompt:'核查登录入口',reply:'已审核',permission:'read'}
+    ]}
+    if(command.kind==='trace')return {traces:[
+      {id:'one',role:'主力开发',stage:'故障修复',engine:'Codex',created:1000,finished:1100,prompt:'复现登录故障',reply:'已补充验证'},
+      {id:'two',role:'代码审核',stage:'代码审核',engine:'Antigravity',created:1200,finished:1300,prompt:'核对登录行为 token=示例占位符',reply:'收到回执'}
+    ]}
     if(scene==='history'&&command.kind==='list'&&command.before){
       const old={...first,id:'old',created:42,question:'早期登录要求',replies:undefined,
         output:'历史正文\n\n---\n\n**代码审核 · Codex**\n\n旧审核记录'}
@@ -168,11 +239,17 @@ function Workbench() {
     if(command.kind==='list')return {view:{
       older:scene==='reconfirm'||scene==='history'?10:undefined,
       pendingMemory:scene==='unique'?{ref:2}:undefined,
-      project:command.project,tasks:projectPage?undefined:tasks,jobs:jobs.filter(job=>!command.taskId||job.taskId===command.taskId),
+      fileGrants:window.fileGrants,
+      project:command.project,tasks:projectPage?undefined:tasks,conversations,jobs:jobs.filter(job=>!command.taskId||job.taskId===command.taskId),
       busy:[],policy:{...defaultPolicy,permission:'edit',handoff:false},handoffs:['摘要甲','摘要乙'],
       pendingApprovals:scene==='notice'?3:undefined
     }}
     window.commands.push(command)
+    if(scene==='fileApproval'&&command.kind==='answer'&&command.approval==='edit') {
+      first.approvals=[]
+      if(command.value==='始终允许')window.fileGrants={[first.id]:command.approval}
+    }
+    if(command.kind==='revokeFileGrant')window.fileGrants={}
     if(command.kind==='memory')return {memory:{project:command.project,version:1,notes:[],mode:'auto',
       soul:{audience:'',purpose:'样本项目',principle:''},history:[],legacy:''}}
     if(command.kind==='steer'&&scene==='legacyTarget')update({body:''})
@@ -208,7 +285,7 @@ function Workbench() {
     taskCenter:center,setTaskCenter:setCenter,projectPaths:[],agent,changeProject}
   return <div className="page"><div className="frame macWindow">
     <AgentBoard workspace={workspace} tools={{roles:{},versions:scene==='result'?{Gemini:'mock'}:{}}} theme={theme} terminal={{projects:[]}}
-      toggleTheme={()=>setTheme(theme==='light'?'dark':'light')}
+      onTeam={role=>window.openedRole=role} toggleTheme={()=>setTheme(theme==='light'?'dark':'light')}
       nav={(_,source)=><WorkspaceNav chats={listed} scopes={[]} chatId="home" source={source} showCenter={()=>setCenter(true)}
         changeProject={changeProject}/>}/>
   </div></div>

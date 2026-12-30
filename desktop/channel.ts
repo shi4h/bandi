@@ -58,12 +58,17 @@ export class Channel {
       const parsed=actions.safeParse(raw)
       if(!parsed.success||parsed.data.op!=='agent')return {requestId:'',error:'INVALID_REQUEST'}
       const action=parsed.data,command=action.command
-      if(command.kind!=='start'||!command.infer&&!command.unfocused)return this.handle(action,paths)
+      if(command.kind!=='audit'&&(command.kind!=='start'||!command.infer&&!command.unfocused))return this.handle(action,paths)
       const {requestId,viewId,scopeId,chatId}=action
       const key=JSON.stringify([viewId,scopeId,chatId])
       if(this.closed||paths.length||key!==this.bound||!this.records.agents)return {requestId,error:'SCOPE_DENIED'}
       try {
         const state=this.records.locate(action)
+        if(command.kind==='audit') {
+          const agent=await this.records.agents.audit(state,command)
+          if(this.closed||key!==this.bound)return {requestId,error:'SCOPE_DENIED'}
+          return {requestId,viewId,agent}
+        }
         if(state.revision!==action.revision)throw Error('草稿已变化，请重新发送。')
         const versions=new Map<string,number>()
         const route=this.records.agents.route(state,command,versions)
@@ -175,6 +180,7 @@ export class Channel {
         if(!current.chats.some(chat=>chat.project&&chat.chatId===action.projectId))throw Error('SCOPE_DENIED')
         if(this.records.agents?.busy(action.projectId))throw Error('OUTCOME_UNKNOWN')
         projects.remove({scopeId,chatId:action.projectId})
+        this.records.agents?.clearFileGrants(action.projectId)
         if(chatId===action.projectId)openChatId=current.chats[0].chatId
       }
       this.questions.reset()

@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {History,RefreshCw,Search,X} from 'lucide-react'
 import {RoleAvatar} from './RoleAvatar'
-import {agentRoles,verificationStepPrefix,type Job,type AgentTask} from '../shared/agent'
+import {agentRoles,historyText,type CallTrace,verificationStepPrefix,type Job,type AgentTask} from '../shared/agent'
 import type {Workspace} from './DecisionPanel'
 import {projectChoices,projectLabel} from './CommandPalette'
 import {MessageBody} from './MessageBody'
@@ -15,13 +15,7 @@ type Group={key:string;name:string;title:string;rounds:Round[]}
 const states={queued:'排队中',paused:'已暂停',cancelled:'已取消',running:'执行中',ended:'已结束',
   failed:'失败',attention:'待处理',stopped:'已停止',interrupted:'待核实'}
 
-/** 为历史窗口遮盖 text（字符串）中可能出现在旧提问、标题和步骤里的常见凭据，返回只用于展示和搜索的副本。 */
-function historyText(text:string):string {
-  return text.replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g,'[已隐藏]')
-    .replace(/(?:Bearer\s+|sk-|gh[pousr]_)[\w.-]{12,}/gi,'[已隐藏]')
-    .replace(/(https?:\/\/)[^\s/]+@/gi,'$1[已隐藏]@')
-    .replace(/((?:password|passwd|api[_-]?key|secret|token|密码)["']?\s*[:=：]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,'$1[已隐藏]')
-}
+
 
 /** 从 job（已获准查看的回合）返回按执行顺序排列的回复。旧版正文标题只作阅读提示，不能当作宿主验证结论。 */
 function repliesOf(job:Job):Reply[] {
@@ -48,12 +42,13 @@ function repliesOf(job:Job):Reply[] {
 function groupHistory(jobs:Job[],tasks:AgentTask[],names:ReturnType<typeof projectChoices>) {
   const groups=new Map<string,Group>()
   const titles=new Map(tasks.map(task=>[task.id,task]))
+  for(const task of tasks)if(task.relatedTaskId)titles.set(task.relatedTaskId,task)
   for(const job of jobs) {
-    const key=JSON.stringify([job.project,job.taskId,job.taskId?null:job.id])
     const task=job.taskId?titles.get(job.taskId):undefined
+    const key=JSON.stringify([job.project,task?.id??job.taskId,job.taskId?null:job.id])
     const project=names.get(job.project)
     const name=job.manager?'主会话':project?projectLabel(project):job.name
-    const title=task?.project===job.project?task.title:job.question.split('\n')[0].slice(0,120)||'独立回合'
+    const title=task?.project===job.project?task.displayTitle??task.title:job.question.split('\n')[0].slice(0,120)||'独立回合'
     const group=groups.get(key)??{key,name:historyText(name),title:historyText(title),rounds:[] as Round[]}
     // 偏移以宿主保存的原文为准，先切分再遮盖，避免前一条回复缩短导致后续成员错位。
     const replies=repliesOf(job).map(reply=>({...reply,body:historyText(reply.body),model:historyText(reply.model)}))
@@ -65,8 +60,44 @@ function groupHistory(jobs:Job[],tasks:AgentTask[],names:ReturnType<typeof proje
   return Array.from(groups.values()).sort((a,b)=>b.rounds.at(-1)!.job.created-a.rounds.at(-1)!.job.created)
 }
 
-/** 呈现 round（回合和成员回复）在 author（成员名，空串为全部）下的只读对话及原始记录。 */
-function HistoryRound({round,author}:{round:Round;author:string}) {
+/** 按需读取 workspace（当前工作台）内 job（可见回合）的调用档案，author（成员名）为空时显示全部，返回只读详情。 */
+function CallDetails({workspace,job,author}:{workspace:Workspace;job:Job;author:string}) {
+  const [traces,show]=useState<CallTrace[]>()
+  const [error,notify]=useState('')
+  const [loading,setLoading]=useState(false)
+  /** 只读获取当前回合的宿主记录，返回 Promise<void>。刷新可补齐执行中的回执。 */
+  async function read() {
+    setLoading(true)
+    try {
+      const result=await workspace.agent({kind:'trace',job:job.id})
+      show(result.traces)
+      notify(result.error??'')
+    } catch {notify('无法读取调用记录，请刷新。')}
+    finally {setLoading(false)}
+  }
+  if(!job.hasTrace)return job.proposal?.delivery?null:<small>此回合没有单独保存调用提示词。</small>
+  return <details onToggle={event=>{if(event.currentTarget.open&&!traces&&!loading)void read()}}>
+    <summary>调用流程与交接提示词</summary>
+    {loading&&<small>读取中…</small>}{error&&<p className="warm">{error}</p>}
+    {traces?.map((trace,i)=>{
+      if(author&&trace.role!==author)return null
+      const previous=traces[i-1]
+      const steps=job.steps.filter(step=>step.id.startsWith(trace.id))
+      return <details key={trace.id} className="historyStep">
+        <summary>{previous&&previous.role!==trace.role?previous.role+' → ':''}{trace.stage} · {trace.engine} {trace.model} · {trace.failed?'异常':trace.finished?'结束':'未收到回执'}</summary>
+        <small>{new Date(trace.created).toLocaleString()} · {trace.permission}{trace.tokens?' · '+trace.tokens.toLocaleString()+' tokens':''}{trace.truncated?' · 内容已截断':''}</small>
+        <p>OnCue 发送的提示词</p><pre>{historyText(trace.prompt)}</pre>
+        {!!steps.length&&<details><summary>本阶段操作 · {steps.length}</summary>{steps.map(step=><div key={step.id}>
+          <p>{step.title}</p>{step.detail&&<pre>{step.detail}</pre>}</div>)}</details>}
+        <p>客户端公开回复</p><pre>{historyText(trace.reply||'暂无回复')}</pre>
+      </details>
+    })}
+    {!loading&&<button className="link" onClick={()=>void read()}>刷新调用记录</button>}
+  </details>
+}
+
+/** 在 workspace（当前工作台）呈现 round（回合和成员回复）在 author（成员名，空串为全部）下的只读对话及原始记录。 */
+function HistoryRound({round,author,workspace}:{round:Round;author:string;workspace:Workspace}) {
   const {job,replies}=round
   const visible=replies.filter(reply=>!author||reply.author===author)
   if(!visible.length)return null
@@ -80,6 +111,7 @@ function HistoryRound({round,author}:{round:Round;author:string}) {
       {reply.legacy&&<small>旧版正文分段 · 该阶段输入未单独保存</small>}
       {reply.body?<MessageBody text={reply.body}/>:<p className="mute">本阶段暂无回复正文。</p>}
     </section>)}
+    <CallDetails job={job} author={author} workspace={workspace}/>
     {job.error&&<p className="warm">{job.error}</p>}
     {!!job.steps.length&&<details><summary>本轮操作与验证 · {job.steps.length}</summary>
       {job.steps.map(step=><div className="historyStep" key={step.id}><small>{step.id.startsWith(verificationStepPrefix)?'验证记录':
@@ -143,8 +175,9 @@ export function BotHistory({workspace,target,close}:Props) {
       if(!live)return
       setLoading(false)
       if(!view){setError(error||'无法读取对话记录。');return}
+      const related=view.tasks?.find(row=>row.id===target.taskId)?.relatedTaskId
       const page=view.jobs.filter(job=>(!data.project||job.project===data.chatId)&&
-        (!target.project||target.project===job.project)&&(!target.taskId||target.taskId===job.taskId)&&(!single||single.id===job.id))
+        (!target.project||target.project===job.project)&&(!target.taskId||target.taskId===job.taskId||!!related&&job.taskId===related)&&(!single||single.id===job.id))
       if(!before)setTasks(view.tasks??[])
       if(single&&!page.length&&single.project===target.project&&(!data.project||single.project===data.chatId))page.push(single)
       setJobs(previous=>{
@@ -185,7 +218,7 @@ export function BotHistory({workspace,target,close}:Props) {
             {['',...members].map(name=><button key={name} aria-pressed={author===name} onClick={()=>filter(name)}>{name||'全部对话'}</button>)}
           </div></div>
         <div className="historyRounds" key={JSON.stringify([active.key,author])}>
-          {active.rounds.map(round=><HistoryRound key={round.job.id} round={round} author={author}/>)}</div>
+          {active.rounds.map(round=><HistoryRound workspace={workspace} key={round.job.id} round={round} author={author}/>)}</div>
       </section>:<p className="historyEmpty">{loading?'正在读取工作台记录…':error?'读取失败，请刷新重试。':term?'已加载的记录中没有匹配项。':'暂无对话记录。'}</p>}
     </div>
   </dialog>

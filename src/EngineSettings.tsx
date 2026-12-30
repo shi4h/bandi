@@ -1,9 +1,13 @@
-import {useEffect,useRef,useState} from 'react'
-import {CheckCircle2,RefreshCw,Settings2,Terminal,X} from 'lucide-react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {CheckCircle2,RefreshCw,RotateCcw,Settings2,Terminal,X} from 'lucide-react'
 import {cliEngines,roleSettings,type RoleSettings,type ToolSettings,type ToolOperation} from '../shared/local'
+import {ownerRoute} from '../shared/policy'
 import {agentRoles} from '../shared/agent'
-import {roleSpecs,type AgentRole} from '../shared/roles'
+import {rolePromptLimit,rolePromptText,roleSpecs,type AgentRole} from '../shared/roles'
+import {roleMethods} from '../shared/memory'
 import {RoleAvatar} from './RoleAvatar'
+import {useExitDrafts} from './useExitDrafts'
+import './rolePrompt.css'
 import type {AgentPolicy} from '../shared/agent'
 import type {useWorkspace} from './useWorkspace'
 
@@ -11,14 +15,20 @@ type Workspace=ReturnType<typeof useWorkspace>
 const commands={Codex:'codex',Antigravity:'agy',Gemini:'gemini'}
 
 type Routes=NonNullable<AgentPolicy['roles']>
-/** 渲染角色分工。value 为按职责存储的路由，tools 为已检测客户端，change 回写编辑副本，disabled 锁定编辑，project 指明项目范围。 */
-export function RoleRoutes({value,tools,change,disabled,project=false}:{value:Routes;tools:ToolSettings;change:(value:Routes)=>void;disabled?:boolean;project?:boolean}) {
+type RoutingProps={value:Routes;tools:ToolSettings;change:(value:Routes)=>void;disabled?:boolean;project?:boolean;editPrompt?:(role:AgentRole)=>void}
+
+/** 渲染角色分工。value（Routes）为分工，tools（ToolSettings）为客户端，change 回写编辑副本，
+ * disabled 和 project（可选 boolean）控制锁定和项目范围，editPrompt（可选回调）打开本机成员设置。 */
+export function RoleRoutes({value,tools,change,disabled,project=false,editPrompt}:RoutingProps) {
   return <>{(Object.keys(agentRoles) as AgentRole[]).map(role=>{
     const route=value[role]??{engine:'',model:''},label=agentRoles[role]
-    const inherited=project?tools.roles[role]:undefined
+    const inherited=project?(role==='owner'?ownerRoute({lead:value.lead},tools.roles):tools.roles[role]):undefined
     const fallback=[inherited?.engine||tools.choice,inherited?.model].filter(Boolean).join(' · ')
     return <section className="modelRoute" key={role}>
-      <b className="row"><RoleAvatar role={label} size={25}/>{label}</b>
+      <div className="spread"><b className="row"><RoleAvatar role={label} size={25}/>{label}</b>
+        {editPrompt&&<button className="link" aria-label={'编辑'+label+'提示词'} aria-haspopup="dialog"
+          onClick={()=>editPrompt(role)}>提示词</button>}
+      </div>
       <small>{roleSpecs[role].detail}</small>
       <div className="routeFields">
         <label>客户端<select aria-label={label+'客户端'} value={route.engine} disabled={disabled}
@@ -28,7 +38,7 @@ export function RoleRoutes({value,tools,change,disabled,project=false}:{value:Ro
             if(!engine&&project)delete next[role]
             change(next)
           }}>
-          <option value="">{project?'跟随班底':'跟随默认'}{fallback?' · '+fallback:''}</option>
+          <option value="">{project&&role!=='owner'?'跟随班底':'跟随默认'}{fallback?' · '+fallback:''}</option>
           {cliEngines.map(name=><option key={name} value={name} disabled={!tools.versions[name]}>{name}{!tools.versions[name]?' · 未检测到':''}</option>)}
         </select></label>
         <label>模型 ID<input aria-label={label+'模型 ID'} disabled={disabled||!route.engine} value={route.model}
@@ -39,11 +49,62 @@ export function RoleRoutes({value,tools,change,disabled,project=false}:{value:Ro
   })}</>
 }
 
+type PromptProps={role:AgentRole;initial:string;disabled:boolean;close:()=>void;save:(prompt:string)=>Promise<boolean>}
+
+/** 为 role（AgentRole）显示实际内置职责，initial（string）是已保存的补充说明。
+ * disabled（boolean）限制忙时保存，save 按单个角色提交，close 关闭本次编辑。返回独立模态窗。 */
+function RolePromptEditor({role,initial,disabled,close,save}:PromptProps) {
+  const dialog=useRef<HTMLDialogElement>(null)
+  const [text,setText]=useState(initial)
+  const [saving,setSaving]=useState(false)
+  const [error,setError]=useState('')
+  const label=agentRoles[role]
+  const parsed=rolePromptText.safeParse(text)
+  useExitDrafts('decision',()=>Number(text!==initial))
+  useLayoutEffect(()=>{
+    const node=dialog.current!
+    node.showModal()
+    return ()=>node.close()
+  },[])
+
+  /** 只在宿主确认写入后关闭编辑器；服务忙或保存失败时保留输入。 */
+  async function submit() {
+    if(saving||disabled||!parsed.success)return
+    setSaving(true)
+    setError('')
+    try {
+      if(await save(parsed.data))close()
+      else setError('请等待当前任务结束后再保存。')
+    } catch {setError('未能保存提示词，请重试。')}
+    finally {setSaving(false)}
+  }
+  return <dialog ref={dialog} className="engineSettings rolePromptEditor" aria-labelledby="promptHeading"
+    onCancel={event=>{event.preventDefault();if(!saving)close()}}>
+    <div className="spread"><h2 id="promptHeading" className="row"><RoleAvatar role={role} size={38}/>{label} · 提示词</h2>
+      <button aria-label="关闭提示词设置" className="center" disabled={saving} onClick={close}><X/></button></div>
+    <section><h3>内置职责</h3><p>{roleSpecs[role].instructions}</p><p>{roleMethods[role]}</p></section>
+    <label className="spread" htmlFor="rolePrompt"><b>补充提示词</b><small>{text.length} / {rolePromptLimit}</small></label>
+    <textarea id="rolePrompt" aria-label={label+'补充提示词'} aria-describedby="promptScope" autoFocus disabled={saving}
+      maxLength={rolePromptLimit} value={text} rows={6} placeholder="可补充工作方法、检查重点或回复格式。"
+      onChange={event=>{setText(event.target.value);setError('')}}/>
+    <p id="promptScope">保存后用于本机所有项目的{label}阶段。执行范围和权限由工作台按本轮要求核对。</p>
+    {!parsed.success?<p role="alert" className="warm">请移除凭据、控制字符或工作台协议标记。</p>:
+      error?<p role="alert" className="warm">{error}</p>:initial&&!parsed.data&&<p role="status">保存后恢复内置提示词。</p>}
+    <div className="engineDone row">
+      <button className="link row" disabled={saving||!text} onClick={()=>{setText('');setError('')}}><RotateCcw size={14}/>恢复默认</button>
+      <button className="btn" disabled={saving} onClick={close}>取消</button>
+      <button className="btn primary" disabled={saving||disabled||!parsed.success||parsed.data===initial}
+        onClick={()=>void submit()}>{saving?'正在保存…':'保存提示词'}</button>
+    </div>
+  </dialog>
+}
+
 /** 管理工作台 w（Workspace）的引擎状态。返回工具摘要、打开按钮和设置弹窗；仅在主动选择时保存默认值。 */
 export function useEngineSettings(w:Workspace) {
   const dialog=useRef<HTMLDialogElement>(null)
   const [tools,setTools]=useState<ToolSettings>()
   const [roles,setRoles]=useState<RoleSettings>()
+  const [member,editPrompt]=useState<AgentRole>()
   const [routing,setRouting]=useState(false)
   const [loading,setLoading]=useState(false)
   const [error,setError]=useState('')
@@ -75,6 +136,7 @@ export function useEngineSettings(w:Workspace) {
     finally {setLoading(false)}
   }
   const current=roles??tools?.roles
+  const {prompts,...routes}=current??{}
   const valid=roleSettings.safeParse(current)
   /** 从全局设置或侧栏进入分工，routing（boolean）指定首个页签。 */
   function open(routing:boolean) {
@@ -87,7 +149,12 @@ export function useEngineSettings(w:Workspace) {
     open(false)
   }}>
     <Settings2/>设置</button>
-  const panel=api&&<dialog className="engineSettings" ref={dialog} aria-label="AI 引擎设置" onCancel={event=>{if(loading)event.preventDefault()}}>
+  /** role（可选 AgentRole）来自成员设置按钮。未指定时打开完整班底列表。 */
+  function manage(role?:AgentRole) {
+    if(role)editPrompt(role)
+    else open(true)
+  }
+  const panel=api&&<><dialog className="engineSettings" ref={dialog} aria-label="AI 引擎设置" onCancel={event=>{if(loading)event.preventDefault()}}>
     <div className="spread"><h2 className="row"><Settings2/>{routing?'班底管理':'AI 引擎设置'}</h2>
       <button className="center" aria-label="关闭设置" disabled={loading} onClick={()=>dialog.current?.close()}><X/></button></div>
     <div className="engineTabs row">
@@ -97,7 +164,7 @@ export function useEngineSettings(w:Workspace) {
     {routing&&current&&tools?<>
       <p>主会话默认自动分工。输入“Antigravity 开发，Gemini 审核”可指定当前任务的分工，后续补充会沿用这组客户端。</p>
       {tools.choice==='relay'&&<p className="warm">切换到本机客户端后可使用模型分工。</p>}
-      <RoleRoutes value={current} tools={tools} disabled={disabled} change={routes=>setRoles({...current,...routes})}/>
+      <RoleRoutes value={routes} tools={tools} disabled={disabled} editPrompt={editPrompt} change={next=>setRoles({...current,...next})}/>
       {!valid.success&&<p className="warm" role="alert">请填写客户端支持的模型 ID，例如 gpt-5.4，或留空。</p>}
       <p>项目中的测试和独立复核可在「项目设置」启用。分工仅在本机模式生效。</p>
     </>:<>
@@ -127,5 +194,15 @@ export function useEngineSettings(w:Workspace) {
         <button className="btn primary" disabled={loading} onClick={()=>dialog.current?.close()}>完成</button>}
     </div>
   </dialog>
-  return {tools,button,panel,manage:()=>open(true)}
+  {member&&tools&&<RolePromptEditor key={member} role={member} initial={prompts?.[member]??''} disabled={disabled}
+    close={()=>editPrompt(undefined)} save={async prompt=>{
+      // 只提交目标成员；保留模型分工页尚未保存的路由及主会话草稿。
+      const next=await api({kind:'rolePrompt',role:member,prompt})
+      if(next.busy)return false
+      setTools(next)
+      setRoles(previous=>previous&&{...previous,prompts:next.roles.prompts})
+      return true
+    }}/>}
+  </>
+  return {tools,button,panel,manage}
 }

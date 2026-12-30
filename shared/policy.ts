@@ -4,11 +4,23 @@ import type {CliEngine,RoleSettings} from './local'
 type Engines={personalDefault?:CliEngine;personalRoles?:RoleSettings}
 export const policyPending='执行设置已变化，待核实'
 
+/** 按 local（项目角色配置）与 team（班底配置）返回负责人模型路由。旧项目显式总管仅在两级均未设置时继承。 */
+export function ownerRoute(local?:AgentPolicy['roles'],team?:RoleSettings) {
+  if(local?.owner?.engine)return local.owner
+  if(team?.owner?.engine)return team.owner
+  if(local?.lead?.engine)return local.lead
+}
+
 /** 从 policy（项目策略）和 engines（个人客户端设置）复制执行字段，按角色排序以消除键顺序差异。 */
 export function executionPolicySnapshot(policy:AgentPolicy,engines:Engines) {
   const {permission,test,review,fixes,mcp}=policy
   // 排队期间项目覆盖的角色分工也可能变更，快照保存合并后的实际路由。
-  const routes=Object.entries({...engines.personalRoles,...policy.roles}).sort(([a],[b])=>a.localeCompare(b))
+  // 提示词只在当前接收角色的阶段读取，不能作为客户端路由进入历史回合和队列快照。
+  const {prompts,...globalRoutes}=engines.personalRoles??{}
+  const effective={...globalRoutes,...policy.roles}
+  const owner=ownerRoute(policy.roles,engines.personalRoles)
+  if(owner&&effective.owner)effective.owner=owner
+  const routes=Object.entries(effective).sort(([a],[b])=>a.localeCompare(b))
   const personalRoles=Object.fromEntries(routes.map(([role,{engine,model}])=>[role,{engine,model}]))
   return {permission,test,review,fixes,compact:policy.compact!==false,mcp,handoff:!!policy.handoff,parallel:!!policy.parallel,
     personalDefault:engines.personalDefault??'',personalRoles}

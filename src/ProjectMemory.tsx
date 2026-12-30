@@ -1,6 +1,8 @@
 import {useLayoutEffect,useRef,useState} from 'react'
 import {BookOpen,Plus,Search,Sparkles,X} from 'lucide-react'
 import {agentRoles,type Job} from '../shared/agent'
+import {taskBudget} from '../shared/context'
+import {contextBudget} from '../shared/memory'
 import {canExtract,memoryCapacity,memoryModes,recallBudget,recallLimit,soulLabels,storedSize,topicKey,
   type MemoryCommand,type MemoryDraft,type MemoryNote,type MemoryView,type Soul} from '../shared/projectMemory'
 import {projectChoices,projectLabel} from './CommandPalette'
@@ -30,7 +32,7 @@ function Source({note,open}:{note:MemoryNote;open:(task:string)=>void}) {
   </small>
 }
 
-/** 为 job（Job）展示最后交接的实际引用。manage 按项目与可选回合打开管理或提取，openTask 跳到绑定的来源任务。 */
+/** 为 job（Job）展示最后交接的引用正文与各阶段来源、预算。manage 按项目与可选回合打开管理或提取，openTask 跳到绑定的来源任务。 */
 export function TaskMemory({job,manage,openTask}:{job:Job;manage:(project:string,job?:string)=>void;openTask:OpenTask}) {
   const use=job.memoryUse
   if(!use&&!canExtract(job))return null
@@ -40,6 +42,20 @@ export function TaskMemory({job,manage,openTask}:{job:Job;manage:(project:string
       {use?.soul&&<><b>项目灵魂</b><SoulDetails soul={use.soul}/></>}
       {use?.notes.map(note=><section key={note.id}><strong>{note.title}</strong><p>{note.body}</p>
         <Source note={note} open={id=>openTask(job.project,id)}/></section>)}
+      {!!use?.history?.length&&<details>
+        <summary>交接记录 · {use.history.length} 次</summary>
+        {use.history.map((entry,index)=><section key={index}>
+          <strong>{agentRoles[entry.role]} · {new Date(entry.at).toLocaleTimeString()}</strong>
+          <p>合计 {entry.totalChars} / {contextBudget} 字符 · 任务 {entry.taskChars} / {taskBudget} · 记忆 {entry.chars} / {recallBudget}</p>
+          <small>项目库 v{entry.version}{entry.soul?' · 项目灵魂':''}{entry.legacy?' · 手填记忆':''}{entry.skill?' · 技能说明':''}</small>
+          {!!entry.stale&&<p>已跳过 {entry.stale} 条来源或文件版本待核实的记录。</p>}
+          {entry.sources.map(source=><p key={source.id}>{source.title} · v{source.version}
+            {source.manual?' · 手动核对':''}{source.tree?' · 工作树 '+source.tree.slice(0,8):''}
+            {source.task?<button className="link" onClick={()=>openTask(job.project,source.task!)}>来源 · {source.job?.slice(0,8)}</button>:
+              source.job?' · 来源回合 '+source.job.slice(0,8):!source.manual?' · 目录分析':''}
+          </p>)}
+        </section>)}
+      </details>}
       <button className="link" onClick={()=>manage(job.project)}>管理项目记忆</button>
     </details>
     {canExtract(job)&&<button className="link" onClick={()=>manage(job.project,job.id)}>提取到项目记忆</button>}

@@ -28,11 +28,14 @@ export const memorySettings=z.strictObject({mode:mode.default('auto'),soul:soul.
   history:z.array(z.strictObject({soul,version})).default([])})
 export const memoryNote=z.strictObject({id,title,body,version,updated:z.int().nonnegative(),state:z.enum(['active','pending','archived']),
   manual:z.boolean(),source:z.strictObject({job:id.optional(),task:id.optional(),tree:id.optional(),evidence:z.string().max(320),
-    fingerprint:z.string().max(64).optional()}).optional()})
+    fingerprint:z.string().max(64).optional(),fileVersion:z.string().regex(/^[a-f0-9]{64}$/).optional()}).optional()})
 export type MemoryNote=z.infer<typeof memoryNote>
 export type MemoryDraft=Pick<MemoryNote,'title'|'body'|'source'>&{id?:string;job?:string}
 export type MemoryView=z.infer<typeof memorySettings>&{project:string;version:number;notes:MemoryNote[];legacy:string;draft?:MemoryDraft;message?:string}
-export type MemoryUse={role:AgentRole;soul?:Soul;notes:MemoryNote[];chars:number;decision?:string}
+export type MemoryRecall={role:AgentRole;at:number;version:number;chars:number;taskChars:number;totalChars:number;
+  stale:number;soul:boolean;legacy:boolean;skill:boolean;
+  sources:{id:string;version:number;title:string;job?:string;task?:string;tree?:string;manual:boolean}[]}
+export type MemoryUse={role:AgentRole;soul?:Soul;notes:MemoryNote[];chars:number;decision?:string;history?:MemoryRecall[]}
 
 /** 判断 job（宿主回合）是否可手动提取，跨项目、定时、方案过渡期与未成功回合都不提供入口。 */
 export function canExtract(job:Job) {

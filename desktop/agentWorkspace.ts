@@ -20,15 +20,15 @@ export function projectStack(root:Candidate):string[] {
   return [...new Set([...labels].filter(([name])=>names.has(name)).map(([,label])=>label))]
 }
 
-/** 在 root（项目）调用受限参数 args（由宿主构造的 string[]）。返回 Git 标准输出，限定时长、输出及本地钩子。 */
-async function git(root:Candidate,args:string[]) {
+/** 在 root（项目）调用受限参数 args（由宿主构造的 string[]）。返回 Git 标准输出，exact（boolean）为真时保留补丁尾部空白。 */
+export async function git(root:Candidate,args:string[],exact=false) {
   const cwd=checkedRoot(root)
   if(!lstatSync(join(cwd,'.git'),{throwIfNoEntry:false}))throw Error('需要选择 Git 仓库根目录。')
   const {stdout}=await execute('/usr/bin/git',['--no-optional-locks','-c','core.hooksPath=/dev/null',
     '-c','core.fsmonitor=false','-c','color.ui=false',...args],{cwd,timeout:15000,maxBuffer:1024*1024,
-    env:{PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',LC_ALL:'C'}})
+    env:{PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_NO_LAZY_FETCH:'1',GIT_ALLOW_PROTOCOL:'',GIT_NO_REPLACE_OBJECTS:'1',LC_ALL:'C'}})
   checkedRoot(root)
-  return stdout.trimEnd()
+  return exact?stdout:stdout.trimEnd()
 }
 
 /** 返回 root（项目）当前分支、HEAD、跟踪状态和变更统计。只读本地远端跟踪引用。 */

@@ -1785,6 +1785,104 @@ for(const source of ['自由输入','选项'])test('OnCue 角色答复中的拒�
   assert.deepEqual(packet.decisions.map(row=>row.text),['用户答复：拒绝','用户答复：停止'])
 })
 
+const filePrompt={title:'允许修改文件？',detail:'修改入口',options:['拒绝','允许一次']}
+
+test('OnCue 始终允许只复用同任务普通文件许可，跨轮可撤销，旧回执失效',async t=>{
+  const answers:string[]=[]
+  let calls=0
+  const {start,send,manager,project}=agentFixture(t,async run=>{
+    if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
+    if(run.prompt.includes('本轮职责：主力开发')) {
+      if(++calls===1) {
+        answers.push(await run.ask(filePrompt,()=>true))
+        answers.push(await run.ask(filePrompt,()=>true))
+        // 同名用户输入、命令以及范围外写入不能继承许可。
+        answers.push(await run.ask({...filePrompt,input:true,options:['始终允许']}))
+        answers.push(await run.ask({...filePrompt,title:'允许执行此命令？'}))
+        answers.push(await run.ask(filePrompt,()=>false))
+      }
+      answers.push(await run.ask(filePrompt,()=>true))
+    }
+    run.text('[PASS] 已核对')
+  })
+  const job=start('修改入口')
+  const view=()=>send({kind:'list'}).view!
+  /** 等待当前 job 的下一张审批卡，按 value（string）作答并返回该次请求。 */
+  async function answer(value:string) {
+    const pending=()=>view().jobs.find(row=>row.id===job)?.approvals[0]
+    await t.waitFor(()=>assert.ok(pending()))
+    const request=pending()!
+    const command={kind:'answer',job,approval:request.id,value} as const
+    assert.ok(send(command).accepted)
+    assert.ok(send(command).error)
+    return request
+  }
+  assert.deepEqual((await answer('允许一次')).options,['拒绝','允许一次','始终允许'])
+  const approval=await answer('始终允许')
+  assert.equal(approval.fileScope,'task')
+  assert.equal((await answer('始终允许')).input,true)
+  assert.equal((await answer('拒绝')).title,'允许执行此命令？')
+  assert.deepEqual((await answer('拒绝')).options,['拒绝','允许一次'])
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  assert.deepEqual(answers,['允许一次','允许一次','始终允许','拒绝','拒绝','允许一次'])
+  assert.equal(view().fileGrants?.[job],approval.id)
+  const next=start('继续修改入口')
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  const follow=view().jobs.find(row=>row.id===next)!
+  assert.equal(follow.taskId,job)
+  assert.ok(follow.steps.some(step=>step.source==='approval'&&step.title.includes('自动允许')))
+  const undo={kind:'revokeFileGrant',task:job,approval:approval.id} as const
+  assert.ok(agentCommand.safeParse(undo).success)
+  assert.ok(send({...undo,approval:randomUUID()}).error)
+  assert.ok(send(undo).accepted)
+  assert.ok(send(undo).error)
+  const after=start('继续完善入口')
+  await t.waitFor(()=>assert.ok(view().jobs.find(row=>row.id===after)?.approvals.length))
+  assert.ok(send({kind:'stop',job:after}).accepted)
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  assert.equal(view().jobs.at(-1)?.project,project)
+})
+
+test('OnCue 始终允许不跨新任务，任务完成后重新打开也要重新确认',async t=>{
+  const {start,send,manager,project}=agentFixture(t,async run=>{
+    if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
+    if(run.prompt.includes('本轮职责：主力开发'))await run.ask(filePrompt,()=>true)
+    run.text('[PASS] 完成')
+  })
+  const view=()=>send({kind:'list'}).view!
+  for(const [index,body] of ['修改入口','新任务 重新设计首页'].entries()) {
+    const job=start(body)
+    const pending=()=>view().jobs.find(row=>row.id===job)?.approvals[0]
+    await t.waitFor(()=>assert.ok(pending()))
+    assert.ok(send({kind:'answer',job,approval:pending()!.id,value:'始终允许'}).accepted)
+    await t.waitFor(()=>assert.equal(manager.running,0))
+    assert.equal(Object.keys(view().fileGrants!).length,index+1)
+    if(index) {
+      const finish={kind:'finish',project,taskId:job,latest:job,closed:true} as const
+      assert.ok(send(finish).accepted)
+      assert.ok(send({...finish,closed:false}).accepted)
+      assert.equal(view().fileGrants?.[job],undefined)
+    }
+  }
+})
+
+test('OnCue 始终允许在确认前重新核对文件范围，失效申请拒绝并丢弃',async t=>{
+  let valid=true,decision=''
+  const {start,send,manager}=agentFixture(t,async run=>{
+    if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
+    if(run.prompt.includes('本轮职责：主力开发'))decision=await run.ask(filePrompt,()=>valid)
+    run.text('[PASS] 完成')
+  })
+  const job=start('修改文件')
+  const view=()=>send({kind:'list'}).view!
+  await t.waitFor(()=>assert.equal(view().jobs[0].approvals.length,1))
+  valid=false
+  assert.match(send({kind:'answer',job,approval:view().jobs[0].approvals[0].id,value:'始终允许'}).error!,/文件申请已变化/)
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  assert.equal(decision,'拒绝')
+  assert.deepEqual(view().fileGrants,{})
+})
+
 test('OnCue 原生审批拒绝只返回该次申请，显式停止不会伪造角色答复',async t=>{
   let decision=''
   const {start,send,manager,records,scopeId}=agentFixture(t,async run=>{

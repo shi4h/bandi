@@ -43,8 +43,8 @@ function suggestions(props:Props,query:string) {
     const entry=projects.get(task.project)
     if(!entry||task.closed)continue
     const hint=projectLabel(entry)+' · '+task.id.slice(0,6)
-    if(!(hint+' '+task.id+' '+task.title).toLowerCase().includes(term))continue
-    rows.push({group:term?'任务':'最近任务',label:task.title,hint,project:task.project,task,icon:<MessageSquare size={15}/>})
+    if(![hint,task.id,task.title,task.displayTitle].join(' ').toLowerCase().includes(term))continue
+    rows.push({group:term?'任务':'最近任务',label:task.displayTitle??task.title,hint,project:task.project,task,icon:<MessageSquare size={15}/>})
     recent++
     if(!term&&recent===4)break
   }

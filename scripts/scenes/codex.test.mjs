@@ -1,6 +1,6 @@
 import {after,before,test} from 'node:test'
 import assert from 'node:assert/strict'
-import {copyFileSync,mkdtempSync,realpathSync,rmSync} from 'node:fs'
+import {copyFileSync,mkdtempSync,realpathSync,rmSync,symlinkSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -17,6 +17,47 @@ before(async()=>{
   projectTurn=createRequire(import.meta.url)(outfile).projectTurn
 })
 
+/** 运行 requests（模拟原生审批数组），permission（string）指定权限；返回宿主可复用范围及客户端实际收到的决定。 */
+async function approvals(requests,permission='ask') {
+  const checks=[]
+  let reply=''
+  await projectTurn({cwd,client:{engine:'Codex',file:process.execPath,env:{PATH:'',FILE_REQUESTS:JSON.stringify(requests)}},
+    permission,mcp:false,prompt:'调整界面',signal:AbortSignal.timeout(8000),valid:()=>true,sessionReady:()=>{},step:()=>{},
+    ask:async(request,checkFiles)=>{
+      const eligible=checkFiles?.()??false
+      checks.push(eligible)
+      return eligible?'允许一次':'拒绝'
+    },text:body=>{reply=body}})
+  return {checks,decisions:JSON.parse(reply)}
+}
+
+test('模拟 Codex RPC · 始终允许逐批复验新增、修改、移动、删除、越界、链接及额外权限',async()=>{
+  const update={path:join(cwd,'src','入口.vue'),kind:{type:'update',move_path:null},diff:'@@'}
+  const add={path:'src/login.ts',kind:{type:'add'},diff:'+'}
+  const requests=[{changes:[update,add]},{changes:[],patch:[add]},
+    {changes:[update],patch:[{...update,kind:{type:'delete'}}]},
+    {changes:[{...update,kind:{type:'update',move_path:'other.ts'}}]},
+    {changes:[update,{...add,path:'../outside'}]},
+    {changes:[{...add,path:cwd+'-other/file'}]},
+    {changes:[{...add,path:'.env'}]},
+    {changes:[{...add,kind:{type:'unknown'}}]},
+    {changes:[add],params:{additionalPermissions:{}}},
+    {changes:[add],method:'item/commandExecution/requestApproval',params:{command:'echo ok'}},
+    {changes:[add],params:{grantRoot:cwd}}]
+  if(process.platform!=='win32') {
+    symlinkSync(cwd,join(cwd,'linked'))
+    requests.push({changes:[{...add,path:'linked/file.ts'}]})
+  }
+  const {checks,decisions}=await approvals(requests)
+  assert.deepEqual(checks,[true,true,...Array(requests.length-3).fill(false)])
+  assert.deepEqual(decisions,['accept','accept',...Array(requests.length-2).fill('decline')])
+})
+
+test('模拟 Codex RPC · 只读文件申请直接拒绝，不进入许可选择',async()=>{
+  const result=await approvals([{changes:[{path:'entry.ts',kind:{type:'add'},diff:'+'}]}],'read')
+  assert.deepEqual(result,{checks:[],decisions:['decline']})
+})
+
 for(const [scenario,title,answer,history] of [
   ['single','只有最终消息能给出结论','[FAIL] 验证失败','[PASS] 预检通过'],
   ['missing','仅有过程消息时保留原文且结论为空','','[PASS] 预检通过'],
@@ -31,3 +72,14 @@ for(const [scenario,title,answer,history] of [
     assert.deepEqual(frames.at(-1),[answer,history])
   })
 }
+
+test('模拟 Codex RPC · 协作只显示公开交接和成员回执，凭据在截断前遮盖',async()=>{
+  const steps=[]
+  await projectTurn({cwd,client:{engine:'Codex',file:process.execPath,env:{PATH:'',SCENE:'collaboration'}},
+    permission:'read',mcp:false,prompt:'检查入口',signal:AbortSignal.timeout(8000),valid:()=>true,
+    sessionReady:()=>{},text:()=>{},step:step=>steps.push(step)})
+  const item=steps.find(step=>step.id==='handoff')
+  assert.match(item.detail,/检查登录入口/)
+  assert.match(item.detail,/已核对登录页/)
+  assert.doesNotMatch(item.detail,/非展示字段|示例内容/)
+})

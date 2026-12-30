@@ -1,6 +1,8 @@
 import {realpathSync} from 'node:fs'
+import {isAbsolute,relative} from 'node:path'
 import {z} from 'zod'
-import type {AgentPolicy,Approval,Step} from '../../shared/agent'
+import {permittedPath} from '../checkoutFiles'
+import {historyText,type AgentPolicy,type Approval,type Step} from '../../shared/agent'
 import type {Client} from './cliSession'
 import {agentRpc,ContextFullError,type Payload} from './agentRpc'
 
@@ -12,7 +14,29 @@ const managerNote='你是 OnCue 总管。直接回答用户、协调项目和跟
 export type AgentRun={client:Client;cwd:string;model:string;permission:AgentPolicy['permission'];mcp:boolean;manager?:boolean;
   prompt:string;session?:string;signal:AbortSignal;valid:()=>boolean;sessionReady:(id:string)=>void;
   text:(s:string,history?:string)=>void;step:(step:Step)=>void;diff:(diff:string)=>void;tokens:(tokens:number,contextTokens?:number)=>void;
-  ask:(approval:Omit<Approval,'id'>)=>Promise<string>;steer?:(text:string)=>Promise<void>}
+  ask:(approval:Omit<Approval,'id'|'fileScope'>,checkFiles?:()=>boolean)=>Promise<string>;steer?:(text:string)=>Promise<void>}
+
+// 只从当前 Codex 工具事件的原始变更清单识别普通写入，不能用已截断的标题、补丁或模型理由推断路径。
+const fileRequest=z.strictObject({threadId:key,turnId:key,itemId:key,startedAtMs:z.number().optional(),
+  reason:z.string().nullish(),grantRoot:z.null().optional()})
+const edits=z.array(z.strictObject({path:z.string().min(1).max(4096),diff:z.string(),kind:z.union([
+  z.strictObject({type:z.literal('add')}),z.strictObject({type:z.literal('update'),move_path:z.null().optional()})
+])})).min(1).max(512)
+type CodexTool={step:Step;paths?:string[]}
+
+/** 从 item（原始工具事件 Payload）提取可复验的路径 string[]。混入移动、删除或未知操作时整批仅可逐次审批。 */
+function editPaths(item:Payload) {
+  if(item.type!=='fileChange')return
+  return edits.safeParse(item.changes).data?.map(change=>change.path)
+}
+
+/** 按 cwd（已核实根目录 string）复验 path（客户端路径 string），返回是否属于可重复授权的工作区文件。 */
+function localEdit(cwd:string,path:string) {
+  // 先拒绝点段再取相对路径，避免跨链接的上级路径被词法归一化。
+  if(path.split(/[/\\]/).includes('..'))return false
+  const name=isAbsolute(path)?relative(cwd,path):path
+  return !isAbsolute(name)&&permittedPath(cwd,name)
+}
 
 /** 按客户端提供的 item（工具事件）和 done（是否结束）生成展示步骤。只记录命令、路径和限长输出。 */
 function toolStep(item:Payload,done:boolean):Step|undefined {
@@ -32,15 +56,25 @@ function toolStep(item:Payload,done:boolean):Step|undefined {
     case 'webSearch':title='搜索 '+String(item.query??'');break
     case 'mcpToolCall':title='MCP · '+String(item.server)+' / '+String(item.tool);break
     case 'contextCompaction':title='压缩上下文';break
-    case 'collabAgentToolCall':title='协作 · '+String(item.tool);break
+    case 'collabAgentToolCall': {
+      // 仅展示协作工具公开的委派内容和成员回报，忽略工具扩展字段。
+      title='协作 · '+String(item.tool)
+      const states=z.record(z.string(),z.object({status:z.string(),message:z.string().nullish()})).safeParse(item.agentsStates)
+      const replies=states.success?Object.values(states.data).slice(0,16):[]
+      detail=historyText([typeof item.model==='string'?'模型 · '+item.model:'',
+        typeof item.prompt==='string'?'交接提示词\n'+item.prompt:'',
+        ...replies.map((row,i)=>'成员 '+(i+1)+' · '+row.status+'\n'+(row.message??''))].filter(Boolean).join('\n')).slice(0,8000)
+      break
+    }
     default:return
   }
   const failed=item.status==='failed'||item.status==='declined'||(typeof item.exitCode==='number'&&item.exitCode!==0)
   return {id:key.parse(item.id),title:title.slice(0,1200),detail:detail.slice(-12000),state:done?(failed?'failed':'done'):'active'}
 }
 
-/** 在 run（当前任务）内处理 method（请求类型）、p（客户端参数）及 file（已有文件差异），返回单次决定 Promise。 */
-async function codexApproval(run:AgentRun,method:string,p:Payload,file?:Step) {
+/** 核对 run（AgentRun 当前阶段）、method（RPC 方法）、p（Payload 请求）、tools（活动工具表）及 turn（回合编号）。
+ * 返回单次协议决定 Promise。重复许可由宿主逐批复验，客户端只收到本次决定。 */
+async function codexApproval(run:AgentRun,method:string,p:Payload,tools:Map<string,CodexTool>,turn:string) {
   if(method==='item/tool/requestUserInput') {
     const answers:Record<string,{answers:string[]}>=Object.create(null)
     const questions=z.array(z.object({id:key,question:z.string(),options:z.array(z.object({label:z.string()})).nullish()})).max(12).parse(p.questions)
@@ -54,14 +88,21 @@ async function codexApproval(run:AgentRun,method:string,p:Payload,file?:Step) {
   const command=method==='item/commandExecution/requestApproval'
   if(!command&&method!=='item/fileChange/requestApproval')return
   if(run.permission==='read'||!run.valid())return {decision:'decline'}
+  const itemId=typeof p.itemId==='string'?p.itemId:''
+  const tool=tools.get(itemId)
+  const file=tool?.step
   const detail=[p.cwd,p.reason,p.command,p.grantRoot,file?.title,file?.detail,
     p.additionalPermissions&&JSON.stringify(p.additionalPermissions),p.networkApprovalContext&&JSON.stringify(p.networkApprovalContext)]
     .filter(Boolean).join('\n')
   // 目录级长期许可不属于“允许一次”，关键信息缺失时拒绝本次请求。
-  if(!detail||detail.length>50000||p.grantRoot||command&&!p.command&&!p.networkApprovalContext&&!file||!command&&!file)
+  if(!detail||detail.length>50000||p.grantRoot!=null||command&&!p.command&&!p.networkApprovalContext&&!file||!command&&!file)
     return {decision:'decline'}
-  const answer=await run.ask({title:command?'允许执行此命令？':'允许修改文件？',detail,options:['拒绝','允许一次']})
-  return {decision:answer==='允许一次'&&run.valid()?'accept':'decline'}
+  const paths=tool?.paths
+  const checkFiles=!command&&paths&&turn&&p.turnId===turn&&fileRequest.safeParse(p).success
+    ?()=>tools.get(itemId)===tool&&paths.every(path=>localEdit(run.cwd,path)):undefined
+  const answer=await run.ask({title:command?'允许执行此命令？':'允许修改文件？',detail,options:['拒绝','允许一次']},checkFiles)
+  const accepted=answer==='允许一次'&&run.valid()&&(command||tools.get(itemId)===tool)
+  return {decision:accepted?'accept':'decline'}
 }
 
 export {ContextFullError}
@@ -108,14 +149,14 @@ async function codexTurn(run:AgentRun) {
   let tokenBaseline:number|undefined
   let failureReason:string|ContextFullError='Codex 回合未完成，请核实模型和执行记录。'
   const messages=codexMessages(run.text)
-  const tools=new Map<string,Step>()
+  const tools=new Map<string,CodexTool>()
   let finish!:(status:string)=>void
   const completed=new Promise<string>(resolve=>{finish=resolve})
   const args=['app-server','--listen','stdio://','--disable','hooks','--disable','apps','--disable','plugins','--disable','memories']
   if(run.manager)args.push('--disable','shell_tool','--disable','multi_agent','--disable','multi_agent_v2')
   const rpc=agentRpc(run.client,args,run.cwd,async(method,p,request)=>{
     if(!session||p.threadId!==session||(p.turnId&&turn&&p.turnId!==turn))return
-    if(request)return codexApproval(run,method,p,tools.get(String(p.itemId)))
+    if(request)return codexApproval(run,method,p,tools,turn)
     if(method==='turn/started')turn=key.parse(record.parse(p.turn).id)
     if(method==='turn/completed') {
       const ended=record.parse(p.turn)
@@ -134,7 +175,7 @@ async function codexTurn(run:AgentRun) {
         state:plan.every(row=>row.status==='completed')?'done':'active'})
     }
     if((method==='item/commandExecution/outputDelta'||method==='item/fileChange/outputDelta')&&typeof p.delta==='string') {
-      const step=tools.get(String(p.itemId))
+      const step=tools.get(String(p.itemId))?.step
       if(step) {
         step.detail=((step.detail??'')+p.delta).slice(-8000)
         run.step(step)
@@ -155,8 +196,9 @@ async function codexTurn(run:AgentRun) {
       messages.delta(key.parse(p.itemId),p.delta)
     }
     if(method==='item/fileChange/patchUpdated') {
-      const step=toolStep({type:'fileChange',id:p.itemId,changes:p.changes},false)
-      if(step){tools.set(step.id,step);run.step(step)}
+      const item={type:'fileChange',id:p.itemId,changes:p.changes}
+      const step=toolStep(item,false)
+      if(step){tools.set(step.id,{step,paths:turn&&p.turnId===turn?editPaths(item):undefined});run.step(step)}
     }
     if(method==='item/started'||method==='item/completed') {
       const item=record.parse(p.item),done=method==='item/completed'
@@ -164,7 +206,7 @@ async function codexTurn(run:AgentRun) {
       const step=toolStep(item,done)
       if(step) {
         if(done)tools.delete(step.id)
-        else tools.set(step.id,step)
+        else tools.set(step.id,{step,paths:turn&&p.turnId===turn?editPaths(item):undefined})
         run.step(step)
       }
     }
@@ -250,6 +292,8 @@ async function acpTurn(run:AgentRun) {
       }
       // 只拒绝当前工具。部分客户端收到 cancelled 会直接终止整个回合。
       denied=true
+      if(read)run.step({id:key.parse(p.toolCallId??call.toolCallId??'permission'),title:'只读阶段 · 工具未获许可',
+        detail:historyText(String(call.title??'工具请求')).slice(0,500),state:'failed'})
       const reject=options.find(o=>o.kind==='reject_once')
       if(reject&&run.valid())return {outcome:{outcome:'selected',optionId:reject.optionId}}
       return {outcome:{outcome:'cancelled'}}

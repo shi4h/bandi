@@ -19,6 +19,7 @@ const book=<><path fill="#ffe39b" d="M8 50l16-7 14 7 16-7v21l-16 7-14-7-16 7z"/>
 
 const faces={
   总管:['#c6aeff','#8251ea',crown,wand],
+  项目负责人:['#7adbd3','#148d8a',headset,notes],
   主力开发:['#89ceff','#406bf5',glasses,laptop],
   测试验证:['#91f7cf','#1cb091',antenna,flask],
   代码审核:['#ffd6a3','#f07b47',specs,lens],
@@ -36,22 +37,36 @@ export function roleLabel(role?:string) {
   return Object.hasOwn(agentRoles,role)?agentRoles[role as keyof typeof agentRoles]:role
 }
 
-/** 按 role（可选 string，成员名或职责键）渲染装饰插画，size（number）为像素边长，working（boolean）开启道具。返回 SVG 元素。 */
+/** 按 role（可选 string，成员名或职责键）渲染角色，size（number）为像素边长，working（boolean）仅在实际执行时加入道具。
+ * 身体和道具分层，外层投影固定。系统及工作台的精简动效偏好由 CSS 统一控制。返回 SVG 元素。 */
 export function RoleAvatar({role,size=36,working=false}:{role?:string;size?:number;working?:boolean}) {
   const name=roleLabel(role)
   const [bright,deep,hat,tool]=Object.hasOwn(faces,name)?faces[name as keyof typeof faces]:faces.未标注
   const id=useId()
-  return <svg aria-hidden="true" className="roleAvatar" style={{width:size,height:size,strokeWidth:1}} viewBox="0 0 76 76">
+  return <svg aria-hidden="true" className="roleAvatar" data-role={name} data-working={working}
+    style={{width:size,height:size,strokeWidth:1}} viewBox="0 0 76 76">
     <defs><radialGradient id={id} cx="35%" cy="20%" r="78%">
       <stop stopColor={bright}/><stop offset=".78" stopColor={deep}/><stop offset="1" stopColor={deep} stopOpacity=".8"/>
     </radialGradient></defs>
     <ellipse cx="38" cy="69" rx="23" ry="4" fill="#1112"/>
-    <g fill={'url(#'+id+')'}><path d="M6 47C6 26 18 14 37 14S69 27 69 46C69 59 62 66 56 66Q49 66 47 61Q38 75 28 62Q21 71 14 65Q6 61 6 47"/>
-    <ellipse cx="63" cy="51" rx="9" ry="7" transform="rotate(-24 63 51)"/></g>
-    <path d="M17 27Q22 20 31 20" stroke="white" strokeWidth="3" opacity=".35" fill="none" strokeLinecap="round"/>
-    <g fill="#28243d"><rect x="20" y="32" width="5" height="11" rx="2.5"/><rect x="42" y="32" width="5" height="11" rx="2.5"/></g>
-    <path d="M30 45q3 4 7 0" fill="none" stroke="#28243d" strokeWidth="2.2" strokeLinecap="round"/>
-    <path d="M15 46h5m28 0h5" stroke="#ffb1af" strokeWidth="3" strokeLinecap="round"/>
-    {hat}{working&&<g className="roleTool">{tool}</g>}
+    <g className="roleBody">
+      <g fill={'url(#'+id+')'}><path d="M6 47C6 26 18 14 37 14S69 27 69 46C69 59 62 66 56 66Q49 66 47 61Q38 75 28 62Q21 71 14 65Q6 61 6 47"/>
+        <ellipse cx="63" cy="51" rx="9" ry="7" transform="rotate(-24 63 51)"/></g>
+      <path d="M17 27Q22 20 31 20" stroke="white" strokeWidth="3" opacity=".35" fill="none" strokeLinecap="round"/>
+      <g fill="#28243d"><rect x="20" y="32" width="5" height="11" rx="2.5"/><rect x="42" y="32" width="5" height="11" rx="2.5"/></g>
+      <path d="M30 45q3 4 7 0" fill="none" stroke="#28243d" strokeWidth="2.2" strokeLinecap="round"/>
+      <path d="M15 46h5m28 0h5" stroke="#ffb1af" strokeWidth="3" strokeLinecap="round"/>
+      {hat}
+    </g>
+    {working&&tool&&<>
+      <g className="roleTool">{tool}</g>
+      {tool===laptop&&<g className="typingHands" fill={bright} stroke={deep} strokeWidth="1.5">
+        <ellipse cx="44" cy="58" rx="7" ry="5"/><ellipse cx="57" cy="57" rx="7" ry="5"/>
+      </g>}
+      <g className="roleSpark" fill="#ffcb49" stroke="#fff3c6" strokeWidth="1.5">
+        {tool===flask?<><circle cx="65" cy="26" r="4"/><circle cx="74" cy="18" r="3"/></>:
+          <path d="M66 4l2.5 7.5L76 14l-7.5 2.5L66 24l-2.5-7.5L56 14l7.5-2.5z"/>}
+      </g>
+    </>}
   </svg>
 }

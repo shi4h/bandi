@@ -1,0 +1,86 @@
+import {randomUUID} from 'node:crypto'
+import {lstatSync} from 'node:fs'
+import {join} from 'node:path'
+import {proposalBody} from '../shared/agent'
+import {z} from 'zod'
+import {checkedDependencies,flowChoice,type FlowStep} from '../shared/ownerFlow'
+import type {Candidate} from '../shared/projectIndex'
+import {checkedRoot,git,gitChangedFiles,gitProject} from './agentWorkspace'
+import {digest} from './checkoutGitScope'
+import {readCheckoutTextSync} from './checkoutFiles'
+import {directory} from './projectIndex'
+import {parseProposal} from './proposal'
+
+const modules=[
+  {label:'前端',intent:/前端|\bfrontend\b/i,folders:['frontend','front-end','web','client']},
+  {label:'后端',intent:/后端|服务端|\bbackend\b/i,folders:['backend','back-end','server','api']},
+  {label:'移动端',intent:/移动端|手机端/,folders:['mobile','app']},
+  {label:'管理端',intent:/管理端|管理后台/,folders:['admin','console']}
+]
+
+/** 在 root（项目 Candidate）下按 task（本轮用户原话）绑定多个明确、独立的 Git 子仓。input 为方案回合 UUID。
+ * 只使用宿主枚举的首层目录，重名、嵌套、外部 Git 指针或不完整时交给常规执行器串行处理。 */
+export function flowCandidates(root:Candidate,task:string,input:string):FlowStep[]|undefined {
+  // 只有明确要求共同实施的模块才展开。带排除、范围限定或参考关系的原话交给常规方案分析。
+  if(/不|无须|无需|别|勿|禁止|保持|排除|仅|只|参考|参照|对照|对比|沿用|基于|除外|\b(?:not|only|except|without|ignore|reference)\b/i.test(task))return
+  const requested=modules.filter(item=>item.intent.test(task))
+  if(requested.length<2||gitProject(root))return
+  const steps:FlowStep[]=[]
+  for(const {label,folders} of requested) {
+    const choices=folders.filter(name=>lstatSync(join(checkedRoot(root),name),{throwIfNoEntry:false})?.isDirectory())
+    if(choices.length!==1)return
+    const folder=choices[0],child=directory(join(root.path,folder))
+    if(!lstatSync(join(child.path,'.git'),{throwIfNoEntry:false})?.isDirectory())return
+    steps.push({number:steps.length+1,id:randomUUID(),input,identity:child.identity,role:'development',label,folder,after:[],status:'pending'})
+  }
+  steps.push({number:steps.length+1,id:randomUUID(),input,identity:root.identity,role:'test',label:'联测',after:steps.map(step=>step.number),status:'pending'})
+  return steps
+}
+
+/** 按 steps（本轮可选 FlowStep[]）生成依赖提示，返回字符串。角色、路径与权限均由宿主绑定。 */
+export function flowPrompt(steps?:FlowStep[]) {
+  if(!steps)return ''
+  return '\n本轮候选：'+JSON.stringify(steps.map(({number,label})=>({number,label})))+
+    '。允许在四项方案外增加 steps 数组，仅用本轮编号声明先后依赖，末项联测须覆盖全部上游。相互独立的职责可以并行。默认依赖：'+
+    JSON.stringify(steps.map(({number,after})=>({number,after})))
+}
+
+/** 严格解析 text（完整分析回复），仅对 steps（本轮已绑定候选）接受依赖建议，返回原始四项方案和已验证分工。 */
+export function flowProposal(text:string,steps?:FlowStep[]) {
+  if(!steps)return {body:parseProposal(text)}
+  try {
+    const parsed=proposalBody.extend({steps:z.array(flowChoice).max(5).optional()}).parse(JSON.parse(text.trim().replace(/^```json\s*([\s\S]*?)\s*```$/i,'$1')))
+    const {steps:choices,...proposal}=parsed
+    const body=parseProposal(JSON.stringify(proposal))
+    if(choices)for(const choice of checkedDependencies(choices,steps.length))steps[choice.number-1].after=choice.after
+    return {body,steps}
+  }catch {throw Error('方案或子步骤格式无效，请重新分析。')}
+}
+
+/** 核对 root（已授权项目）与 step（宿主子步骤）的绑定，返回实际 Candidate。拒绝目录更换与非白名单路径。 */
+export function stepRoot(root:Candidate,step:FlowStep) {
+  if(!step.folder||!modules.some(item=>item.label===step.label&&item.folders.includes(step.folder!)))throw Error('子仓范围无效。')
+  const child=directory(join(checkedRoot(root),step.folder))
+  if(child.identity!==step.identity||!lstatSync(join(child.path,'.git'),{throwIfNoEntry:false})?.isDirectory())throw Error('子仓已更换，请重新核实方案。')
+  return child
+}
+
+/** 核实 root（Candidate）当前分支、索引和所有可见增量的内容版本，返回 Promise<string | undefined>。
+ * 不完整、特殊文件和并发变更均放弃复用。只持久化摘要，原文件内容留在本机。 */
+export async function workspaceVersion(root:Candidate):Promise<string|undefined> {
+  try {
+    if(!gitProject(root))return
+    const ref=await git(root,['rev-parse','--verify','HEAD'])
+    const files=await gitChangedFiles(root)
+    if(!files||files.length>80)return
+    const index=await git(root,['ls-files','--stage','-z'],true)
+    if(index.includes('\uFFFD')||/^160000 /m.test(index.replaceAll('\0','\n')))return
+    const changed=files.map(path=>{
+      if(!lstatSync(join(checkedRoot(root),path),{throwIfNoEntry:false}))return [path,null]
+      const file=readCheckoutTextSync(root.path,path)
+      return [path,file.version,digest(file.text)]
+    })
+    if(ref!==await git(root,['rev-parse','--verify','HEAD'])||JSON.stringify(files)!==JSON.stringify(await gitChangedFiles(root)))return
+    return digest(JSON.stringify([root.identity,ref,await git(root,['symbolic-ref','HEAD']),index,changed]))
+  }catch {return}
+}

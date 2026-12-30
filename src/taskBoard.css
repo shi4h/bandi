@@ -34,23 +34,30 @@
 .boardDesk .boardCard{position:relative;background:var(--bg-card);box-shadow:var(--shadow-card);padding:14px 15px;border:1px solid var(--line-strong);margin:0 0 11px;border-radius:12px;scroll-margin-top:50px;transition:background .15s,border-color .15s}
 .boardDesk .boardCard[data-column="待确认"]{border-color:color-mix(in srgb,var(--amber) 46%,var(--line-strong))}
 .boardDesk .boardCard:hover{border-color:var(--accent-border);background:color-mix(in srgb,var(--bg-card) 96%,var(--ink));color:var(--ink)}
-.boardCard strong{display:block;font-size:15px;letter-spacing:-.18px;margin:10px 0 4px;line-height:1.55;overflow-wrap:anywhere}
+.boardCard strong{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:15px;letter-spacing:-.18px;margin:10px 0 6px;line-height:1.55;overflow-wrap:anywhere;white-space:normal}
 .boardMeta,.boardDiff,.boardOwner{gap:6px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--dim)}
 .boardDesk .boardCard span{margin:0;line-height:1.55;font-size:12px;color:var(--ink-secondary);font-weight:400}
 .boardDesk .boardCard small{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
-.boardDiff{margin-left:auto}
+.boardMeta,.boardFacts,.boardOwner{min-width:0}
+.boardCard .boardMeta small{flex:none}
+.boardDiff{margin-left:auto;flex:none}
 .boardDiff b{color:var(--green);font-weight:500}
 .boardDiff em{color:var(--danger);font-style:normal}
 .boardPhase{font-size:12px;color:var(--ink-secondary);overflow-wrap:anywhere;line-height:1.6}
+.boardElapsed{color:var(--dim);font-size:12px;line-height:1.6;gap:5px;font-variant-numeric:tabular-nums;margin-top:4px}
+.boardElapsed svg{width:13px;height:13px}
+.boardCard[data-working=true] .boardElapsed{color:var(--cue-blue)}
+.boardCard[data-status="已归档"] .boardPhase{color:var(--amber)}
 .boardCard[data-column="待确认"] .boardPhase{color:var(--amber)}
 .boardCard:is([data-status="失败"],[data-status="已停止"],[data-status="已取消"]) .boardPhase{color:var(--danger)}
 .boardOwner{margin-top:13px;min-height:26px;flex-wrap:wrap}
-.boardCard[data-column="执行中"] .boardOwner{padding-right:42px;margin-top:26px}
-.boardCard[data-column="执行中"] .roleAvatar{position:absolute;right:8px;bottom:6px;filter:drop-shadow(0 4px 3px #0002)}
-.boardCard[data-column="已完成"] .boardOwner::after{content:'✓';margin-left:auto;color:var(--green);font-weight:600;font-size:15px}
+.boardCard[data-working=true] .boardOwner{position:relative;padding-right:64px;min-height:50px;align-content:center;margin-top:17px}
+.boardCard[data-working=true] .roleAvatar{position:absolute;right:-7px;bottom:-8px;filter:drop-shadow(0 4px 3px #0002)}
+.boardCard[data-status="已完成"] .boardOwner::after{content:'✓';margin-left:auto;color:var(--green);font-weight:600;font-size:15px}
 .boardList,.memberQueue{margin:12px auto;max-width:1060px}
 .boardList .boardCard{display:grid;align-items:center;grid-template-columns:minmax(120px,1fr) minmax(130px,1.3fr) 1fr minmax(150px,1fr);gap:15px}
 .boardList .boardCard :is(strong,.boardOwner){margin:0}
+.boardList .boardCard[data-working=true] .boardOwner{min-height:62px}
 .memberQueue section{margin-bottom:24px}
 .memberQueue h3{padding:5px 6px 10px;font-size:15px}
 .queueLine{width:100%;text-align:left;gap:16px;padding:12px;border-top:1px solid var(--line);color:var(--ink);font-size:13px}
@@ -64,15 +71,36 @@
 .boardComposer .send svg{width:19px;height:19px}
 .boardComposer input{line-height:1.6;height:32px;font-size:14px}
 
-/* 只在宿主送来阶段变化后触发。减少动态效果偏好同时停用角色动作和完成提示。 */
+/* 仅活动成员参与动作。精简或系统减少动态效果时，道具仍可辨认，火花和动作全部停用。 */
+.roleAvatar[data-working=true]{overflow:visible}
+.roleAvatar .roleSpark{opacity:0}
 @media(prefers-reduced-motion:no-preference){
-  .boardDesk:has(.boardTools[data-reduced=false]) .boardCard[data-column="执行中"] .roleAvatar{animation:cueFloat 3.6s ease-in-out infinite}
-  .boardDesk:has(.boardTools[data-reduced=false]) .roleTool{transform-origin:60% 70%;animation:cueWork 2.2s infinite}
+  .macWindow:has(.boardTools[data-reduced=false]) .roleAvatar[data-working=true]{
+    --work-beat:1.65s;
+    .roleBody{transform-origin:38px 66px;animation:cueWorkBeat var(--work-beat) ease-in-out infinite}
+    .roleTool{transform-origin:50% 80%;animation:cueWorkTool var(--work-beat) ease-in-out infinite}
+    .roleSpark{transform-origin:66px 14px;animation:cueSpark var(--work-beat) ease-out infinite}
+    .typingHands ellipse{animation:cueTap .44s ease-in-out infinite}
+    .typingHands ellipse+ellipse{animation-delay:-.22s}
+    &:is([data-role="主力开发"],[data-role="桌面助理"]){--work-beat:1.32s}
+    &:is([data-role="主力开发"],[data-role="桌面助理"]) .roleTool{animation-name:cueTyping}
+    &:is([data-role="代码审核"],[data-role="发布核查"]) .roleTool{animation-name:cueScan}
+    &[data-role="测试验证"] .roleTool{transform-origin:58px 64px}
+    &[data-role="总管"] .roleTool{transform-origin:45px 62px}
+  }
   .boardDesk:has(.boardTools[data-reduced=false]) .boardCard.changedStage{animation:cueStage .54s ease-out}
-  .boardDesk:has(.boardTools[data-reduced=false]) .changedStage[data-column="已完成"] .roleAvatar{animation:cueDone .62s ease-out}
+  .boardDesk:has(.boardTools[data-reduced=false]) .changedStage[data-status="已完成"] .roleAvatar{animation:cueDone .52s ease-out}
 }
-@keyframes cueFloat{50%{transform:translateY(-3px)}}
-@keyframes cueWork{10%,33%{transform:rotate(-7deg)}0%,20%,45%,100%{transform:rotate(0)}}
+@keyframes cueWorkBeat{
+  0%,48%,100%{transform:translateY(0) scale(1.04,.94)}
+  22%{transform:translateY(-9px) rotate(-7deg) scale(.96,1.04)}
+  71%{transform:translateY(-6px) rotate(6deg)}
+}
+@keyframes cueWorkTool{0%,48%,100%{transform:rotate(6deg)}23%,75%{transform:translateY(-7px) rotate(-18deg)}}
+@keyframes cueTyping{20%,65%{transform:translateY(-3px) rotate(-5deg)}40%,86%{transform:rotate(3deg)}}
+@keyframes cueTap{50%{transform:translateY(6px) rotate(3deg)}}
+@keyframes cueScan{0%,100%{transform:translate(-4px,1px)}45%{transform:translate(15px,-13px) rotate(-12deg)}70%{transform:translate(4px,-9px)}}
+@keyframes cueSpark{0%,50%{opacity:0;transform:translateY(8px) scale(.3)}64%{opacity:1;transform:scale(1.2)}98%,100%{opacity:0;transform:translateY(-13px) scale(.6)}}
 @keyframes cueStage{0%{opacity:.6;transform:translateY(7px)}40%{box-shadow:0 0 0 3px color-mix(in srgb,var(--stage) 32%,transparent)}}
 @keyframes cueDone{33%{transform:translateY(-6px) rotate(-14deg) scale(1.18)}68%{transform:rotate(8deg)}}
 @media(width < 1024px){

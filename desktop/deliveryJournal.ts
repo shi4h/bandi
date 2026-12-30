@@ -1,0 +1,59 @@
+import type {DatabaseSync} from 'node:sqlite'
+import type {Job} from '../shared/agent'
+import {deliveryEvidence,type DeliveryAudit,type DeliveryEvidence} from '../shared/deliveryEvidence'
+import type {Candidate} from '../shared/projectIndex'
+import {reconcileDelivery} from './deliveryEvidence'
+
+/** 只在宿主保存对象指纹。按来源回合关联，清除对话时一并清理，界面仅获得脱敏核验结果。 */
+export class DeliveryJournal {
+  /** db（DatabaseSync）为本机附加库，scope（string）是当前空间编号。旧回合没有指纹时不推测交付结果。 */
+  constructor(private db:DatabaseSync,private scope:string) {
+    db.exec(`CREATE TABLE IF NOT EXISTS local_projects.delivery_evidence(
+      job TEXT PRIMARY KEY, identity TEXT NOT NULL, evidence TEXT, snapshot TEXT NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS local_projects.delete_delivery_evidence AFTER DELETE ON jobs BEGIN
+        DELETE FROM delivery_evidence WHERE job=OLD.id;
+      END;`)
+  }
+
+  /** 用 job（任务回合）、root（已验证目录）、evidence（可选核验证据）、snapshot（原始脱敏补丁）记录一次变更边界。
+   * 写入前先登记空边界。若执行被中断，旧任务的成功记录无法冒充新改动。 */
+  save(job:Job,root:Candidate,evidence?:DeliveryEvidence,snapshot='') {
+    if(!job.taskId||job.usedReference)return
+    const valid=deliveryEvidence.safeParse(evidence)
+    const body=valid.success&&valid.data.root===root.identity?JSON.stringify(valid.data):null
+    this.db.prepare('INSERT OR REPLACE INTO local_projects.delivery_evidence(job,identity,evidence,snapshot) VALUES(?,?,?,?)')
+      .run(job.id,root.identity,body,body?snapshot:'')
+  }
+
+  /** 在 job（目标回合）之前或当轮查找同任务、目录、工作树的最近变更。root（Candidate）身份变更时返回空结果。 */
+  source(job:Job,root:Candidate) {
+    if(!job.taskId||job.usedReference)return
+    const row=this.db.prepare(`SELECT e.*, j.body FROM local_projects.jobs j JOIN local_projects.delivery_evidence e ON e.job=j.id
+      WHERE j.scope=? AND j.project=? AND json_extract(j.body,'$.taskId')=?
+        AND j.seq<=(SELECT seq FROM local_projects.jobs WHERE id=? AND scope=?)
+      ORDER BY j.seq DESC LIMIT 1`).get(this.scope,job.project,job.taskId,job.id,this.scope)
+    if(!row||row.identity!==root.identity)return
+    const prior:Job=JSON.parse(String(row.body))
+    if(prior.tree!==job.tree||prior.origin!==job.origin||prior.cwd!==root.path||prior.usedReference)return
+    const parsed=deliveryEvidence.safeParse(JSON.parse(String(row.evidence)))
+    return {job:prior,evidence:parsed.success?parsed.data:undefined,snapshot:String(row.snapshot)}
+  }
+
+  /** 为 job（任务回合）在 root（实际检出目录）核实提交，main 是工作树所属的可选主仓 Candidate。
+   * 返回 Promise<DeliveryAudit>。所有失败只报告证据不足，禁止根据客户端口头回报补写提交号。 */
+  async inspect(job:Job,root:Candidate,main?:Candidate):Promise<DeliveryAudit> {
+    const source=this.source(job,root)
+    return reconcileDelivery(root,source?.evidence,main)
+  }
+}
+
+/** 将 next（已重新核验的候选）与 prior（可选旧指纹）按 audit（可选本地核验结果）合并，返回完整 DeliveryEvidence。
+ * 部分提交时仅允许替换所有剩余仓库；保留已完成仓库的原始基线。 */
+export function mergeDeliveryEvidence(next:DeliveryEvidence,prior?:DeliveryEvidence,audit?:DeliveryAudit):DeliveryEvidence {
+  if(audit?.state!=='partial')return next
+  const remaining=new Set(audit.remaining)
+  if(!remaining.size||!prior||prior.root!==next.root||prior.reason||next.reason||next.repositories.length!==remaining.size||
+    next.repositories.some(row=>!remaining.delete(row.repository)))throw Error('剩余仓库范围已变化，请核实交付记录。')
+  const done=prior.repositories.filter(row=>!audit.remaining.includes(row.repository))
+  return deliveryEvidence.parse({...next,repositories:[...done,...next.repositories]})
+}

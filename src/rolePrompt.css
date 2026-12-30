@@ -1,0 +1,14 @@
+.engineSettings.rolePromptEditor{color:var(--ink);overflow-wrap:anywhere}
+.rolePromptEditor::backdrop{background:var(--bg-backdrop);backdrop-filter:blur(4px)}
+.rolePromptEditor h2 .roleAvatar{flex-shrink:0}
+.rolePromptEditor section{margin:18px 0;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--bg-card-subtle)}
+.rolePromptEditor section p:last-child{margin-bottom:0}
+.rolePromptEditor label{font-size:14px}
+.rolePromptEditor label small{color:var(--ink-secondary);font-variant-numeric:tabular-nums}
+.rolePromptEditor textarea{display:block;width:100%;min-height:96px;resize:vertical;margin-top:8px;padding:11px 13px;border:1px solid var(--line-strong);border-radius:10px;background:var(--bg-input);color:var(--ink);font:inherit;font-size:14px;line-height:1.6}
+.rolePromptEditor .engineDone{flex-wrap:wrap;gap:8px}
+.rolePromptEditor .engineDone .link{margin-right:auto;gap:4px}
+@media(max-width:520px){
+  dialog.engineSettings.rolePromptEditor{padding:16px}
+  .rolePromptEditor .engineDone .btn{padding-inline:12px}
+}

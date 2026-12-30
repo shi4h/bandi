@@ -10,7 +10,8 @@ import type {Review} from '../desktop/question'
 import type {Preview} from '../desktop/sources'
 import {z} from 'zod'
 import type {Records} from '../desktop/records'
-import {agentCommand,cliEngines,modelRoute,type AgentReply} from './agent'
+import {agentCommand,agentRoles,cliEngines,modelRoute,type AgentReply} from './agent'
+import {rolePromptText,type AgentRole} from './roles'
 export {cliEngines} from './agent'
 
 const requestId=z.uuid()
@@ -19,10 +20,13 @@ export type CliEngine=typeof cliEngines[number]
 export type EngineChoice=CliEngine|'relay'
 export const workRoles=['development','review'] as const
 export const roleLabels={development:'主力开发',review:'代码审核'}
-export const roleSettings=z.strictObject({development:modelRoute,review:modelRoute,lead:modelRoute.optional(),
-  analysis:modelRoute.optional(),architect:modelRoute.optional(),release:modelRoute.optional(),test:modelRoute.optional(),docs:modelRoute.optional()})
+const roleKey=z.enum(Object.keys(agentRoles) as AgentRole[])
+export const roleSettings=z.strictObject({development:modelRoute,review:modelRoute,lead:modelRoute.optional(),owner:modelRoute.optional(),
+  analysis:modelRoute.optional(),architect:modelRoute.optional(),release:modelRoute.optional(),test:modelRoute.optional(),docs:modelRoute.optional(),
+  prompts:z.partialRecord(roleKey,rolePromptText).optional()})
 export type RoleSettings=z.infer<typeof roleSettings>
-export const toolOperation=z.union([z.enum(['list','scan','relay',...cliEngines]),roleSettings])
+const savePrompt=z.strictObject({kind:z.literal('rolePrompt'),role:roleKey,prompt:rolePromptText})
+export const toolOperation=z.union([z.enum(['list','scan','relay',...cliEngines]),roleSettings,savePrompt])
 export type ToolOperation=z.infer<typeof toolOperation>
 export type ToolSettings={choice:EngineChoice;versions:Partial<Record<CliEngine,string>>;busy:boolean;roles:RoleSettings}
 export type DraftChoice=''|CliEngine|typeof workRoles[number]

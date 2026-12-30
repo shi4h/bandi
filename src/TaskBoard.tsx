@@ -1,8 +1,8 @@
-import {useLayoutEffect,useRef,useState,type ReactNode} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {ArrowLeft,ChevronRight,CircleCheck,CircleDashed,Clock3,Columns3,Inbox,List,Menu,Moon,Pause,Play,Plus,Search,Sun} from 'lucide-react'
 import type {AgentTask,Approval,Job} from '../shared/agent'
 import {projectLabel,type projectChoices} from './CommandPalette'
-import {boardTasks,projectTone,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
+import {boardTasks,projectTone,taskElapsed,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
 import {RoleAvatar} from './RoleAvatar'
 import type {ThemeMode} from './themeMode'
 import './taskBoard.css'
@@ -46,24 +46,42 @@ export function BoardTools({running,theme,toggleTheme}:Tools) {
   </div>
 }
 
-/** 用 entry（BoardTask，任务及所属列）、label（string，已消歧项目名）、open（任务回调）渲染可键盘打开的卡片。 */
+/** 只为 task（AgentTask，正在执行或已归档）刷新有计量的用时。返回时长元素或 null，切换任务及卸载时停止计时。 */
+function TaskTime({task}:{task:AgentTask}) {
+  const [now,setNow]=useState(Date.now)
+  useEffect(()=>{
+    if(task.closed||!task.runningSince)return
+    const timer=setInterval(()=>setNow(Date.now()),1000)
+    return ()=>clearInterval(timer)
+  },[task.closed,task.runningSince])
+  const elapsed=taskElapsed(task,now)
+  return elapsed?<div id={'elapsed-'+task.id} className="boardElapsed row"><Clock3/>{elapsed}</div>:null
+}
+
+/** 用 entry（BoardTask，任务与真实执行阶段）、label（string，已消歧项目名）、open（任务回调）渲染可键盘打开的卡片。 */
 function TaskCard({entry,label,open}:{entry:BoardTask;label:string;open:Props['open']}) {
-  const {task,column,member,engine}=entry
-  const working=column==='执行中'
-  const phase=task.phase&&task.phase!==task.status?task.phase:''
-  const context=[task.proposal?'待确认方案':phase,task.priority?'加急':'',task.pending?'待执行 '+task.pending+' 条':''].filter(Boolean).join(' · ')
-  return <button className="jobLink boardCard" data-task={task.id} data-column={column} data-status={task.status}
-    aria-label={[label,task.title,task.status,member,context].filter(Boolean).join(' · ')} onClick={()=>open(task)}>
+  const {task,column,member,engine,working,phase,status}=entry
+  const archived=column==='已完成'
+  const context=archived?[status,phase]:[
+    task.proposal?phase||'待确认方案':status,task.proposal?'':phase,task.priority?'加急':'',task.pending?'待执行 '+task.pending+' 条':''
+  ]
+  const description=[task.deliveryStage,...context].filter(Boolean).join(' · ')
+  const title=task.displayTitle??task.title
+  const timed=(working||archived)&&(task.elapsedMs!==undefined||!!task.runningSince)
+  return <button className="jobLink boardCard" data-task={task.id} data-column={column} data-status={status} data-working={working}
+    aria-label={[label,title,description,member].filter(Boolean).join(' · ')} aria-describedby={timed?'elapsed-'+task.id:undefined} onClick={()=>open(task)}>
     <div className="boardMeta row">
       <i className="repoDot" style={{background:projectTone(task.project)}}/><span title={label}>{label}</span><small>{task.rounds} 轮</small>
       <div className="boardDiff row">
         {task.added!==undefined&&<b>+{task.added}</b>}{task.removed!==undefined&&<em>−{task.removed}</em>}
       </div>
     </div>
-    <strong>{task.title}</strong>
-    <div className="boardPhase">{task.proposal?context:[task.status,context].filter(Boolean).join(' · ')}</div>
+    <strong title={task.title}>{title}</strong>
+    <div className="boardFacts"><div className="boardPhase">{description}</div>
+      {timed&&<TaskTime key={task.runningSince} task={task}/>}
+    </div>
     <div className="boardOwner row" title={[member,engine].filter(Boolean).join(' · ')}>
-      <RoleAvatar role={member} size={working?57:26} working={working}/><span>{member}</span><small>{engine}</small>
+      <RoleAvatar role={member} size={working?66:26} working={working}/><span>{member}</span><small>{engine}</small>
     </div>
   </button>
 }
@@ -96,18 +114,18 @@ function MemberQueue({entries,name,open,locate}:{entries:QueueRow[];name:(id:str
     groups.set(entry.member,group)
   }
   return <div className="memberQueue">{[...groups].map(([member,group])=><section key={member}>
-    <h3 className="row"><RoleAvatar role={member}/>{member}<small>{group.length}</small></h3>
+    <h3 className="row"><RoleAvatar role={member} working={group.some(row=>'working' in row&&row.working)}/>{member}<small>{group.length}</small></h3>
     {group.map(entry=>{
       const request='approval' in entry
       const record=request?entry.job:entry.task
       const column=request?'待确认':entry.column
       const Icon=columns[column]
-      const status=request?(entry.approval.input?'待答复':'待审批'):entry.task.status
+      const status=request?(entry.approval.input?'待答复':'待审批'):entry.status
       return <button className="queueLine row" key={request?record.id+':'+entry.approval.id:record.id} data-column={column}
         onClick={()=>request?locate(entry.job,entry.approval):open(entry.task)}>
         <span className="row"><Icon/>{status}</span><small>{name(record.project)}</small>
-        <b>{request?entry.approval.title:entry.task.title}</b>
-        <small>{request?entry.job.question:[entry.engine,entry.task.phase!==status&&entry.task.phase].filter(Boolean).join(' · ')}</small>
+        <b>{request?entry.approval.title:entry.task.displayTitle??entry.task.title}</b>
+        <small>{request?entry.job.question:[entry.phase,entry.engine].filter(Boolean).join(' · ')}</small>
         <ChevronRight/>
       </button>
     })}
@@ -130,9 +148,9 @@ export function TaskBoard(props:Props) {
   }
   const allStatuses=[...new Set(tasks.map(task=>task.status))]
   const selected=view!=='pending'&&allStatuses.includes(status)?status:''
-  const visible=(view==='pending'?decisions:rows).filter(({task,member,engine})=>
+  const visible=(view==='pending'?decisions:rows).filter(({task,member,engine,status,phase})=>
     (!project||project===task.project)&&(!selected||task.status===selected)&&
-    (!keyword||[name(task.project),task.id,task.title,task.status,task.phase,member,engine].join(' ').toLowerCase().includes(keyword)))
+    (!keyword||[name(task.project),task.id,task.title,task.displayTitle,task.deliveryStage,status,phase,member,engine].join(' ').toLowerCase().includes(keyword)))
   const waiting=requests.filter(({job,member,approval})=>(!project||job.project===project)&&
     (!keyword||[name(job.project),job.question,member,approval.title].join(' ').toLowerCase().includes(keyword)))
   const entries=view==='pending'?[...waiting,...visible]:visible

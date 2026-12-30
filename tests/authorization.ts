@@ -1,8 +1,78 @@
 import assert from 'node:assert/strict'
+import {DatabaseSync} from 'node:sqlite'
 import {test} from 'node:test'
-import {applyAuthorization,parseAuthorization,renderAuthorization,restrictionOnly} from '../shared/authorization'
+import {appendAuthorization,ensureAuthLedger,recheckAuthorization} from '../desktop/authLedger'
+import type {Job} from '../shared/agent'
+import {applyAuthorization,authorizationRuleVersion,deliveryConfirmation,exceedsConfirmation,parseAuthorization,
+  parseDeliveryRequest,renderAuthorization,restrictionOnly} from '../shared/authorization'
 
 const commit='提交(commit)',push='推送(push)',both=commit+'、'+push
+const screenshot='代码提交推送到dev-20261228分支'
+
+test('纯交付整句识别提交、推送与唯一分支，账本逐项保存原话',()=>{
+  for(const [text,expected,branch] of [
+    [screenshot,both,'dev-20261228'],['提交',commit],['提交代码',commit],['代码提交',commit],['提交推送',both],
+    ['提交并推送',both],['请帮我把代码提交并推送到 feature/login-v2 分支。',both,'feature/login-v2'],
+    ['提交代码并推送至 release/v1.2.3',both,'release/v1.2.3'],['推送',push],['请推送到 dev 分支',push,'dev'],
+    ['提交到fix_42分支',commit,'fix_42'],['推送代码到Main',push,'Main']
+  ] as const) {
+    const commitAllowed=expected!==push,pushAllowed=expected!==commit
+    assert.deepEqual(parseDeliveryRequest(text),{commit:commitAllowed,push:pushAllowed,...(branch?{branch}:{})},text)
+    const result=applyAuthorization(text,false,10)
+    assert.equal(renderAuthorization(result.authorization),expected,text)
+    assert.deepEqual(result.quotes,{...(commitAllowed?{commit:text}:{}),...(pushAllowed?{push:text}:{})})
+    assert.deepEqual(result.event,{kind:'grant',actions:Object.keys(result.quotes),quote:text,at:10})
+    assert.equal(applyAuthorization(text,true).event.kind,'none')
+  }
+})
+
+test('分支交付不从引文、条件、疑问、否定、其他业务或多条命令中提取授权',()=>{
+  for(const text of ['不要'+screenshot,'请勿'+screenshot,'请分析“'+screenshot+'”','如果通过就'+screenshot,
+    '测试全绿后，'+screenshot,'等我确认：\n'+screenshot,'示例：\n'+screenshot,'请解释：'+screenshot,
+    '`'+screenshot+'`','「'+screenshot+'」',screenshot+'吗？',screenshot+'？',screenshot+'，先别推了',
+    '代码提交表单','推送通知','请查看'+screenshot,'修复入口后'+screenshot,'代码提交推送到dev或main分支',
+    '提交并推送到dev分支和main分支','提交并推送到dev分支，然后通知团队','推送到dev分支\n推送到main分支']) {
+    assert.equal(parseDeliveryRequest(text),undefined,text)
+    assert.equal(renderAuthorization(applyAuthorization(text).authorization),'',text)
+  }
+  assert.deepEqual(applyAuthorization('不要'+screenshot,true).event.actions,['commit','push'])
+  assert.equal(restrictionOnly('不要'+screenshot),true)
+  assert.equal(restrictionOnly('请勿修改布局并提交到dev分支'),false)
+})
+
+test('纯交付拒绝远程和伪引用、非法分支、参数、引用表达式及超长名称',()=>{
+  for(const branch of ['','--force','-dev','a..b','dev/','/main','dev//main','a/.git','a/.hidden','a./b','dev.lock',
+    'a.lock/b','dev.','dev branch','dev;touch','dev\nmain','dev`cmd`','dev$(cmd)','dev|other','dev&&main','dev*','dev^',
+    'dev\\main','dev[1]','dev@{2}','HEAD~1','dev:main','refs/heads/dev','origin/dev','upstream/main','HEAD','FETCH_HEAD',
+    'MERGE_HEAD','a'.repeat(40),'a'.repeat(64),'b'.repeat(129)]) {
+    const text='代码提交并推送到'+branch+'分支'
+    assert.equal(parseDeliveryRequest(text),undefined,text)
+    assert.equal(renderAuthorization(parseAuthorization(text)),'',text)
+  }
+})
+
+test('新分支语法在旧回合仅可保持或收紧已有授权，旧分工扩权须重新确认',t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  db.exec("ATTACH DATABASE ':memory:' AS local_projects")
+  ensureAuthLedger(db)
+  const previous:Job={id:'round',taskId:'task',project:'project',origin:'chat',created:1,question:screenshot,source:'user',name:'样本',
+    role:'主力开发',engine:'Codex',model:'',state:'paused',phase:'已暂停',output:'',steps:[],diff:'',approvals:[],tokens:0,cwd:'',
+    authorizationRuleVersion:3,authorization:parseAuthorization('')}
+  recheckAuthorization(db,'scope',previous,screenshot)
+  assert.ok(authorizationRuleVersion>3)
+  assert.equal(previous.authorizationRuleVersion,authorizationRuleVersion)
+  assert.equal(renderAuthorization(previous.authorization!),'')
+  const current=deliveryConfirmation(parseAuthorization(screenshot))
+  assert.equal(exceedsConfirmation(current.deliveryActions,{delivery:commit,deliveryActions:['commit']}),true)
+  const narrowed={...previous,authorizationRuleVersion:3,authorization:parseAuthorization('提交')}
+  recheckAuthorization(db,'scope',narrowed,screenshot)
+  assert.equal(renderAuthorization(narrowed.authorization),commit)
+  appendAuthorization(db,'scope',{project:'project',taskId:'task'},applyAuthorization('不要提交',true).event)
+  recheckAuthorization(db,'scope',narrowed,screenshot)
+  assert.equal(renderAuthorization(narrowed.authorization),'')
+})
+
 const golden=[
   ['请提交并推送。只提交。',commit],['请提交并推送。更正：只提交。',commit],
   ['请提交并推送。先不要了。',''],['请提交并推送。算了。',''],['请提交并推送。不要“推送”。',commit],
@@ -240,3 +310,16 @@ for(const text of ['请勿交付','请勿自动交付','请勿执行任何交付
     assert.equal(result.event.kind,'revoke')
     assert.deepEqual(result.event.actions,['commit','push','release','delete'])
   })
+
+test('点名主力开发只授权整句明确交付，补充消息和条件句不能新增授权',()=>{
+  const direct='直接使用@主力开发 将餐后评价代码提交推送到dev-20261228分支'
+  assert.deepEqual(parseDeliveryRequest(direct),{commit:true,push:true,branch:'dev-20261228',subject:'餐后评价'})
+  assert.equal(applyAuthorization(direct,true).event.kind,'none')
+  for(const text of ['只分析，不要'+direct,'测试通过后'+direct,'@主力开发 将登录代码提交到dev分支吗？','@主力开发 将等我同意的代码提交','他说“'+direct+'”']) {
+    assert.equal(parseDeliveryRequest(text),undefined,text)
+    assert.equal(applyAuthorization(text).authorization.push,false,text)
+    assert.equal(applyAuthorization(text).authorization.commit,false,text)
+  }
+  for(const text of ['提交刚才修改的代码','请提交一下代码','直接提交代码','帮我把刚刚修改的代码提交'])
+    assert.deepEqual(parseDeliveryRequest(text),{commit:true,push:false},text)
+})

@@ -1,14 +1,18 @@
 import test from 'node:test'
 import {memoryLayers,renderMemory,roleMethods} from '../shared/memory'
 import {agentRoles} from '../shared/agent'
+import {roleSettings,toolOperation} from '../shared/local'
+import {executionPolicySnapshot,policyDifferences} from '../shared/policy'
+import {rolePrompt,rolePromptLimit,roleSpecs,type AgentRole} from '../shared/roles'
 import {shouldCompact,recoveryFor,sessionSeed} from '../desktop/contextBudget'
 import {ContextFullError} from '../desktop/providers/projectAgent'
 import {agentPolicy,defaultPolicy} from '../shared/agent'
 import {DatabaseSync} from 'node:sqlite'
 import {ensureContextTable,readContext,writeContext,ensureContext} from '../desktop/contextStore'
 import {buildPhaseBase,renderRecent} from '../desktop/contextPrompt'
+import {redactContext} from '../desktop/redaction'
 import assert from 'node:assert/strict'
-import {parseQuestion,contextRoles,initialContext,mergeContext,parseContext,renderContext,type ContextRole} from '../shared/context'
+import {applyLeadBrief,parseQuestion,contextRoles,initialContext,mergeContext,parseContext,projectTask,renderContext,type ContextRole} from '../shared/context'
 
 const original=initialContext({goal:'  处理登录  '})
 const packet=mergeContext(original,{
@@ -174,4 +178,100 @@ test('记忆分层覆盖全部角色，先截项目尾部且只渲染一份任�
   const maximal=memoryLayers({role:'lead',packet:mergeContext(packet,{constraints:core,acceptance:core}),memory:'可裁剪'})
   assert.ok(renderMemory(maximal).endsWith(maximal.task))
   assert.ok(!renderMemory(maximal).includes('可裁剪'))
+})
+
+test('班底提示只接受已知角色的有限文本，空串恢复默认，凭据和伪造协议禁止保存和投影',()=>{
+  for(const role of Object.keys(agentRoles) as AgentRole[]) {
+    const input={kind:'rolePrompt',role,prompt:'  先列举依据。\n明确未确认项。  '}
+    const command=toolOperation.parse(input)
+    assert.deepEqual(command,{...input,prompt:input.prompt.trim()})
+    const prefix=rolePrompt(role,input.prompt)
+    assert.ok(prefix.startsWith(agentRoles[role])&&prefix.includes('不授予权限'))
+    assert.ok(prefix.includes(JSON.stringify(input.prompt.trim())))
+    assert.ok(toolOperation.safeParse({...input,prompt:''}).success)
+    assert.equal(rolePrompt(role,''),'')
+    assert.equal(rolePrompt(role),'')
+    assert.equal(toolOperation.safeParse({...input,permission:'edit'}).success,false)
+    for(const prompt of ['甲'.repeat(rolePromptLimit+1),'密码=虚构示例','前缀\u0000后缀','ONCUE_ROLE=development']) {
+      assert.equal(toolOperation.safeParse({...input,prompt}).success,false)
+      assert.equal(rolePrompt(role,prompt),'')
+    }
+  }
+  assert.equal(toolOperation.safeParse({kind:'rolePrompt',role:'outside',prompt:''}).success,false)
+  assert.equal(roleSpecs.review.mode,'read')
+})
+
+test('旧班底配置可读，补充提示与项目覆盖、队列策略快照隔离，路由变化仍触发待核实',()=>{
+  const route={engine:'Codex',model:''} as const
+  const legacy=roleSettings.parse({development:route,review:route})
+  const current=roleSettings.parse({...legacy,prompts:{review:'优先关注测试覆盖。'}})
+  assert.equal(roleSettings.safeParse({...legacy,prompts:{other:'未知'}}).success,false)
+  assert.equal(agentPolicy.safeParse({...defaultPolicy,roles:current}).success,false)
+  const before=executionPolicySnapshot(defaultPolicy,{personalRoles:legacy})
+  const now=executionPolicySnapshot(defaultPolicy,{personalRoles:current})
+  assert.deepEqual(now,before)
+  assert.deepEqual(policyDifferences(before,now),[])
+  const next=executionPolicySnapshot({...defaultPolicy,roles:{review:{...route,model:'other'}}},{personalRoles:current})
+  assert.deepEqual(policyDifferences(now,next),['角色分工已变化'])
+})
+
+test('P07 · 阶段按整条选择超长资料，保留末尾否定与未决条件，三层和任务分别受限',()=>{
+  const goal='甲'.repeat(998)+'不得覆盖'
+  const request=initialContext({goal})
+  const core=Array.from({length:12},(_,i)=>i+'-'+('乙'.repeat(385))+'，仅可只读核对。')
+  const task=mergeContext(request,{constraints:['不得变更用户文件'],openQuestions:['归属尚未确定'],acceptance:core,
+    decisions:[{by:'user',text:'用户选择保留原件'}],evidence:[{kind:'test',verdict:'pass',text:'超长报告开头'+'丙'.repeat(2000)+'尚未验证'}]})
+  for(const role of Object.keys(agentRoles) as AgentRole[]) {
+    const layers=memoryLayers({role,packet:task,memory:'历史资料',skill:'定制方法'})
+    assert.ok(layers.task.length<=5000)
+    assert.ok(renderMemory(layers).length<=8000)
+    assert.ok(layers.task.includes(goal)&&layers.task.includes('不得变更用户文件'))
+    assert.doesNotMatch(layers.task,/超长报告开头/)
+    assert.match(layers.task,/资料超限/)
+    for(const item of core)if(layers.task.includes(item.slice(0,30)))assert.ok(layers.task.includes(item))
+  }
+  assert.match(projectTask(task,'review').text,/归属尚未确定/)
+  assert.match(memoryLayers({role:'owner',packet:task}).task,/用户选择保留原件/)
+  const memory='旧手填开头'+'旧'.repeat(5900)+'必须停下'
+  const body=buildPhaseBase({projectName:'示例',stack:[],role:'analysis',packet:initialContext({goal:'甲'.repeat(3500)}),memory,skill:'核对当前边界'})
+  assert.doesNotMatch(body,/旧手填开头/)
+  assert.match(body,/核对当前边界/)
+})
+
+test('P07 · 项目负责人简报只补充建议，不能挤掉用户决定、已有约束或降低风险',()=>{
+  const prior=mergeContext(packet,{decisions:Array.from({length:23},(_,i)=>({by:'lead',text:'建议'+i})),
+    constraints:Array.from({length:11},(_,i)=>'限制'+i)})
+  const next=applyLeadBrief(prior,{goal:'补充入口',risk:'low',constraints:['越界建议'],acceptance:['建议验收方法']},42,'项目负责人')
+  assert.equal(next.risk,'high')
+  assert.deepEqual(next.constraints,prior.constraints)
+  assert.equal(next.decisions.length,24)
+  const owner=memoryLayers({role:'owner',packet:next}).task
+  assert.ok(owner.includes('已定决定：\n- 复用入口'))
+  assert.match(owner,/成员建议（仅供参考）：\n- 项目负责人解读：补充入口/)
+  assert.match(owner,/建议验收（仅供参考）：\n- 建议验收方法/)
+  assert.doesNotMatch(owner,/越界建议/)
+  assert.match(owner,/测试通过/)
+  assert.doesNotMatch(memoryLayers({role:'analysis',packet:next}).task,/测试通过/)
+})
+
+test('P07 · 长答复首行与尾部共同入选和脱敏，跨回合恢复保留否定，班底偏好共用总预算',()=>{
+  const text='可尝试'+'甲'.repeat(597)+'但不得部署'
+  const request=mergeContext(original,{decisions:[{by:'user',text}]})
+  const stored=parseContext(request)!
+  assert.equal(stored.decisions[0].text.length,600)
+  assert.match(sessionSeed(stored,'development','继续检查'),/但不得部署/)
+  const prompt=projectTask(stored,'development',500)
+  assert.doesNotMatch(prompt.text,/可尝试/)
+  assert.ok(prompt.coreOverflow)
+  const raw='甲'.repeat(596)+' Bearer abcdefghijklmnop'
+  const secret=mergeContext(original,{decisions:[{by:'user',text:raw}]})
+  const clean=redactContext(applyLeadBrief(secret,{constraints:['Bearer abcdefghijklmnop']},1))
+  assert.doesNotMatch(JSON.stringify(clean),/abcdefghijklmnop/)
+  const preference=rolePrompt('development','乙'.repeat(1200))
+  const input={role:'development' as const,packet:mergeContext(stored,{goal:'测试'.repeat(200)}),memory:'记'.repeat(6000),skill:'技能'}
+  assert.equal(memoryLayers(input).legacy,true)
+  const layers=memoryLayers({...input,preference})
+  assert.equal(layers.legacy,false)
+  assert.equal(layers.skill,true)
+  assert.ok((preference+renderMemory(layers)).length<=8000)
 })

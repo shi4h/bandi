@@ -51,8 +51,14 @@ export function display(text:string,max=64000) {
 export function redactContext(packet?:TaskContext):TaskContext|undefined {
   if(!packet)return
   return {...packet,goal:redactSecrets(packet.goal),acceptance:packet.acceptance.map(redactSecrets),
+    ...(packet.suggestions&&{suggestions:{acceptance:packet.suggestions.acceptance.map(redactSecrets),
+      constraints:packet.suggestions.constraints.map(redactSecrets)}}),
     constraints:packet.constraints.map(redactSecrets),openQuestions:packet.openQuestions.map(redactSecrets),
-    decisions:packet.decisions.map(row=>({...row,text:redactSecrets(row.text)})),
+    decisions:packet.decisions.map(({text,continuation,...row})=>{
+      // 先合并再遮盖，避免首行索引切断凭据后误将余文作为普通答复传出。
+      const safe=redactSecrets(text+(continuation??''))
+      return {...row,text:safe.slice(0,600),...(safe.length>600&&{continuation:safe.slice(600)})}
+    }),
     evidence:packet.evidence.map(row=>({...row,text:redactSecrets(row.text)})),
     artifacts:packet.artifacts.map(row=>({...row,label:redactSecrets(row.label)}))}
 }

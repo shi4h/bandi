@@ -65,6 +65,10 @@
 .jobSteps pre,.permissionBox pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:270px;overflow:auto;padding:10px;line-height:1.6;font-size:12px;background:var(--bg-card-subtle);border-radius:8px}
 .jobFoot{margin-top:10px;gap:15px;flex-wrap:wrap}
 .jobFoot button{font-size:12px}
+.runActivity{margin:12px 0;padding:6px 12px;border-left:2px solid var(--accent);font-size:12px;color:var(--ink-secondary);line-height:1.8;font-variant-numeric:tabular-nums}
+.runActivity .row{gap:4px 14px;flex-wrap:wrap}
+.runActivity b{color:var(--accent-text)}
+.runAction{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:ltr}
 .permissionBox{border:1px solid var(--accent-border);background:var(--pale);padding:14px;margin:10px 0;border-radius:12px}
 .permissionBox .row{flex-wrap:wrap;margin-top:8px}
 .agentDesk .msg{background:transparent;max-width:100%;padding:0;display:block}

@@ -1,7 +1,7 @@
 import {z} from 'zod'
 
 // 解析语义变更时递增，区别于每个任务的授权账本序号。
-export const authorizationRuleVersion=3
+export const authorizationRuleVersion=4
 export const authorizations=['commit','push','release','delete'] as const
 export const authorization=z.strictObject({commit:z.boolean(),push:z.boolean(),release:z.boolean(),delete:z.boolean(),quote:z.string().max(300)})
 export type Authorization=z.infer<typeof authorization>
@@ -25,6 +25,33 @@ export type Quotes=Partial<Record<Action,string>>
 export const authorizationEvent=z.strictObject({kind:z.enum(['grant','revoke','limit','cancel','none']),
   actions:z.array(z.enum(authorizations)).max(4),quote:z.string().max(300),at:z.int().nonnegative()})
 export type AuthorizationEvent=z.infer<typeof authorizationEvent>
+
+export type DeliveryRequest={commit:boolean;push:boolean;branch?:string;subject?:string}
+
+/** 只识别 text（string，整条用户原话）中的纯提交、推送请求，返回 DeliveryRequest 或 undefined。
+ * 分支只接受单一本地短名；命令选项、引用表达式、远程前缀和多目标均不能作为分支传给执行器。 */
+export function parseDeliveryRequest(text:string):DeliveryRequest|undefined {
+  const request=text.trim()
+  if(!request||request.length>300)return
+  const direct=request.replace(/^(?:请(?:帮我|帮忙)?|麻烦(?:帮我)?|帮我)[ \t]*/,'')
+    .replace(/^(?:直接)?(?:(?:使用|用|让)?[ \t]*[@＠]主力开发[ \t]*[，,:：]?[ \t]*)?/,'')
+    .replace(/(?:刚才|刚刚|刚)(?:修改|改动|改|写|修复|完成)?的代码/g,'代码')
+    .replace(/^(提交|推送)(?:本次|当前|刚才的|刚刚的)?(?:修改|变更|改动)(?=$|并|推送|到|至|[。！!])/,'$1代码')
+    .replace(/(提交|推送)一下(?=代码|到|至|[。！!]|$)/g,'$1')
+  // “将餐后评价代码提交”中的对象只作范围，绝不从条件、转述或附加动作中剥离授权。
+  const subject=/^(?:把|将)([\p{Script=Han}A-Za-z0-9_-]{2,32}?)的?代码[ \t]*(?=提交|推送)/u.exec(direct)
+  if(subject&&(excluded.test(subject[1])||/不|等|如果|若|再|确认|同意|允许|批准|[之以]后|后$|前$|绿灯|全绿|点头|答复|通过|失败|完成|之前|成功|才|时|先|禁止|别|勿|是否|能否|说|要求|条件|提交|推送|发布|删除|所有|全部|其他|其它/.test(subject[1])))return
+  const phrase=subject?'代码'+direct.slice(subject[0].length):direct
+  const match=/^(?:(?:把|将)?代码[ \t]*)?(提交(?:代码)?(?:[ \t]*(?:并[ \t]*)?推送)?|推送)(?:代码)?(?:[ \t]*(?:到|至)[ \t]*([A-Za-z0-9_./-]{1,128})[ \t]*(?:分支)?)?[ \t]*[。！!]?$/.exec(phrase)
+  if(!match||phrase.indexOf('代码')!==phrase.lastIndexOf('代码'))return
+  const [,actions,branch]=match
+  const result={commit:actions.startsWith('提交'),push:actions.endsWith('推送'),...(subject?{subject:subject[1]}:{})}
+  if(!branch)return result
+  // 沿用仓库 branchHead 的分段限制，并排除可能被解析成对象、伪引用或跟踪分支的写法。
+  if(/^(?:refs|heads|tags|remotes|origin|upstream)(?:\/|$)|^(?:(?:[A-Z_]+_)?HEAD|AUTO_MERGE|[a-f0-9]{40}|[a-f0-9]{64})$/i.test(branch))return
+  if(branch.split('/').some(part=>!part||/^[.-]|\.$|\.\.|\.lock$/i.test(part)))return
+  return {...result,branch}
+}
 
 /** 将 text（用户整条原话）按引文外的标点分句。引文原样作为数据，未闭合引文一直保留到末尾。 */
 function* sentences(text:string) {
@@ -128,10 +155,17 @@ function nextGrantScope(scope:GrantScope,raw:string):GrantScope {
 /** 解析 text（用户原话），返回唯一事件、本轮基础授权和逐项引句。reply 为答复或追加限制，只能收紧。at 为毫秒时间。 */
 export function applyAuthorization(text:string,reply=false,at=Date.now()) {
   const quotes:Quotes={}
+  const input=typeof text==='string'?text:''
+  // 新规则只看整条原话，不从业务步骤、条件或引文里截取带分支的动作。答复只能撤销。
+  const delivery=parseDeliveryRequest(input)
+  if(delivery&&!reply) {
+    if(delivery.commit)quotes.commit=input.trim()
+    if(delivery.push)quotes.push=input.trim()
+  }
   const blocked=new Set<Action>()
   let forbidden=false,correction=false,limited=false,cancel=false
   let scope:GrantScope='direct'
-  for(const {raw,parts} of sentences(typeof text==='string'?text:'')) {
+  for(const {raw,parts} of sentences(delivery?'':input)) {
     if(!raw)continue
     scope=nextGrantScope(scope,raw)
     let denied=forbidden
@@ -216,7 +250,7 @@ export function restrictionOnly(text:string):boolean {
     const unquoted=action.replace(/^[“「`"]([^”」`"]+)[”」`"]$/,'$1')
     // “或”仅在这里分隔禁止项，不改变正向授权的命令语法。
     for(const item of unquoted.split(/或者?|\s+or\s+/i)) {
-      if(!command(item,false).length&&!/^(?:推送?(?:到远端|到远程(?:仓库)?)?|发|删|删除|移除|(?:全部|所有|本次|任何)?(?:自动)?交付(?:操作)?)$/.test(item))return false
+      if(!command(item,false).length&&!parseDeliveryRequest(item)&&!/^(?:推送?(?:到远端|到远程(?:仓库)?)?|发|删|删除|移除|(?:全部|所有|本次|任何)?(?:自动)?交付(?:操作)?)$/.test(item))return false
     }
   }
   return true

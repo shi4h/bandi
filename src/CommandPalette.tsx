@@ -3,7 +3,7 @@ import {Search} from 'lucide-react'
 import type {AgentTask} from '../shared/agent'
 
 type Project={title:string;path:string;duplicate:boolean}
-type Entry={label:string;group:string;project?:Project;run:()=>void}
+type Entry={label:string;original?:string;group:string;project?:Project;run:()=>void}
 type Props={projects:Map<string,Project>;tasks:AgentTask[];openProject:(id:string)=>void;openTask:(task:AgentTask)=>void;
   actions:{label:string;run:()=>void}[];close:()=>void}
 
@@ -38,10 +38,10 @@ export function CommandPalette({projects,tasks,openProject,openTask,actions,clos
     ...Array.from(projects,([id,project])=>({label:project.title,project,group:'项目',run:()=>openProject(id)})),
     ...tasks.map(task=>{
       const project=projects.get(task.project)
-      return {label:task.title,project,group:project?'任务 · '+project.title:'任务',run:()=>openTask(task)}
+      return {label:task.displayTitle??task.title,original:task.title,project,group:project?'任务 · '+project.title:'任务',run:()=>openTask(task)}
     })]
   const keyword=query.trim().toLowerCase()
-  const rows=entries.filter(row=>(row.label+' '+row.group).toLowerCase().includes(keyword)||row.project?.path.toLowerCase().includes(keyword))
+  const rows=entries.filter(row=>[row.label,row.original,row.group].join(' ').toLowerCase().includes(keyword)||row.project?.path.toLowerCase().includes(keyword))
   const current=Math.min(index,rows.length-1)
   useLayoutEffect(()=>{
     const node=dialog.current!

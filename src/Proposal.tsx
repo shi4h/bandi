@@ -7,9 +7,9 @@ import {renderAuthorization} from '../shared/authorization'
 export function Proposal({job,perform,revise}:{job:Job;perform:(cmd:AgentCommand)=>Promise<boolean>;revise:()=>void}) {
   const [busy,setBusy]=useState(false)
   const {proposal,taskId}=job
-  if(!proposal?.body||!taskId)return null
-  const {version,status,body}=proposal
-  const delivery=job.authorization&&renderAuthorization(job.authorization)
+  if(!proposal||!taskId)return null
+  const {version,status,body,delivery}=proposal
+  const authorization=job.authorization&&renderAuthorization(job.authorization)
   const pending=status==='pending'&&job.state==='attention'
   const label={drafting:'拟定中',pending:'待确认',confirmed:'已确认',superseded:'已被新版替代',cancelled:'已取消'}[status]
   /** 使用 action（确认或取消枚举）提交当前版本，返回 Promise<void>，请求失败可重试。 */
@@ -19,15 +19,50 @@ export function Proposal({job,perform,revise}:{job:Job;perform:(cmd:AgentCommand
     try {await perform({kind:'proposal',action,project:job.project,taskId,job:job.id,version})}
     finally {setBusy(false)}
   }
-  return <section className="detailCard assignment" style={{overflowWrap:'anywhere',whiteSpace:'pre-wrap'}} aria-label={'需求方案 v'+version}>
-    <div className="spread"><b>需求方案 v{version}</b><span>{label}</span></div>
+  if(delivery) {
+    // 原话与分支保留作核对依据；动作以当前仍获准的范围为准，撤销后不能按旧卡扩大授权。
+    const actions=[delivery.commit&&job.authorization?.commit&&'提交',delivery.push&&job.authorization?.push&&'推送']
+      .filter(Boolean).join('并')
+    const branch=delivery.branch??'当前分支'
+    const title='交付确认 v'+version
+    const fields=<>
+      <p><b>原文　</b>{job.question}</p>
+      <p><b>范围　</b>{body?.scope??job.name}</p>
+      <p><b>分支　</b><code>{branch}</code></p>
+      <p><b>动作　</b>{actions||'授权已撤销'}</p>
+      {!body?.scope.includes(job.cwd)&&<small>目录　{job.cwd}</small>}
+    </>
+    if(status==='confirmed')return <details className="detailCard assignment" aria-label={title}>
+      <summary>{label} · {actions} · {branch}</summary>{fields}
+    </details>
+    return <section className="detailCard assignment" aria-label={title}>
+      <div className="spread"><b>{title}</b><span>{label}</span></div>
+      {fields}
+      {pending&&job.error&&<p role="alert" className="warm">{job.error}</p>}
+      {pending&&<div className="row">
+        <button className="btn" disabled={busy||!actions} onClick={()=>decide('confirm')}>确认交付</button>
+        <button className="link" disabled={busy} onClick={()=>decide('cancel')}>取消交付</button>
+      </div>}
+    </section>
+  }
+  if(!body)return null
+  const title='需求方案 v'+version
+  const fields=<>
     <p><b>目标　</b>{body.goal}</p>
     <p><b>主要流程　</b>{body.logic}</p>
     <p><b>范围　</b>{body.scope}</p>
     <p><b>验收方法　</b>{body.acceptance}</p>
+    {job.flow&&<p><b>分工　</b>{job.flow.map(step=>step.label+(step.folder?'（'+step.folder+'）':'')).join(' · ')}</p>}
+  </>
+  if(!pending&&status!=='drafting')return <details className="detailCard assignment" aria-label={title}>
+    <summary>{title} · {label}</summary>{fields}
+  </details>
+  return <section className="detailCard assignment" aria-label={title}>
+    <div className="spread"><b>{title}</b><span>{label}</span></div>
+    {fields}
     {pending&&<>
       <small>{agentRoles[proposal.role]} · {permissions[proposal.permission]} · {proposal.worktree?'新建独立工作树':job.cwd}</small>
-      <small>{delivery?'本轮授权交付 · '+delivery:'不会自动提交、推送、发布或删除'}</small>
+      <small>{authorization?'本轮授权交付 · '+authorization:'不会自动提交、推送、发布或删除'}</small>
       <div className="row">
         <button className="btn" disabled={busy} onClick={()=>decide('confirm')}>确认执行</button>
         <button className="link" disabled={busy} onClick={revise}>修订方案</button>

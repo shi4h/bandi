@@ -1,12 +1,15 @@
+import type {ScheduleAdvice} from './schedulingAdvice'
+import type {FlowStep} from './ownerFlow'
+import type {DeliveryAudit} from './deliveryEvidence'
 import type {PolicySnapshot} from './policy'
 import {memoryCommand,type MemoryView,type MemoryUse} from './projectMemory'
 import type {VerificationState} from './verification'
-import type {Action,Authorization,Quotes} from './authorization'
+import type {Action,Authorization,DeliveryRequest,Quotes} from './authorization'
 import {z} from 'zod'
 
 export const cliEngines=['Codex','Antigravity','Gemini'] as const
 export const permissions={read:'分析',ask:'开发 · 按需确认',edit:'自主 · 工作区可写'}
-export const agentRoles={lead:'总管',analysis:'需求分析',development:'主力开发',architect:'架构设计',release:'发布核查',review:'代码审核',test:'测试验证',docs:'文档整理'}
+export const agentRoles={lead:'总管',owner:'项目负责人',analysis:'需求分析',development:'主力开发',architect:'架构设计',release:'发布核查',review:'代码审核',test:'测试验证',docs:'文档整理'}
 export const dispatchRoles=['analysis','development','architect','release','review','test','docs'] as const
 export const modelRoute=z.strictObject({engine:z.enum(['',...cliEngines]),
   model:z.string().trim().max(100).regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]*)*)?$/)})
@@ -25,24 +28,28 @@ const advice=z.string().trim().min(1).max(1200)
 export const proposalBody=z.strictObject({goal:advice,logic:advice,scope:advice,acceptance:advice})
 export type ProposalBody=z.infer<typeof proposalBody>
 export type ProposalRecord={version:number;status:'drafting'|'pending'|'confirmed'|'superseded'|'cancelled';
-  role:'development'|'docs'|'test';permission:AgentPolicy['permission'];worktree:boolean;body?:ProposalBody;execution?:string}
+  role:'development'|'docs'|'test';permission:AgentPolicy['permission'];worktree:boolean;body?:ProposalBody;execution?:string;delivery?:DeliveryRequest;coordinate?:boolean}
 export const agentCommand=z.discriminatedUnion('kind',[
   memoryCommand,
   z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional()}),
   z.strictObject({kind:z.literal('finish'),project,taskId:job,latest:job,closed:z.boolean()}),
   z.strictObject({kind:z.literal('control'),job,action:z.enum(['pause','resume','retry','cancel','raise','normal'])}),
   z.strictObject({kind:z.literal('forget'),project}),
+  z.strictObject({kind:z.literal('trace'),job}),
+  z.strictObject({kind:z.literal('audit'),project,taskId:job,latest:job}),
+  z.strictObject({kind:z.literal('advice'),project,action:z.enum(['list','clear'])}),
   z.strictObject({kind:z.literal('dispatch'),job,assignment:z.uuid()}),
   z.strictObject({kind:z.literal('proposal'),project,taskId:job,job,version:z.int().positive(),action:z.enum(['confirm','cancel'])}),
   z.strictObject({kind:z.literal('save'),project,policy:agentPolicy}),
   z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto',...dispatchRoles]),
     reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),unfocused:z.literal(true).optional(),
-    plan:z.literal(true).optional(),manual:z.literal(true).optional(),
+    plan:z.literal(true).optional(),manual:z.literal(true).optional(),reopen:job.optional(),expected:job.optional(),deliveryFor:job.optional(),
     fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
     permission:agentPolicy.shape.permission,review:z.boolean(),test:z.boolean()}),
   z.strictObject({kind:z.literal('stop'),job}),
   z.strictObject({kind:z.literal('steer'),job}),
   z.strictObject({kind:z.literal('answer'),job,approval:z.uuid(),value:z.string().max(5000)}),
+  z.strictObject({kind:z.literal('revokeFileGrant'),task:job,approval:z.uuid()}),
   z.strictObject({kind:z.literal('file'),project,tree:job.optional(),path:z.string().min(1).max(4096)})
 ])
 export type AgentCommand=z.infer<typeof agentCommand>
@@ -52,7 +59,8 @@ export type TurnChoice={role:AgentStart['role'];engine?:Engine;review?:Engine;te
 export type Step={id:string;title:string;detail?:string;state:'active'|'done'|'failed'|'pending';source?:'tool'|'approval'|'answer'|'host'}
 // 宿主生成的验证步骤使用独立编号前缀。客户端工具步骤始终以宿主的阶段 UUID 开头。
 export const verificationStepPrefix='verification:'
-export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean}
+export const allowTaskFiles='始终允许'
+export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn'}
 export type Assignment={delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;
   id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
 export type LedgerTask={index:number;id:string;title:string;status:string;closed:boolean;goal?:string;phase:string;
@@ -60,24 +68,42 @@ export type LedgerTask={index:number;id:string;title:string;status:string;closed
 export type ProjectSummary={tasks?:LedgerTask[];project:string;name:string;count:number;question?:string;phase?:string;result?:string;progress?:Pick<AgentTask,'id'|'title'|'status'|'closed'|'tree'>[]}
 /** 宿主生成的可见回复索引。start 和 end 指向同一份 Job.output，按 JS 字符串下标截取。 */
 export type ReplySection={role:string;engine:string;model:string;created:number;start:number;end:number}
+/** 为调用记录和历史窗口遮盖 text（字符串）中可能出现在旧提问、标题和步骤里的常见凭据，返回只用于展示和搜索的副本。 */
+export function historyText(text:string):string {
+  return text.replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g,'[已隐藏]')
+    .replace(/(?:Bearer\s+|github_pat_|sk-|gh[pousr]_)[\w.-]{12,}/gi,'[已隐藏]')
+    .replace(/(https?:\/\/)[^\s/]+@/gi,'$1[已隐藏]@')
+    .replace(/((?:password|passwd|api[_-]?key|secret|token|密码)["']?\s*[:=：]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,'$1[已隐藏]')
+}
+
+export type CallTrace={id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
+  stage:string;permission:AgentPolicy['permission'];failed?:boolean;truncated?:boolean;tokens?:number}
 export type Job={authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
-  replies?:ReplySection[];
-  plan?:boolean;planPermission?:AgentPolicy['permission'];proposal?:ProposalRecord;
-  confirmedPlan?:{job:string;version:number;body:ProposalBody;execution:string};
+  replies?:ReplySection[];elapsedMs?:number;runningSince?:number;hasTrace?:boolean;
+  activity?:{stage:string;since:number;updated?:number;action?:string;operations:number;writing?:boolean};
+  consultation?:boolean;cardTitle?:string;flow?:FlowStep[];
+  coordination?:{source:'rule'|'owner';role:typeof dispatchRoles[number]|'owner';reason:string};
+  plan?:boolean;planPermission?:AgentPolicy['permission'];proposal?:ProposalRecord;repair?:boolean;
+  confirmedPlan?:{job:string;version:number;body:ProposalBody;execution:string;delivery?:DeliveryRequest};
   memoryUse?:MemoryUse;added?:number;removed?:number;deliveryRequest?:{actions:string;offset:number};
+  audit?:DeliveryAudit;advice?:ScheduleAdvice;lastFailure?:string;
+  testProof?:{key:string;source:string;trace:string;report:string};
+  deliveryIssue?:{reason:string;kind:'check'|'scope'|'revoked'};
   manager?:boolean;sourceQuestion?:string;assignments?:Assignment[];source?:'user'|'assignment'|'schedule';
   engine:string;model:string;state:'queued'|'paused'|'cancelled'|'running'|'ended'|'failed'|'stopped'|'interrupted'|'attention';phase:string;
   priority?:boolean;finished?:number;replayable?:boolean;started?:boolean;resumed?:boolean;retryOf?:string;
   predecessor?:{id:string;state:Job['state'];confirmed:boolean};clarificationCount?:number;usedReference?:boolean;deliveryUnclear?:boolean;
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
-export type AgentTask={id:string;project:string;title:string;tree?:string;choice?:TurnChoice;latest:string;rounds:number;
+export type AgentTask={id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
+  elapsedMs?:number;runningSince?:number;verificationHint?:string;relatedTaskId?:string;
   proposal?:boolean;
   role?:string;engine?:string;added?:number;removed?:number;
   status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
-export type AgentView={jobs:Job[];tasks?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
+export type AgentView={jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
+  fileGrants?:Record<string,string>;
   pendingMemory?:Record<string,number>;running?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
-export type AgentReply={memory?:MemoryView;view?:AgentView;replacement?:Assignment;error?:string;file?:string;accepted?:boolean;target?:string;project?:string}
+export type AgentReply={advice?:ScheduleAdvice[];audit?:DeliveryAudit;memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;accepted?:boolean;target?:string;project?:string}
 
 /** 按 jobs（回合快照数组）的顺序返回回合与审批配对列表。merge（boolean）只合并同一回合内同一请求的重复提醒。 */
 export function approvalNotices<T extends Pick<Job,'id'|'approvals'>>(jobs:T[],merge:boolean) {
