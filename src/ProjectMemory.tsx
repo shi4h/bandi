@@ -1,5 +1,5 @@
 import {useLayoutEffect,useRef,useState} from 'react'
-import {BookOpen,Plus,Search,Sparkles,X} from 'lucide-react'
+import {BookOpen,Check,CheckCheck,Plus,Search,Sparkles,X} from 'lucide-react'
 import {agentRoles,type Job} from '../shared/agent'
 import {taskBudget} from '../shared/context'
 import {contextBudget} from '../shared/memory'
@@ -71,6 +71,7 @@ export function MemoryDialog({workspace,project,job,close,openTask}:Props) {
   const [view,setView]=useState<MemoryView>()
   const [soul,setSoul]=useState<Soul>()
   const [draft,edit]=useState<MemoryDraft>()
+  const [query,setQuery]=useState('')
   const [error,fail]=useState('')
   const [busy,wait]=useState(true)
   const requests=useRef(0)
@@ -84,7 +85,7 @@ export function MemoryDialog({workspace,project,job,close,openTask}:Props) {
     const generation=++requests.current
     wait(true)
     fail('')
-    if(target!==selected){select(target);setView(undefined)}
+    if(target!==selected){select(target);setView(undefined);setQuery('')}
     const result=await workspace.agent({kind:'memory',project:target,action})
     if(generation!==requests.current)return
     wait(false)
@@ -96,6 +97,21 @@ export function MemoryDialog({workspace,project,job,close,openTask}:Props) {
     edit(result.memory.draft)
     setSoul(undefined)
     dialog.current?.scrollTo(0,0)
+    return result.memory
+  }
+  /** 逐条采纳所有无冲突的待确认记忆，使用宿主最新版本号串行提交，遇异常或容量上限立即停止。 */
+  async function adoptAll() {
+    if(!view||busy)return
+    let currentView:MemoryView=view
+    const queue=currentView.notes.filter(note=>note.state==='pending')
+    for(const note of queue) {
+      const activeNotes=currentView.notes.filter(item=>item.state==='active')
+      const existing=activeNotes.find(other=>other.source?.tree===note.source?.tree&&topicKey(other.title)===topicKey(note.title))
+      if(existing)continue
+      const next=await request({type:'write',version:currentView.version,id:note.id,title:note.title,body:note.body},selected)
+      if(!next)break
+      currentView=next
+    }
   }
   useLayoutEffect(()=>{
     const node=dialog.current!
@@ -131,16 +147,22 @@ export function MemoryDialog({workspace,project,job,close,openTask}:Props) {
       <div className="row memoActions">
         <Source note={note} open={task=>{close();openTask(selected,task)}}/>
         {(active||pending)&&<button className="btn" onClick={()=>request({type:'archive',version,id:note.id})}>{pending?'忽略':'归档'}</button>}
-        <button className={pending?'btn primary':'btn'} onClick={()=>edit({title:note.title,body:note.body,id:note.id,source:note.source})}>
-          {pending?'核对并写入':active?'编辑':'恢复'}</button>
+        {pending&&<button className="btn primary" onClick={()=>request({type:'write',version,id:note.id,title:note.title,body:note.body,replace:existing?existing.id:undefined})}>
+          <Check size={14}/>{existing?'采纳并替换':'直接采纳'}</button>}
+        <button className="btn" onClick={()=>edit({title:note.title,body:note.body,id:note.id,source:note.source})}>
+          {pending?'编辑后写入':active?'编辑':'恢复'}</button>
       </div>
     </article>
   }
   const version=view?.version??0
   const notes=view?.notes??[]
+  const term=query.trim().toLowerCase()
+  const matches=(note:MemoryNote)=>!term||[note.title,note.body,note.source?.evidence].some(v=>v?.toLowerCase().includes(term))
   const saved=notes.filter(note=>note.state==='active')
+  const visibleSaved=saved.filter(matches)
   const pending=notes.filter(note=>note.state==='pending')
-  const archived=notes.filter(note=>note.state==='archived')
+  const adoptablePending=pending.filter(note=>!saved.some(other=>other.source?.tree===note.source?.tree&&topicKey(other.title)===topicKey(note.title)))
+  const archived=notes.filter(note=>note.state==='archived').filter(matches)
   const conflict=draft&&saved.find(note=>note.id!==draft.id&&note.source?.tree===draft.source?.tree&&topicKey(note.title)===topicKey(draft.title))
   const duplicate=!!conflict&&saved.some(note=>note.id===draft?.id)
   return <dialog ref={dialog} className="projectMemory" aria-label="灵魂与记忆" onCancel={event=>{
@@ -189,12 +211,19 @@ export function MemoryDialog({workspace,project,job,close,openTask}:Props) {
         <div className="row"><h3>任务完成后</h3>{modes.map(mode=><button className="btn" key={mode} aria-pressed={view.mode===mode}
           onClick={()=>request({type:'mode',version,mode})}>{memoryModes[mode]}</button>)}</div>
         <p>{help[view.mode]}</p>
-        {!!pending.length&&<><h3>待确认 · {pending.length}</h3>{pending.map(item)}</>}
+        {!!pending.length&&<>
+          <div className="row memoTools"><h3>待确认 · {pending.length}</h3>
+            {adoptablePending.length>1&&<button className="btn primary" onClick={()=>void adoptAll()}><CheckCheck size={14}/>全部采纳（{adoptablePending.length}）</button>}
+          </div>
+          {pending.map(item)}
+        </>}
         <div className="row memoTools"><h3>项目记忆 · {saved.length}</h3>
+          {saved.length>3&&<input type="search" className="memoSearch" aria-label="搜索项目记忆" placeholder="筛选记忆…" value={query} onChange={e=>setQuery(e.target.value)}/>}
           <button className="btn" onClick={()=>request({type:'analyse',version})}><Search size={14}/>分析项目</button>
           <button className="btn primary" onClick={()=>edit({title:'',body:''})}><Plus size={14}/>添加记忆</button></div>
         <p>已存 {storedSize(saved)} / {memoryCapacity} 字符。每次交接最多 {recallLimit} 条，共 {recallBudget} 字符。</p>
-        {saved.map(item)}
+        {visibleSaved.map(item)}
+        {term&&!visibleSaved.length&&<p role="status">没有匹配“{query}”的有效记忆。</p>}
         {view.legacy&&<details><summary>项目设置中的手动记忆</summary><p>{view.legacy}</p><small>可在项目设置中编辑。</small></details>}
         {!!archived.length&&<details><summary>已归档 · {archived.length}</summary>{archived.map(item)}</details>}
       </>)}

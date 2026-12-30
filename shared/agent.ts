@@ -31,7 +31,8 @@ export type ProposalRecord={version:number;status:'drafting'|'pending'|'confirme
   role:'development'|'docs'|'test';permission:AgentPolicy['permission'];worktree:boolean;body?:ProposalBody;execution?:string;delivery?:DeliveryRequest;coordinate?:boolean}
 export const agentCommand=z.discriminatedUnion('kind',[
   memoryCommand,
-  z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional()}),
+  z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional(),
+    history:z.literal(true).optional(),query:z.string().trim().max(120).optional(),status:z.enum(['all','failed','running','ended']).optional()}),
   z.strictObject({kind:z.literal('finish'),project,taskId:job,latest:job,closed:z.boolean()}),
   z.strictObject({kind:z.literal('control'),job,action:z.enum(['pause','resume','retry','cancel','raise','normal'])}),
   z.strictObject({kind:z.literal('forget'),project}),

@@ -21,7 +21,7 @@ type SourceList={
   view?:BoardView;project?:string;jobs?:Job[];tools?:ToolSettings
   pendingMemory?:Record<string,number>;projectRoles?:AgentPolicy['roles'];onAdded?:(id:string)=>void;historyOpen?:boolean;onCenter?:()=>void
   advice?:(project:string,action:'list'|'clear')=>Promise<AgentReply>
-  onMemory?:(project:string)=>void;onTeam?:(role?:keyof typeof agentRoles)=>void;onView?:(view:BoardView,project?:string)=>void
+  onMemory?:(project:string)=>void;onSettings?:(project:string)=>void;onTeam?:(role?:keyof typeof agentRoles)=>void;onView?:(view:BoardView,project?:string)=>void
 }
 export type RenderNav=(binding?:Binding,source?:SourceList)=>ReactNode
 type Props={
@@ -264,7 +264,7 @@ const shortcuts=[['board','项目看板',Columns3],['chat','主会话',MessageSq
 
 /** 用 label（string，本机项目显示名）、pending（可选 number，记忆候选数）、disabled（boolean）和三个操作回调渲染项目菜单。
  * 浏览器负责弹层的外围点击与 Esc 关闭。调用回调前收起菜单，防止关闭弹层把焦点从新窗口夺走。 */
-function ProjectMenu({label,pending=0,disabled,open,memory,remove}:{label:string;pending?:number;disabled:boolean;open:()=>void;memory?:()=>void;remove:()=>void}) {
+function ProjectMenu({label,pending=0,disabled,open,memory,settings,remove}:{label:string;pending?:number;disabled:boolean;open:()=>void;memory?:()=>void;settings?:()=>void;remove:()=>void}) {
   const id=useId()
   const menu=useRef<HTMLDivElement>(null)
   const hint=pending>0?pending+' 条记忆待确认':undefined
@@ -289,6 +289,7 @@ function ProjectMenu({label,pending=0,disabled,open,memory,remove}:{label:string
         buttons[target].focus()
       }}>
       {memory&&<button role="menuitem" aria-description={hint} className="row" onClick={()=>choose(memory)}><BookOpen/>管理灵魂与记忆</button>}
+      {settings&&<button role="menuitem" className="row" onClick={()=>choose(settings)}><Settings/>项目设置</button>}
       <button role="menuitem" className="row" onClick={()=>choose(open)}><Folder/>打开项目会话</button>
       <hr/>
       <button role="menuitem" className="row remove" title="移除关联并关闭定时检查，保留磁盘文件" onClick={()=>choose(remove)}><Trash2/>移除项目</button>
@@ -460,7 +461,8 @@ function WorkbenchNav(props:Menu&{source:SourceList}) {
                   {choice.duplicate&&<small dir="rtl"><bdi dir="ltr">{choice.path}</bdi></small>}</span><small>{group.length}</small>
               </button>
               <ProjectMenu label={label} pending={source.pendingMemory?.[key]} disabled={locked} open={()=>openChat(key)} remove={()=>void changeProject(key)}
-                memory={source.onMemory?()=>source.onMemory?.(key):undefined}/>
+                memory={source.onMemory?()=>source.onMemory?.(key):undefined}
+                settings={source.onSettings?()=>source.onSettings?.(key):undefined}/>
             </div>
             <ProjectOwner project={key} label={label} group={group} pending={pendingTasks} source={source} busy={busy}/>
             {current.slice(0,3).map(task=><button key={task.id} className="sideItem" aria-pressed={activeView==='chat'&&source.current===task.id} disabled={busy}
@@ -474,15 +476,15 @@ function WorkbenchNav(props:Menu&{source:SourceList}) {
     </section>
     <TeamGroup source={source} rows={scoped} busy={busy}/>
     <div className="cueSection cueNavExtra">
-      {primary&&props.showCenter&&<button className={props.center?"nav active":"nav"} disabled={locked} onClick={()=>{
-        source.onCenter?.()
-        props.showCenter?.(primary.chatId)
-      }}><LayoutList/>任务中心</button>}
-      {home&&<button className="nav" disabled={busy} onClick={showHome}><LayoutGrid/>工作总览</button>}
-      {home&&<button className="nav" disabled={busy} onClick={props.reminders}><Bell/>通知记录{props.unread>0&&<small>{props.unread}</small>}</button>}
-      {!!home?.view?.pending&&<button className="nav" disabled={busy||home.busy} onClick={home.next}>查看下一项<ChevronRight/></button>}
       {window.bandi.projectRun&&<ProjectRun request={window.bandi.projectRun} visible/>}
-      <details><summary>资料与协作</summary>
+      <details open={props.center||!!props.unread}><summary>更多工具{props.unread>0?' · '+props.unread:''}</summary>
+        {primary&&props.showCenter&&<button className={props.center?"nav active":"nav"} disabled={locked} onClick={()=>{
+          source.onCenter?.()
+          props.showCenter?.(primary.chatId)
+        }}><LayoutList/>任务中心</button>}
+        {home&&<button className="nav" disabled={busy} onClick={showHome}><LayoutGrid/>工作总览</button>}
+        {home&&<button className="nav" disabled={busy} onClick={props.reminders}><Bell/>通知记录{props.unread>0&&<small>{props.unread}</small>}</button>}
+        {!!home?.view?.pending&&<button className="nav" disabled={busy||home.busy} onClick={home.next}>查看下一项<ChevronRight/></button>}
         {chats.filter(chat=>!chat.project&&chat!==primary).map(chat=><button className="nav" key={chat.chatId}
           disabled={busy||!!props.lockedChat&&props.lockedChat!==chat.chatId} onClick={()=>openChat(chat.chatId)}>
           <BookOpen/>{chat.title==='资料 Bot'?'资料整理':chat.title}</button>)}

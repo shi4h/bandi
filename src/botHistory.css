@@ -1,6 +1,6 @@
 /* 对话记录沿用工作台主题和原生模态焦点，窗口较窄时任务列表横向滚动。 */
 dialog.botHistory {
-  width:min(1100px,94vw);height:min(850px,90dvh);margin:auto;
+  width:min(1120px,94vw);height:min(860px,90dvh);margin:auto;
   background:var(--canvas-bg);border:1px solid var(--hairline-strong);border-radius:18px;
   box-shadow:var(--pop-shadow);overflow:hidden;color:var(--ink);
 }
@@ -8,43 +8,64 @@ dialog.botHistory {
 .botHistory header{gap:10px;padding:14px 20px;border-bottom:1px solid var(--hairline)}
 .botHistory header h2{font-size:17px;margin:0}
 .botHistory header button{font-size:13px;gap:6px;padding:7px;color:var(--ink-2);border-radius:7px}
+.botHistory header .navOpener{display:none}
 .botHistory small{font-size:12px;color:var(--ink-2);overflow-wrap:anywhere}
-.botHistory .historyBody{display:grid;grid-template-columns:272px minmax(0,1fr);min-height:0}
-.botHistory .historyIndex{min-height:0;gap:12px;padding:14px;background:var(--grouped-bg);border-right:1px solid var(--hairline)}
+.botHistory .historyBody{display:grid;grid-template-columns:286px minmax(0,1fr);min-height:0}
+.botHistory .historyIndex{min-height:0;gap:10px;padding:14px;background:var(--grouped-bg);border-right:1px solid var(--hairline)}
+.botHistory .historyFilterRow{gap:6px}
 .botHistory .historyIndex label{border:1px solid var(--hairline-strong);border-radius:9px;background:var(--canvas-bg);padding:8px;color:var(--ink-2);gap:6px}
 .botHistory .historyIndex label:focus-within{border-color:var(--sys-blue)}
 .botHistory .historyIndex input{flex:1;min-width:0;font-size:13px;color:var(--ink);background:none;border:none;outline:none}
 .botHistory .historyChoices{overflow:auto;min-height:0}
-.botHistory .historyChoices button{display:block;text-align:left;padding:12px;width:100%;border-radius:10px;margin-bottom:4px}
+.botHistory .historyChoices button{display:block;text-align:left;padding:11px 12px;width:100%;border-radius:10px;margin-bottom:4px}
+.botHistory .historyChoices .choiceMeta{gap:6px;margin-bottom:3px}
 .botHistory .historyChoices :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.botHistory .historyChoices b{font-size:14px;margin:4px 0 6px;font-weight:550}
+.botHistory .historyChoices b{font-size:14px;margin:2px 0 5px;font-weight:550}
 .botHistory button:not(:disabled):hover{background:var(--sidebar-hover)}
 .botHistory button[aria-pressed=true],.botHistory button[aria-pressed=true]:hover{background:var(--sidebar-active);color:var(--accent-text)}
 .botHistory .historyDetail{min-height:0;min-width:0}
-.botHistory .historyHeading{border-bottom:1px solid var(--hairline);padding:20px 26px 12px}
-.botHistory .historyHeading h3{font-size:18px;line-height:1.4;margin:0 0 6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.botHistory .memberTabs{overflow:auto;margin-top:14px;gap:5px}
-.botHistory .memberTabs button{white-space:nowrap;font-size:13px;padding:7px 12px;color:var(--ink-2);border-radius:8px}
+.botHistory .historyHeading{border-bottom:1px solid var(--hairline);padding:18px 26px 12px}
+.botHistory .historyTitleRow{gap:12px;align-items:flex-start;flex-wrap:wrap}
+.botHistory .historyTitleRow .flex{min-width:0}
+.botHistory .historyHeading h3{font-size:18px;line-height:1.4;margin:0 0 4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.botHistory .historyHeadingActions{gap:8px;flex-wrap:wrap;flex:none}
+.botHistory .historyHeadingActions .btn{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;padding:6px 11px}
+.botHistory .memberTabs{overflow:auto;margin-top:12px;gap:5px;align-items:center}
+.botHistory .memberTabs button{white-space:nowrap;font-size:13px;padding:6px 11px;color:var(--ink-2);border-radius:8px}
+.botHistory .roundJump{margin-left:auto;gap:4px}
+.botHistory .roundJump button{padding:3px 7px;font-size:11.5px;border:1px solid var(--line);border-radius:6px;color:var(--dim)}
 .botHistory .historyRounds{overflow:auto;user-select:text;overflow-wrap:anywhere;font-size:14px;line-height:1.7}
 .botHistory article{padding:20px 26px;border-bottom:1px solid var(--hairline)}
-.botHistory .historyQuestion{background:var(--sys-blue-soft);padding:12px 16px;border-radius:10px;white-space:pre-wrap;margin:8px 0 16px}
-.botHistory .replyAuthor{gap:8px;flex-wrap:wrap;margin:14px 0 8px}
+.botHistory .historyRoundTop{gap:8px;flex-wrap:wrap}
+.botHistory .roundTag{font-size:11.5px;padding:1px 7px;border-radius:999px;background:var(--pale);color:var(--accent-text);font-weight:500}
+.botHistory .historyQuestion{background:var(--sys-blue-soft);padding:11px 15px;border-radius:10px;white-space:pre-wrap;margin:10px 0 14px}
+.botHistory .historyTimeline{border-left:2px solid var(--line);margin-left:12px;padding-left:16px;display:grid;gap:14px}
+.botHistory .timelineNode{min-width:0}
+.botHistory .replyAuthor{gap:8px;flex-wrap:wrap;margin:2px 0 8px}
 .botHistory .replyAuthor svg{color:var(--accent-text)}
+.botHistory .historyCopy{gap:4px;font-size:12px;padding:3px 8px;border-radius:6px;color:var(--ink-secondary);flex:none}
+.botHistory .historyCopy:hover{background:var(--bg-hover);color:var(--accent-text)}
+.botHistory .historySubHead{margin-top:8px}
+.botHistory .historyMetaFold{margin-top:12px;padding-top:8px;border-top:1px dashed var(--line);display:grid;gap:6px}
+.botHistory .historyMuted{display:block;color:var(--dim)}
 .botHistory .markdown{font-size:14px;line-height:1.75}
-.botHistory details{margin-top:14px;color:var(--ink-2);font-size:13px}
+.botHistory details{margin-top:6px;color:var(--ink-2);font-size:13px}
 .botHistory summary{cursor:pointer;color:var(--accent-text)}
 .botHistory pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
-.botHistory .historyStep{padding:12px 0;border-bottom:1px solid var(--hairline)}
+.botHistory .historyStep{padding:10px 0;border-bottom:1px solid var(--hairline)}
 .botHistory .historyStep p{margin:5px 0;color:var(--ink)}
 .botHistory .historyEmpty{padding:28px;color:var(--ink-2)}
 .frame.macWindow:has(>.botHistory.embedded[open])>:is(main,.inspector){display:none}
 .macWindow dialog.botHistory.embedded[open]{position:static;order:1;grid-column:2/-1;grid-row:1;margin:0;width:auto;height:auto;max-width:none;max-height:none;min-width:0;min-height:0;border:none;border-radius:0;box-shadow:none;align-self:stretch;justify-self:stretch}
-.botHistory .historyIndex select{min-width:0;background:var(--bg-card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px}
+.botHistory .historyIndex select{min-width:0;background:var(--bg-card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px;font-size:12.5px}
 .botHistory .historyHeading,.botHistory .historyIndex,.botHistory .historyDetail{overflow:hidden}
 .botHistory .historyRounds{flex:1}
 .botHistory header{flex-wrap:wrap}
 .botHistory .replyAuthor .roleAvatar{flex:none}
-@media(width < 1024px){.macWindow dialog.botHistory.embedded[open]{grid-column:1}}
+@media(width < 1024px){
+  .macWindow dialog.botHistory.embedded[open]{grid-column:1}
+  .botHistory header .navOpener{display:grid}
+}
 @media(max-width:800px){
   .botHistory .historyBody{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
   .botHistory .historyIndex{min-width:0;padding:9px;gap:6px}

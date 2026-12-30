@@ -46,7 +46,7 @@ export function DeliveryFacts({job}:{job:Job}) {
 
 /** 将 job（方案执行或直接修复回合）汇总到主会话。file（相对路径回调）复用当前工作树预览。
  * retry（可选异步回调）仅在最新未结束任务中重新预检，resume（无参回调）聚焦原任务。返回回报卡。 */
-export function TaskReport({job,file,retry,resume}:{job:Job;file:(path:string)=>void;retry?:()=>Promise<boolean>;resume:()=>void}) {
+export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish}:{job:Job;file:(path:string)=>void;retry?:()=>Promise<boolean>;resume:()=>void;inspectDiff?:()=>void;commit?:()=>void;finish?:()=>Promise<void>|void}) {
   const [busy,setBusy]=useState(false)
   const body=job.confirmedPlan?.body
   const check=job.verification
@@ -106,6 +106,15 @@ export function TaskReport({job,file,retry,resume}:{job:Job;file:(path:string)=>
     <p><b>交付　</b>{delivery?'已请求客户端执行「'+delivery.actions+'」，请核对回执。':'本轮未调度自动交付。'}</p>
     {delivery&&<p>客户端回执　{reply(job,true).slice(0,500)||'暂未取得，请核实实际状态。'}</p>}
     {job.confirmedPlan?.delivery&&!delivery&&!check?.assessment&&<p className="warm">请核对预检中的分支、文件范围和阻塞项。</p>}
+    {(inspectDiff||commit||finish)&&<div className="row reportActions">
+      {commit&&<button className="btn primary" disabled={busy} onClick={commit}>提交代码</button>}
+      {inspectDiff&&<button className="btn" disabled={busy} onClick={inspectDiff}>查看改动差异</button>}
+      {finish&&<button className="btn" disabled={busy} onClick={async()=>{
+        if(busy)return
+        setBusy(true)
+        try {await finish()}finally {setBusy(false)}
+      }}>标记完成</button>}
+    </div>}
     {job.output&&<details><summary>完整执行与验证记录</summary><MessageBody text={job.output} file={file}/></details>}
   </section>
 }

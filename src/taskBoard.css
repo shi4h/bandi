@@ -50,14 +50,21 @@
 .boardCard[data-status="已归档"] .boardPhase{color:var(--amber)}
 .boardCard[data-column="待确认"] .boardPhase{color:var(--amber)}
 .boardCard:is([data-status="失败"],[data-status="已停止"],[data-status="已取消"]) .boardPhase{color:var(--danger)}
-.boardOwner{margin-top:13px;min-height:26px;flex-wrap:wrap}
-.boardCard[data-working=true] .boardOwner{position:relative;padding-right:64px;min-height:50px;align-content:center;margin-top:17px}
-.boardCard[data-working=true] .roleAvatar{position:absolute;right:-7px;bottom:-8px;filter:drop-shadow(0 4px 3px #0002)}
+.boardOwner{margin-top:13px;min-height:28px;flex-wrap:wrap}
+.boardCard[data-working=true] .boardOwner{margin-top:13px;min-height:32px}
 .boardCard[data-status="已完成"] .boardOwner::after{content:'✓';margin-left:auto;color:var(--green);font-weight:600;font-size:15px}
 .boardList,.memberQueue{margin:12px auto;max-width:1060px}
 .boardList .boardCard{display:grid;align-items:center;grid-template-columns:minmax(120px,1fr) minmax(130px,1.3fr) 1fr minmax(150px,1fr);gap:15px}
 .boardList .boardCard :is(strong,.boardOwner){margin:0}
-.boardList .boardCard[data-working=true] .boardOwner{min-height:62px}
+.boardList .boardCard[data-working=true] .boardOwner{min-height:34px}
+.pendingCard{background:var(--bg-card);border:1px solid var(--line-strong);border-radius:12px;margin-bottom:10px;box-shadow:var(--shadow-card);overflow:hidden}
+.pendingCard .queueLine{border-top:none;padding:12px 14px}
+.pendingBody{padding:0 14px 12px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg-card) 92%,var(--bg-card-subtle))}
+.pendingDetail{margin:9px 0 8px;font-size:12.5px;line-height:1.6;color:var(--ink-secondary);white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto}
+.pendingActions{gap:8px;flex-wrap:wrap;padding-top:8px}
+.pendingActions .btn{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;padding:5px 11px}
+.pendingInput{gap:8px;margin-top:8px}
+.pendingInput input{padding:6px 10px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg-input);color:var(--ink);font-size:13px}
 .memberQueue section{margin-bottom:24px}
 .memberQueue h3{padding:5px 6px 10px;font-size:15px}
 .queueLine{width:100%;text-align:left;gap:16px;padding:12px;border-top:1px solid var(--line);color:var(--ink);font-size:13px}

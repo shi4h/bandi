@@ -39,6 +39,11 @@ declare const __CLI_SETTINGS__:boolean
 if(typeof __CLI_SETTINGS__==='boolean'&&__CLI_SETTINGS__){
   bridge.tools=op=>ipcRenderer.invoke('cli-settings',op)
   bridge.personalDesk=command=>ipcRenderer.invoke('personal-desk',command)
+  bridge.onAgentChange=listener=>{
+    const relay=()=>listener()
+    ipcRenderer.on('agent-change',relay)
+    return ()=>{ipcRenderer.off('agent-change',relay)}
+  }
 }
 const workbench=typeof __WORKBENCH__!=='undefined'&&__WORKBENCH__
 if (typeof __LIVE_PROFILE__==='string'||workbench) bridge.codex=op=>ipcRenderer.invoke('codex-check',op)

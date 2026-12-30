@@ -111,6 +111,10 @@ function startService() {
       }
       return
     }
+    if(msg.agentChanged===true) {
+      if(!win.isDestroyed())win.webContents.send('agent-change')
+      return
+    }
     if (approval&&typeof msg.actionChanged==='string') {
       // 工作台只收范围和重读提示，执行回执仍须从原项目核权读取。
       if (!win.isDestroyed()) {

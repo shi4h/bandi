@@ -13,6 +13,13 @@ import type {useWorkspace} from './useWorkspace'
 
 type Workspace=ReturnType<typeof useWorkspace>
 const commands={Codex:'codex',Antigravity:'agy',Gemini:'gemini'}
+const coreRoles:AgentRole[]=['lead','owner','development','test','review']
+const extraRoles:AgentRole[]=['analysis','architect','docs','release']
+const modelSuggestions:Record<string,string[]>={
+  Codex:['gpt-5.4','gpt-5.3-codex','gpt-5.2','o3'],
+  Gemini:['gemini-2.5-pro','gemini-2.5-flash','gemini-3-pro'],
+  Antigravity:['gemini-2.5-pro','claude-sonnet-4']
+}
 
 type Routes=NonNullable<AgentPolicy['roles']>
 type RoutingProps={value:Routes;tools:ToolSettings;change:(value:Routes)=>void;disabled?:boolean;project?:boolean;editPrompt?:(role:AgentRole)=>void}
@@ -20,10 +27,13 @@ type RoutingProps={value:Routes;tools:ToolSettings;change:(value:Routes)=>void;d
 /** 渲染角色分工。value（Routes）为分工，tools（ToolSettings）为客户端，change 回写编辑副本，
  * disabled 和 project（可选 boolean）控制锁定和项目范围，editPrompt（可选回调）打开本机成员设置。 */
 export function RoleRoutes({value,tools,change,disabled,project=false,editPrompt}:RoutingProps) {
-  return <>{(Object.keys(agentRoles) as AgentRole[]).map(role=>{
+  const hasExtra=extraRoles.some(role=>!!value[role]?.engine||!!value[role]?.model)
+  const [showExtra,setShowExtra]=useState(hasExtra)
+  const renderRole=(role:AgentRole)=>{
     const route=value[role]??{engine:'',model:''},label=agentRoles[role]
     const inherited=project?(role==='owner'?ownerRoute({lead:value.lead},tools.roles):tools.roles[role]):undefined
     const fallback=[inherited?.engine||tools.choice,inherited?.model].filter(Boolean).join(' · ')
+    const listId=route.engine?'models-'+route.engine:undefined
     return <section className="modelRoute" key={role}>
       <div className="spread"><b className="row"><RoleAvatar role={label} size={25}/>{label}</b>
         {editPrompt&&<button className="link" aria-label={'编辑'+label+'提示词'} aria-haspopup="dialog"
@@ -41,12 +51,22 @@ export function RoleRoutes({value,tools,change,disabled,project=false,editPrompt
           <option value="">{project&&role!=='owner'?'跟随班底':'跟随默认'}{fallback?' · '+fallback:''}</option>
           {cliEngines.map(name=><option key={name} value={name} disabled={!tools.versions[name]}>{name}{!tools.versions[name]?' · 未检测到':''}</option>)}
         </select></label>
-        <label>模型 ID<input aria-label={label+'模型 ID'} disabled={disabled||!route.engine} value={route.model}
+        <label>模型 ID<input aria-label={label+'模型 ID'} list={listId} disabled={disabled||!route.engine} value={route.model}
           maxLength={100} spellCheck={false} placeholder={route.engine?'使用客户端默认模型':'跟随默认模型'}
           onChange={event=>change({...value,[role]:{...route,model:event.target.value}})}/></label>
       </div>
     </section>
-  })}</>
+  }
+  return <>
+    {Object.entries(modelSuggestions).map(([engine,items])=><datalist key={engine} id={'models-'+engine}>
+      {items.map(model=><option key={model} value={model}/>)}
+    </datalist>)}
+    {coreRoles.map(renderRole)}
+    <button type="button" className="link" onClick={()=>setShowExtra(v=>!v)}>
+      {showExtra?'收起更多专业角色（需求分析、架构、文档、发布）':'展开更多专业角色（需求分析、架构、文档、发布）'}
+    </button>
+    {showExtra&&extraRoles.map(renderRole)}
+  </>
 }
 
 type PromptProps={role:AgentRole;initial:string;disabled:boolean;close:()=>void;save:(prompt:string)=>Promise<boolean>}

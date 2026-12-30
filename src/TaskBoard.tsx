@@ -1,8 +1,9 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
-import {ArrowLeft,ChevronRight,CircleCheck,CircleDashed,Clock3,Columns3,Inbox,List,Menu,Moon,Pause,Play,Plus,Search,Sun} from 'lucide-react'
-import type {AgentTask,Approval,Job} from '../shared/agent'
+import {ArrowLeft,Check,ChevronRight,CircleCheck,CircleDashed,Clock3,Columns3,Inbox,List,Menu,Moon,Pause,Play,Plus,Search,Sun} from 'lucide-react'
+import type {AgentCommand,AgentTask,Approval,Job} from '../shared/agent'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {boardTasks,projectTone,taskElapsed,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
+import {deliveryStopped} from './TaskReport'
 import {RoleAvatar} from './RoleAvatar'
 import type {ThemeMode} from './themeMode'
 import './taskBoard.css'
@@ -12,6 +13,7 @@ type Tools={running?:number;theme?:ThemeMode;toggleTheme?:()=>void}
 type Props=Tools&{
   view:Exclude<BoardView,'chat'>;tasks:AgentTask[];jobs:Job[];names:ReturnType<typeof projectChoices>
   project?:string;onProject:(project:string)=>void;open:(task:AgentTask)=>void;locate:(job:Job,approval:Approval)=>void
+  perform?:(command:AgentCommand)=>Promise<boolean>
   onChat:()=>void;create:()=>void;showNav:()=>void;notice?:ReactNode;children?:ReactNode
 }
 const views={board:'项目看板',members:'成员队列',pending:'待我确认'}
@@ -81,7 +83,7 @@ function TaskCard({entry,label,open}:{entry:BoardTask;label:string;open:Props['o
       {timed&&<TaskTime key={task.runningSince} task={task}/>}
     </div>
     <div className="boardOwner row" title={[member,engine].filter(Boolean).join(' · ')}>
-      <RoleAvatar role={member} size={working?66:26} working={working}/><span>{member}</span><small>{engine}</small>
+      <RoleAvatar role={member} size={working?32:26} working={working}/><span>{member}</span><small>{engine}</small>
     </div>
   </button>
 }
@@ -105,8 +107,84 @@ function useStageChanges(rows:BoardTask[]) {
 }
 
 type QueueRow=BoardTask|RequestRow
+
+/** 在「待我确认」列表内为 entry（待审批请求或待决策任务）提供就地一键处理，无需反复跳回主会话。 */
+function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Job;name:(id:string)=>string;open:Props['open'];locate:Props['locate'];perform?:Props['perform']}) {
+  const [busy,setBusy]=useState(false)
+  const [reply,setReply]=useState('')
+  const request='approval' in entry
+  const record=request?entry.job:entry.task
+  const column=request?'待确认':entry.column
+  const Icon=columns[column]
+  const status=request?(entry.approval.input?'待答复':'待审批'):entry.status
+  /** 串行提交 command（AgentCommand），防止重复点击触发多次授权或状态变更。 */
+  async function run(command:AgentCommand) {
+    if(!perform||busy)return
+    setBusy(true)
+    try {await perform(command)}finally {setBusy(false)}
+  }
+  const proposal=job?.proposal?.status==='pending'&&job.state==='attention'?job.proposal:undefined
+  const delivery=proposal?.delivery
+  const deliveryActions=delivery?[delivery.commit&&job?.authorization?.commit&&'提交',delivery.push&&job?.authorization?.push&&'推送']
+    .filter(Boolean).join('并'):''
+  const stopped=!!job&&deliveryStopped(job)&&!!job.replayable&&job.deliveryIssue?.kind!=='revoked'&&!job.deliveryUnclear&&
+    !!(job.confirmedPlan?.delivery?.commit&&job.authorization?.commit||job.confirmedPlan?.delivery?.push&&job.authorization?.push)
+  const canFinish=!request&&entry.task.status==='待验收'&&!entry.task.closed&&!entry.task.active&&!entry.task.pending&&!entry.task.consultation
+  return <div className="pendingCard" data-column={column}>
+    <button className="queueLine row" onClick={()=>request?locate(entry.job,entry.approval):open(entry.task)}>
+      <span className="row"><Icon/>{status}</span><small>{name(record.project)}</small>
+      <b>{request?entry.approval.title:entry.task.displayTitle??entry.task.title}</b>
+      <small>{request?entry.job.question:[entry.phase,entry.engine].filter(Boolean).join(' · ')}</small>
+      <ChevronRight/>
+    </button>
+    {perform&&request&&<div className="pendingBody">
+      {entry.approval.detail&&<p className="pendingDetail">{entry.approval.detail}</p>}
+      <div className="row pendingActions">
+        {entry.approval.options.map(option=><button key={option} className={'btn'+(option.includes('允许')||option==='继续'?' primary':'')} disabled={busy}
+          onClick={()=>void run({kind:'answer',job:entry.job.id,approval:entry.approval.id,value:option})}>{option}</button>)}
+      </div>
+      {entry.approval.input&&<form className="row pendingInput" onSubmit={event=>{
+        event.preventDefault()
+        if(reply.trim())void run({kind:'answer',job:entry.job.id,approval:entry.approval.id,value:reply})
+      }}>
+        <input className="flex" value={reply} aria-label="快捷答复" placeholder="输入答复内容后回车…" onChange={e=>setReply(e.target.value)}/>
+        <button className="btn primary" disabled={busy||!reply.trim()}>答复</button>
+      </form>}
+    </div>}
+    {perform&&!request&&proposal&&job?.taskId&&<div className="pendingBody">
+      <p className="pendingDetail">{delivery
+        ?`分支 ${delivery.branch??'当前分支'} · ${deliveryActions||'授权已撤销'} · ${proposal.body?.scope??job.name}`
+        :`目标：${proposal.body?.goal??''}${proposal.body?.scope?' · 范围：'+proposal.body.scope:''}`}</p>
+      <div className="row pendingActions">
+        <button className="btn primary" disabled={busy||(!!delivery&&!deliveryActions)}
+          onClick={()=>void run({kind:'proposal',action:'confirm',project:job.project,taskId:job.taskId!,job:job.id,version:proposal.version})}>
+          {delivery?'确认交付':'确认执行'}</button>
+        <button className="btn" disabled={busy} onClick={()=>open(entry.task)}>查看详情 / 修订</button>
+        <button className="link" disabled={busy}
+          onClick={()=>void run({kind:'proposal',action:'cancel',project:job.project,taskId:job.taskId!,job:job.id,version:proposal.version})}>
+          {delivery?'取消交付':'取消方案'}</button>
+      </div>
+    </div>}
+    {perform&&!request&&!proposal&&stopped&&job&&<div className="pendingBody">
+      {job.deliveryIssue?.reason&&<p className="pendingDetail">{job.deliveryIssue.reason}</p>}
+      <div className="row pendingActions">
+        <button className="btn primary" disabled={busy} onClick={()=>void run({kind:'control',job:job.id,action:'retry'})}>重新检查并继续提交</button>
+        <button className="btn" disabled={busy} onClick={()=>open(entry.task)}>打开原任务</button>
+      </div>
+    </div>}
+    {perform&&canFinish&&<div className="pendingBody">
+      <div className="row pendingActions">
+        <button className="btn primary" disabled={busy} onClick={()=>void run({kind:'finish',project:entry.task.project,taskId:entry.task.id,latest:entry.task.latest,closed:true})}>
+          <Check size={14}/>标记完成</button>
+        <button className="btn" disabled={busy} onClick={()=>open(entry.task)}>查看验收详情</button>
+      </div>
+    </div>}
+  </div>
+}
+
 /** 接收 entries（任务与待答复行）、name（按编号显示项目名）、open（打开任务）和 locate（定位回合与表单）回调。返回成员分组队列。 */
-function MemberQueue({entries,name,open,locate}:{entries:QueueRow[];name:(id:string)=>string;open:Props['open'];locate:Props['locate']}) {
+function MemberQueue({entries,jobs,inline,name,open,locate,perform}:{entries:QueueRow[];jobs:Job[];inline:boolean;name:(id:string)=>string;open:Props['open'];locate:Props['locate'];perform?:Props['perform']}) {
+  const byId=new Map(jobs.map(job=>[job.id,job]))
   const groups=new Map<string,QueueRow[]>()
   for(const entry of entries) {
     const group=groups.get(entry.member)??[]
@@ -117,11 +195,14 @@ function MemberQueue({entries,name,open,locate}:{entries:QueueRow[];name:(id:str
     <h3 className="row"><RoleAvatar role={member} working={group.some(row=>'working' in row&&row.working)}/>{member}<small>{group.length}</small></h3>
     {group.map(entry=>{
       const request='approval' in entry
+      const key=request?entry.job.id+':'+entry.approval.id:entry.task.id
+      if(inline)return <PendingRow key={key} entry={entry} job={request?entry.job:byId.get(entry.task.active??entry.task.latest)}
+        name={name} open={open} locate={locate} perform={perform}/>
       const record=request?entry.job:entry.task
       const column=request?'待确认':entry.column
       const Icon=columns[column]
       const status=request?(entry.approval.input?'待答复':'待审批'):entry.status
-      return <button className="queueLine row" key={request?record.id+':'+entry.approval.id:record.id} data-column={column}
+      return <button className="queueLine row" key={key} data-column={column}
         onClick={()=>request?locate(entry.job,entry.approval):open(entry.task)}>
         <span className="row"><Icon/>{status}</span><small>{name(record.project)}</small>
         <b>{request?entry.approval.title:entry.task.displayTitle??entry.task.title}</b>
@@ -183,7 +264,7 @@ export function TaskBoard(props:Props) {
     </div>
     <div ref={area} className="taskExplorer" role="region" aria-label="项目任务" tabIndex={0}
       onAnimationEnd={event=>{if(event.target instanceof HTMLElement)event.target.classList.remove('changedStage')}}>
-      {view!=='board'?<MemberQueue entries={entries} name={name} open={open} locate={locate}/>:
+      {view!=='board'?<MemberQueue entries={entries} jobs={jobs} inline={view==='pending'} name={name} open={open} locate={locate} perform={props.perform}/>:
         list?<div className="boardList">{visible.map(entry=><TaskCard entry={entry} key={entry.task.id} label={name(entry.task.project)} open={open}/>)}</div>:
         <div className="boardColumns">{(Object.keys(columns) as Column[]).map(column=>{
           const cards=visible.filter(entry=>entry.column===column)

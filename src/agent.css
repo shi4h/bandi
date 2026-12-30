@@ -128,8 +128,8 @@ dialog.codePreview{width:min(900px,90vw);height:fit-content;max-height:85vh;marg
 .collapseInspector:hover{background:var(--bg-hover)}
 .sourceList .restoreInspector{flex:none;margin:6px 10px;gap:8px;min-height:32px}
 @media(width >= 1024px){
-  .frame.macWindow:has(.restoreInspector){grid-template-columns:var(--sidebar-width) minmax(0,1fr)}
-  .sourceList:has(.restoreInspector)~.inspector{display:none}
+  .frame.macWindow:has(.agentDesk .restoreInspector){grid-template-columns:var(--sidebar-width) minmax(0,1fr)}
+  .agentDesk:has(.restoreInspector)~.inspector{display:none}
 }
 .triageBar{background:var(--sys-amber-soft);color:var(--amber);padding:7px 16px;font-size:13px;text-align:left;border-block:1px solid var(--amber-border)}
 @media(width < 1024px){
@@ -150,6 +150,8 @@ dialog.codePreview{width:min(900px,90vw);height:fit-content;max-height:85vh;marg
 .commandPalette label{padding:16px;border-bottom:1px solid var(--line)}
 .commandPalette input{background:transparent;border:0;outline:none;min-width:0;flex:1;font-size:17px}
 .commandPalette [role=listbox]{max-height:50vh;overflow:auto;padding:8px}
+.commandPalette .paletteGroup{font-size:11px;font-weight:600;color:var(--dim);padding:8px 12px 3px}
+.commandPalette .paletteGroup:first-child{padding-top:2px}
 .commandPalette button,.commandPalette p{width:100%;padding:9px 12px;text-align:left;border-radius:8px}
 .commandPalette button.spread{flex-wrap:wrap;row-gap:3px}
 .commandPalette button span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -248,6 +250,21 @@ html[data-theme="dark"] .page:has(>.macWindow){
 .turnOptions small{color:var(--ink-secondary)}
 .macWindow .agentDesk .top>.row:last-child{margin-left:auto}
 .macWindow .agentDesk .top .topAction{white-space:nowrap;padding-inline:7px}
+.macWindow .agentDesk .top .restoreInspector{gap:5px}
+.macWindow .agentDesk .top .diffBadge{font-size:11px;padding:1px 6px;border-radius:999px;background:var(--pale);color:var(--accent-text);font-variant-numeric:tabular-nums}
+.jobMoreMenu{position:fixed;position-anchor:auto;inset:anchor(bottom) auto auto anchor(left);margin:4px 0;padding:4px;min-width:120px;border:1px solid var(--line-strong);border-radius:10px;background:var(--bg-card);box-shadow:0 10px 26px #0003;color:var(--ink)}
+.jobMoreMenu:popover-open{display:grid;gap:2px}
+.jobMoreMenu button{text-align:left;padding:7px 10px;border-radius:7px;font-size:12.5px}
+.jobMoreMenu button:hover{background:var(--bg-hover)}
+.jobDetailsGroup{margin-top:6px;display:grid;gap:2px}
+.reportActions{margin-top:12px;gap:8px;flex-wrap:wrap}
+.quickConfirmBar{background:var(--pale);border:1px solid var(--accent-border);border-radius:10px;padding:7px 12px;gap:10px;align-items:center}
+.quickConfirmBar span{color:var(--ink);font-size:12.5px}
+.deliveryPickChips{gap:6px;flex-wrap:wrap;align-items:center}
+.deliveryPickChips .btn{font-size:12px;padding:4px 10px}
+.taskStatusTag{font-size:11px;padding:1px 7px;border-radius:999px;background:var(--bg-card-subtle);color:var(--ink-secondary)}
+.adviceLine{display:block;color:var(--ink-secondary);margin:4px 0}
+.memoSearch{max-width:170px;padding:4px 8px!important;font-size:12px!important}
 .macWindow .agentDesk .feed{padding-inline:clamp(16px,2.3vw,35px)}
 .macWindow .agentDesk .history{padding:24px 0}
 .macWindow .agentDesk .agentJob+.agentJob{margin-top:28px}
@@ -282,6 +299,7 @@ html[data-theme="dark"] .page:has(>.macWindow){
 /* 原生弹层跨过输入区的滚动边界。长草稿和窄窗下只滚动候选列表。 */
 .macWindow .mentionPicker{
   position:fixed;position-anchor:--mention-composer;inset:auto;right:anchor(right);bottom:calc(anchor(top) + 10px);
+  position-try-fallbacks:flip-block;
   width:min(376px,anchor-size(width));margin:0;padding:7px;overflow:hidden;max-height:calc(75dvh - 112px);
   border:1px solid var(--line-strong);border-radius:15px;background:var(--bg-card);color:var(--ink);
   box-shadow:0 14px 42px #0003,0 2px 6px #0001;font-size:13px;line-height:1.5

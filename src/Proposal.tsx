@@ -40,7 +40,7 @@ export function Proposal({job,perform,revise}:{job:Job;perform:(cmd:AgentCommand
       {fields}
       {pending&&job.error&&<p role="alert" className="warm">{job.error}</p>}
       {pending&&<div className="row">
-        <button className="btn" disabled={busy||!actions} onClick={()=>decide('confirm')}>确认交付</button>
+        <button className="btn primary" disabled={busy||!actions} onClick={()=>decide('confirm')}>确认交付</button>
         <button className="link" disabled={busy} onClick={()=>decide('cancel')}>取消交付</button>
       </div>}
     </section>
@@ -64,7 +64,7 @@ export function Proposal({job,perform,revise}:{job:Job;perform:(cmd:AgentCommand
       <small>{agentRoles[proposal.role]} · {permissions[proposal.permission]} · {proposal.worktree?'新建独立工作树':job.cwd}</small>
       <small>{authorization?'本轮授权交付 · '+authorization:'不会自动提交、推送、发布或删除'}</small>
       <div className="row">
-        <button className="btn" disabled={busy} onClick={()=>decide('confirm')}>确认执行</button>
+        <button className="btn primary" disabled={busy} onClick={()=>decide('confirm')}>确认执行</button>
         <button className="link" disabled={busy} onClick={revise}>修订方案</button>
         <button className="link" disabled={busy} onClick={()=>decide('cancel')}>取消方案</button>
       </div>

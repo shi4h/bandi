@@ -98,6 +98,16 @@ export function PersonalDesk({action,close,done}:{action:DeskAction;close:()=>vo
           {!preview.blocked&&(preview.editor?'制作后可用 '+preview.editor+' 打开。':'可将成片手动导入剪映。')}</p></>}
       {preview.output&&!preview.blocked&&<p>保存到 <bdi>{preview.output}</bdi></p>}
       {preview.limited&&<p>本次只显示前 {deskLimits.files} 项，可选择更小的文件夹。</p>}
+      {preview.files.length>1&&<div className="spread" style={{marginBlock:'4px 6px'}}>
+        <small>共 {preview.files.length} 项（最多可选 {video?deskLimits.photos:deskLimits.files} 项）</small>
+        <div className="row">
+          <button type="button" className="link" disabled={busy} onClick={()=>{
+            const limit=video?deskLimits.photos:deskLimits.files
+            choose(preview.files.slice(0,limit).map((_,i)=>i))
+          }}>全选</button>
+          <button type="button" className="link" disabled={busy||!indices.length} onClick={()=>choose([])}>清空选择</button>
+        </div>
+      </div>}
       {preview.files.length?<div className="deskSelection">{preview.files.map((file,i)=>{
         const selected=indices.includes(i)
         return <label key={i} className="row"><input type="checkbox" disabled={busy||video&&!selected&&indices.length>=deskLimits.photos} checked={selected}

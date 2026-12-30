@@ -1,4 +1,4 @@
-import {useLayoutEffect,useRef,useState} from 'react'
+import {Fragment,useLayoutEffect,useRef,useState} from 'react'
 import {Search} from 'lucide-react'
 import type {AgentTask} from '../shared/agent'
 
@@ -68,12 +68,19 @@ export function CommandPalette({projects,tasks,openProject,openTask,actions,clos
         }
       }}/><small>Esc</small></label>
       <div id="paletteRows" role="listbox" aria-label="匹配结果">
-        {rows.map((row,i)=><button key={i} id={'command-'+i} role="option"
-          aria-label={row.project?.duplicate?row.label+' · '+row.group+' · '+row.project.path:undefined} aria-selected={i===current} className="spread"
-          onClick={()=>activate(row)}><span>{row.label}</span><small>{row.group}</small>
-          {row.project&&(row.project.duplicate||keyword&&row.project.path.toLowerCase().includes(keyword))&&
-            <small className="palettePath" dir="ltr">{row.project.path}</small>}
-        </button>)}
+        {rows.map((row,i)=>{
+          const heading=row.group.startsWith('任务')?'任务':row.group
+          const prev=rows[i-1]?(rows[i-1].group.startsWith('任务')?'任务':rows[i-1].group):''
+          return <Fragment key={i}>
+            {heading!==prev&&<div className="paletteGroup" role="presentation">{heading}</div>}
+            <button id={'command-'+i} role="option"
+              aria-label={row.project?.duplicate?row.label+' · '+row.group+' · '+row.project.path:undefined} aria-selected={i===current} className="spread"
+              onClick={()=>activate(row)}><span>{row.label}</span><small>{row.group}</small>
+              {row.project&&(row.project.duplicate||keyword&&row.project.path.toLowerCase().includes(keyword))&&
+                <small className="palettePath" dir="ltr">{row.project.path}</small>}
+            </button>
+          </Fragment>
+        })}
         {!rows.length&&<p className="mute">没有匹配结果</p>}
       </div>
     </div>

@@ -250,8 +250,12 @@ function Workbench() {
       if(command.value==='始终允许')window.fileGrants={[first.id]:command.approval}
     }
     if(command.kind==='revokeFileGrant')window.fileGrants={}
-    if(command.kind==='memory')return {memory:{project:command.project,version:1,notes:[],mode:'auto',
-      soul:{audience:'',purpose:'样本项目',principle:''},history:[],legacy:''}}
+    if(command.kind==='memory') {
+      const pendingNote={id:'11111111-1111-4111-8111-111111111111',title:'登录校验约定',body:'过期验证码需统一返回 401。',version:1,updated:1000,state:'pending',manual:false}
+      const adopted=command.action.type==='write'
+      return {memory:{project:command.project,version:adopted?2:1,notes:scene==='unique'?[{...pendingNote,state:adopted?'active':'pending'}]:[],mode:'auto',
+        soul:{audience:'',purpose:'样本项目',principle:''},history:[],legacy:''}}
+    }
     if(command.kind==='steer'&&scene==='legacyTarget')update({body:''})
     if(scene==='reconfirm'&&command.kind==='dispatch'&&command.assignment==='old') {
       return {error:'交付范围已变化，请核对派发卡片并重新确认。',

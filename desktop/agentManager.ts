@@ -33,6 +33,7 @@ import {decodeContext,ensureContext,ensureContextTable,readContext,writeContext}
 import {buildPhaseBase,renderRecent} from './contextPrompt'
 import {appendAuthorization,ensureAuthLedger,recheckAuthorization,refreshAuthorization,restrictJob} from './authLedger'
 import {AgentQueue,retryableStates,type RunSpec} from './agentQueue'
+import {queryJobPage} from './agentHistory'
 import {readCheckoutTextSync} from './checkoutFiles'
 import {projectContext} from './projectContext'
 import {atomic} from './queueRecords'
@@ -116,6 +117,8 @@ export class AgentManager {
   private readonly routing={current:Promise.resolve()}
   private readonly routes=new Map<AbortController,Promise<void>>()
   notify?:(event:{phase:string;job:string})=>void
+  onChange?:()=>void
+  private changeTimer?:ReturnType<typeof setTimeout>
   private readonly stacks=new Map<string,{expires:number;labels:string[]}>()
   private readonly totals=new Map<string,{total:number;tokens:number}>()
   private durations?:Map<string,number>
@@ -502,11 +505,10 @@ export class AgentManager {
     const tasks=state.project?undefined:this.visibleTasks()
     const related=tasks?.find(task=>task.id===cmd.taskId)?.relatedTaskId
     const taskId=cmd.taskId??null
-    const rows=this.db.prepare(`SELECT seq,id,body FROM local_projects.jobs j WHERE scope=? AND (? IS NULL OR project=?)
-      AND (j.project=? OR EXISTS(SELECT 1 FROM local_projects.folders f WHERE f.scope=j.scope AND f.chat=j.project AND f.path IS NOT NULL))
-      `+(taskId?" AND json_extract(body,'$.taskId') IN (?,?) ":'')+' AND seq<? ORDER BY seq DESC LIMIT 16')
-      .all(this.scope,filter,filter,state.chatId,...(taskId?[taskId,related??null]:[]),cmd.before??Number.MAX_SAFE_INTEGER)
-    const jobs=rows.slice(0,15).map(row=>this.active.get(String(row.id))?.job??redactJobRisk(JSON.parse(String(row.body))))
+    const {jobs,older}=queryJobPage({
+      db:this.db,scope:this.scope,chatId:state.chatId,stateProject:!!state.project,
+      cmd,related,tasks,active:this.active,redact:redactJobRisk
+    })
     // 方案只持久化子任务编号，查看时回查最新状态。重启、停止或子任务已翻页后仍显示实际结果。
     const child=this.db.prepare('SELECT body FROM local_projects.jobs WHERE scope=? AND project=? AND id=?')
     for(const job of jobs)for(const task of job.assignments??[]) {
@@ -525,7 +527,7 @@ export class AgentManager {
       task.phase=current.approvals.length?'待确认':current.phase
       task.result=display(current.error||current.output,200)
     }
-    if(!cmd.before)for(const {job} of this.active.values()) {
+    if(!cmd.before&&!cmd.history)for(const {job} of this.active.values()) {
       if((!filter||filter===job.project)&&(!taskId||taskId===job.taskId)&&!jobs.some(item=>item.id===job.id))jobs.push(job)
     }
     // 历史正文可能包含很长的命令输出；仅在任务结束后重新统计，流式用量从内存合并。
@@ -562,7 +564,7 @@ export class AgentManager {
       handoffs:project?this.handoffs(project):undefined,
       pendingMemory:state.project||cmd.before?undefined:this.memory.pending(),
       running:this.running-this.routes.size,busy:running.map(item=>item.job.project),stack,summary:cmd.summary?this.summary(state):undefined,
-      ...(project?this.options(project):{}),older:rows.length>15?Number(rows[14].seq):undefined,
+      ...(project?this.options(project):{}),older,
       total:usage.total+running.length,tokens:running.reduce((sum,item)=>sum+item.job.tokens,usage.tokens)}
   }
 
@@ -632,7 +634,9 @@ export class AgentManager {
       }
       if(cmd.kind==='memory') {
         checkedRoot(this.root(state,cmd.project))
-        return {memory:this.memory.handle(cmd)}
+        const memory=this.memory.handle(cmd)
+        if(cmd.action.type!=='read')this.emitChange()
+        return {memory}
       }
       if(cmd.kind==='control')return this.control(state,cmd,requestId)
       if(cmd.kind==='revokeFileGrant') {
@@ -640,6 +644,7 @@ export class AgentManager {
         if(grant?.approval!==cmd.approval)throw Error('文件许可已变化，请刷新。')
         this.root(state,grant.project)
         this.fileGrants.delete(cmd.task)
+        this.emitChange()
         return {accepted:true}
       }
       if(cmd.kind==='proposal')return this.decide(state,cmd,requestId)
@@ -1268,11 +1273,21 @@ export class AgentManager {
     item.task=this.execute(item,spec.cmd,policy,reference,writer,checks,spec.task,spec.choice)
   }
 
+  /** 合并高频状态变更，向工作台发出无正文的轻量化重读信号。 */
+  private emitChange() {
+    if(this.closed||!this.onChange||this.changeTimer)return
+    this.changeTimer=setTimeout(()=>{
+      this.changeTimer=undefined
+      if(!this.closed)this.onChange?.()
+    },120)
+  }
+
   /** 将 job（Job）的非运行状态一次写回，运行中领取时同时更新 running 位。 */
   private saveJob(job:Job) {
     this.db.prepare('UPDATE local_projects.jobs SET body=?,running=? WHERE scope=? AND id=?')
       .run(JSON.stringify({...redactJobRisk(job),approvals:[]}),Number(job.state==='running'||this.active.has(job.id)),this.scope,job.id)
     this.totals.clear()
+    this.emitChange()
   }
 
   /** 按 state（当前视图）处理 cmd（control 指令），id（请求 UUID）仅用于显式重试的新回合。返回 AgentReply。 */
@@ -1610,6 +1625,7 @@ export class AgentManager {
         pauseClock(parent)
         parent.approvals.push({...request,id,options,fileScope:eligible?(job.taskId?'task':'turn'):undefined,detail:display(request.detail,50000)})
         this.notify?.({job:job.id,phase:'待确认'})
+        this.emitChange()
         // 父回合负责接收界面答复，子阶段同时登记自己的待答项，异常退出时只释放本阶段的申请。
         item.answers.set(id,answer=>{
           const remember=eligible&&answer===allowTaskFiles
@@ -2531,6 +2547,7 @@ export class AgentManager {
   async close() {
     this.closed=true
     clearInterval(this.timer)
+    if(this.changeTimer){clearTimeout(this.changeTimer);this.changeTimer=undefined}
     for(const controller of this.routes.keys())controller.abort()
     const work=[...this.active.values()]
     for(const item of work)this.stop(item)
