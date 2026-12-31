@@ -17,6 +17,8 @@ export function containsWindowsPath(body:string):boolean {
   if(!windowsWorkbench)return false
   // Windows 必须经系统选框登记目录。直接套用 Finder 规则会把盘符和共享目录当作普通问题发给模型。
   if(/(?:(?:^|[^a-z0-9_])[a-z]:[\\/]|file:[\\/]|\\\\|%[^%\r\n]+%[\\/]|~[\\/])/i.test(body))return true
+  // 中文指令后可直接跟根路径。已带目录前缀的中文路径段（如 .\文档\说明.md）仍是相对引用。
+  if(/(?:^|[^\p{Script=Han}\w.\\/])\p{Script=Han}+\\(?=\S)/u.test(body))return true
   // 兼顾正斜杠共享目录、根相对路径及从其他平台粘贴的完整路径，不把 URL 协议或项目内相对路径当作本机目录。
   return /(?:^|[\s"'“‘(\[{（，。；：=「『【《<>|\x60])(?:\\(?!\s)|\/\/[^\s/]|\/[^\s/]+\/)|\p{Script=Han}\/\/[^\s/]/u.test(body)
 }

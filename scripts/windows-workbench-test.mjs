@@ -181,7 +181,7 @@ function windowsHost() {
     assert.equal(readBelow,false,'父目录联接不能触发下级读取')
     fs.lstatSync=lstat
     const blocked=['请检查「'+path('D:/Project With Spaces')+'」','查看 //server/share','查看 file:///D:/Demo','请检查 ~/Demo',
-      '请检查「//server/share」','请读「/Users/demo/file」','目录：\\Users\\demo','查看 |D:/Demo|']
+      '请检查「//server/share」','请读「/Users/demo/file」','目录：\\Users\\demo','查看 |D:/Demo|','请读\\Users\\demo']
     for(const body of blocked) {
       await act('draft.save',{body,engine:'Gemini'})
       view.revision++
@@ -359,6 +359,7 @@ function windowsHost() {
       console.log('checked')
       return
     }
+    const relativeReply='请读 src/demo.ts、src\\demo.ts、文档/说明.md 和 .\\文档\\说明.md'
     for(const mode of ['mismatch','missing','valid']) {
       handshake=mode
       const before=gitCalls.length
@@ -378,18 +379,20 @@ function windowsHost() {
         assert.ok(!inputs[0].includes(cwd)&&!inputs[0].includes(path(cwd)))
         const reply={kind:'answer',job:turn.target,approval:row.approvals[0].id}
         for(const value of blocked)
-          assert.match((await agent({...reply,value})).error,/添加项目/)
+          assert.match((await agent({...reply,value})).error,/添加项目/,value)
         view.revision=(await act('view.subscribe')).snapshot.revision
-        await act('draft.save',{body:path('D:/Secret'),engine:'Codex'})
-        view.revision++
-        assert.match((await agent({kind:'steer',job:turn.target})).error,/添加项目/)
+        for(const body of [path('D:/Secret'),'请读\\Users\\demo']) {
+          await act('draft.save',{body,engine:'Codex'})
+          view.revision++
+          assert.match((await agent({kind:'steer',job:turn.target})).error,/添加项目/,body)
+        }
         assert.ok(!messages.includes('turn/steer'))
         assert.deepEqual(answers,[])
-        assert.ok((await agent({...reply,value:'请读 src/demo.ts'})).accepted)
+        assert.ok((await agent({...reply,value:relativeReply})).accepted)
       }
       await until(row=>row.state!=='running',turn.target)
       if(mode==='valid') {
-        assert.deepEqual(answers,['请读 src/demo.ts'])
+        assert.deepEqual(answers,[relativeReply])
         assert.ok(gitCalls.length>before)
       } else assert.equal(gitCalls.length,before,'拒绝加载仓库过滤器和外部配置')
       assert.equal(messages.filter(m=>m==='turn/start').length,mode==='valid'?1:0,mode)
