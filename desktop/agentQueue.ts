@@ -1,11 +1,17 @@
 import type {DatabaseSync} from 'node:sqlite'
 import {authorizations} from '../shared/authorization'
-import type {AgentStart,Job,TurnChoice,agentRoles} from '../shared/agent'
-
-export const retryableStates=['failed','interrupted','stopped','attention','cancelled']
+import {atomic} from './queueRecords'
+import {pendingOutcome,retryableStates,type AgentStart,type Job,type TurnChoice,type agentRoles} from '../shared/agent'
+export {retryableStates} from '../shared/agent'
 
 export type RunSpec={verification?:Job['verification'];cmd:AgentStart;task:string;choice?:TurnChoice;role:keyof typeof agentRoles;identity:string;settings?:string;policySnapshot?:Job['policySnapshot']}
 export type QueueEntry={job:Job;spec:RunSpec}
+
+// 控制和领取核对同一组持久绑定。等待答复时正文允许为 attention，运行位仍属原回合。
+const runBinding=`r.seq=j.seq AND r.scope=j.scope AND r.project=j.project
+  AND json_extract(j.body,'$.id')=j.id AND json_extract(j.body,'$.taskId')=r.task
+  AND json_extract(j.body,'$.project')=r.project AND json_extract(r.spec,'$.cmd.project')=r.project
+  AND r.state=CASE WHEN j.running=1 THEN 'running' ELSE json_extract(j.body,'$.state') END`
 
 /** 任务下的每轮工作只使用一个持久编号。排队项仅存宿主已核验的参数，原生会话、许可和进程均在领取后重新建立。 */
 export class AgentQueue {
@@ -16,6 +22,11 @@ export class AgentQueue {
         spec TEXT NOT NULL,state TEXT NOT NULL,priority INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS local_projects.run_order ON agent_runs(scope,state,priority,seq);
       CREATE INDEX IF NOT EXISTS local_projects.run_task ON agent_runs(task,seq);
+      CREATE TABLE IF NOT EXISTS local_projects.agent_controls(
+        scope TEXT NOT NULL,request TEXT NOT NULL,job TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+        action TEXT NOT NULL,PRIMARY KEY(scope,request));
+      CREATE INDEX IF NOT EXISTS local_projects.unresolved_jobs ON jobs(scope,project)
+        WHERE json_extract(body,'$.state')='interrupted';
       CREATE TRIGGER IF NOT EXISTS local_projects.run_verification AFTER UPDATE OF body ON jobs
         WHEN json_extract(NEW.body,'$.verification') IS NOT json_extract(OLD.body,'$.verification') BEGIN
           UPDATE agent_runs SET spec=json_set(spec,'$.verification',json_extract(NEW.body,'$.verification')) WHERE seq=NEW.seq;
@@ -27,15 +38,74 @@ export class AgentQueue {
         END;`)
   }
 
+  /** 运行位只表示本服务可控制的执行。失联的原回合保留在 jobs，独立会话也占用名额。 */
+  recover() {
+    atomic(this.db,()=>{
+      this.db.prepare(`UPDATE local_projects.jobs SET running=0,body=json_set(
+        json_remove(body,'$.runningSince','$.activity','$.finished'),'$.state','interrupted',
+        '$.phase','上次连接中断，结果待核实','$.approvals',json('[]'),'$.error',?,
+        '$.hasTrace',json(CASE WHEN EXISTS(SELECT 1 FROM local_projects.agent_traces t WHERE t.job=jobs.id)
+          THEN 'true' ELSE 'false' END))
+        WHERE running=1 AND scope=?`).run(pendingOutcome,this.scope)
+      this.pauseDependents()
+    })
+  }
+
+  /** 领取后只有仍持有原回合的执行者可回写。恢复事务撤下运行位，旧调用随即失效。 */
+  owns(job:Job) {
+    return !!this.db.prepare(`SELECT 1 FROM local_projects.jobs WHERE scope=? AND project=? AND id=? AND running=1
+      AND json_extract(body,'$.attempt')=?`).get(this.scope,job.project,job.id,job.attempt??null)
+  }
+
+  /** 与原回合失联在同一事务暂停后续工作，触发器同步队列和任务索引。 */
+  pauseDependents() {
+    this.db.prepare(`UPDATE local_projects.jobs SET running=0,body=json_set(body,
+      '$.state','paused','$.phase','前序结果待核实','$.error',?)
+      WHERE scope=? AND seq IN (SELECT r.seq FROM local_projects.agent_runs r
+        JOIN local_projects.jobs prior ON prior.scope=r.scope AND prior.project=r.project
+          AND json_extract(prior.body,'$.taskId')=r.task AND prior.seq<r.seq
+        WHERE r.scope=? AND r.state='queued' AND json_extract(prior.body,'$.state')='interrupted')`)
+      .run(pendingOutcome,this.scope,this.scope)
+  }
+
+  /** 读当前个人范围内尚未核实终态的实际占用，兼容旧库和没有 agent_runs 的独立回合。 */
+  unresolved() {
+    return this.db.prepare(`SELECT project,json_extract(body,'$.taskId') task,json_extract(body,'$.cwd') cwd,
+      max(1,(SELECT count(*) FROM json_each(body,'$.flow') step
+        WHERE json_extract(step.value,'$.status') IN ('running','interrupted'))) slots
+      FROM local_projects.jobs WHERE scope=? AND json_extract(body,'$.state')='interrupted'`).all(this.scope)
+  }
+
   /** 保存 job（Job）的 spec（RunSpec），seq（SQLite 插入序号）与草稿消费在同一事务内。 */
   add(seq:number|bigint,job:Job,spec:RunSpec) {
     this.db.prepare('INSERT INTO local_projects.agent_runs(seq,scope,project,task,spec,state) VALUES(?,?,?,?,?,?)')
       .run(seq,this.scope,job.project,job.taskId!,JSON.stringify({...spec,verification:job.verification}),job.state)
   }
 
+  /** 启动及重试的请求号就是回合号。同号查收只读原记录，调用方仍需核对原始意图与归属。 */
+  receipt(id:string):Job|undefined {
+    const row=this.db.prepare('SELECT body FROM local_projects.jobs WHERE scope=? AND id=?').get(this.scope,id)
+    if(row)return JSON.parse(String(row.body))
+  }
+
+  /** 暂停、继续等操作沿用回合号，按请求保留决定，防止旧窗口重发时控制下一次执行。 */
+  controlOnce(request:string,job:string,action:string,apply:()=>undefined|(()=>void)) {
+    const after=atomic(this.db,()=>{
+      const prior=this.db.prepare('SELECT job,action FROM local_projects.agent_controls WHERE scope=? AND request=?').get(this.scope,request)
+      if(prior) {
+        if(prior.job!==job||prior.action!==action)throw Error('请求编号已用于其他工作。')
+        return
+      }
+      this.db.prepare('INSERT INTO local_projects.agent_controls(scope,request,job,action) VALUES(?,?,?,?)')
+        .run(this.scope,request,job,action)
+      return apply()
+    })
+    after?.()
+  }
+
   /** 按 id（回合 UUID）返回可操作的 QueueEntry，限定在当前个人空间和仍然关联的项目内。 */
   get(id:string):QueueEntry {
-    const row=this.db.prepare(`SELECT j.body,r.spec FROM local_projects.jobs j JOIN local_projects.agent_runs r ON r.seq=j.seq
+    const row=this.db.prepare(`SELECT j.body,r.spec FROM local_projects.jobs j JOIN local_projects.agent_runs r ON ${runBinding}
       JOIN local_projects.folders f ON f.chat=r.project AND f.scope=r.scope WHERE j.scope=? AND j.id=? AND f.path IS NOT NULL`).get(this.scope,id)
     if(!row)throw Error('任务已失效，请刷新任务中心。')
     return {job:JSON.parse(String(row.body)),spec:JSON.parse(String(row.spec))}
@@ -54,7 +124,7 @@ export class AgentQueue {
       JOIN local_projects.agent_tasks t ON t.id=r.task AND t.scope=r.scope AND t.project=r.project
       JOIN local_projects.jobs j ON j.seq=r.seq AND j.scope=r.scope AND j.project=r.project
       WHERE r.scope=? AND r.project=? AND t.closed=0 AND json_extract(j.body,'$.taskId')=r.task
-        AND (r.state IN ('paused','queued') OR (t.latest=r.seq AND r.state IN (SELECT value FROM json_each(?))))
+        AND (r.state IN ('paused','queued','interrupted') OR (t.latest=r.seq AND r.state IN (SELECT value FROM json_each(?))))
         AND EXISTS(SELECT 1 FROM json_each(j.body,'$.authorization') a
           WHERE a.key IN (SELECT value FROM json_each(?)) AND a.type='true')`)
       .all(this.scope,project,JSON.stringify(retryableStates),JSON.stringify(authorizations))
@@ -64,12 +134,14 @@ export class AgentQueue {
   /** 按优先级返回队首回合及其直接前序的 UUID 和状态。核对凭据只对同一任务内的这一次结果有效。 */
   ready() {
     return this.db.prepare(`SELECT j.id,r.project,r.task,prior.id previousId,p.state previous
-      FROM local_projects.agent_runs r JOIN local_projects.jobs j ON j.seq=r.seq
+      FROM local_projects.agent_runs r JOIN local_projects.jobs j ON ${runBinding}
+      JOIN local_projects.folders f ON f.chat=r.project AND f.scope=r.scope AND f.path IS NOT NULL
       LEFT JOIN local_projects.agent_runs p ON p.seq=(SELECT max(a.seq) FROM local_projects.agent_runs a
         WHERE a.scope=r.scope AND a.project=r.project AND a.task=r.task AND a.seq<r.seq)
       LEFT JOIN local_projects.jobs prior ON prior.seq=p.seq AND prior.scope=r.scope AND prior.project=r.project
       WHERE r.scope=? AND r.state='queued' AND NOT EXISTS(SELECT 1 FROM local_projects.agent_runs earlier
-        WHERE earlier.task=r.task AND earlier.seq<r.seq AND earlier.state IN ('running','queued','paused'))
+        WHERE earlier.scope=r.scope AND earlier.project=r.project AND earlier.task=r.task
+          AND earlier.seq<r.seq AND earlier.state IN ('running','queued','paused','interrupted'))
       ORDER BY r.priority DESC,r.seq`).all(this.scope)
   }
 

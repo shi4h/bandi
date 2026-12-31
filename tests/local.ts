@@ -596,6 +596,241 @@ function agentFixture(t:TestContext,turn:(run:AgentRun)=>Promise<void>) {
   return {start,send,records,scopeId,project,manager,dir,projects}
 }
 
+test('B03 队列不领取归属错配的回合，同号暂停在恢复后重放不得再次暂停',async t=>{
+  const {start,send,manager,records,scopeId}=agentFixture(t,async run=>{
+    await run.ask({title:'等候',detail:'核对',options:['拒绝']})
+  })
+  const first=start('分析入口')
+  const queue=new AgentQueue(records.db,scopeId)
+  const job=start('继续分析入口')
+  const id=randomUUID()
+  const pause={kind:'control',action:'pause',job} as const
+  assert.ok(manager.handle(records.locate(),pause,id).accepted)
+  assert.ok(send({kind:'control',action:'resume',job}).accepted)
+  assert.ok(manager.handle(records.locate(),pause,id).accepted)
+  assert.equal(queue.get(job).job.state,'queued')
+  assert.ok(manager.handle(records.locate(),{...pause,action:'cancel'},id).error)
+  assert.ok(send({kind:'stop',job:first}).accepted)
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  assert.equal(queue.ready()[0].id,job)
+  records.db.prepare("UPDATE local_projects.agent_runs SET spec=json_set(spec,'$.cmd.project',?) WHERE task=?").run(randomUUID(),first)
+  assert.deepEqual(queue.ready(),[])
+  assert.throws(()=>queue.get(job))
+})
+
+test('B04 核对 Git 期间收到停止也只结算为已停止，随后可显式重试',async t=>{
+  let calls=0
+  const {manager,start,send}=agentFixture(t,async run=>{
+    calls++
+    run.text('核对完毕')
+  })
+  const job=start('查询入口','read')
+  const current=()=>send({kind:'list'}).view!.jobs[0]
+  for(let i=0;i<30&&current().phase!=='正在核对 Git 状态';i++)await Promise.resolve()
+  assert.equal(current().phase,'正在核对 Git 状态')
+  assert.ok(send({kind:'stop',job}).accepted)
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  assert.equal(current().state,'stopped')
+  assert.ok(send({kind:'stop',job}).accepted)
+  assert.ok(send({kind:'control',job,action:'retry'}).accepted)
+  await t.waitFor(()=>assert.equal(send({kind:'list'}).view!.jobs.at(-1)!.state,'ended'),{timeout:4000})
+  assert.equal(calls,2)
+})
+
+test('B03 同回合已换执行尝试，旧调用不能结算新尝试或补写原生线程',async t=>{
+  let original!:AgentRun
+  const {start,manager,records,scopeId}=agentFixture(t,async run=>{
+    original=run
+    await run.ask({title:'等待确认',detail:'演练',options:['拒绝']})
+  })
+  const id=start('查询入口')
+  await t.waitFor(()=>assert.ok(original))
+  // 模拟另一执行者已领取同一编号。running 仍为 1，只有尝试号能区分。
+  records.db.prepare("UPDATE local_projects.jobs SET body=json_set(body,'$.attempt',?,'$.output','新尝试') WHERE id=?").run(randomUUID(),id)
+  const valid=original.valid()
+  original.sessionReady('过期会话')
+  await manager.close()
+  const job=new AgentQueue(records.db,scopeId).get(id).job
+  assert.equal(job.state,'running')
+  assert.equal(job.output,'新尝试')
+  assert.equal(valid,false)
+  assert.equal(records.db.prepare('SELECT 1 FROM local_projects.sessions WHERE session=?').get('过期会话'),undefined)
+})
+
+test('B03 重开后原执行者的回执无法覆盖失联回合或补记成功',async t=>{
+  let release!:()=>void
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  let original:AgentRun|undefined
+  const {manager,start,records,scopeId}=agentFixture(t,async run=>{
+    original=run
+    await gate
+    run.text('迟到的成功结果')
+  })
+  const id=start('查询入口','read')
+  await t.waitFor(()=>assert.ok(original))
+  const queue=new AgentQueue(records.db,scopeId)
+  queue.recover()
+  const valid=original!.valid()
+  release()
+  await manager.close()
+  const {job}=queue.get(id)
+  assert.equal(job.state,'interrupted')
+  assert.equal(job.hasTrace,true)
+  assert.equal(job.finished,undefined)
+  assert.equal(valid,false)
+  assert.doesNotMatch(job.output,/迟到/)
+})
+
+for(const reason of ['OUTCOME_UNKNOWN','取消中','旧版断线','终态无效'])test('B02 客户端失联不结算、不释放、不重跑 · '+reason,async t=>{
+  let calls=0
+  const cancel=reason==='取消中'
+  const {manager,project,start,send,records,scopeId}=agentFixture(t,async run=>{
+    calls++
+    if(cancel)await run.ask({title:'等待确认',detail:'演练',options:['拒绝']})
+    if(cancel)throw Object.assign(Error('未收到停止回执'),{code:'OUTCOME_UNKNOWN'})
+    if(reason==='旧版断线')throw Error('连接已断开，请核对已产生的改动。')
+    if(reason==='终态无效')throw Error('ACP 客户端未返回有效的结束标记。已保留部分回答。')
+    throw Error('OUTCOME_UNKNOWN')
+  })
+  const job=start('核对入口')
+  const view=()=>send({kind:'list'}).view!
+  if(cancel) {
+    await t.waitFor(()=>assert.equal(view().pendingApprovals,1))
+    assert.ok(send({kind:'control',job,action:'cancel'}).accepted)
+  }
+  await t.waitFor(()=>assert.notEqual(view().jobs[0].state,'running'))
+  const current=new AgentQueue(records.db,scopeId).get(job).job
+  assert.equal(current.state,'interrupted')
+  assert.equal(current.finished,undefined)
+  const trace=send({kind:'trace',job}).traces![0]
+  assert.equal(trace.finished,undefined)
+  assert.equal(trace.failed,undefined)
+  assert.match(current.error??'',/待核实/)
+  assert.equal(view().pendingApprovals,0)
+  assert.equal(manager.busy(project),true)
+  assert.equal(manager.running,1)
+  assert.ok(send({kind:'control',job,action:'retry'}).error)
+  assert.equal(calls,1)
+})
+
+test('B04 取消与暂停竞态只接受首次意图，撤下审批，迟到的答复不能改写结果',async t=>{
+  let signals=0,answer=''
+  const {manager,start,send}=agentFixture(t,async run=>{
+    run.signal.addEventListener('abort',()=>signals++)
+    answer=await run.ask({title:'等待确认',detail:'演练',options:['拒绝','允许一次']})
+    run.text('迟到的成功答复')
+  })
+  const job=start('核对入口')
+  const view=()=>send({kind:'list'}).view!
+  await t.waitFor(()=>assert.equal(view().pendingApprovals,1))
+  const approval=view().jobs[0].approvals[0].id
+  const cancel={kind:'control',job,action:'cancel'} as const
+  assert.ok(send(cancel).accepted)
+  assert.equal(view().pendingApprovals,0)
+  assert.ok(send(cancel).accepted)
+  assert.ok(send({kind:'control',job,action:'pause'}).error)
+  assert.ok(send({kind:'answer',job,approval,value:'允许一次'}).error)
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  assert.equal(signals,1)
+  assert.equal(answer,'拒绝')
+  assert.equal(view().jobs[0].state,'cancelled')
+  assert.doesNotMatch(view().jobs[0].output,/迟到/)
+  assert.ok(send(cancel).accepted)
+  assert.equal(view().total,1)
+})
+
+test('B03 同号启动和重试重放只查原回执，新请求不能重试旧轮',async t=>{
+  let calls=0
+  const {manager,project,records,send}=agentFixture(t,async run=>{
+    if(++calls===1)throw Error('模拟失败')
+    run.text('重试后的新结果')
+  })
+  const first=randomUUID(),retry=randomUUID()
+  const start={kind:'start',project,role:'auto',permission:'read',engine:'',fresh:false,worktree:false,review:false,test:false} as const
+  records.db.prepare('UPDATE chats SET body=? WHERE id=?').run('检查入口',records.locate().chatId)
+  const state=records.locate()
+  const accepted=manager.handle(state,start,first)
+  assert.ok(accepted.accepted,accepted.error)
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  assert.deepEqual(manager.handle(state,start,first),accepted)
+  assert.ok(manager.handle(state,{...start,permission:'edit'},first).error)
+  const again={kind:'control',job:first,action:'retry'} as const
+  const queued=manager.handle(records.locate(),again,retry)
+  assert.equal(queued.target,retry)
+  assert.deepEqual(manager.handle(records.locate(),again,retry),queued)
+  await t.waitFor(()=>assert.equal(send({kind:'list'}).view!.jobs.at(-1)!.state,'ended'),{timeout:4000})
+  assert.deepEqual(manager.handle(records.locate(),again,retry),queued)
+  assert.ok(send(again).error)
+  const view=send({kind:'list'}).view!
+  assert.equal(view.tasks![0].latest,retry)
+  assert.match(view.jobs.at(-1)!.output,/重试后的新结果/)
+  assert.equal(view.total,2)
+  assert.equal(calls,2)
+})
+
+test('B03 同一任务下一轮运行时丢弃旧阶段的线程、用量、正文和审批',async t=>{
+  const runs:AgentRun[]=[]
+  const {start,send,manager}=agentFixture(t,async run=>{
+    runs.push(run)
+    run.sessionReady('当前线程')
+    run.tokens(5)
+    run.text('核实完成')
+  })
+  const first=start('查询入口','read')
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  const old=runs.at(-1)!
+  assert.equal(old.valid(),false)
+  old.sessionReady('迟到线程')
+  old.tokens(999)
+  old.text('迟到正文')
+  old.diff('迟到差异')
+  assert.equal(await old.ask({title:'迟到申请',detail:'演练',options:['拒绝']}),'拒绝')
+  const previous=send({kind:'list'}).view!.jobs.find(job=>job.id===first)!
+  assert.equal(previous.tokens,5)
+  assert.doesNotMatch(previous.output+previous.diff,/迟到/)
+  start('继续查询入口','read')
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  assert.equal(runs.at(-1)!.session,'当前线程')
+})
+
+test('B02 运行中断重开仍占用，拒绝旧审批、重试、续发和验收，重复恢复不结算',async t=>{
+  let calls=0
+  const turn=async(run:AgentRun)=>{
+    calls++
+    await run.ask({title:'确认',detail:'等待',options:['拒绝']})
+  }
+  const {manager,project,records,send,start}=agentFixture(t,turn)
+  const id=start('核对入口')
+  await t.waitFor(()=>assert.equal(send({kind:'list'}).view!.pendingApprovals,1))
+  const approval=send({kind:'list'}).view!.jobs[0].approvals[0].id
+  // 模拟崩溃时留下的最后一次运行快照，不把夹具正常退出时的停止结果带入重开。
+  const saved=records.db.prepare('SELECT body FROM local_projects.jobs WHERE id=?').get(id)!
+  await manager.close()
+  records.db.prepare('UPDATE local_projects.jobs SET running=1,body=? WHERE id=?').run(saved.body,id)
+  for(let i=0;i<2;i++) {
+    const reopened=new AgentManager(records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),turn)
+    const request=(cmd:AgentCommand)=>reopened.handle(records.locate(),cmd,randomUUID())
+    try {
+      const view=request({kind:'list'}).view!
+      assert.equal(view.jobs[0].state,'interrupted')
+      assert.equal(view.jobs[0].finished,undefined)
+      assert.equal(view.pendingApprovals,0)
+      assert.ok(request({kind:'answer',job:id,approval,value:'拒绝'}).error)
+      assert.equal(reopened.busy(project),true)
+      assert.equal(view.running,1)
+      assert.deepEqual(view.busy,[project])
+      assert.match(request({kind:'control',job:id,action:'retry'}).error??'',/待核实/)
+      assert.ok(request({kind:'finish',project,taskId:id,latest:id,closed:true}).error)
+      records.db.prepare('UPDATE chats SET body=? WHERE id=?').run('继续',records.locate().chatId)
+      const result=request({kind:'start',project,role:'auto',permission:'ask',engine:'',review:false,test:false,fresh:false,worktree:false})
+      assert.match(result.error??'',/待核实/)
+      assert.equal(records.locate().draft.body,'继续')
+      assert.equal(request({kind:'list'}).view!.total,1)
+      assert.equal(calls,1)
+    } finally {await reopened.close()}
+  }
+})
+
 for(const size of [64000,256001])test('OnCue 总管分工不能截取合法前缀派发 · '+size,async t=>{
   let calls=0
   const {start,send,manager}=agentFixture(t,async run=>{
@@ -1459,6 +1694,12 @@ for(const scenario of ['暂停','重试','中断','旧记录','缺失路径','�
   }
   try {
     const reply=send({kind:'control',job,action:retry?'retry':'resume'})
+    if(scenario==='中断') {
+      assert.match(reply.error??'',/待核实/)
+      assert.equal(current(job).state,'interrupted')
+      assert.equal(calls.some(prompt=>prompt.includes('用户本轮明确授权的操作')),false)
+      return
+    }
     assert.ok(reply.accepted,reply.error)
     // 重启后的首轮领取由 1 秒定时器触发，等待覆盖首次轮询和异步执行。
     await t.waitFor(()=>assert.equal(current(reply.target??job).state,'ended'),{timeout:5000})
@@ -3432,6 +3673,15 @@ for(const mode of ['正常排队','failed','attention','interrupted','cancelled'
       } else assert.ok(send({kind:'answer',job:first,approval:row(first).approvals[0].id,value:'拒绝'}).accepted)
       const outcome=['attention','interrupted','cancelled','stopped','ended'].includes(mode)?mode:'failed'
       await t.waitFor(()=>assert.equal(row(first).state,outcome))
+      if(mode==='interrupted') {
+        assert.equal(row(second).state,'paused')
+        assert.equal(send({kind:'list'}).view!.tasks![0].status,'待核实')
+        assert.match(send({kind:'control',job:second,action:'resume'}).error??'',/待核实/)
+        assert.equal(queue.ready().length,0)
+        assert.equal(routes,1)
+        assert.deepEqual(deliveries,[])
+        return
+      }
       const settled=()=>t.waitFor(()=>assert.ok(['paused','ended'].includes(row(second).state)),{timeout:5000})
       await settled()
       if(mode!=='ended') {

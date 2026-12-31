@@ -954,7 +954,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           {currentTask?<><i className="repoDot" style={{background:projectTone(currentTask.project)}}/><strong title={currentTask.title}>{currentTitle.length>24?currentTitle.slice(0,24)+'…':currentTitle}</strong><span className="taskStatusTag">{currentTask.consultation?'咨询':currentTask.status}</span>
             {!active&&canSelectFiles(currentTask,currentJob)&&
               <button className="link" title="选择要提交的文件，保留当前草稿" onClick={()=>selectFiles(currentTask,currentJob)}>提交代码</button>}
-            {!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
+            {currentTask.status!=='待核实'&&!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
               if(await perform({kind:'finish',project:currentTask.project,taskId:currentTask.id,latest:currentTask.latest,closed:!currentTask.closed})) {
                 if(currentTask.closed)openTask(currentTask)
                 else openTask()
