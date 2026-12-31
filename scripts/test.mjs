@@ -3,6 +3,7 @@ import {spawnSync} from 'node:child_process'
 import electron from 'electron'
 import {localGitTool} from './file-tools.mjs'
 import {windowsWorkbench} from './live-build.mjs'
+import {createTestDirectory} from './test-directory.mjs'
 
 // 系统 Node 可能没有 SQLite，使用已安装的 Electron 同款运行时，不启动应用或打开用户目录。
 const suites=['local','input','admission','readonly','events','history','accept','delivery','send','task','memory','dispatch','taskSources','memoryInput','memoryStop','memoryRules','cardReceipts','quick','document','taskDesk','taskProof','taskTrial','versions','feedback','revision','review','exportFile','export']
@@ -51,11 +52,17 @@ if(process.platform==='win32'&&!groups[0]){
 const files=selected.map(name=>'dist/tests/'+name+'.cjs')
 // 版本对照测试只在新建的合成目录内运行，不触碰本机真实客户端。工作线程使用原始模块向临时目录复制测试对象。
 if (selected.includes('dualProject')) files.push('scripts/test-dual-tools.mjs')
-const result=spawnSync(electron,['--test','--test-concurrency=4','--test-reporter=spec',...files],{
-  env:{...process.env,Path:'',PATH:'',BANDI_TEST_GIT:git,BANDI_TEST_NODE:process.execPath,ELECTRON_RUN_AS_NODE:'1'},
-  stdio:report?'pipe':'inherit',encoding:'utf8'
-})
-process.exitCode=result.status??1
+const area=createTestDirectory('bandi-test-')
+let result
+try {
+  result=spawnSync(electron,['--test','--test-concurrency=4','--test-reporter=spec',...files],{
+    env:{...process.env,...area?.env,Path:'',PATH:'',BANDI_TEST_GIT:git,BANDI_TEST_NODE:process.execPath,ELECTRON_RUN_AS_NODE:'1'},
+    stdio:report?'pipe':'inherit',encoding:'utf8'
+  })
+  process.exitCode=result.status??1
+} finally {
+  area?.cleanup()
+}
 if(report){
   process.stdout.write(result.stdout??'')
   // 子进程失败或异常退出时仅反馈结果，不能用残缺输出覆盖上次完整记录。
