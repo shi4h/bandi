@@ -487,22 +487,32 @@ export class AgentManager {
    * 一小时内同目录的旧交付原话必须紧跟有改动的回合，且较早的卡已关闭。两个任务各自保留原编号与账本。 */
   private visibleTasks():AgentTask[] {
     const tasks=this.tasks()
+    const candidates=tasks.filter(task=>parseDeliveryRequest(task.title))
+    if(!candidates.length)return tasks
     const related=new Set<string>()
-    const byId=new Map(tasks.map(task=>[task.id,task]))
-    const pair=this.db.prepare(`SELECT json_extract(prior.body,'$.taskId') task FROM local_projects.jobs first
-      JOIN local_projects.jobs prior ON first.scope=prior.scope AND first.project=prior.project AND first.seq=prior.seq+1
-      WHERE first.scope=? AND first.id=? AND json_extract(first.body,'$.source')='user'
+    const positions=new Map(tasks.map((task,index)=>[task.id,index]))
+    const titles=Object.fromEntries(candidates.map(task=>[task.id,task.title]))
+    // CROSS JOIN 让 SQLite 从可见候选按唯一编号查原回合，避免先遍历整个范围的历史。
+    const rows=this.db.prepare(`SELECT first.id,json_extract(prior.body,'$.taskId') task
+      FROM json_each(?) candidate CROSS JOIN local_projects.jobs first ON first.id=candidate.key
+      JOIN local_projects.jobs prior ON first.scope=prior.scope AND first.project=prior.project AND prior.seq=first.seq-1
+      WHERE first.scope=? AND json_extract(first.body,'$.source')='user'
         AND json_extract(first.body,'$.origin')=json_extract(prior.body,'$.origin')
         AND json_extract(first.body,'$.authorizationRuleVersion')<4 AND json_extract(first.body,'$.plan')=1
-        AND json_extract(first.body,'$.question')=? AND json_extract(first.body,'$.cwd')=json_extract(prior.body,'$.cwd')
+        AND json_extract(first.body,'$.question')=candidate.value
+        AND json_extract(first.body,'$.cwd')=json_extract(prior.body,'$.cwd')
         AND (json_extract(prior.body,'$.added')>0 OR json_extract(prior.body,'$.removed')>0)
         AND json_extract(first.body,'$.created')-json_extract(prior.body,'$.finished') BETWEEN 0 AND 3600000`)
-    for(const task of tasks) {
-      if(!parseDeliveryRequest(task.title))continue
-      const row=pair.get(this.scope,task.id,task.title)
-      const previous=row&&byId.get(String(row.task))
-      if(!previous||previous===task||previous.project!==task.project||previous.tree!==task.tree)continue
-      const [current,old]=tasks.indexOf(previous)<tasks.indexOf(task)?[previous,task]:[task,previous]
+      .all(JSON.stringify(titles),this.scope)
+    const pairs=new Map(rows.map(row=>[String(row.id),String(row.task)]))
+    for(const [index,task] of tasks.entries()) {
+      const prior=pairs.get(task.id)
+      if(!prior)continue
+      const position=positions.get(prior)
+      if(position===undefined||position===index)continue
+      const previous=tasks[position]
+      if(previous.project!==task.project||previous.tree!==task.tree)continue
+      const [current,old]=position<index?[previous,task]:[task,previous]
       if(!old.closed||current.relatedTaskId||related.has(current.id)||related.has(old.id))continue
       related.add(old.id)
       current.relatedTaskId=old.id
