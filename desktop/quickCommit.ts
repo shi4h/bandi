@@ -139,7 +139,7 @@ async function verifyPreview(preview:GitPreview,repo:string,candidate:Candidate,
 
 /** 读取 repo（仓库相对名 string）下 candidate（Candidate）的分支与改动，taskFiles（Set<string>）为任务文件。
  * 返回仓库摘要的 Promise，无改动且无本任务待推送记录时返回 undefined。 */
-async function inspectRepo(repo:string,candidate:Candidate,taskFiles:Set<string>,preview:GitPreview,checkout:Checkout):Promise<GitRepoSummary|undefined> {
+async function inspectRepo(repo:string,candidate:Candidate,preview:GitPreview,checkout:Checkout,taskFiles?:Set<string>):Promise<GitRepoSummary|undefined> {
   const rootPath=checkedRoot(candidate)
   const rawStatus=await git(candidate,['status','--porcelain=v1','-z','--no-renames','-uall'],true)
   const entriesList=rawStatus.split('\0').filter(Boolean)
@@ -165,7 +165,7 @@ async function inspectRepo(repo:string,candidate:Candidate,taskFiles:Set<string>
     const staged=x!==' '&&x!=='?'
     const scratch=path.startsWith('.scratch/')||path.includes('/.scratch/')
     const normalized=repo==='.'?path:`${repo}/${path}`
-    const fromTask=taskFiles.has(normalized)
+    const fromTask=!!taskFiles?.has(normalized)
     const stat=stats.get(path)
     files.push({repo,path,status,added:stat?.added,removed:stat?.removed,fromTask,scratch,staged})
   }
@@ -185,15 +185,12 @@ async function inspectRepo(repo:string,candidate:Candidate,taskFiles:Set<string>
     if(Number.isFinite(a))ahead=a
     if(Number.isFinite(b))behind=b
   }
-  // 推送失败后工作区可能已干净。只有当前任务涉及的提交才在该任务下提示。
-  const pending=ahead===1&&!conflicts&&branch!=='HEAD'?await pendingCommit(candidate):undefined
+  // 文件名只用于预选。仅推送必须有本任务核验过的完整提交号、检出身份和非空路径清单。
   const receipt=preview.journal.receipts.get(repo)
-  // 本回合一旦有回执，必须吻合同一检出与完整提交号。旧记录才沿用原有任务文件核对。
-  const owned=receipt
-    ?receipt.identity===checkout.identity&&!receipt.result.pushed&&receipt.result.commit===pending?.head&&
-      pending.paths.length===receipt.paths.length&&pending.paths.every(path=>receipt.paths.includes(path))
-    :pending?.paths.every(path=>taskFiles.has(repo==='.'?path:repo+'/'+path))
-  const pendingPush=owned?pending:undefined
+  const pending=ahead===1&&!conflicts&&receipt?.identity===checkout.identity&&!receipt.result.pushed&&
+    receipt.result.commit===checkout.head&&receipt.paths.length?await pendingCommit(candidate):undefined
+  const pendingPush=pending&&receipt&&pending.head===receipt.result.commit&&pending.paths.length===receipt.paths.length&&
+    pending.paths.every(path=>receipt.paths.includes(path))?pending:undefined
   if(!files.length&&!conflicts&&!pendingPush)return undefined
   return {repo,branch,upstream:upstream||undefined,ahead,behind,conflicts,files,pendingPush}
 }
@@ -204,7 +201,7 @@ export async function inspectTaskGit(root:Candidate,taskFiles:Set<string>,contex
   const preview:GitPreview={id:randomUUID(),repos:new Map(),...context}
   const summaries=(await Promise.all(discoverGitRepos(root).map(async({repo,candidate})=>{
     const checkout=await checkoutVersion(candidate,context.main,context.home)
-    const summary=await inspectRepo(repo,candidate,taskFiles,preview,checkout)
+    const summary=await inspectRepo(repo,candidate,preview,checkout,taskFiles)
     if(!summary)return
     if(summary.branch!==checkout.branch)throw Error(stale)
     const versions=await fileVersions(candidate,summary.files.map(file=>file.path))
@@ -259,12 +256,12 @@ async function pushCommit(candidate:Candidate,row:GitCommitRepoResult,preview:Gi
 }
 
 /** 对 root（已授权 Candidate）复核 cmd（gitPush 意图）中的仓库、跟踪分支和提交号。
- * taskFiles（Set<string>）为宿主确认的任务路径，preview（GitPreview）由宿主保留。返回 Promise<GitCommitResult>。 */
-export async function pushExistingCommit(root:Candidate,cmd:Extract<AgentCommand,{kind:'gitPush'}>,taskFiles:Set<string>,preview:GitPreview):Promise<GitCommitResult> {
+ * preview（GitPreview）由宿主保留。返回 Promise<GitCommitResult>。 */
+export async function pushExistingCommit(root:Candidate,cmd:Extract<AgentCommand,{kind:'gitPush'}>,preview:GitPreview):Promise<GitCommitResult> {
   const candidate=discoverGitRepos(root).find(item=>item.repo===cmd.repo)?.candidate
   if(!candidate)throw Error('仓库已变化，请重新扫描。')
   const checkout=await verifyPreview(preview,cmd.repo,candidate,[])
-  const current=await inspectRepo(cmd.repo,candidate,taskFiles,preview,checkout)
+  const current=await inspectRepo(cmd.repo,candidate,preview,checkout)
   if(current?.pendingPush?.head!==cmd.head||current.upstream!==cmd.upstream||current.branch!==cmd.branch)
     throw Error('待推送提交、上游或冲突状态已变化，请重新扫描。')
   const row={repo:cmd.repo,branch:cmd.branch,commit:cmd.head,files:current.pendingPush.paths.length,pushed:false}

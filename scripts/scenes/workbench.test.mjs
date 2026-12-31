@@ -1262,6 +1262,10 @@ test('快捷提交 · 已提交但未推送时可核对文件并仅推送同一�
   assert.deepEqual(await lastCommand(),{kind:'gitPush',preview:'scan1',project:'proj',taskId:'task0',tree:undefined,
     repo:'agent',branch:'dev',upstream:'origin/dev',head:'a'.repeat(40)})
   await dialog.getByText(/已推送至远端/).waitFor()
+  assert.equal(await page.getByLabel('草稿').inputValue(),'提交并推送代码')
+  assert.match(await dialog.innerText(),/second[\s\S]*提交失败/)
+  assert.equal(await dialog.getByRole('button',{name:'完成',exact:true}).count(),0)
+  await dialog.getByRole('button',{name:'重新扫描待处理仓库'}).waitFor()
 })
 
 test('快照重叠 · 旧卡与任务栏直接打开当前文件清单，不重跑原预检',async()=>{

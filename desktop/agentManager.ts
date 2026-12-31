@@ -312,7 +312,8 @@ export class AgentManager {
 
   /** 核对 id（项目聊天 UUID）是否有任务持有目录或引用，返回 boolean。 */
   busy(id:string) {
-    return this.queue.pending(id)||[...this.active.values()].some(item=>item.job.project===id||item.reference?.project===id)
+    return this.queue.pending(id)||[...this.deliveries.keys()].some(root=>root.project===id)||
+      [...this.active.values()].some(item=>item.job.project===id||item.reference?.project===id)
   }
 
   /** 项目移除或权限档位变化时清理 project（项目 UUID）下所有临时文件与测试命令许可，重新导入需重新确认。 */
@@ -638,19 +639,20 @@ export class AgentManager {
     return {audit}
   }
 
-  private readonly deliveries=new Map<Candidate,Promise<unknown>>()
+  private readonly deliveries=new Map<Candidate&{project:string},Promise<unknown>>()
   private gitPreview?:GitPreview&{task:string}
 
   private deliveryTask(cmd:Extract<AgentCommand,{kind:'gitInspect'|'gitCommit'|'gitPush'}>) {
-    const row=this.db.prepare(`SELECT t.closed,j.id,j.running,t.state FROM local_projects.agent_tasks t
+    const row=this.db.prepare(`SELECT t.closed,j.id,j.running,t.state,c.revision FROM local_projects.agent_tasks t
+      JOIN chats c ON c.scope=t.scope AND c.id=t.project
       JOIN local_projects.jobs j ON j.seq=t.latest AND j.scope=t.scope AND j.project=t.project
       WHERE t.scope=? AND t.project=? AND t.id=? AND t.tree=?`).get(this.scope,cmd.project,cmd.taskId,cmd.tree??'')
     if(!row||row.running||this.queue.pending(cmd.project,cmd.taskId))throw Error('任务或工作树已变化，请重新扫描。')
-    return {job:String(row.id),version:digest(JSON.stringify([cmd.project,cmd.taskId,cmd.tree,row.id,row.closed,row.state]))}
+    return {job:String(row.id),version:digest(JSON.stringify([cmd.project,cmd.taskId,cmd.tree,row.id,row.closed,row.state,row.revision]))}
   }
 
-  /** 按 cmd（gitInspect 或 gitPush 意图）的项目、工作树与任务，从本机历史返回任务路径集合与建议说明。 */
-  private gitTask(cmd:Extract<AgentCommand,{kind:'gitInspect'|'gitPush'}>) {
+  /** 按 cmd（gitInspect 意图）的项目、工作树与任务，从本机历史返回任务路径集合与建议说明。 */
+  private gitTask(cmd:Extract<AgentCommand,{kind:'gitInspect'}>) {
     const taskFiles=new Set<string>()
     let suggestedMessage:string|undefined
     if(cmd.taskId) {
@@ -702,13 +704,14 @@ export class AgentManager {
     const preview=this.gitPreview
     if(!preview||preview.id!==cmd.preview||preview.task!==this.deliveryTask(cmd).version)throw Error('任务或工作树已变化，请重新扫描。')
     const operation=cmd.kind==='gitPush'
-      ?pushExistingCommit(root,cmd,this.gitTask(cmd).taskFiles,preview)
+      ?pushExistingCommit(root,cmd,preview)
       :executeQuickCommit(root,cmd,preview)
-    this.deliveries.set(root,operation)
+    const checkout={...root,project:cmd.project}
+    this.deliveries.set(checkout,operation)
     try {
       return {accepted:true,gitCommit:await operation}
     } finally {
-      this.deliveries.delete(root)
+      this.deliveries.delete(checkout)
       this.emitChange()
     }
   }
