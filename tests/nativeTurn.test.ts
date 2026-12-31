@@ -20,7 +20,7 @@ import {controls,open,publish,ref,reopen} from './nativeQueueFixture'
 type Engine='Antigravity'|'Codex'
 
 /** 只替换客户端发现和进程。每次启动独占一对流，没有进程号，握手、请求号和回调仍由产品解析。 */
-function peer(engine:Engine,cwd:string){
+function peer(engine:Engine,cwd:string,autoStart:boolean){
   const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()})
   child.stdin.on('close',()=>child.emit('close'))
   const codex=engine==='Codex'
@@ -35,7 +35,7 @@ function peer(engine:Engine,cwd:string){
       cwd,model:params.model,approvalPolicy:params.approvalPolicy,sandbox:{type:'readOnly',networkAccess:false}})
     if(method==='turn/start'){
       prompts.push(id)
-      result({turn:{id:'turn'}})
+      if(autoStart)result({turn:{id:'turn'}})
     }
     if(method==='session/new')result({sessionId:'offline'})
     if(method==='session/set_model')result({})
@@ -54,14 +54,14 @@ function peer(engine:Engine,cwd:string){
   return {engine,child,prompts,stops,send,update,text,end}
 }
 
-function fixture(t:TestContext){
+function fixture(t:TestContext,autoStart=true){
   const root=mkdtempSync(join(tmpdir(),'bandi-turn-'))
   const {db}=open(root),peers:ReturnType<typeof peer>[]=[]
   const file=(engine:string)=>join(root,engine+'.exe')
   t.mock.method(cp,'spawn',(path:string,_args:string[],options:cp.SpawnOptions)=>{
     const engine=path===file('Codex')?'Codex':'Antigravity'
     assert.equal(path,file(engine))
-    const port=peer(engine,String(options.cwd))
+    const port=peer(engine,String(options.cwd),autoStart)
     peers.push(port)
     return port.child
   })
@@ -112,7 +112,7 @@ function fixture(t:TestContext){
 /** 从原尝试同时读投递、运行、占位和封存，避免仅凭页面文案判断是否结算。 */
 function attempt(db:DatabaseSync,taskId:string){
   const rows=db.prepare(`SELECT a.id,a.state,a.startedAt,a.endedAt,c.state AS meter,n.state AS log,n.submitted_at,n.started_at,
-    n.ended_at,n.receipt,p.result FROM queue_attempts a JOIN queue_calls c ON a.id=c.attemptId
+    n.ended_at,n.receipt,n.answer,n.first_at,p.result FROM queue_attempts a JOIN queue_calls c ON a.id=c.attemptId
     JOIN native_run_log n ON a.id=n.attempt_id JOIN native_queue_claims p ON a.id=p.attemptId WHERE n.task_id=?`).all(taskId)
   assert.equal(rows.length,1)
   assert.ok(rows[0].submitted_at)
@@ -219,6 +219,79 @@ function settled(db:DatabaseSync,taskId:string,state:'done'|'failed'|'stopped'){
   }
   return entry
 }
+
+/** 一次写入多行，让真实 readline 连续处理应答和通知，中间没有事件循环让步。 */
+async function codexBlock(t:TestContext){
+  const {db,begin,send}=fixture(t,false)
+  const {port,taskId}=await begin('Codex')
+  const ack={id:port.prompts[0],result:{turn:{id:'turn'}}}
+  const started={method:'turn/started',params:{threadId:'thread',turn:{id:'turn'}}}
+  const end=(status:string,id='turn')=>({method:'turn/completed',params:{threadId:'thread',turn:{id,status}}})
+  const message=(text:unknown)=>({method:'item/completed',params:{threadId:'thread',turnId:'turn',
+    item:{type:'agentMessage',id:'item',text}}})
+  async function write(...frames:object[]){
+    port.child.stdout.write(frames.map(frame=>JSON.stringify(frame)).join('\n')+'\n')
+    await tick()
+  }
+  return {db,taskId,port,send,ack,started,end,message,write}
+}
+
+test('T12 Codex 启动应答紧接同号失败，无单独开始通知也只结一次',async t=>{
+  const {db,taskId,send,ack,end,write}=await codexBlock(t)
+  await write(ack,end('failed'))
+  settled(db,taskId,'failed')
+  assert.equal(send({kind:'list'}).view.occupied,0)
+})
+
+test('T12 Codex 同块中错号终态不抢占随后同号的正常正文和完成',async t=>{
+  const {db,taskId,ack,end,message,write}=await codexBlock(t)
+  await write(ack,end('failed','other'),message('已完成'),end('completed'))
+  assert.equal(settled(db,taskId,'done').answer,'已完成')
+})
+
+test('T12 Codex 开始通知和错号应答均不能授权提前到达的正文及终态',async t=>{
+  const {db,taskId,port,ack,started,end,message,write}=await codexBlock(t)
+  await write(started,{...ack,id:ack.id+1},message('过早'),end('completed'),ack)
+  const current=attempt(db,taskId)
+  assert.equal(current.state,'running')
+  assert.equal(current.first_at,null)
+  assert.equal(current.answer,'')
+  port.end('failed')
+  await tick()
+  settled(db,taskId,'failed')
+})
+
+test('T12 Codex 启动应答与开始通知冲突，同块终态不能确认启动或结算',async t=>{
+  const {db,taskId,ack,started,end,write}=await codexBlock(t)
+  await write(started,{id:ack.id,result:{turn:{id:'other'}}},end('failed','other'))
+  pending(db,taskId,false)
+})
+
+test('T12 Codex 数组正文不能凭完成终态写入首响或签收成果',async t=>{
+  const {db,taskId,ack,message,end,write}=await codexBlock(t)
+  await write(ack)
+  await write(message(['冒充正文']),end('completed'))
+  const entry=settled(db,taskId,'failed')
+  assert.equal(entry.answer,'')
+  assert.equal(entry.first_at,null)
+})
+
+test('T12 Codex 数组正文后断线，保留已启动占用且无首响',async t=>{
+  const {db,taskId,port,ack,message,write}=await codexBlock(t)
+  await write(ack,message(['冒充正文']))
+  port.child.stdout.end()
+  await tick()
+  pending(db,taskId,true)
+  assert.equal(attempt(db,taskId).first_at,null)
+})
+
+for(const malformed of [false,true])test('T12 Codex 已有增量，末条正文'+(malformed?'类型错误不可完成':'省略时沿用同号文本'),async t=>{
+  const {db,taskId,ack,message,end,write}=await codexBlock(t)
+  await write(ack)
+  await write({method:'item/agentMessage/delta',params:{threadId:'thread',turnId:'turn',itemId:'item',delta:'原始增量'}},
+    message(malformed?['冒充正文']:undefined),end('completed'))
+  assert.equal(settled(db,taskId,malformed?'failed':'done').answer,'原始增量')
+})
 
 for(const engine of ['Antigravity','Codex'] as const){
   const success=engine==='Codex'?'completed':'end_turn'

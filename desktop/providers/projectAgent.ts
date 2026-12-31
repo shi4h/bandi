@@ -83,6 +83,8 @@ async function codexApproval(run:AgentRun,method:string,p:Payload,file?:Step) {
  * Windows 每轮只取当前临时线程；仅在收到停止指令时查询该线程在途状态，终止后等待子进程退出。 */
 async function codexTurn(run:AgentRun) {
   let session='',turn='',body='',lastMessage='',streamed='',started=false
+  const compact=run.prompt.trim()==='/compact'
+  let malformedText=false
   let owner:{id:string;cwd:string;modelProvider:string}|undefined
   let tokenBaseline:number|undefined
   let failureReason='Codex 回合未完成，请核实模型和执行记录。'
@@ -107,7 +109,10 @@ async function codexTurn(run:AgentRun) {
       if(turn&&turn!==current)throw Error('Codex 回合不匹配。')
       turn=current
     }
+    // 开始通知可能先于应答。正式回合只在本次 turn/start 应答核准后接收正文和终态。
+    const confirmed=compact||started
     if(method==='turn/completed') {
+      if(!confirmed)return
       const ended=record.parse(p.turn)
       if(!turn||ended.id!==turn)return
       // 原始错误可能包含请求头或服务器地址，仅按协议错误类型给出可操作的说明。
@@ -147,6 +152,7 @@ async function codexTurn(run:AgentRun) {
       }
     }
     if(method==='item/agentMessage/delta'&&typeof p.delta==='string') {
+      if(!confirmed)return
       const id=key.parse(p.itemId)
       const text=(partial.get(id)??'')+p.delta
       if(text.length>256000)throw Error()
@@ -163,8 +169,15 @@ async function codexTurn(run:AgentRun) {
     if(method==='item/started'||method==='item/completed') {
       const item=record.parse(p.item),done=method==='item/completed'
       if(done&&item.type==='agentMessage') {
-        lastMessage=String(item.text??partial.get(String(item.id))??'')
-        partial.delete(String(item.id))
+        if(!confirmed)return
+        // 缺省正文可沿用同号增量。类型错误时保留已见片段，继续等原终态核算调用。
+        if(item.text!==undefined&&typeof item.text!=='string'){
+          malformedText=true
+          return
+        }
+        const id=key.parse(item.id)
+        lastMessage=item.text??partial.get(id)??''
+        partial.delete(id)
         body+=lastMessage+'\n\n'
         streamed=''
         run.text(body.trimEnd())
@@ -225,19 +238,20 @@ async function codexTurn(run:AgentRun) {
     // 临时会话不能写作可续接会话。只在原支持持久化的 Mac 工作台保留客户端签发的标识。
     if(!windows)run.sessionReady(session)
     else owner={id:session,cwd:String(opened.cwd),modelProvider:String(opened.modelProvider)}
-    if(run.prompt.trim()==='/compact') {
+    if(compact) {
       await rpc.call('thread/compact/start',{threadId:session})
     } else {
       // 请求可能已经送出而响应管道丢失。将投递边界与收到原回合号分开，防止把未知当成确定未发。
       run.submitted?.()
-      const result=await rpc.call('turn/start',{threadId:session,input:input(run.prompt),approvalPolicy,approvalsReviewer:'user',
+      await rpc.call('turn/start',{threadId:session,input:input(run.prompt),approvalPolicy,approvalsReviewer:'user',
         sandboxPolicy:edit?{type:'workspaceWrite',writableRoots:[run.cwd],networkAccess:false}:
-          {type:'readOnly',networkAccess:false}})
-      const id=key.parse(record.parse(result.turn).id)
-      if(turn&&turn!==id)throw Error('Codex 回合不匹配。')
-      turn=id
-      started=true
-      run.started?.()
+          {type:'readOnly',networkAccess:false}},result=>{
+        const id=key.parse(record.parse(result.turn).id)
+        if(turn&&turn!==id)throw Error('Codex 回合不匹配。')
+        turn=id
+        started=true
+        run.started?.()
+      })
       clearTimeout(setup)
       run.steer=async text=>{
         if(!run.valid()||!started)throw Error('回合已结束')
@@ -252,10 +266,11 @@ async function codexTurn(run:AgentRun) {
     if(run.signal.aborted)run.receipt?.({end:stopResult('Codex',status)})
     started=false
     if(status!=='completed')throw Error(failureReason)
+    if(malformedText)throw Error('Codex 回答正文格式无效。')
     decisions?.verify()
     // 空回报不构成工作成果。旧的占位提示只能用于个人界面，不能写进任务验收正文。
     if(!lastMessage&&!streamed&&!run.textOnly&&!run.patchOnly)
-      run.text(run.prompt.trim()==='/compact'?'上下文已压缩。':'回合结束，请查看工具结果。')
+      run.text(compact?'上下文已压缩。':'回合结束，请查看工具结果。')
   } finally {
     run.steer=undefined
     clearTimeout(setup)
