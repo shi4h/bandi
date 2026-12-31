@@ -9,7 +9,7 @@ import {flowCandidates,flowPrompt,flowProposal,stepRoot,workspaceVersion} from '
 import {flowBinding,type FlowStep} from '../shared/ownerFlow'
 import {confirmedLocalCommit} from '../shared/deliveryEvidence'
 import {approvalText,cardTitle,matchingProposal,personalRequest,projectIntent,proposalInstructions,repairRequest} from './proposal'
-import {agentPolicy,agentRoles,allowTaskCommands,allowTaskFiles,dispatchRoles,defaultPolicy,folderRequest,resolveRole,turnChoice,type TurnChoice,type AgentCommand,type AgentPolicy,type AgentReply,
+import {agentPolicy,agentRoles,allowTaskFiles,dispatchRoles,defaultPolicy,folderRequest,resolveRole,turnChoice,type TurnChoice,type AgentCommand,type AgentPolicy,type AgentReply,
   historyText,type CallTrace,mentionsProject,proposalBody,type ProposalRecord,
   newTaskBody,taskTitle,verificationStepPrefix,type AgentTask,type AgentStart,type AgentView,type Assignment,type ProjectSummary,type Job,type Step} from '../shared/agent'
 import type {CliEngine} from '../shared/local'
@@ -108,7 +108,6 @@ export class AgentManager {
   private readonly active=new Map<string,Active>()
   // 仅在本次工作台进程中有效。主会话按任务，独立项目页按回合，审批编号用来拒绝迟到的撤销。
   private readonly fileGrants=new Map<string,{project:string;tree?:string;identity:string;approval:string}>()
-  private readonly commandGrants=new Map<string,{phase:string;project:string;tree?:string;identity:string;approval:string;version:string}>()
   private readonly timer:ReturnType<typeof setInterval>
   private readonly scope:string
   private readonly db:Records['db']
@@ -315,10 +314,9 @@ export class AgentManager {
     return this.queue.pending(id)||[...this.active.values()].some(item=>item.job.project===id||item.reference?.project===id)
   }
 
-  /** 项目移除或权限档位变化时清理 project（项目 UUID）下所有临时文件与测试命令许可，重新导入需重新确认。 */
+  /** 项目移除或权限档位变化时清理 project（项目 UUID）下所有临时文件许可，重新导入需重新确认。 */
   clearFileGrants(project:string) {
     for(const [task,grant] of this.fileGrants)if(grant.project===project)this.fileGrants.delete(task)
-    for(const [task,grant] of this.commandGrants)if(grant.project===project)this.commandGrants.delete(task)
   }
 
   /** 返回 id（项目聊天 UUID）对应的偏好及下一次定时执行时间。 */
@@ -571,21 +569,15 @@ export class AgentManager {
     }catch { /* 项目离线时仍允许查看任务和修改定时设置。 */ }
     // 每个任务只在最近可见回合显示一次撤销入口。与历史步骤分开投影，避免旧记录恢复许可。
     const fileGrants:Record<string,string>={}
-    const commandGrants:Record<string,string>={}
-    const shown=new Set<string>(),shownCmd=new Set<string>()
+    const shown=new Set<string>()
     for(const job of jobs) {
       const task=job.taskId??job.id,grant=this.fileGrants.get(task)
       if(grant&&!shown.has(task)&&grant.project===job.project&&grant.tree===job.tree) {
         fileGrants[job.id]=grant.approval
         shown.add(task)
       }
-      const cGrant=this.commandGrants.get(task)
-      if(cGrant&&!shownCmd.has(task)&&cGrant.project===job.project&&cGrant.tree===job.tree) {
-        commandGrants[job.id]=cGrant.approval
-        shownCmd.add(task)
-      }
     }
-    return {jobs:jobs.reverse(),fileGrants,commandGrants,project,taskId:cmd.taskId,tasks:cmd.before?undefined:tasks?.filter(task=>!task.consultation),
+    return {jobs:jobs.reverse(),fileGrants,project,taskId:cmd.taskId,tasks:cmd.before?undefined:tasks?.filter(task=>!task.consultation),
       conversations:cmd.before?undefined:tasks?.filter(task=>task.consultation),
       // 聚焦视图只返回当前任务的正文。总览仍需按所有可见回合尚未答复的请求编号计数。
       pendingApprovals:running.reduce((total,item)=>total+(item.job.manager?0:item.answers.size),0),
@@ -750,14 +742,6 @@ export class AgentManager {
         this.emitChange()
         return {accepted:true}
       }
-      if(cmd.kind==='revokeCommandGrant') {
-        const grant=this.commandGrants.get(cmd.task)
-        if(grant?.approval!==cmd.approval)throw Error('命令许可已变化，请刷新。')
-        this.root(state,grant.project)
-        this.commandGrants.delete(cmd.task)
-        this.emitChange()
-        return {accepted:true}
-      }
       if(cmd.kind==='proposal')return this.decide(state,cmd,requestId)
       if(cmd.kind==='forget') {
         this.root(state,cmd.project)
@@ -776,7 +760,6 @@ export class AgentManager {
           .run(Number(cmd.closed),this.scope,cmd.project,cmd.taskId,this.scope,cmd.project,cmd.latest)
         if(!result.changes)throw Error('任务正在执行或已有新进展，请刷新后重试。')
         this.fileGrants.delete(cmd.taskId)
-        this.commandGrants.delete(cmd.taskId)
         return {accepted:true}
       }
       if(cmd.kind==='start') {
@@ -1778,55 +1761,44 @@ export class AgentManager {
             return item.run===run&&run.valid()&&checkFiles()&&this.options(job.project).policy.permission!=='read'
           } catch {return false}
         }
-        /** 逐次同意和复用都要在答复时复验同一阶段、执行目录和脚本版本。 */
+        /** 单次同意前复验同一阶段、执行目录和脚本版本。 */
         const commandCurrent=()=>{
           if(!checkCommand||request.input||permission==='read')return false
           try {
             return item.run===run&&run.valid()&&this.options(job.project).policy.permission!=='read'&&checkCommand.current()
           } catch {return false}
         }
-        const eligible=canRemember()
+        const eligible=!checkCommand&&canRemember()
         const grant=this.fileGrants.get(task)
         if(eligible&&grant?.project===job.project&&grant.tree===job.tree&&grant.identity===root.identity) {
           appendStep(job,{id:randomUUID(),source:'approval',title:'文件修改 · 按已授权范围自动允许',state:'done'})
           item.dirty=true
           return resolve('允许一次')
         }
-        const eligibleCmd=!eligible&&checkCommand?.reuseKey&&client.engine==='Codex'&&!job.manager&&!item.delivering&&
-          role!=='lead'&&commandCurrent()?checkCommand.reuseKey:undefined
-        const cmdGrant=this.commandGrants.get(task)
-        if(eligibleCmd&&cmdGrant?.phase===phaseId&&cmdGrant.version===eligibleCmd&&cmdGrant.project===job.project&&
-          cmdGrant.tree===job.tree&&cmdGrant.identity===root.identity) {
-          appendStep(job,{id:randomUUID(),source:'approval',title:'同目录只读查询 · 按本轮许可自动允许',state:'done'})
-          item.dirty=true
-          return resolve('允许一次')
-        }
         const id=randomUUID()
-        const options=eligible?[...request.options,allowTaskFiles]:eligibleCmd?[...request.options,allowTaskCommands]:request.options
+        const options=eligible?[...request.options,allowTaskFiles]:request.options
         pauseClock(parent)
         parent.approvals.push({...request,id,options,
           fileScope:eligible?(job.taskId?'task':'turn'):undefined,
-          commandScope:eligibleCmd?'turn':undefined,
+          command:checkCommand?true:undefined,
           detail:display(request.detail,50000)})
         this.notify?.({job:job.id,phase:'待确认'})
         this.emitChange()
         // 父回合负责接收界面答复，子阶段同时登记自己的待答项，异常退出时只释放本阶段的申请。
         item.answers.set(id,answer=>{
           const rememberFile=eligible&&answer===allowTaskFiles
-          const rememberCmd=eligibleCmd&&answer===allowTaskCommands
           // 审批等待期间可能替换补丁、命令、目录或客户端。核验失败保留逐次确认模式。
           const expired=(rememberFile&&!canRemember())||
-            (!!checkCommand&&(rememberCmd||answer==='允许一次')&&!commandCurrent())
+            (!!checkCommand&&answer==='允许一次'&&!commandCurrent())
           if(expired)answer='拒绝'
           else if(rememberFile)this.fileGrants.set(task,{project:job.project,tree:job.tree,identity:root.identity,approval:id})
-          else if(rememberCmd)this.commandGrants.set(task,{phase:phaseId,version:eligibleCmd,project:job.project,tree:job.tree,identity:root.identity,approval:id})
           owner.answers.delete(id)
           item.answers.delete(id)
           parent.approvals=parent.approvals.filter(a=>a.id!==id)
           if(!parent.approvals.length&&!stop.signal.aborted)parent.runningSince=Date.now()
           item.dirty=true
           appendStep(parent,{id,source:request.input?'answer':'approval',title:request.input?'补充信息':'操作许可 · '+answer,state:'done'})
-          resolve((rememberFile||rememberCmd)&&!expired?'允许一次':answer)
+          resolve(rememberFile&&!expired?'允许一次':answer)
           if(expired)throw Error(rememberFile?'文件申请已变化，已拒绝本次修改。':'命令申请已变化，已拒绝本次执行。')
         })
         if(item.parent)owner.answers.set(id,item.answers.get(id)!)
@@ -1880,8 +1852,6 @@ export class AgentManager {
       job.activity=undefined
       this.db.prepare('UPDATE local_projects.agent_traces SET body=? WHERE job=? AND id=?').run(JSON.stringify(trace),job.id,phaseId)
       item.run=undefined
-      const grantKey=job.taskId??job.id
-      if(this.commandGrants.get(grantKey)?.phase===phaseId)this.commandGrants.delete(grantKey)
       for(const reply of item.answers.values())reply('拒绝')
       for(const step of job.steps)if(step.state==='active')step.state='pending'
       item.dirty=true
@@ -2691,7 +2661,6 @@ export class AgentManager {
       this.active.delete(job.id)
       if(!job.taskId||outcome==='failed'||item.stop.signal.aborted) {
         this.fileGrants.delete(job.taskId??job.id)
-        this.commandGrants.delete(job.taskId??job.id)
       }
       this.totals.clear()
       if(!compact&&outcome==='ended'&&!job.manager&&!job.proposal&&!cmd.reference&&!item.stop.signal.aborted) {
@@ -2709,7 +2678,6 @@ export class AgentManager {
   /** 停止 item（当前任务），废弃全部待批许可并通知对应原生进程。 */
   private stop(item:Active) {
     this.fileGrants.delete(item.job.taskId??item.job.id)
-    this.commandGrants.delete(item.job.taskId??item.job.id)
     item.stop.abort()
     for(const reply of item.answers.values())reply('拒绝')
   }
