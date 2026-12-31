@@ -25,7 +25,7 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
   mkdirSync(cwd)
   const peers:ReturnType<typeof peer>[]=[]
   const probe=t.mock.method(cp,'spawn',(file:string,_args:string[],options:{cwd:string})=>{
-    assert.equal(file,'fixture')
+    assert.equal(file,join(dir,'fixture.exe'))
     assert.ok(options.cwd===cwd||options.cwd===join(dir,'OnCue'))
     const port=peer(engine,options.cwd,mode)
     peers.push(port)
@@ -38,7 +38,7 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
     const {scopeId,botId}=records.identity()
     const projects=records.projects=new LocalProjects(records.db,dir)
     const project=projectId??projects.add(scopeId,botId,cwd)
-    const manager=records.agents=new AgentManager(records,name=>({engine:name,file:'fixture',env:{},version:'1.0',current:()=>true}))
+    const manager=records.agents=new AgentManager(records,name=>({engine:name,file:join(dir,'fixture.exe'),env:{},version:'1.0',current:()=>true}))
     const channel=new Channel(records)
     const binding={scopeId,chatId:records.locate().chatId,viewId:randomUUID()}
     const view=()=>({...binding,revision:records.locate().revision,requestId:randomUUID()})

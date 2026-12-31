@@ -1,8 +1,7 @@
-import {spawn,type ChildProcess} from 'node:child_process'
-import {isAbsolute,join} from 'node:path'
 import {createInterface} from 'node:readline'
 import {z} from 'zod'
 import type {Client} from './cliSession'
+import {startCli} from './cliProcess'
 
 export type Payload=Record<string,unknown>
 const envelope=z.object({jsonrpc:z.literal('2.0').optional(),id:z.union([z.int(),z.string().min(1)]).optional(),method:z.string().min(1).optional(),
@@ -30,35 +29,12 @@ export function rpcFailure(error:unknown):Error {
   return Error('客户端拒绝请求，请核对登录、模型、权限或新建会话。')
 }
 
-/** 回收尚未退出的 Windows child 及其子树。system 是检测时固定的系统目录，仅按本次子进程号操作，不匹配同名客户端。 */
-async function stopWindows(child:ChildProcess,system:string|undefined) {
-  if(!child.pid||!Number.isSafeInteger(child.pid)||child.pid<=0||child.exitCode!==null||child.signalCode!==null)return
-  try {
-    // 多路回报收尾时，同步等待系统工具会阻塞其他回执和卡片刷新。仍在本次原管道打开且活跃时立即启动一次，
-    // 保持原句柄到系统工具退出，期间不再写入，不延迟重试进程号。其他任务无需等待此处的系统调用。
-    if(system&&isAbsolute(system)&&system.toLowerCase()===process.env.SystemRoot?.toLowerCase()) {
-      const tool=spawn(join(system,'System32','taskkill.exe'),['/PID',String(child.pid),'/T','/F'],{
-        windowsHide:true,shell:false,stdio:'ignore',timeout:3000,env:{SystemRoot:system}})
-      const stopped=await new Promise<boolean>(finish=>{
-        tool.once('error',()=>finish(false))
-        tool.once('close',code=>finish(code===0))
-      })
-      if(stopped||child.exitCode!==null||child.signalCode!==null)return
-    }
-  } catch { /* 系统工具不可用时不改走 shell，也不延迟重试进程号。 */ }
-  // 只能通过原始子进程句柄收尾。此时无法证明其后代仍受控，不能扩大到其他客户端或复用原会话。
-  try {child.kill('SIGKILL')} catch { /* 已退出。 */ }
-}
-
 /** 启动 client（已检测客户端），参数 args（string[]）由宿主固定，cwd（项目目录）由服务复核。
  * receive（协议事件回调）处理通知和反向请求。返回单进程 RPC 通道，失败会终止所有在途等待。 */
 export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver) {
   const acp=client.engine!=='Codex'
-  const child=(()=>{
-    try {
-      return spawn(client.file,args,{cwd,env:client.env,detached:process.platform!=='win32',windowsHide:true,
-        shell:false,stdio:['pipe','pipe','ignore']})
-    }catch {throw channelError(false,'spawn')}
+  const {child,exited,stop:terminate}=(()=>{
+    try {return startCli(client,args,cwd)}catch {throw channelError(false,'spawn')}
   })()
   const lines=createInterface({input:child.stdout,crlfDelay:Infinity})
   const pending=new Map<number,{method:string;resolve:(result:Payload)=>void;reject:(error:Error)=>void;check:(result:Payload)=>void}>()
@@ -77,13 +53,11 @@ export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver
     if(wait)deadline=setTimeout(()=>void close(channelError(submitted,'stop')),1500)
     else void close(channelError(submitted,'stop'))
   }
-  const exited=new Promise<void>(resolve=>child.once('close',()=>resolve()))
   let fail!:(reason:Error)=>void
   const failure=new Promise<never>((_,reject)=>{fail=reject})
   // 启动阶段与运行阶段都要能观察断线，防止结束清理触发无接收方的拒绝。
   void failure.catch(()=>{})
 
-  let cleanup:Promise<void>|undefined
   // exit 可能早于 stdout 的最后一批回执。后代一直持管时也不能等待整个静默期限。
   let drain:ReturnType<typeof setTimeout>|undefined
   child.once('exit',()=>{
@@ -99,20 +73,7 @@ export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver
     for(const waiter of pending.values())waiter.reject(reason)
     pending.clear()
     fail(reason)
-    if(process.platform==='win32') {
-      cleanup=stopWindows(child,client.env.SystemRoot).finally(()=>{
-        child.stdin.destroy()
-        child.stdout.destroy()
-      })
-      return
-    }
-    child.stdin.destroy()
-    if(child.pid&&child.exitCode===null&&child.signalCode===null) {
-      const group=-child.pid
-      try {process.kill(group,'SIGTERM')}catch { /* 子进程已经结束。 */ }
-      const timer=setTimeout(()=>{try {process.kill(group,'SIGKILL')}catch { /* 已回收。 */ }},1200)
-      void exited.then(()=>clearTimeout(timer))
-    }
+    terminate()
   }
   /** 后代持管、系统回收无回报时也要结束本地等待，不把超时视为关闭成功。 */
   async function dispose() {
@@ -126,7 +87,7 @@ export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver
         reject(channelError(submitted,'close'))
       },4000)
     })
-    try {await Promise.race([Promise.all([exited,cleanup]),timeout])}
+    try {await Promise.race([exited,timeout])}
     finally {clearTimeout(timer)}
   }
   /** 将 frame（协议对象）按行写入客户端，ACP 需要显式 JSON-RPC 版本。 */
