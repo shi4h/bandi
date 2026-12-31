@@ -44,5 +44,5 @@ export function peer(engine:Engine,cwd:string,start:Start){
     update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'离线回报'}})
   const end=(status:unknown,wrong=false)=>codex?notice('turn/completed',{turn:{id:wrong?'other':'turn',status}}):
     send({id:wrong?prompts[0]+1:prompts[0],result:{stopReason:status}})
-  return {engine,child,prompts,stops,send,update,text,end}
+  return {engine,child,prompts,stops,send,notice,update,text,end}
 }

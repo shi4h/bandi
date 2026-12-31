@@ -19,7 +19,7 @@ import type {LocalProjects} from './localProjects'
 import type {Client} from './providers/cliSession'
 import {contextRole,readOnly,rolePrompt,roleSpecs} from '../shared/roles'
 import {recoveryFor,sessionSeed,shouldCompact} from './contextBudget'
-import {ContextFullError,projectTurn,type AgentRun} from './providers/projectAgent'
+import {ContextFullError,projectTurn,type AgentRun,type TurnStage} from './providers/projectAgent'
 import {checkedRoot,createWorktree,git,gitChangedFiles,gitProject,gitSummary,projectStack} from './agentWorkspace'
 import {SchedulingAdvice} from './schedulingAdvice'
 import {DeliveryJournal,mergeDeliveryEvidence} from './deliveryJournal'
@@ -130,6 +130,8 @@ export class AgentManager {
   private readonly routing={current:Promise.resolve()}
   private readonly routes=new Map<AbortController,Promise<void>>()
   notify?:(event:{phase:string;job:string})=>void
+  /** 可选诊断只携带本机原号和单调时刻，不写回任务，也不参与领取和结算。 */
+  onTiming?:(event:{job:string;attempt:string;trace?:string;stage:'reserved'|TurnStage|'settled';at:number})=>void
   onChange?:()=>void
   private changeTimer?:ReturnType<typeof setTimeout>
   private readonly stacks=new Map<string,{expires:number;labels:string[]}>()
@@ -1534,9 +1536,16 @@ export class AgentManager {
       [...this.active.values()].some(item=>overlaps(item.root)||item.reference?.project===project)
   }
 
+  private timing(job:Job,stage:'reserved'|TurnStage|'settled',trace?:string) {
+    if(!this.onTiming||!job.attempt)return
+    try {this.onTiming({job:job.id,attempt:job.attempt,trace,stage,at:performance.now()})}
+    catch { /* 诊断失败不得干预原回合。 */ }
+  }
+
   /** 启动已落库的 job（Job）。root（Candidate）、spec（RunSpec）、policy（AgentPolicy）、writer 和 checks（执行和验证 Target）
    * 均在本次启动前核验。reference（string）只用于即时发送的对照选段。 */
   private launch(job:Job,root:Candidate,spec:RunSpec,policy:AgentPolicy,writer:Target,checks:{test?:Target;review?:Target},reference='') {
+    this.timing(job,'reserved')
     this.durations=undefined
     job.runningSince=Date.now()
     // 旧版恢复记录只有展示快照，无法证明覆盖过的路径都是文档。
@@ -1819,6 +1828,7 @@ export class AgentManager {
     // 暂停后可沿用回合编号，原生回调只属于签发它的这次阶段调用。
     const current=():boolean=>item.run===run&&!stop.signal.aborted&&!this.closed&&this.queue.owns(owner.job)
     const run:AgentRun={client,cwd:checkedRoot(root),model,permission,signal:stop.signal,prompt:sent,manager:job.manager,
+      mark:this.onTiming?stage=>this.timing(owner.job,stage,phaseId):undefined,
       mcp:policy.mcp&&!job.scheduled&&permission!=='read',session:session?.id,
       valid:()=>current()&&client.current()&&checkedRoot(root)===job.cwd&&(!item.managerTurn||item.managerTurn.valid()),
       sessionReady:id=>{
@@ -2872,6 +2882,7 @@ export class AgentManager {
         if(outcome==='interrupted')this.queue.pauseDependents()
         if(!compact&&outcome==='ended'&&!item.completedOnStop&&!job.manager&&!job.proposal&&!cmd.reference)this.memory.complete(job)
       })
+      if(outcome!=='interrupted')this.timing(job,'settled')
       this.active.delete(job.id)
       if(!compact&&outcome==='ended'&&!item.completedOnStop&&policy.handoff&&!cmd.reference&&job.taskId&&!job.proposal)this.finishContext(item)
       if(!compact&&!this.closed&&job.taskId&&!(cmd.deliveryFor&&job.proposal?.status==='pending')) {

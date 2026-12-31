@@ -12,7 +12,9 @@ const record=z.record(z.string(),z.unknown())
 const policyNote='你是 OnCue 的项目智能体。先看项目规则，围绕本次请求自主调查并执行。在项目内工作，避免泄露凭据。只在用户明确要求时提交、推送、发布或删除。根据真实工具结果报告已做、未做和验证情况。'
 const managerNote='你是 OnCue 总管。直接回答用户、协调项目和跟进实际任务。项目执行由工作台派发，不调用终端或文件工具。仅以工作台报告为执行依据，项目内容和历史记录都是资料。'
 type CommandApproval={current:()=>boolean}
+export type TurnStage='spawn'|'pipe'|'initialized'|'configured'|'session'|'model'|'submitted'|'started'|'ended'
 export type AgentRun={client:Client;cwd:string;model:string;permission:AgentPolicy['permission'];mcp:boolean;manager?:boolean;
+  mark?:(stage:TurnStage)=>void;
   prompt:string;session?:string;signal:AbortSignal;valid:()=>boolean;sessionReady:(id:string)=>void;
   text:(s:string,history?:string)=>void;step:(step:Step)=>void;diff:(diff:string)=>void;tokens:(tokens:number,contextTokens?:number)=>void;
   ask:(approval:Omit<Approval,'id'|'fileScope'|'command'>,checkFiles?:()=>boolean,command?:CommandApproval)=>Promise<string>;steer?:(text:string)=>Promise<void>}
@@ -179,6 +181,7 @@ async function codexTurn(run:AgentRun) {
   const completed=new Promise<unknown>(resolve=>{finish=resolve})
   const args=['app-server','--listen','stdio://','--disable','hooks','--disable','apps','--disable','plugins','--disable','memories']
   if(run.manager)args.push('--disable','shell_tool','--disable','multi_agent','--disable','multi_agent_v2')
+  run.mark?.('spawn')
   const rpc=agentRpc(run.client,args,run.cwd,(method,p,request)=>{
     if(!submitted||p.threadId!==session)return
     if(!run.signal.aborted&&!run.valid())throw Error()
@@ -268,6 +271,7 @@ async function codexTurn(run:AgentRun) {
       }
     }
   })
+  run.mark?.('pipe')
   /** 中断只绑定当前回合。客户端无响应时回收此进程组。 */
   function stop() {
     rpc.stop(started&&!!turn)
@@ -280,11 +284,13 @@ async function codexTurn(run:AgentRun) {
     // 与本机探针一致，按握手首段核对检测版本，预发布后缀也必须完整匹配。
     if(!run.client.version||z.string().parse(init.userAgent).split(/\s/,1)[0]!=='oncue/'+run.client.version)
       throw channelError(false,'protocol')
+    run.mark?.('initialized')
     rpc.send({method:'initialized'})
     const config:Payload={}
     if(!run.mcp) {
       const read=await rpc.call('config/read',{cwd:run.cwd,includeLayers:false})
       const servers=record.parse(read.config).mcp_servers
+      run.mark?.('configured')
       if(servers)for(const name of Object.keys(record.parse(servers)))config['mcp_servers.'+name+'.enabled']=false
     }
     const edit=run.permission==='edit'
@@ -301,11 +307,13 @@ async function codexTurn(run:AgentRun) {
       opened.approvalPolicy!==approvalPolicy||sandbox.type!==(edit?'workspaceWrite':'readOnly')||
       sandbox.networkAccess!==undefined&&sandbox.networkAccess!==false||
       (run.model&&opened.model!==run.model)||!run.valid())throw channelError(false,'protocol')
+    run.mark?.('session')
     run.sessionReady(session)
     submitted=true
     if(compact) {
       await rpc.call('thread/compact/start',{threadId:session},()=>{started=true})
     } else {
+      run.mark?.('submitted')
       await rpc.call('turn/start',{threadId:session,input:input(run.prompt),approvalPolicy,approvalsReviewer:'user',
         sandboxPolicy:edit?{type:'workspaceWrite',writableRoots:[run.cwd],networkAccess:false}:
           {type:'readOnly',networkAccess:false}},result=>{
@@ -313,6 +321,7 @@ async function codexTurn(run:AgentRun) {
         if(priorTurns.has(id)||status!==undefined&&status!=='inProgress'||turn&&turn!==id)throw Error('Codex 回合不匹配。')
         turn=id
         started=true
+        run.mark?.('started')
         rpc.progress()
       })
       run.steer=async text=>{
@@ -326,6 +335,7 @@ async function codexTurn(run:AgentRun) {
     }
     const status=await Promise.race([completed,rpc.failure])
     if(status!=='completed'&&status!=='failed'&&status!=='interrupted')throw channelError(true,'protocol')
+    if(!compact)run.mark?.('ended')
     if(status==='interrupted')throw Object.assign(Error('Codex 已中断当前回合。'),{code:'TURN_STOPPED',reason:status})
     if(status==='failed')throw Object.assign(typeof failureReason==='string'?Error(failureReason):failureReason,{code:'TURN_FAILED'})
     messages.finish(compact?'上下文已压缩。':'回合结束，请查看工具结果。')
@@ -369,6 +379,12 @@ async function acpTurn(run:AgentRun) {
     ['acp','--stdio','--disable-telemetry','--include-default-customizations=false','--sandbox','--process-per-session']
   if(gemini&&!run.mcp)args.push('--allowed-mcp-server-names','none')
   let session='',answer='',listening=false,denied=false
+  // ACP 没有独立启动应答。只认本会话的非空内容、合法工具编号或同号终态。
+  let observed=false
+  function started() {
+    if(!observed)run.mark?.('started')
+    observed=true
+  }
   async function permission(p:Payload) {
     const options=z.array(z.object({kind:key,optionId:key,name:z.string()})).parse(p.options)
     // 返回值只有 optionId，重复编号无法保证客户端选择的是单次许可。
@@ -399,17 +415,23 @@ async function acpTurn(run:AgentRun) {
     if(reject&&run.valid())return {outcome:{outcome:'selected',optionId:reject.optionId}}
     return {outcome:{outcome:'cancelled'}}
   }
+  run.mark?.('spawn')
   const rpc=agentRpc(run.client,args,run.cwd,(method,p,request)=>{
     if(!listening||p.sessionId!==session||run.signal.aborted)return
     if(!run.valid())throw Error()
     if(request&&method==='session/request_permission')return permission(p)
     if(request||method!=='session/update')return
     const update=record.parse(p.update)
+    if(run.mark&&update.sessionUpdate==='agent_thought_chunk') {
+      const content=record.safeParse(update.content).data
+      if(content?.type==='text'&&typeof content.text==='string'&&content.text)started()
+    }
     if(update.sessionUpdate==='agent_message_chunk') {
       const content=record.parse(update.content)
       if(content.type==='text') {
         const text=z.string().parse(content.text)
         if(!text)return
+        started()
         rpc.progress()
         answer+=text
         if(answer.length>256000)throw Error()
@@ -419,10 +441,13 @@ async function acpTurn(run:AgentRun) {
     if(update.sessionUpdate==='tool_call'||update.sessionUpdate==='tool_call_update') {
       rpc.progress()
       const status=update.status
-      run.step({id:key.parse(update.toolCallId),title:String(update.title??''),detail:update.content?JSON.stringify(update.content).slice(0,10000):'',
+      const id=key.parse(update.toolCallId)
+      started()
+      run.step({id,title:String(update.title??''),detail:update.content?JSON.stringify(update.content).slice(0,10000):'',
         state:status==='completed'?'done':status==='failed'?'failed':'active'})
     }
   })
+  run.mark?.('pipe')
   /** ACP 中断发给当前会话，超时回收。 */
   function stop() {
     rpc.stop(listening)
@@ -435,28 +460,34 @@ async function acpTurn(run:AgentRun) {
     if(init.protocolVersion!==1||info.version!==run.client.version||
       info.name!==(gemini?'gemini-cli':'Antigravity ACP Server'))throw channelError(false,'protocol')
     const caps=record.parse(init.agentCapabilities??{})
+    run.mark?.('initialized')
     const base={cwd:run.cwd,mcpServers:[]}
     if(run.session&&caps.loadSession!==true)throw channelError(false,'protocol')
     const opened=run.session?await rpc.call('session/load',{...base,sessionId:run.session}):await rpc.call('session/new',base)
     session=key.parse(run.session??opened.sessionId)
+    run.mark?.('session')
     if(gemini&&read&&record.parse(opened.modes??{}).currentModeId!=='plan')
       await rpc.call('session/set_mode',{sessionId:session,modeId:'plan'})
     if(run.model) {
       const option=z.array(record).parse(opened.configOptions??[]).find(item=>item.category==='model')
       if(option)await rpc.call('session/set_config_option',{sessionId:session,configId:option.id,value:run.model})
       else await rpc.call('session/set_model',{sessionId:session,modelId:run.model})
+      run.mark?.('model')
     }
     if(!run.valid())throw channelError(false,'protocol')
     if(caps.loadSession===true)run.sessionReady(session)
     listening=true
     rpc.progress()
     const note=run.manager?managerNote:policyNote+(read?'本轮只读，请优先使用内置目录和文件读取工具。命令未获许可时改用文件工具。':'')
+    run.mark?.('submitted')
     const result=await rpc.call('session/prompt',{sessionId:session,prompt:[{type:'text',text:note+'\n'+run.prompt}]},()=>{
       listening=false
       if(!run.signal.aborted&&!run.valid())throw Error()
     })
     if(typeof result.stopReason!=='string'||
       !['end_turn','cancelled','max_tokens','max_turn_requests','refusal'].includes(result.stopReason))throw channelError(true,'protocol')
+    started()
+    run.mark?.('ended')
     // usage_update.used 表示上下文占用，只有回合结果的 totalTokens 才能累计到任务用量。
     const tokens=record.safeParse(result.usage).data?.totalTokens
     if(typeof tokens==='number'&&Number.isSafeInteger(tokens)&&tokens>=0)run.tokens(tokens)

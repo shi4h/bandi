@@ -52,7 +52,7 @@ function fixture(t:TestContext) {
   // 允许独立说明和开发同时进行，确保暂停复核的原因只能来自真实依赖。
   send({kind:'capacity',capacity:2,expected:0})
   send({kind:'budget',taskId,version:1,amount:4,revision:0})
-  return {service,scope,send,work}
+  return {service,scope,send,work,db}
 }
 
 /** 单任务内定位唯一标题，跟进消息另按会话与条目识别，避免误取后续回合。 */
@@ -64,6 +64,39 @@ function row(view:QueueView,title:string) {
 
 /** 仅传回本次确认的条目和令牌，尝试与线程仍由服务校验。 */
 function ref({itemId,token}:QueueRow) {return {itemId,token}}
+
+test('T06 组织队列 · 原卡、会话、分工版本及尝试一致才读取预留至模拟启动',t=>{
+  const {send,db}=fixture(t)
+  const first=send({kind:'dispatch'})
+  assert.equal(first.occupied,2)
+  const group=first.groups[0]
+  const measure=db.prepare(`SELECT c.reservedAt,a.startedAt,a.endedAt FROM queue_items q
+    JOIN queue_attempts a ON a.id=q.attemptId AND a.itemId=q.id AND a.state='done'
+    JOIN queue_calls c ON c.attemptId=a.id AND c.sessionId=q.lane AND c.scope=q.scope AND c.taskId=q.taskId AND c.state='ended'
+    JOIN plan_sample_attempts p ON p.attemptId=a.id AND p.threadId=a.threadId AND p.turnId=a.turnId
+      AND p.scope=q.scope AND p.taskId=q.taskId AND p.step=q.step AND p.version=json_extract(q.source,'$.version')
+    WHERE q.id=? AND q.taskId=? AND q.scope=? AND p.version=? AND q.state='done' AND
+      (SELECT group_concat(label,'/' ORDER BY seq) FROM queue_events WHERE itemId=q.id AND attemptId=a.id
+        AND label IN ('已预留','模拟已启动','模拟完成'))='已预留/模拟已启动/模拟完成'`)
+  const item=row(first,'说明')
+  const read=()=>measure.all(item.itemId,group.taskId,group.scopeId,group.version)
+  assert.equal(read().length,0)
+  const done=send({kind:'sample',signal:'done',...ref(item)})
+  assert.equal(done.occupied,1)
+  const rows=read()
+  assert.equal(rows.length,1)
+  const {reservedAt,startedAt,endedAt}=rows[0]
+  const [reserved,started,ended]=[reservedAt,startedAt,endedAt].map(value=>{
+    const time=Date.parse(String(value))
+    assert.equal(new Date(time).toISOString(),value)
+    return time
+  })
+  assert.ok(started>=reserved&&ended>=started)
+  t.diagnostic('原库模拟启动耗时 ms '+(started-reserved))
+  // 仅篡改合成证据，保持总行数、成功数和时间不变。
+  db.prepare('UPDATE plan_sample_attempts SET turnId=?').run(randomUUID())
+  assert.equal(read().length,0)
+})
 
 test('撤回整步后暂停下游，独立工作结束后任务不再无限排队',t=>{
   const {send,work}=fixture(t)

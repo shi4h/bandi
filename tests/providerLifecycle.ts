@@ -97,6 +97,7 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
     assert.equal(host.records.agents!.running,running+held)
   }
   return {submit,submitted,reopen,send,list,row,wait,peers,project:host.project,route,checkSlots,
+    get manager(){return host.records.agents!},
     get db(){return host.records.db},
     impact:()=>exitImpact(host.records),
     replay:(request:ReturnType<typeof submit>)=>host.channel.handle(request)}
@@ -208,6 +209,48 @@ test('B 集成 · 旧核对快照不能确认新差异，原执行的退出记�
 for(const engine of ['Codex','Antigravity'] as const) {
   const stopped=engine==='Codex'?'interrupted':'cancelled'
   const completed=engine==='Codex'?'completed':'end_turn'
+  test('T06 · '+engine+' 仅原回合有效回执确认启动，排队不预留',async t=>{
+    const w=workbench(t,engine,'manual')
+    const events:{job:string;attempt:string;stage:string;trace?:string}[]=[]
+    w.manager.onTiming=event=>events.push(event)
+    const job=w.submit().requestId
+    const port=await w.submitted()
+    const next=w.submit().requestId
+    assert.equal(w.row(next).state,'queued')
+    const stages=()=>events.filter(e=>e.job===job).map(e=>e.stage)
+    if(engine==='Codex') {
+      port.notice('turn/started',{turn:{id:'turn'}})
+      port.send({id:port.prompts[0]+1,result:{turn:{id:'old'}}})
+    }
+    else {
+      port.update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:''}})
+      port.send({method:'session/update',params:{sessionId:'other',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'旧'}}}})
+    }
+    await tick()
+    assert.equal(stages().at(-1),'submitted')
+    assert.ok(events.every(e=>e.job===job))
+    if(engine==='Codex')port.send({id:port.prompts[0],result:{turn:{id:'turn'}}})
+    port.text()
+    assert.equal(stages().at(-1),'started')
+    if(engine==='Antigravity')port.text()
+    port.end(completed)
+    await w.wait(job,'ended')
+    assert.deepEqual(stages(),['reserved','spawn','pipe','initialized',...(engine==='Codex'?['configured']:[]),
+      'session','submitted','started','ended','settled'])
+    const [trace]=w.send({kind:'trace',job}).traces!
+    assert.ok(trace.attempt)
+    for(const event of events.filter(e=>e.job===job)) {
+      assert.equal(event.attempt,trace.attempt)
+      if(!['reserved','settled'].includes(event.stage))assert.equal(event.trace,trace.id)
+    }
+    const following=await w.submitted(1)
+    assert.equal(events.filter(e=>e.job===next&&e.stage==='reserved').length,1)
+    assert.notEqual(w.row(next).attempt,trace.attempt)
+    if(engine==='Codex')following.send({id:following.prompts[0],result:{turn:{id:'turn'}}})
+    following.text()
+    following.end(completed)
+    await w.wait(next,'ended')
+  })
   for(const scenario of ['响应超时','成功后进程未关闭','断管后进程未关闭'])test('B 集成 · '+engine+' 超时保占 · '+scenario,async t=>{
     const w=workbench(t,engine)
     t.mock.timers.enable({apis:['setTimeout']})
@@ -284,6 +327,8 @@ for(const engine of ['Codex','Antigravity'] as const) {
   })
   test('B 集成 · '+engine+' 停止后断管，重开和重放仍保占',async t=>{
     const w=workbench(t,engine)
+    const stages:string[]=[]
+    w.manager.onTiming=event=>stages.push(event.stage)
     const request=w.submit(),job=request.requestId
     const port=await w.submitted()
     assert.equal(w.replay(request).error,'REVISION_CONFLICT')
@@ -295,6 +340,8 @@ for(const engine of ['Codex','Antigravity'] as const) {
     port.end(stopped,true)
     port.child.stdout.end()
     await w.wait(job,'interrupted')
+    assert.ok(stages.includes('submitted'))
+    assert.ok(!stages.includes('ended')&&!stages.includes('settled'))
     const attempt=w.row(job).attempt
     assert.ok(attempt)
     for(let i=0;i<2;i++) {
