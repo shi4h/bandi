@@ -1,13 +1,12 @@
-import {realpathSync} from 'node:fs'
 import {isAbsolute,relative} from 'node:path'
 import {z} from 'zod'
 import {permittedWorkspaceEdit} from '../checkoutFiles'
 import {commandScopeNote,commandVersion} from '../safeCommands'
 import {historyText,type AgentPolicy,type Approval,type Step} from '../../shared/agent'
 import type {Client} from './cliSession'
-import {agentRpc,ContextFullError,type Payload} from './agentRpc'
+import {agentRpc,channelError,ContextFullError,type Payload} from './agentRpc'
 
-const key=z.string().min(1).max(512)
+const key=z.string().min(1).max(512).refine(value=>value.trim()===value)
 const input=(text:string)=>[{type:'text',text,text_elements:[]}]
 const record=z.record(z.string(),z.unknown())
 const policyNote='你是 OnCue 的项目智能体。先看项目规则，围绕本次请求自主调查并执行。在项目内工作，避免泄露凭据。只在用户明确要求时提交、推送、发布或删除。根据真实工具结果报告已做、未做和验证情况。'
@@ -117,7 +116,7 @@ async function codexApproval(run:AgentRun,method:string,p:Payload,tools:Map<stri
     checkCommand={current}
   }
   const answer=await run.ask({title:command?'允许执行此命令？':'允许修改文件？',detail,options:['拒绝','允许一次']},checkFiles,checkCommand)
-  const accepted=answer==='允许一次'&&run.valid()&&current()
+  const accepted=answer==='允许一次'&&active()&&run.valid()&&current()
   return {decision:accepted?'accept':'decline'}
 }
 
@@ -161,41 +160,65 @@ export function codexMessages(text:AgentRun['text']) {
 /** 在任务的真实目录运行一次 Codex 回合。run（AgentRun）含会话、权限和宿主回调，返回 Promise<void>。
  * 复用持久线程，恢复失败时由用户决定是否新开，终止后等待子进程退出。 */
 async function codexTurn(run:AgentRun) {
-  let session='',turn='',started=false
+  let session='',turn='',started=false,submitted=false
+  const compact=run.prompt.trim()==='/compact'
+  const priorTurns=new Set<string>()
   let tokenBaseline:number|undefined
   let failureReason:string|ContextFullError='Codex 回合未完成，请核实模型和执行记录。'
   const messages=codexMessages(run.text)
   const tools=new Map<string,CodexTool>()
-  let finish!:(status:string)=>void
-  const completed=new Promise<string>(resolve=>{finish=resolve})
+  let finish!:(status:unknown)=>void
+  const completed=new Promise<unknown>(resolve=>{finish=resolve})
   const args=['app-server','--listen','stdio://','--disable','hooks','--disable','apps','--disable','plugins','--disable','memories']
   if(run.manager)args.push('--disable','shell_tool','--disable','multi_agent','--disable','multi_agent_v2')
-  const rpc=agentRpc(run.client,args,run.cwd,async(method,p,request)=>{
-    if(!session||p.threadId!==session)return
-    if(request&&method==='item/commandExecution/requestApproval'&&p.turnId!==turn)return {decision:'decline'}
-    if(p.turnId&&turn&&p.turnId!==turn)return
-    if(request)return codexApproval(run,method,p,tools,turn,()=>started&&p.turnId===turn)
-    // 启动应答核准后，迟到通知不能替换本次审批所属的回合。
-    if(method==='turn/started'&&!started)turn=key.parse(record.parse(p.turn).id)
+  const rpc=agentRpc(run.client,args,run.cwd,(method,p,request)=>{
+    if(!submitted||p.threadId!==session)return
+    if(!run.signal.aborted&&!run.valid())throw Error()
+    // 开始通知可先到，但普通回合必须由本次启动应答确认。压缩请求只返回空对象。
+    if(!request&&method==='turn/started') {
+      if(started&&turn)return
+      const id=key.parse(record.parse(p.turn).id)
+      if(priorTurns.has(id))return
+      if(turn&&turn!==id||p.turnId!==undefined&&p.turnId!==id)throw Error()
+      turn=id
+      return
+    }
+    if(request) {
+      if(!started||compact||p.turnId!==turn||run.signal.aborted)
+        return method.endsWith('/requestApproval')?{decision:'decline'}:undefined
+      return codexApproval(run,method,p,tools,turn,()=>started&&p.turnId===turn)
+    }
+    if(!started||!turn)return
     if(method==='turn/completed') {
       const ended=record.parse(p.turn)
+      if(ended.id!==turn||p.turnId!==undefined&&p.turnId!==turn||ended.threadId!==undefined&&ended.threadId!==session)return
+      if(ended.status==='completed'&&ended.error!=null)throw Error()
       // 原始错误可能包含请求头或服务器地址，仅按协议错误类型给出可操作的说明。
       const code=record.safeParse(ended.error).data?.codexErrorInfo
       if(code==='usageLimitExceeded')failureReason='Codex 额度已用完，请检查账户额度。'
       if(code==='unauthorized')failureReason='Codex 登录失效，请在本机客户端重新登录。'
       if(code==='contextWindowExceeded')failureReason=new ContextFullError('Codex 上下文已满，请发送 /compact 或选择新会话。')
-      if(ended.id===turn)finish(String(ended.status))
+      started=false
+      submitted=false
+      finish(ended.status)
+      return
     }
-    if(method==='turn/diff/updated'&&typeof p.diff==='string')run.diff(p.diff)
+    if(p.turnId!==turn||run.signal.aborted)return
+    if(method==='turn/diff/updated'&&typeof p.diff==='string') {
+      rpc.progress()
+      run.diff(p.diff)
+    }
     if(method==='turn/plan/updated'&&Array.isArray(p.plan)) {
+      rpc.progress()
       const plan=z.array(z.object({step:z.string(),status:z.string()})).parse(p.plan)
       run.step({id:'plan',title:'执行计划',detail:plan.map(row=>
         (row.status==='completed'?'✓ ':row.status==='inProgress'?'→ ':'· ')+row.step).join('\n'),
         state:plan.every(row=>row.status==='completed')?'done':'active'})
     }
     if((method==='item/commandExecution/outputDelta'||method==='item/fileChange/outputDelta')&&typeof p.delta==='string') {
-      const step=tools.get(String(p.itemId))?.step
+      const step=tools.get(key.parse(p.itemId))?.step
       if(step) {
+        rpc.progress()
         step.detail=((step.detail??'')+p.delta).slice(-8000)
         run.step(step)
       }
@@ -204,44 +227,50 @@ async function codexTurn(run:AgentRun) {
       const usage=record.parse(p.tokenUsage)
       // total 是线程累计值，last 只是最近一次模型调用。首个增量扣除历史回合，后续工具往返按累计差值计算。
       if(usage.last&&usage.total) {
-        const last=Number(record.parse(usage.last).totalTokens),total=Number(record.parse(usage.total).totalTokens)
-        if(Number.isSafeInteger(total)&&Number.isSafeInteger(last)&&total>=last&&last>=0) {
+        const last=record.parse(usage.last).totalTokens,total=record.parse(usage.total).totalTokens
+        if(typeof total==='number'&&typeof last==='number'&&Number.isSafeInteger(total)&&Number.isSafeInteger(last)&&total>=last&&last>=0) {
+          rpc.progress()
           tokenBaseline??=total-last
           run.tokens(Math.max(0,total-tokenBaseline),last)
         }
       }
     }
-    if(method==='item/agentMessage/delta'&&typeof p.delta==='string') {
-      messages.delta(key.parse(p.itemId),p.delta)
+    if(method==='item/agentMessage/delta') {
+      const delta=z.string().parse(p.delta)
+      if(!delta)return
+      rpc.progress()
+      messages.delta(key.parse(p.itemId),delta)
     }
     if(method==='item/fileChange/patchUpdated') {
+      rpc.progress()
       const item={type:'fileChange',id:p.itemId,changes:p.changes}
       const step=toolStep(item,false)
-      if(step){tools.set(step.id,{step,paths:turn&&p.turnId===turn?editPaths(item):undefined});run.step(step)}
+      if(step){tools.set(step.id,{step,paths:editPaths(item)});run.step(step)}
     }
     if(method==='item/started'||method==='item/completed') {
+      rpc.progress()
       const item=record.parse(p.item),done=method==='item/completed'
       if(done&&item.type==='agentMessage')messages.complete(item)
       const step=toolStep(item,done)
       if(step) {
         if(done)tools.delete(step.id)
-        else tools.set(step.id,{step,paths:turn&&p.turnId===turn?editPaths(item):undefined,
+        else tools.set(step.id,{step,paths:editPaths(item),
           command:item.type==='commandExecution'?{text:item.command,cwd:item.cwd,turn:p.turnId}:undefined})
         run.step(step)
       }
     }
   })
-  let forced:ReturnType<typeof setTimeout>|undefined
   /** 中断只绑定当前回合。客户端无响应时回收此进程组。 */
   function stop() {
-    if(!turn){void rpc.close();return}
+    rpc.stop(started&&!!turn)
+    if(!started||!turn)return
     void rpc.call('turn/interrupt',{threadId:session,turnId:turn}).catch(()=>{})
-    forced=setTimeout(()=>void rpc.close(),1500)
   }
   run.signal.addEventListener('abort',stop,{once:true})
-  const setup=setTimeout(()=>void rpc.close(Error('Codex 初始化或压缩超时。')),45000)
   try {
-    await rpc.call('initialize',{clientInfo:{name:'oncue',title:'OnCue',version:'1.0.0'},capabilities:{experimentalApi:true}})
+    const init=await rpc.call('initialize',{clientInfo:{name:'oncue',title:'OnCue',version:'1.0.0'},capabilities:{experimentalApi:true}})
+    if(init.userAgent!==undefined&&z.string().parse(init.userAgent).split(' ')[0]!=='oncue/'+run.client.version)
+      throw channelError(false,'protocol')
     rpc.send({method:'initialized'})
     const config:Payload={}
     if(!run.mcp) {
@@ -257,38 +286,46 @@ async function codexTurn(run:AgentRun) {
       await rpc.call('thread/start',{...params,ephemeral:false})
     const thread=record.parse(opened.thread),sandbox=record.parse(opened.sandbox)
     session=key.parse(thread.id)
-    if((run.session&&session!==run.session)||thread.ephemeral||realpathSync.native(String(opened.cwd))!==run.cwd||
-      opened.approvalPolicy!==approvalPolicy||sandbox.type!==(edit?'workspaceWrite':'readOnly')||sandbox.networkAccess===true||
-      (run.model&&opened.model!==run.model)||!run.valid())throw Error('Codex 工作目录、会话、权限或模型不匹配。')
+    for(const prior of z.array(z.object({id:key})).parse(thread.turns??[]))priorTurns.add(prior.id)
+    // run.cwd 已由工作台规范化，不访问客户端回包指定的其他目录。
+    if((run.session&&session!==run.session)||thread.ephemeral!==undefined&&thread.ephemeral!==false||opened.cwd!==run.cwd||
+      opened.approvalPolicy!==approvalPolicy||sandbox.type!==(edit?'workspaceWrite':'readOnly')||
+      sandbox.networkAccess!==undefined&&sandbox.networkAccess!==false||
+      (run.model&&opened.model!==run.model)||!run.valid())throw channelError(false,'protocol')
     run.sessionReady(session)
-    if(run.prompt.trim()==='/compact') {
-      await rpc.call('thread/compact/start',{threadId:session})
+    submitted=true
+    if(compact) {
+      await rpc.call('thread/compact/start',{threadId:session},()=>{started=true})
     } else {
       await rpc.call('turn/start',{threadId:session,input:input(run.prompt),approvalPolicy,approvalsReviewer:'user',
         sandboxPolicy:edit?{type:'workspaceWrite',writableRoots:[run.cwd],networkAccess:false}:
           {type:'readOnly',networkAccess:false}},result=>{
-        const id=key.parse(record.parse(result.turn).id)
-        if(turn&&turn!==id)throw Error('Codex 回合不匹配。')
+        const openedTurn=record.parse(result.turn)
+        const id=key.parse(openedTurn.id)
+        if(priorTurns.has(id)||openedTurn.threadId!==undefined&&openedTurn.threadId!==session||
+          openedTurn.status!==undefined&&openedTurn.status!=='inProgress'||turn&&turn!==id)throw Error('Codex 回合不匹配。')
         turn=id
         started=true
+        rpc.progress()
       })
-      clearTimeout(setup)
       run.steer=async text=>{
         if(!run.valid()||!started)throw Error('回合已结束')
-        await rpc.call('turn/steer',{threadId:session,expectedTurnId:turn,input:input(text)})
+        let accepted=false
+        await rpc.call('turn/steer',{threadId:session,expectedTurnId:turn,input:input(text)},reply=>{
+          accepted=started&&reply.turnId===turn&&run.valid()
+        })
+        if(!accepted)throw channelError(true,'protocol')
       }
     }
-    if(!started)setup.refresh()
     const status=await Promise.race([completed,rpc.failure])
-    started=false
+    if(status!=='completed'&&status!=='failed'&&status!=='interrupted')throw channelError(true,'protocol')
+    if(status==='interrupted')throw Object.assign(Error('Codex 已中断当前回合。'),{code:'TURN_STOPPED',reason:status})
     if(status!=='completed')throw typeof failureReason==='string'?Error(failureReason):failureReason
-    messages.finish(run.prompt.trim()==='/compact'?'上下文已压缩。':'回合结束，请查看工具结果。')
+    messages.finish(compact?'上下文已压缩。':'回合结束，请查看工具结果。')
   } finally {
     run.steer=undefined
-    clearTimeout(setup)
     run.signal.removeEventListener('abort',stop)
-    clearTimeout(forced)
-    await rpc.close()
+    await rpc.dispose()
   }
 }
 
@@ -300,73 +337,78 @@ async function acpTurn(run:AgentRun) {
     ['acp','--stdio','--disable-telemetry','--include-default-customizations=false','--sandbox','--process-per-session']
   if(gemini&&!run.mcp)args.push('--allowed-mcp-server-names','none')
   let session='',answer='',listening=false,denied=false
-  const rpc=agentRpc(run.client,args,run.cwd,async(method,p,request)=>{
-    if(!listening||p.sessionId!==session)return
-    if(request&&method==='session/request_permission') {
-      const options=z.array(z.object({kind:key,optionId:key,name:z.string()})).parse(p.options)
-      // 返回值只有 optionId，重复编号无法保证客户端选择的是单次许可。
-      if(new Set(options.map(option=>option.optionId)).size!==options.length||options.filter(o=>o.kind==='allow_once').length>1) {
-        denied=true
-        return {outcome:{outcome:'cancelled'}}
-      }
-      const allow=options.find(o=>o.kind==='allow_once')
-      const call=record.parse(p.toolCall)
-      if(!read&&allow&&run.valid()) {
-        const input=record.safeParse(call.rawInput).data
-        const command=input?.command
-        const note=typeof command==='string'?commandScopeNote(command):''
-        const detail=[command,note,call.title,JSON.stringify(call.rawInput??call.locations??{})].filter(Boolean).join('\n')
-        const execution=call.kind==='execute'||command!==undefined
-        const cwd=input?.cwd??input?.directory??run.cwd
-        const version=()=>typeof command==='string'&&command.trim()&&typeof cwd==='string'?commandVersion(command,run.cwd,cwd):undefined
-        const before=version()
-        const check=before?{current:()=>listening&&version()===before}:undefined
-        if(detail.length<=50000&&(!execution||check)&&
-          await run.ask({title:'允许本次操作？',detail,options:['拒绝','允许一次']},undefined,check)==='允许一次'&&
-          run.valid()&&(!check||check.current()))
-          return {outcome:{outcome:'selected',optionId:allow.optionId}}
-      }
-      // 只拒绝当前工具。部分客户端收到 cancelled 会直接终止整个回合。
+  async function permission(p:Payload) {
+    const options=z.array(z.object({kind:key,optionId:key,name:z.string()})).parse(p.options)
+    // 返回值只有 optionId，重复编号无法保证客户端选择的是单次许可。
+    if(new Set(options.map(option=>option.optionId)).size!==options.length||options.filter(o=>o.kind==='allow_once').length>1) {
       denied=true
-      if(read)run.step({id:key.parse(p.toolCallId??call.toolCallId??'permission'),title:'只读阶段 · 工具未获许可',
-        detail:historyText(String(call.title??'工具请求')).slice(0,500),state:'failed'})
-      const reject=options.find(o=>o.kind==='reject_once')
-      if(reject&&run.valid())return {outcome:{outcome:'selected',optionId:reject.optionId}}
       return {outcome:{outcome:'cancelled'}}
     }
-    if(method!=='session/update')return
+    const allow=options.find(o=>o.kind==='allow_once')
+    const call=record.parse(p.toolCall)
+    if(!read&&allow&&run.valid()) {
+      const input=record.safeParse(call.rawInput).data
+      const command=input?.command
+      const note=typeof command==='string'?commandScopeNote(command):''
+      const detail=[command,note,call.title,JSON.stringify(call.rawInput??call.locations??{})].filter(Boolean).join('\n')
+      const execution=call.kind==='execute'||command!==undefined
+      const cwd=input?.cwd??input?.directory??run.cwd
+      const version=()=>typeof command==='string'&&command.trim()&&typeof cwd==='string'?commandVersion(command,run.cwd,cwd):undefined
+      const before=version()
+      const check=before?{current:()=>listening&&version()===before}:undefined
+      if(detail.length<=50000&&(!execution||check)&&
+        await run.ask({title:'允许本次操作？',detail,options:['拒绝','允许一次']},undefined,check)==='允许一次'&&
+        listening&&run.valid()&&(!check||check.current()))
+        return {outcome:{outcome:'selected',optionId:allow.optionId}}
+    }
+    // 只拒绝当前工具。部分客户端收到 cancelled 会直接终止整个回合。
+    denied=true
+    if(read)run.step({id:key.parse(p.toolCallId??call.toolCallId??'permission'),title:'只读阶段 · 工具未获许可',
+      detail:historyText(String(call.title??'工具请求')).slice(0,500),state:'failed'})
+    const reject=options.find(o=>o.kind==='reject_once')
+    if(reject&&run.valid())return {outcome:{outcome:'selected',optionId:reject.optionId}}
+    return {outcome:{outcome:'cancelled'}}
+  }
+  const rpc=agentRpc(run.client,args,run.cwd,(method,p,request)=>{
+    if(!listening||p.sessionId!==session||run.signal.aborted)return
+    if(!run.valid())throw Error()
+    if(request&&method==='session/request_permission')return permission(p)
+    if(request||method!=='session/update')return
     const update=record.parse(p.update)
     if(update.sessionUpdate==='agent_message_chunk') {
       const content=record.parse(update.content)
       if(content.type==='text') {
-        answer+=String(content.text)
+        const text=z.string().parse(content.text)
+        if(!text)return
+        rpc.progress()
+        answer+=text
         if(answer.length>256000)throw Error()
         run.text(answer)
       }
     }
     if(update.sessionUpdate==='tool_call'||update.sessionUpdate==='tool_call_update') {
+      rpc.progress()
       const status=update.status
       run.step({id:key.parse(update.toolCallId),title:String(update.title??''),detail:update.content?JSON.stringify(update.content).slice(0,10000):'',
         state:status==='completed'?'done':status==='failed'?'failed':'active'})
     }
   })
-  let forced:ReturnType<typeof setTimeout>|undefined
   /** ACP 中断发给当前会话，超时回收。 */
   function stop() {
-    rpc.send({method:'session/cancel',params:{sessionId:session}})
-    forced=setTimeout(()=>void rpc.close(),1500)
+    rpc.stop(listening)
+    if(listening)rpc.send({method:'session/cancel',params:{sessionId:session}})
   }
   run.signal.addEventListener('abort',stop,{once:true})
-  const setup=setTimeout(()=>void rpc.close(Error('ACP 初始化超时。')),45000)
   try {
     const init=await rpc.call('initialize',{protocolVersion:1,clientCapabilities:{}})
     const info=record.parse(init.agentInfo)
-    if(info.version!==run.client.version||info.name!==(gemini?'gemini-cli':'Antigravity ACP Server'))throw Error('ACP 客户端身份不符。')
+    if(init.protocolVersion!==1||info.version!==run.client.version||
+      info.name!==(gemini?'gemini-cli':'Antigravity ACP Server'))throw channelError(false,'protocol')
     const caps=record.parse(init.agentCapabilities??{})
     const base={cwd:run.cwd,mcpServers:[]}
-    const load=run.session&&caps.loadSession===true
-    const opened=load?await rpc.call('session/load',{...base,sessionId:run.session}):await rpc.call('session/new',base)
-    session=key.parse(load?run.session:opened.sessionId)
+    if(run.session&&caps.loadSession!==true)throw channelError(false,'protocol')
+    const opened=run.session?await rpc.call('session/load',{...base,sessionId:run.session}):await rpc.call('session/new',base)
+    session=key.parse(run.session??opened.sessionId)
     if(gemini&&read&&record.parse(opened.modes??{}).currentModeId!=='plan')
       await rpc.call('session/set_mode',{sessionId:session,modeId:'plan'})
     if(run.model) {
@@ -374,19 +416,24 @@ async function acpTurn(run:AgentRun) {
       if(option)await rpc.call('session/set_config_option',{sessionId:session,configId:option.id,value:run.model})
       else await rpc.call('session/set_model',{sessionId:session,modelId:run.model})
     }
-    if(!run.valid())throw Error('项目或客户端已变更。')
+    if(!run.valid())throw channelError(false,'protocol')
     if(caps.loadSession===true)run.sessionReady(session)
-    clearTimeout(setup)
     listening=true
+    rpc.progress()
     const note=run.manager?managerNote:policyNote+(read?'本轮只读，请优先使用内置目录和文件读取工具。命令未获许可时改用文件工具。':'')
-    const result=await rpc.call('session/prompt',{sessionId:session,prompt:[{type:'text',text:note+'\n'+run.prompt}]})
+    const result=await rpc.call('session/prompt',{sessionId:session,prompt:[{type:'text',text:note+'\n'+run.prompt}]},()=>{
+      listening=false
+      if(!run.signal.aborted&&!run.valid())throw Error()
+    })
+    if(typeof result.stopReason!=='string'||
+      !['end_turn','cancelled','max_tokens','max_turn_requests','refusal'].includes(result.stopReason))throw channelError(true,'protocol')
     // usage_update.used 表示上下文占用，只有回合结果的 totalTokens 才能累计到任务用量。
     const tokens=record.safeParse(result.usage).data?.totalTokens
     if(typeof tokens==='number'&&Number.isSafeInteger(tokens)&&tokens>=0)run.tokens(tokens)
     if(result.stopReason==='end_turn'&&answer.trim())return
     let reason='客户端未返回有效的结束标记。'
     switch(result.stopReason) {
-      case 'cancelled':reason='客户端取消了回合。';break
+      case 'cancelled':throw Object.assign(Error('ACP 客户端取消了回合。'),{code:'TURN_STOPPED',reason:result.stopReason})
       case 'max_tokens':reason='已达到本轮输出上限。';break
       case 'max_turn_requests':reason='已达到本轮请求次数上限。';break
       case 'refusal':reason='模型拒绝了本次请求。';break
@@ -395,15 +442,20 @@ async function acpTurn(run:AgentRun) {
     throw Error('ACP '+reason+(denied?'本阶段有工具操作未获许可。':'')+(answer.trim()?'已保留部分回答。':''))
   } finally {
     run.signal.removeEventListener('abort',stop)
-    clearTimeout(setup)
-    clearTimeout(forced)
-    await rpc.close()
+    await rpc.dispose()
   }
 }
 
 /** 按 run（AgentRun，已核权的任务阶段）选择原生协议，返回阶段结束 Promise。 */
 export async function projectTurn(run:AgentRun) {
-  if(!run.valid())throw Error('项目或客户端已变更。')
-  if(run.client.engine==='Codex')await codexTurn(run)
-  else await acpTurn(run)
+  if(run.signal.aborted)throw channelError(false,'stop')
+  if(!run.valid())throw channelError(false,'protocol')
+  try {
+    if(run.client.engine==='Codex')await codexTurn(run)
+    else await acpTurn(run)
+  } catch(error) {
+    // 回合内的协议解析由 RPC 通道处理。握手校验错误只保留未投递事实。
+    if(error instanceof z.ZodError)throw channelError(false,'protocol')
+    throw error
+  }
 }

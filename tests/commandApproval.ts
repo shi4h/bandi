@@ -494,10 +494,10 @@ for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯
     const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()})
     child.stdin.once('close',()=>child.emit('close'))
     const sessionId='session'
-    function send(frame:object) {child.stdout.write(JSON.stringify(frame)+'\n')}
+    function send(frame:object) {child.stdout.write(JSON.stringify({jsonrpc:'2.0',...frame})+'\n')}
     child.stdin.on('data',line=>{
       const {method,id,result}=JSON.parse(line.toString())
-      if(method==='initialize')return send({id,result:{agentInfo:{version:'1',name:engine==='Gemini'?'gemini-cli':'Antigravity ACP Server'}}})
+      if(method==='initialize')return send({id,result:{protocolVersion:1,agentInfo:{version:'1',name:engine==='Gemini'?'gemini-cli':'Antigravity ACP Server'}}})
       if(method==='session/new')return send({id,result:{sessionId,modes:{currentModeId:'plan'}}})
       if(method==='session/prompt') {
         const options=[{kind:'allow_once',optionId:'once',name:'允许一次'},{kind:'reject_once',optionId:'deny',name:'拒绝'},
