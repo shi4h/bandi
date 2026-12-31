@@ -42,7 +42,9 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
     const {scopeId,botId}=records.identity()
     const projects=records.projects=new LocalProjects(records.db,dir)
     const project=projectId??projects.add(scopeId,botId,cwd)
-    const manager=records.agents=new AgentManager(records,name=>({engine:name,file:join(dir,'fixture.exe'),env:{},version:'1.0',current:()=>true}))
+    const selection=mode==='holdResume'?{instanceId:engine,generation:randomUUID()}:undefined
+    const manager=records.agents=new AgentManager(records,name=>({engine:name,file:join(dir,'fixture.exe'),
+      env:{},version:'1.0',selection,current:()=>true}))
     const channel=new Channel(records)
     const binding={scopeId,chatId:records.locate().chatId,viewId:randomUUID()}
     const view=()=>({...binding,revision:records.locate().revision,requestId:randomUUID()})
@@ -392,6 +394,30 @@ test('T06 · ACP 同号非空思考片段先于正文时只计一次启动',asyn
 for(const engine of ['Codex','Antigravity'] as const) {
   const stopped=engine==='Codex'?'interrupted':'cancelled'
   const completed=engine==='Codex'?'completed':'end_turn'
+  test('C07 '+engine+' 等待恢复应答时切换项目路由，原会话不得收到新题',async t=>{
+    const w=workbench(t,engine,'holdResume')
+    const first=w.submit().requestId
+    const original=await w.submitted()
+    original.text()
+    original.end(completed)
+    await w.wait(first,'ended')
+    const policy=w.send({kind:'list',project:w.project}).view!.policy!
+    const stages:string[]=[]
+    w.manager.onTiming=event=>stages.push(event.stage)
+    const next=w.submit(w.project,{taskId:first}).requestId
+    await t.waitFor(()=>assert.ok(w.peers[1]?.resume.reply))
+    const port=w.peers[1]
+    const roles={lead:{engine,model:'other'}}
+    assert.ok(w.send({kind:'save',project:w.project,policy:{...policy,roles}}).accepted)
+    port.resume.reply!()
+    await tick()
+    assert.equal(port.prompts.length,0)
+    await w.wait(next,'failed')
+    assert.ok(stages.includes('session')&&!stages.includes('submitted'))
+    assert.match(w.row(next).error!,/本轮未发送/)
+    w.checkSlots(0,0)
+    assert.equal(w.peers.length,2)
+  })
   test('T06 · '+engine+' 仅原回合有效回执确认启动，排队不预留',async t=>{
     const w=workbench(t,engine,'manual')
     const events:Timing[]=[]

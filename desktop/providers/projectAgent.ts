@@ -160,7 +160,7 @@ export function codexMessages(text:AgentRun['text']) {
   }
 }
 
-/** 初始化及配置读取可能跨越选择变更。在旧号离开宿主前复核本次绑定。 */
+/** 初始化、恢复和模型设置期间都可能改选。发送旧号前及向原会话投递前分别复核绑定。 */
 function checkResume(run:AgentRun) {
   if(run.session&&(!run.valid()||run.canResume?.()===false))throw channelError(false,'protocol')
 }
@@ -316,6 +316,7 @@ async function codexTurn(run:AgentRun) {
       (run.model&&opened.model!==run.model)||!run.valid())throw channelError(false,'protocol')
     run.mark?.('session')
     run.sessionReady(session)
+    checkResume(run)
     submitted=true
     if(compact) {
       await rpc.call('thread/compact/start',{threadId:session},()=>{started=true})
@@ -509,6 +510,7 @@ async function acpTurn(run:AgentRun) {
     }
     if(!run.valid())throw channelError(false,'protocol')
     if(caps.loadSession===true)run.sessionReady(session)
+    checkResume(run)
     listening=true
     rpc.progress()
     const note=run.manager?managerNote:policyNote+(read?'本轮只读，请优先使用内置目录和文件读取工具。命令未获许可时改用文件工具。':'')
