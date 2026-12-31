@@ -326,6 +326,8 @@ function Workbench() {
     }
     if(command.kind==='list'&&window.holdList)return {error:'列表暂不可用'}
     if(command.kind==='list')return {view:{
+      running:jobs.filter(job=>job.state==='running').length,
+      held:jobs.filter(job=>job.state==='interrupted').length,
       older:scene==='reconfirm'||scene==='history'?10:undefined,
       pendingMemory:scene==='unique'?{ref:2}:undefined,
       fileGrants:window.fileGrants,

@@ -1213,6 +1213,17 @@ test('纯交付只展示简洁交付确认，核对后发送版本和编号',asy
   assert.deepEqual(await lastCommand(),{kind:'proposal',action:'confirm',project:'proj',taskId:'task0',job:'job0',version:3})
 })
 
+test('B05 · 失联名额与运行中分列，项目筛选后顶栏仍显示全部项目占用',async()=>{
+  await open('unresolved')
+  const capacity=page.locator('.boardCapacity')
+  assert.equal(await capacity.innerText(),'0 / 5 运行中 · 1 待核实')
+  await button('项目看板').click()
+  await page.getByLabel('筛选项目').selectOption('ref')
+  assert.equal(await capacity.innerText(),'0 / 5 运行中 · 1 待核实')
+  assert.equal(await capacity.locator('[data-active=true]').count(),0)
+  assert.equal(await capacity.locator('[data-held=true]').count(),1)
+})
+
 test('B02 · 结果待核实仅可查看原回合，已核停可显式重试',async()=>{
   await open('unresolved')
   const pending=page.locator('#job-job0')
@@ -1247,6 +1258,7 @@ test('B02 · 有原进程退出证据才可核停，展示差异并绑定原尝�
   assert.equal(await lastCommand(),undefined)
   await confirm.click()
   await pending.getByRole('button',{name:'重试'}).waitFor()
+  assert.equal(await page.locator('.boardCapacity').innerText(),'0 / 5 运行中')
   assert.deepEqual(await page.evaluate(()=>window.commands),[{kind:'confirmStopped',job:'job0',project:'proj',attempt:'attempt0',review:'a'.repeat(64)}])
 })
 

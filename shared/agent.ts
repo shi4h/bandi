@@ -123,7 +123,7 @@ export type AgentTask={id:string;project:string;title:string;consultation?:boole
   status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
 export type AgentView={jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
   fileGrants?:Record<string,string>;
-  pendingMemory?:Record<string,number>;running?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
+  pendingMemory?:Record<string,number>;running?:number;held?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
 export type GitFileChange={repo:string;path:string;status:'M'|'A'|'D'|'?'|'U';added?:number;removed?:number;fromTask:boolean;scratch:boolean;staged:boolean}
 export type GitRepoSummary={repo:string;branch:string;upstream?:string;ahead:number;behind:number;conflicts:number;files:GitFileChange[];
   pendingPush?:{head:string;paths:string[]}}

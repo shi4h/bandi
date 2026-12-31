@@ -191,11 +191,17 @@ export class AgentManager {
     this.timer.unref()
   }
 
-  /** 退出核对时区分在途和失联保留的名额，调度仍按两者之和限制并发。 */
+  /** 按全局名额统计，单个任务的并行子仓可占多个名额。项目筛选只影响列表和目录。 */
+  private workbenchSlots(unresolved=this.queue.unresolved()) {
+    const held=unresolved.reduce((sum,row)=>sum+Number(row.slots),0)
+    const running=[...this.active.values()].reduce((sum,item)=>sum+1+(item.childSlots??0),0)
+    return {running,held}
+  }
+
+  /** 在途归属判断仅参与退出核对和调度，失联后按原回合保占。 */
   get executionCounts() {
-    const held=this.queue.unresolved().reduce((sum,row)=>sum+Number(row.slots),0)
-    const active=[...this.active.values()].reduce((sum,item)=>sum+1+(item.childSlots??0),0)
-    return {running:active+this.routes.size,unknown:held}
+    const {running,held}=this.workbenchSlots()
+    return {running:running+this.routes.size,unknown:held}
   }
 
   get running() {
@@ -618,7 +624,8 @@ export class AgentManager {
       this.totals.set(filter??'',usage)
     }
     const running=[...this.active.values()].filter(item=>!filter||filter===item.job.project)
-    const held=this.queue.unresolved().filter(row=>!filter||filter===row.project)
+    const unresolved=this.queue.unresolved()
+    const held=unresolved.filter(row=>!filter||filter===row.project)
     let stack:string[]=[]
     if(root)try {
       const cached=this.stacks.get(root.identity)
@@ -645,7 +652,7 @@ export class AgentManager {
       pendingApprovals:running.reduce((total,item)=>total+(item.job.manager?0:item.answers.size),0),
       handoffs:project?this.handoffs(project):undefined,
       pendingMemory:state.project||cmd.before?undefined:this.memory.pending(),
-      running:this.running-this.routes.size,busy:[...running.map(item=>item.job.project),...held.map(row=>String(row.project))],
+      ...this.workbenchSlots(unresolved),busy:[...running.map(item=>item.job.project),...held.map(row=>String(row.project))],
       stack,summary:cmd.summary?this.summary(state,state.chats,true):undefined,
       ...(project?this.options(project):{}),older,
       total:usage.total+running.length,tokens:running.reduce((sum,item)=>sum+item.job.tokens,usage.tokens)}

@@ -405,7 +405,9 @@ test('B02 归属判断失联保留主会话原尝试和草稿，重开后禁止�
   const route=()=>submit('核对效果',{plan:undefined,permission:'read'})
   assert.match((await route()).error!,/待核实/)
   const list=()=>send({kind:'list'}).view!
-  assert.equal(list().running,1)
+  assert.equal(list().running,0)
+  assert.equal(list().held,1)
+  assert.equal(records.agents!.running,1)
   const pending=list().jobs.at(-1)!
   assert.ok(pending.manager&&pending.attempt)
   assert.equal(pending.state,'interrupted')
@@ -414,7 +416,9 @@ test('B02 归属判断失联保留主会话原尝试和草稿，重开后禁止�
   assert.equal(records.locate().draft.body,'核对效果')
   await restart()
   assert.match((await route()).error!,/待核实/)
-  assert.equal(list().running,1)
+  assert.equal(list().running,0)
+  assert.equal(list().held,1)
+  assert.equal(records.agents!.running,1)
   assert.equal(list().jobs.at(-1)!.attempt,pending.attempt)
   assert.equal(routes,1)
 })
@@ -1640,6 +1644,39 @@ test('V12 P08 只接受本轮编号，拒绝缺失、重复、自指、环、孤
     assert.throws(()=>checkedDependencies(choice,3))
 })
 
+test('B05 跨目录失联保留名额，四个活动目录占满余量，第六个排队到空出名额',async t=>{
+  const {submit,row,send,records,dir,project,other,calls}=fixture(t,async run=>{
+    if(run.cwd===join(dir,'ayt'))throw Object.assign(Error('离线样本'),{code:'OUTCOME_UNKNOWN',reason:'pipe'})
+    await run.ask({title:'核对',detail:'等待核对',options:['拒绝']})
+  })
+  const {scopeId,botId}=records.identity()
+  const projects=[project,other]
+  for(const name of ['third','fourth','fifth','sixth']) {
+    const path=join(dir,name)
+    mkdirSync(path)
+    projects.push(records.projects!.add(scopeId,botId,path))
+  }
+  const ids:string[]=[]
+  for(const id of projects) {
+    const result=await submit('检查入口',{project:id,plan:undefined,infer:false,fresh:true,permission:'read',review:false,test:false})
+    assert.ok(result.accepted,result.error)
+    ids.push(result.target!)
+    if(id===project)await t.waitFor(()=>assert.equal(row(result.target).state,'interrupted'))
+  }
+  await t.waitFor(()=>assert.equal(row(ids[1]).approvals.length,1))
+  assert.equal(row(ids[5]).state,'queued')
+  const view=send({kind:'list',taskId:ids[1]}).view!
+  assert.equal(records.agents!.running,5)
+  assert.equal(view.running,4)
+  assert.equal(view.held,1)
+  assert.deepEqual(new Set(view.busy),new Set(projects.slice(0,5)))
+  assert.ok(send({kind:'answer',job:ids[1],approval:row(ids[1]).approvals[0].id,value:'拒绝'}).accepted)
+  await t.waitFor(()=>assert.equal(row(ids[5]).approvals.length,1),{timeout:4000})
+  assert.equal(row(ids[0]).state,'interrupted')
+  assert.equal(records.agents!.running,5)
+  assert.equal(calls.length,6)
+})
+
 test('B02 并行子仓同时失联，重开保留两个占用，联测不启动',async t=>{
   let calls=0
   const {submit,row,idle,send,dir,restart,records}=fixture(t,async run=>{
@@ -1655,16 +1692,22 @@ test('B02 并行子仓同时失联，重开保留两个占用，联测不启动'
   assert.ok(result.accepted,result.error)
   await t.waitFor(()=>assert.notEqual(row().state,'running'),{timeout:5000})
   assert.equal(row().state,'interrupted')
-  assert.equal(send({kind:'list'}).view!.running,2)
+  function checkSlots() {
+    const view=send({kind:'list'}).view!
+    assert.equal(view.running,0)
+    assert.equal(view.held,2)
+    assert.equal(records.agents!.running,2)
+  }
+  checkSlots()
   await restart()
-  assert.equal(send({kind:'list'}).view!.running,2)
+  checkSlots()
   const impact=exitImpact(records)
   assert.equal(impact.running,0)
   assert.equal(impact.unknown,2)
   assert.equal(row().flow?.at(-1)?.status,'blocked')
   const check={kind:'confirmStopped',project:row().project,job:row().id,attempt:row().attempt!,review:'0'.repeat(64)} as const
   assert.ok(send(check).error)
-  assert.equal(send({kind:'list'}).view!.running,2)
+  checkSlots()
   assert.equal(row().flow?.at(-1)?.status,'blocked')
   assert.equal(row().state,'interrupted')
   assert.equal(calls,2)

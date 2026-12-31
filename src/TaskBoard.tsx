@@ -11,7 +11,7 @@ import type {ThemeMode} from './themeMode'
 import './taskBoard.css'
 
 export type {BoardView} from './boardTasks'
-type Tools={running?:number;theme?:ThemeMode;toggleTheme?:()=>void;tools?:ToolSettings;onEngines?:()=>void}
+type Tools={running?:number;held?:number;theme?:ThemeMode;toggleTheme?:()=>void;tools?:ToolSettings;onEngines?:()=>void}
 type Props=Tools&{
   view:Exclude<BoardView,'chat'>;tasks:AgentTask[];jobs:Job[];names:ReturnType<typeof projectChoices>
   project?:string;onProject:(project:string)=>void;open:(task:AgentTask)=>void;locate:(job:Job,approval:Approval)=>void
@@ -29,8 +29,9 @@ function readReduced() {
   try {return localStorage.getItem(motionKey)==='true'}catch {return false}
 }
 
-/** 展示 running（可选 number，宿主全局活动数）、theme（可选 ThemeMode）与 toggleTheme（可选切换回调）。返回顶栏工具。 */
-export function BoardTools({running,theme,toggleTheme,tools,onEngines}:Tools) {
+/** 顶栏分别展示全局运行中和待核实保留的名额。 */
+export function BoardTools({running,held=0,theme,toggleTheme,tools,onEngines}:Tools) {
+  const active=running??0
   const [reduced,setReduced]=useState(readReduced)
   const motionLabel=reduced?'启用动效':'精简动效'
   const themeLabel=theme==='light'?'切换深色':'切换浅色'
@@ -50,9 +51,10 @@ export function BoardTools({running,theme,toggleTheme,tools,onEngines}:Tools) {
       title={healthTitle} onClick={onEngines}>
       <i className="healthDot" aria-hidden="true"/><span>{healthLabel}</span>
     </button>}
-    <span className="boardCapacity row" title="全部项目的运行名额">
-      <span className="boardMeter" aria-hidden="true">{Array.from({length:capacity},(_,i)=><i key={i} data-active={i<(running??0)}/>)}</span>
-      {running??'–'} / {capacity} 运行中
+    <span className="boardCapacity row" title={held?'待核实的回合仍占用执行名额和目录':'全部项目的运行名额'}>
+      <span className="boardMeter" aria-hidden="true">{Array.from({length:capacity},(_,i)=>
+        <i key={i} data-active={i<active} data-held={i>=active&&i<active+held}/>)}</span>
+      {running??'–'} / {capacity} 运行中{held>0&&' · '+held+' 待核实'}
     </span>
     <button className="boardIcon" aria-label={motionLabel} title={motionLabel} onClick={toggleMotion}>{reduced?<Play/>:<Pause/>}</button>
     {toggleTheme&&<button className="boardIcon" aria-label={themeLabel} title={themeLabel} onClick={toggleTheme}>
@@ -302,7 +304,7 @@ export function TaskBoard(props:Props) {
       <h2>{views[view]}</h2>
       <label className="boardSearch row"><Search/><input ref={searchInput} aria-label="搜索任务" placeholder="搜索任务或成员（按 / 聚焦）" type="search" value={search}
         onChange={event=>setSearch(event.target.value)}/></label>
-      <BoardTools running={props.running} theme={props.theme} toggleTheme={props.toggleTheme} tools={props.tools} onEngines={props.onEngines}/>
+      <BoardTools running={props.running} held={props.held} theme={props.theme} toggleTheme={props.toggleTheme} tools={props.tools} onEngines={props.onEngines}/>
       <button className="btn primary boardCreate" aria-label="新建任务" onClick={create}><Plus/><span>新建任务</span></button>
     </header>
     {props.notice}
