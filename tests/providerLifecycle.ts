@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import cp from 'node:child_process'
 import {randomUUID} from 'node:crypto'
+import {once} from 'node:events'
 import {mkdirSync,mkdtempSync,realpathSync,rmSync} from 'node:fs'
 import {syncBuiltinESMExports} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {constants} from 'node:sqlite'
 import {test,type TestContext} from 'node:test'
 import {setImmediate as tick} from 'node:timers/promises'
+import {Worker} from 'node:worker_threads'
 import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
 import {exitImpact} from '../desktop/exitImpact'
@@ -15,6 +18,7 @@ import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
 import type {AgentCommand,AgentStart,Job} from '../shared/agent'
 import {peer,type Engine,type Start} from './providerPeer'
+import type {Timing} from './workspaceMetrics'
 
 /** 仅模拟客户端发现与传输，重开时连同库、通道和订阅一起重建。 */
 function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
@@ -71,10 +75,13 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
   const row=(id:string)=>list().jobs.find(job=>job.id===id)!
   const wait=(id:string,state:Job['state'])=>t.waitFor(()=>assert.equal(row(id)?.state,state),{timeout:4000})
   const start:AgentStart={kind:'start',project:host.project,role:'auto',engine:'',permission:'read',fresh:false,worktree:false,review:false,test:false}
-  function submit(project=start.project,options:Partial<AgentStart>={}) {
+  function startRequest(project=start.project,options:Partial<AgentStart>={}) {
     const saved=host.channel.handle({...host.view(),op:'draft.save',body:'检查入口',engine})
     assert.equal(saved.error,undefined)
-    const request={...host.view(),op:'agent',command:{...start,project,...options}}
+    return {...host.view(),op:'agent',command:{...start,project,...options}}
+  }
+  function submit(project=start.project,options:Partial<AgentStart>={}) {
+    const request=startRequest(project,options)
     const reply=host.channel.handle(request)
     assert.ok(reply.agent?.accepted,reply.agent?.error??reply.error)
     assert.equal(reply.agent.target,request.requestId)
@@ -96,7 +103,7 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
     assert.equal(view.held,held)
     assert.equal(host.records.agents!.running,running+held)
   }
-  return {submit,submitted,reopen,send,list,row,wait,peers,project:host.project,route,checkSlots,
+  return {startRequest,submit,submitted,reopen,send,list,row,wait,peers,project:host.project,route,checkSlots,
     get manager(){return host.records.agents!},
     get db(){return host.records.db},
     impact:()=>exitImpact(host.records),
@@ -164,6 +171,8 @@ test('B 集成 · 归属判断仅在失联后展示原记录，重开核停不�
   first.text()
   first.end('completed')
   await w.wait(job,'ended')
+  const events:Timing[]=[]
+  w.manager.onTiming=e=>events.push(e)
   const response=w.route()
   const port=await w.submitted(1)
   const before=w.list().jobs.map(row=>row.id)
@@ -177,7 +186,11 @@ test('B 集成 · 归属判断仅在失联后展示原记录，重开核停不�
   const pending=w.list().jobs.at(-1)!
   assert.ok(pending.manager&&pending.stopReview)
   assert.equal(pending.state,'interrupted')
-  assert.equal(w.send({kind:'trace',job:pending.id}).traces![0].closeReason,'protocol')
+  const [trace]=w.send({kind:'trace',job:pending.id}).traces!
+  assert.equal(trace.closeReason,'protocol')
+  assert.deepEqual(events.map(e=>e.stage),['reserved','spawn','pipe','initialized','configured','session','submitted','started'])
+  assert.ok(events.every(e=>e.job===pending.id&&e.attempt===pending.attempt))
+  assert.ok(events.slice(1).every(e=>e.trace===trace.id))
   assert.equal(w.impact().unknown,1)
   assert.match((await w.route()).error!,/待核实/)
   assert.ok(w.send({kind:'confirmStopped',project:pending.project,job:pending.id,attempt:pending.attempt!,review:pending.stopReview.digest}).accepted)
@@ -206,6 +219,155 @@ test('B 集成 · 旧核对快照不能确认新差异，原执行的退出记�
   assert.equal(w.peers.length,1)
 })
 
+test('T06 · 直接启动按原尝试写入计时，提交等待读锁算入启动且提交后才发布',async t=>{
+  const w=workbench(t,'Codex')
+  // 第二个连接持有临时项目库的读锁。允许写入，直到实际 COMMIT 需要排他锁才开始延迟释放。
+  const gate=new Int32Array(new SharedArrayBuffer(4))
+  const reader=new Worker(`
+    const {workerData,parentPort}=require('node:worker_threads')
+    const {DatabaseSync}=require('node:sqlite')
+    const db=new DatabaseSync(workerData.file,{readOnly:true})
+    db.exec('BEGIN; SELECT count(*) FROM jobs')
+    parentPort.postMessage('locked')
+    Atomics.wait(workerData.gate,0,0,5000)
+    Atomics.wait(workerData.gate,0,1,40)
+    db.close()
+  `,{eval:true,workerData:{file:w.db.location('local_projects'),gate}})
+  await once(reader,'message')
+  const released=once(reader,'exit')
+  w.db.exec('PRAGMA busy_timeout=3000')
+  let before=0,written=0,commit=0,attempt=''
+  w.db.function('before_write',()=>{before=performance.now();return null})
+  w.db.function('record_write',id=>{
+    written=performance.now()
+    attempt=String(id)
+    return null
+  })
+  w.db.exec(`CREATE TEMP TRIGGER before_insert BEFORE INSERT ON local_projects.jobs WHEN NEW.running=1 BEGIN
+      SELECT before_write(); END;
+    CREATE TEMP TRIGGER observe_insert AFTER INSERT ON local_projects.jobs WHEN NEW.running=1 BEGIN
+      SELECT record_write(json_extract(NEW.body,'$.attempt')); END`)
+  w.db.setAuthorizer((action,op)=>{
+    if(action===constants.SQLITE_TRANSACTION&&op==='COMMIT'&&written&&!commit) {
+      commit=performance.now()
+      Atomics.store(gate,0,1)
+      Atomics.notify(gate,0)
+    }
+    return constants.SQLITE_OK
+  })
+  const reservations:(Timing&{published:number;inTransaction:boolean})[]=[]
+  let started=0
+  w.manager.onTiming=e=>{
+    if(e.stage==='reserved')reservations.push({...e,published:performance.now(),inTransaction:w.db.isTransaction})
+    if(e.stage==='started')started=e.at
+  }
+  let job:string
+  try {job=w.submit().requestId}
+  finally {
+    Atomics.store(gate,0,2)
+    Atomics.notify(gate,0)
+    assert.deepEqual(await released,[0])
+  }
+  const port=await w.submitted()
+  port.text()
+  port.end('completed')
+  await w.wait(job,'ended')
+  assert.equal(reservations.length,1)
+  const reserved=reservations[0]
+  assert.equal(reserved.inTransaction,false)
+  assert.equal(reserved.job,job)
+  assert.equal(reserved.attempt,attempt)
+  assert.ok(before>0&&written>=before&&commit>=written&&reserved.published-commit>=40)
+  assert.ok(reserved.at>=before)
+  assert.ok(reserved.at<=commit,`预留晚于提交开始 ${reserved.at-commit} ms`)
+  assert.ok(started-reserved.at>=40)
+  t.diagnostic('提交开始至发布 '+(reserved.published-commit).toFixed(2)+' ms，预留至启动 '+(started-reserved.at).toFixed(2)+' ms')
+})
+
+test('T06 · 诊断时钟不可用时继续正常领取，缺失预留不以启动时刻补齐',async t=>{
+  const w=workbench(t,'Codex')
+  const events:Timing[]=[]
+  w.manager.onTiming=e=>events.push(e)
+  w.db.setAuthorizer((action,_,name)=>action===constants.SQLITE_FUNCTION&&name==='oncue_reserved_at'
+    ?constants.SQLITE_DENY:constants.SQLITE_OK)
+  const job=w.submit().requestId
+  const port=await w.submitted()
+  port.text()
+  port.end('completed')
+  await w.wait(job,'ended')
+  assert.ok(events.some(e=>e.stage==='started'))
+  assert.ok(!events.some(e=>e.stage==='reserved'))
+  assert.equal(w.peers.length,1)
+})
+
+test('T06 · 写入后 COMMIT 被拒无预留，同号重发按新尝试只报一次',async t=>{
+  const w=workbench(t,'Codex')
+  const request=w.startRequest()
+  const events:Timing[]=[]
+  const attempts:string[]=[]
+  w.manager.onTiming=e=>events.push(e)
+  w.db.function('record_attempt',id=>attempts.push(String(id)))
+  w.db.exec(`CREATE TEMP TRIGGER observe_attempt AFTER INSERT ON local_projects.jobs WHEN NEW.running=1 BEGIN
+    SELECT record_attempt(json_extract(NEW.body,'$.attempt')); END`)
+  w.db.setAuthorizer((action,op)=>action===constants.SQLITE_TRANSACTION&&op==='COMMIT'&&attempts.length===1
+    ?constants.SQLITE_DENY:constants.SQLITE_OK)
+  assert.ok(w.replay(request).agent?.error)
+  w.db.setAuthorizer(null)
+  assert.equal(w.db.isTransaction,false)
+  assert.equal(attempts.length,1)
+  assert.equal(events.length,0)
+  assert.equal(w.peers.length,0)
+  assert.equal(w.row(request.requestId),undefined)
+  assert.ok(w.replay(request).agent?.accepted)
+  const port=await w.submitted()
+  port.text()
+  port.end('completed')
+  await w.wait(request.requestId,'ended')
+  assert.equal(attempts.length,2)
+  assert.notEqual(attempts[0],attempts[1])
+  assert.deepEqual(events.filter(e=>e.stage==='reserved').map(e=>e.attempt),[attempts[1]])
+})
+
+test('T06 · 显式重试只计成功的排队领取，包含自动提交前的索引更新',async t=>{
+  const w=workbench(t,'Codex')
+  const job=w.submit().requestId
+  const first=await w.submitted()
+  first.end('interrupted')
+  await w.wait(job,'stopped')
+  const reservations:Timing[]=[]
+  w.manager.onTiming=e=>{if(e.stage==='reserved')reservations.push(e)}
+  // 领取的 UPDATE 同步更新运行索引。先让它失败，再在同一位置延迟自动提交。
+  let indexing=0
+  w.db.function('delay_index',()=>{
+    indexing=performance.now()
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,40)
+    return null
+  })
+  w.db.exec(`CREATE TEMP TRIGGER observe_claim BEFORE UPDATE OF state ON local_projects.agent_runs
+      WHEN OLD.state='queued' AND NEW.state='running' BEGIN SELECT delay_index(); END;
+    CREATE TEMP TRIGGER reject_claim AFTER UPDATE OF state ON local_projects.agent_runs
+      WHEN OLD.state='queued' AND NEW.state='running' BEGIN SELECT RAISE(ABORT,'领取失败'); END`)
+  const id=randomUUID(),retry={kind:'control',job,action:'retry'} as const
+  assert.equal(w.send(retry,id).target,id)
+  assert.equal(w.send(retry,id).target,id)
+  await t.waitFor(()=>assert.ok(indexing>0),{timeout:4000})
+  assert.equal(w.row(id).state,'queued')
+  assert.equal(w.peers.length,1)
+  assert.equal(reservations.length,0)
+  w.db.exec('DROP TRIGGER reject_claim')
+  const ready=performance.now()
+  const port=await w.submitted(1)
+  port.text()
+  port.end('completed')
+  await w.wait(id,'ended')
+  assert.equal(reservations.length,1)
+  const reserved=reservations[0]
+  assert.equal(reserved.job,id)
+  assert.equal(reserved.attempt,w.row(id).attempt)
+  assert.notEqual(reserved.attempt,w.row(job).attempt)
+  assert.ok(ready<=reserved.at&&reserved.at<=indexing)
+})
+
 test('T06 · ACP 同号非空思考片段先于正文时只计一次启动',async t=>{
   const w=workbench(t,'Antigravity')
   const starts:string[]=[]
@@ -232,7 +394,7 @@ for(const engine of ['Codex','Antigravity'] as const) {
   const completed=engine==='Codex'?'completed':'end_turn'
   test('T06 · '+engine+' 仅原回合有效回执确认启动，排队不预留',async t=>{
     const w=workbench(t,engine,'manual')
-    const events:{job:string;attempt:string;stage:string;trace?:string}[]=[]
+    const events:Timing[]=[]
     w.manager.onTiming=event=>events.push(event)
     const job=w.submit().requestId
     const port=await w.submitted()

@@ -46,7 +46,8 @@ const corruptions:Record<string,(s:Sample)=>void>={
   进程早于管道返回:s=>s.lanes[0].spawned=11,
   开窗延迟漏帧:s=>s.frames.forEach(f=>{f.before+=60;f.after+=60}),
   末帧后延迟关窗:s=>s.frames.forEach(f=>{f.before-=35;f.after-=35}),
-  缺应答:s=>s.lanes[0].events.splice(-3,1),重复预留:s=>s.lanes[0].events.unshift(s.lanes[0].events[0]),
+  缺应答:s=>s.lanes[0].events.splice(-3,1),缺预留:s=>s.lanes[0].events.shift(),
+  重复预留:s=>s.lanes[0].events.unshift(s.lanes[0].events[0]),
   倒序:s=>s.lanes[0].ready=31,少一路:s=>s.lanes.pop(),无穷:s=>s.lanes[0].events.at(-1)!.at=Infinity
 }
 for(const [name,corrupt] of Object.entries(corruptions))test('T06 拒绝'+name,()=>{

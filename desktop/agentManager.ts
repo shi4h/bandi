@@ -4,6 +4,7 @@ import {ProjectMemory} from './projectMemory'
 import {randomUUID} from 'node:crypto'
 import {writeFileSync} from 'node:fs'
 import {join} from 'node:path'
+import type {SQLInputValue,StatementResultingChanges} from 'node:sqlite'
 import {digest} from './checkoutGitScope'
 import {flowCandidates,flowPrompt,flowProposal,stepRoot,workspaceVersion} from './ownerFlow'
 import {flowBinding,type FlowStep} from '../shared/ownerFlow'
@@ -45,6 +46,7 @@ import {managerPlan,managerPrompt,projectReply,projectDispatch,projectRouting,ty
 type State=ReturnType<Records['locate']>
 type Role=keyof typeof agentRoles
 type Target={role:Role;client:Client;model:string}
+type JobWrite=StatementResultingChanges&{reservation?:()=>void}
 type Thread={id:string;contextTokens?:number}
 type Dispatch={plan:Job;assignment:Assignment;basis:ReturnType<typeof applyAuthorization>}
 type Active={job:Job;stop:AbortController;answers:Map<string,(answer:string)=>void>;run?:AgentRun;interrupt?:'paused'|'cancelled';
@@ -133,6 +135,7 @@ export class AgentManager {
   notify?:(event:{phase:string;job:string})=>void
   /** 可选诊断只携带本机原号和单调时刻，不写回任务，也不参与领取和结算。 */
   onTiming?:(event:{job:string;attempt:string;trace?:string;stage:'reserved'|TurnStage|'settled';at:number})=>void
+  private clockRegistered=false
   onChange?:()=>void
   private changeTimer?:ReturnType<typeof setTimeout>
   private readonly stacks=new Map<string,{expires:number;labels:string[]}>()
@@ -325,17 +328,19 @@ export class AgentManager {
       output:'',steps:[],diff:'',approvals:[],tokens:0}
     const trace:CallTrace={id:randomUUID(),attempt,created,role:job.role,stage,engine:client.engine,model,permission:'read',prompt:''}
     // 先登记执行尝试，崩溃后也走队列恢复。归属判断不复制草稿、候选或模型回答。
-    atomic(this.db,()=>{
-      this.db.prepare('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,1)')
-        .run(id,this.scope,chatId,JSON.stringify({...job,routing:true}))
+    const reservation=atomic(this.db,()=>{
+      const inserted=this.insertJob({...job,routing:true},false)
       this.db.prepare('INSERT INTO local_projects.agent_traces(job,id,body) VALUES(?,?,?)').run(id,trace.id,JSON.stringify(trace))
+      return inserted.reservation
     })
+    reservation?.()
     const controller=new AbortController()
     let reply=''
     // 排队耗时不占本轮的判断时限。关闭时同样中止，但不再创建新的总管请求。
     const timer=setTimeout(()=>controller.abort(),45000)
     try {
       const call=this.turn({client,model,cwd,manager:true,permission:'read',signal:controller.signal,mcp:false,
+        mark:this.onTiming?stage=>this.timing(job,stage,trace.id):undefined,
         prompt:rolePrompt('lead',this.records.personalRoles?.prompts?.lead)+routingPrompt(redactSecrets(question)),valid:()=>!controller.signal.aborted&&!this.closed&&client.current()&&this.queue.owns(job),
         text:value=>{reply=value},ask:async()=>'拒绝',step:()=>{},tokens:()=>{},diff:()=>{},sessionReady:()=>{}})
       this.routes.set(controller,call)
@@ -365,6 +370,7 @@ export class AgentManager {
         const removed=this.db.prepare(`DELETE FROM local_projects.jobs WHERE scope=? AND id=? AND running=1
           AND json_extract(body,'$.attempt')=?`).run(this.scope,id,attempt)
         if(!removed.changes)throw Error(pendingOutcome)
+        this.timing(job,'settled')
       }
     }
     if(this.closed)throw Error('服务已关闭，请重新发送。')
@@ -1205,17 +1211,18 @@ export class AgentManager {
       state:waiting?'queued':'running',phase:waiting?'排队中':'正在准备',replayable:job.replayable,usedReference:job.usedReference,
       started:!waiting,attempt:waiting?undefined:randomUUID(),output:'',steps:[],diff:'',approvals:[],tokens:0,riskFiles:[]}
     const run:RunSpec={...spec,cmd:command,role,policySnapshot:snapshot}
-    atomic(this.db,()=>{
+    const reservation=atomic(this.db,()=>{
       // 限制可在方案生成后到达。只从用户原话重算，和已保存的授权上限取交集。
       recheckAuthorization(this.db,this.scope,next,spec.task)
       if(plan.delivery&&(!renderAuthorization(next.authorization!)||next.deliveryUnclear))throw Error('交付授权已撤销，请取消此卡。')
       seal()
-      const inserted=this.db.prepare('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,?)')
-        .run(id,this.scope,project,JSON.stringify(next),Number(!waiting))
+      const inserted=this.insertJob(next,waiting)
       if(next.replayable)this.queue.add(inserted.lastInsertRowid,next,run)
       this.db.prepare(`UPDATE local_projects.agent_tasks SET latest=?,tree=?,state=?,rounds=rounds+1 WHERE id=? AND scope=? AND project=?`)
         .run(inserted.lastInsertRowid,command.worktree?id:job.tree??'',next.state,taskId,this.scope,project)
+      return inserted.reservation
     })
+    reservation?.()
     if(!waiting)this.launch(next,root,run,policy,writer,checks,reference)
     return {accepted:true,target:id,project}
   }
@@ -1475,15 +1482,14 @@ export class AgentManager {
     job.replayable=!!taskId&&!compact&&!cmd.reference
     if(cmd.reference)job.usedReference=true
     if(waiting){job.state='queued';job.phase='排队中'}
-    const apply=atomic(this.db,()=>{
+    const {apply,reservation}=atomic(this.db,()=>{
       prepared?.attach()
       const applied=taskId?versions?.get(taskId):undefined
       const entry=taskId&&!applied&&basis.event.kind!=='none'?this.recordEvent({project:job.project,taskId},basis.event):undefined
       job.authorizationVersion=applied??entry?.version
       if(applied)refreshAuthorization(this.db,this.scope,job)
       // 只有真正领取的回合才持有运行位。排队项重启后仍应等待前序，不能按中断中的执行处理。
-      const inserted=this.db.prepare('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,?)')
-        .run(id,this.scope,cmd.project,JSON.stringify(job),Number(!waiting))
+      const inserted=this.insertJob(job,waiting)
       if(taskId&&!compact) {
         if(job.replayable||proposal)this.queue.add(inserted.lastInsertRowid,job,spec)
         const assignment=choice?JSON.stringify(choice):null
@@ -1512,8 +1518,9 @@ export class AgentManager {
         this.db.prepare('UPDATE local_projects.jobs SET body=? WHERE scope=? AND id=?')
           .run(JSON.stringify(dispatch.plan),this.scope,dispatch.plan.id)
       } else if(!scheduled&&!directText)this.consume(state)
-      return entry?.apply
+      return {apply:entry?.apply,reservation:inserted.reservation}
     })
+    reservation?.()
     apply?.()
     this.totals.clear()
     if(!waiting)this.launch(job,root,spec,policy,writer,checks,reference)
@@ -1549,16 +1556,45 @@ export class AgentManager {
       [...this.active.values()].some(item=>overlaps(item.root)||item.reference?.project===project)
   }
 
-  private timing(job:Job,stage:'reserved'|TurnStage|'settled',trace?:string) {
+  /** 诊断不可用时仍执行原语句。只允许在准备阶段回退，写入或提交失败绝不重投。 */
+  private timedClaim(sql:string) {
+    try {
+      if(!this.clockRegistered) {
+        this.db.function('oncue_reserved_at',{directOnly:true},()=>performance.now())
+        this.clockRegistered=true
+      }
+      return this.db.prepare(sql+` RETURNING seq,id,running,json_extract(body,'$.attempt') attempt,oncue_reserved_at() at`)
+    } catch {return undefined}
+  }
+
+  /** RETURNING 在原行写入时取点。读完语句以核实自动提交，显式事务由调用者在提交成功后发布。 */
+  private writeJob(sql:string,values:SQLInputValue[],claim:boolean):JobWrite {
+    const statement=claim&&this.onTiming&&this.timedClaim(sql)
+    if(!statement)return this.db.prepare(sql).run(...values)
+    const [row]=statement.all(...values)
+    if(!row)throw Error('回合状态已变化，请刷新后再操作。')
+    const {id,attempt,at}=row
+    const result:JobWrite={changes:1,lastInsertRowid:Number(row.seq)}
+    if(row.running===1&&typeof id==='string'&&typeof attempt==='string'&&typeof at==='number') {
+      result.reservation=()=>this.timing({id,attempt},'reserved',undefined,at)
+    }
+    return result
+  }
+
+  private insertJob(job:Job&{routing?:true},waiting:boolean) {
+    return this.writeJob('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,?)',
+      [job.id,this.scope,job.project,JSON.stringify(job),Number(!waiting)],!waiting)
+  }
+
+  private timing(job:Pick<Job,'id'|'attempt'>,stage:'reserved'|TurnStage|'settled',trace?:string,at?:number) {
     if(!this.onTiming||!job.attempt)return
-    try {this.onTiming({job:job.id,attempt:job.attempt,trace,stage,at:performance.now()})}
+    try {this.onTiming({job:job.id,attempt:job.attempt,trace,stage,at:at??performance.now()})}
     catch { /* 诊断失败不得干预原回合。 */ }
   }
 
   /** 启动已落库的 job（Job）。root（Candidate）、spec（RunSpec）、policy（AgentPolicy）、writer 和 checks（执行和验证 Target）
    * 均在本次启动前核验。reference（string）只用于即时发送的对照选段。 */
   private launch(job:Job,root:Candidate,spec:RunSpec,policy:AgentPolicy,writer:Target,checks:{test?:Target;review?:Target},reference='') {
-    this.timing(job,'reserved')
     this.durations=undefined
     job.runningSince=Date.now()
     // 旧版恢复记录只有展示快照，无法证明覆盖过的路径都是文档。
@@ -1587,11 +1623,13 @@ export class AgentManager {
   private saveJob(job:Job,finish=false) {
     const active=this.active.has(job.id)
     const running=!finish&&(job.state==='running'||active)
-    const saved=this.db.prepare(`UPDATE local_projects.jobs SET body=?,running=? WHERE scope=? AND project=? AND id=? AND running=?
-      AND (?=0 OR json_extract(body,'$.attempt')=?) AND (?=0 OR json_extract(body,'$.state')='queued')`)
-      .run(JSON.stringify({...redactJobRisk(job),approvals:[]}),Number(running),this.scope,job.project,job.id,Number(active),
-        Number(active),job.attempt??null,Number(!active&&running))
+    const claim=!active&&running
+    const saved=this.writeJob(`UPDATE local_projects.jobs SET body=?,running=? WHERE scope=? AND project=? AND id=? AND running=?
+      AND (?=0 OR json_extract(body,'$.attempt')=?) AND (?=0 OR json_extract(body,'$.state')='queued')`,
+      [JSON.stringify({...redactJobRisk(job),approvals:[]}),Number(running),this.scope,job.project,job.id,Number(active),
+        Number(active),job.attempt??null,Number(claim)],claim)
     if(!saved.changes)throw Error('回合状态已变化，请刷新后再操作。')
+    saved.reservation?.()
     this.totals.clear()
     this.emitChange()
   }

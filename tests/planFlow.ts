@@ -96,6 +96,37 @@ function decision(job:Job,action:'confirm'|'cancel'='confirm') {
   return {kind:'proposal',project:job.project,taskId:job.taskId!,job:job.id,version:job.proposal!.version,action} as const
 }
 
+test('T06 · 方案确认写入后回滚不发布预留，再确认只计成功的执行尝试',async t=>{
+  const {submit,send,row,idle,records,calls}=fixture(t)
+  const plan=await submit('ayt 新增一个登录功能')
+  await idle()
+  const command=decision(row(plan.target))
+  const reservations:{job:string;attempt:string;at:number}[]=[]
+  records.agents!.onTiming=e=>{if(e.stage==='reserved')reservations.push(e)}
+  // 封存和新回合已经写入，最后更新任务索引时令同一事务失败。
+  let indexing=0
+  records.db.function('indexing',()=>{indexing=performance.now();return null})
+  records.db.exec(`CREATE TEMP TRIGGER observe_index BEFORE UPDATE OF latest ON local_projects.agent_tasks
+    BEGIN SELECT indexing(); END;
+    CREATE TEMP TRIGGER reject_index AFTER UPDATE OF latest ON local_projects.agent_tasks
+    BEGIN SELECT RAISE(ABORT,'拒绝写入任务索引'); END`)
+  assert.ok(send(command).error)
+  assert.ok(indexing>0)
+  assert.equal(row(plan.target).proposal?.status,'pending')
+  assert.equal(calls.length,1)
+  assert.equal(reservations.length,0)
+  records.db.exec('DROP TRIGGER reject_index')
+  indexing=0
+  const execution=send(command)
+  assert.ok(execution.accepted,execution.error)
+  assert.equal(send(command).target,execution.target)
+  await idle()
+  assert.equal(reservations.length,1)
+  assert.equal(reservations[0].job,execution.target)
+  assert.equal(reservations[0].attempt,row(execution.target).attempt)
+  assert.ok(reservations[0].at<=indexing)
+})
+
 test('主会话登录与验证码归并到同一任务，旧版、伪造作用域和重复点击不会重复开工',async t=>{
   const {submit,send,row,idle,calls,other,records}=fixture(t)
   const first=await submit('ayt 新增一个登录功能')
@@ -578,7 +609,7 @@ test('分析失败展示原因，重试只恢复只读分析，已确认执行�
 })
 
 test('确认后目录忙时排队，重启与暂停恢复只领取已确认版本一次',async t=>{
-  const {submit,row,send,idle,restart,calls}=fixture(t,async run=>{
+  const {submit,row,send,idle,restart,calls,records}=fixture(t,async run=>{
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
     if(run.prompt.includes('占用样本'))return new Promise<void>(resolve=>run.signal.addEventListener('abort',()=>resolve(),{once:true}))
     run.text('[PASS] 已执行')
@@ -588,15 +619,21 @@ test('确认后目录忙时排队，重启与暂停恢复只领取已确认版�
   const plan=row()
   const blocker=await submit('请解释占用样本',{fresh:true})
   assert.ok(blocker.accepted,blocker.error)
+  const reservations:string[]=[]
+  const observe=()=>{records.agents!.onTiming=e=>{if(e.stage==='reserved')reservations.push(e.attempt)}}
+  observe()
   const execution=send(decision(plan))
   assert.ok(execution.accepted,execution.error)
   assert.equal(row(execution.target).state,'queued')
   assert.ok(send({kind:'control',job:execution.target!,action:'pause'}).accepted)
   await restart()
+  observe()
   assert.equal(row(execution.target).state,'paused')
   assert.equal(send(decision(plan)).target,execution.target)
+  assert.deepEqual(reservations,[])
   assert.ok(send({kind:'control',job:execution.target!,action:'resume'}).accepted)
   await t.waitFor(()=>assert.equal(row(execution.target).state,'ended'),{timeout:5000})
+  assert.deepEqual(reservations,[row(execution.target).attempt])
   assert.equal(calls.filter(run=>run.prompt.includes('本轮职责：主力开发')).length,1)
 })
 

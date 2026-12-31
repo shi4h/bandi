@@ -158,7 +158,8 @@ async function batch(count:number) {
 async function run() {
   const batches=[]
   for(const count of order)batches.push(await batch(count))
-  const timing={reservedAt:'launch',Codex:'turn/start 应答',Antigravity:'agent_message_chunk'}
-  console.log(JSON.stringify({scope:'离线合成宿主与协议子进程',timing,...review(batches)}))
+  const timing={reservedAt:'同一尝试写入 running=1，提交成功后发布',Codex:'turn/start 应答',Antigravity:'agent_message_chunk'}
+  const scope='离线合成宿主和直连协议替身，仅采样宿主及各路直接子进程，未覆盖完整应用与客户端进程树'
+  console.log(JSON.stringify({scope,timing,...review(batches)}))
 }
 void run()
