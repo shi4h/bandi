@@ -624,6 +624,8 @@ test('多项登录方案需选择具体任务，确认恢复时拒绝被替换�
   const {submit,row,send,idle,records,calls}=fixture(t,async run=>{
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
     await run.ask({title:'核对',detail:'暂停前核对',options:['拒绝']})
+    assert.ok(run.signal.aborted)
+    throw Object.assign(Error('原回合已核停'),{code:'TURN_STOPPED'})
   })
   await submit('ayt 新增登录页面')
   await idle()
@@ -638,11 +640,40 @@ test('多项登录方案需选择具体任务，确认恢复时拒绝被替换�
   await t.waitFor(()=>assert.equal(row(result.target).approvals.length,1),{timeout:5000})
   assert.ok(send({kind:'control',job:result.target!,action:'pause'}).accepted)
   await idle()
+  assert.equal(row(result.target).state,'paused')
+  assert.ok(send({kind:'trace',job:result.target!}).traces!.at(-1)?.stopped)
   // 只破坏本例隔离库的引用。缺少原确认依据时，恢复入口必须继续暂停。
   records.db.prepare("UPDATE local_projects.jobs SET body=json_set(body,'$.confirmedPlan.job',?) WHERE id=?").run(second.id,result.target!)
   assert.match(send({kind:'control',job:result.target!,action:'resume'}).error!,/方案/)
   assert.equal(row(result.target).state,'paused')
   assert.equal(calls.length,3)
+})
+
+test('B04 方案执行暂停时原阶段成功回执优先，重开后拒绝恢复和整轮重放',async t=>{
+  const {submit,row,send,idle,restart,calls}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    await run.ask({title:'核对',detail:'暂停前核对',options:['拒绝']})
+    assert.ok(run.signal.aborted)
+    run.text('本阶段已完成')
+  })
+  await submit('ayt 新增登录页面')
+  await idle()
+  const result=send(decision(row()))
+  assert.ok(result.accepted,result.error)
+  const job=result.target!
+  await t.waitFor(()=>assert.equal(row(job).approvals.length,1))
+  assert.ok(send({kind:'control',job,action:'pause'}).accepted)
+  await idle()
+  assert.equal(row(job).state,'attention')
+  assert.match(row(job).error!,/阶段完成回执/)
+  const trace=send({kind:'trace',job}).traces!.at(-1)!
+  assert.ok(trace.finished)
+  assert.equal(trace.stopped,undefined)
+  await restart()
+  assert.equal(row(job).replayable,false)
+  assert.ok(send({kind:'control',job,action:'resume'}).error)
+  assert.match(send({kind:'control',job,action:'retry'}).error!,/不能重复执行/)
+  assert.equal(calls.length,2)
 })
 
 test('跨项目分工保留用户只读上限，即使模型建议开发也只能咨询',async t=>{
