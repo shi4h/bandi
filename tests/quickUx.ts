@@ -88,7 +88,11 @@ function setup(t:TestContext,reply?:(run:AgentRun)=>Promise<void>) {
     channel=new Channel(records)
     assert.equal(channel.handle({...view,revision:records.locate().revision,op:'view.subscribe',requestId:randomUUID()}).error,undefined)
   }
-  return {dir,project,projectPath,records,view,send,waitIdle,startDraft,request,reopen}
+  function association(op:'project.remove'|'project.add') {
+    const action={...view,revision:records.locate().revision,requestId:randomUUID()}
+    return op==='project.remove'?channel.handle({...action,op,projectId:project}):channel.handle({...action,op},[projectPath])
+  }
+  return {dir,project,projectPath,records,view,send,waitIdle,startDraft,request,reopen,association}
 }
 
 test('Diff 解析器按文件拆分 unified diff 并统计增删行数，非标准内容优雅回退',()=>{
@@ -390,8 +394,11 @@ test('A04 同一上游配置多个推送地址时保留本地提交，两个远�
   for(const remote of [child.origin,other])assert.equal(gitSync(remote,['rev-parse','HEAD']),before)
 })
 
-test('A03 提交钩子改写选中文件时不推送未预览的内容，重开不能用仅推送绕过',async t=>{
-  const {dir,project,projectPath,startDraft,waitIdle,request,reopen}=setup(t)
+test('A03 提交钩子改写选中文件时不推送未预览的内容，续聊重开不能用仅推送绕过',async t=>{
+  const {dir,project,projectPath,startDraft,waitIdle,request,reopen}=setup(t,async run=>{
+    run.diff('diff --git a/one/app.ts b/one/app.ts\n+reviewed')
+    run.text('[PASS] 完成')
+  })
   const child=childRepo(dir,projectPath,'one')
   await startDraft('修改入口',{plan:undefined})
   const target={project,taskId:(await waitIdle()).tasks![0].id}
@@ -405,9 +412,71 @@ test('A03 提交钩子改写选中文件时不推送未预览的内容，重开�
   assert.equal(result.gitCommit?.results[0].pushed,false)
   assert.match(result.gitCommit!.results[0].warning??'',/重新扫描/)
   assert.equal(gitSync(child.origin,['rev-parse','HEAD']),before)
+  const follow=await startDraft('说明本次改动',{taskId:target.taskId,plan:undefined,infer:false})
+  assert.equal(follow.accepted,true,follow.error)
+  await waitIdle()
   await reopen()
+  writeFileSync(join(child.local,'app.ts'),'draft')
   const again=await request({kind:'gitInspect',...target})
-  assert.equal(again.gitInspect?.repos[0]?.pendingPush,undefined)
+  assert.deepEqual(again.gitInspect?.receipts,result.gitCommit?.results)
+  const repo=again.gitInspect!.repos[0]
+  assert.equal(repo.files[0].fromTask,true)
+  assert.equal(repo.pendingPush,undefined)
+  const rejected=await request({kind:'gitPush',...target,preview:again.gitInspect!.preview,repo:repo.repo,
+    branch:repo.branch,head:child.git('rev-parse','HEAD'),upstream:repo.upstream!})
+  assert.ok(rejected.error)
+  assert.equal(gitSync(child.origin,['rev-parse','HEAD']),before)
+})
+
+test('A03 移除重加同一目录复用项目编号，旧提交和补推均要求重新预览',async t=>{
+  const {dir,project,projectPath,startDraft,waitIdle,request,association}=setup(t)
+  const child=childRepo(dir,projectPath,'one')
+  await startDraft('更新入口',{plan:undefined})
+  const target={project,taskId:(await waitIdle()).tasks![0].id}
+  function reattach() {
+    assert.equal(association('project.remove').error,undefined)
+    assert.equal(association('project.add').openChatId,project)
+  }
+  const before=child.git('rev-parse','HEAD')
+  writeFileSync(join(child.local,'app.ts'),'edited')
+  const scan=await request({kind:'gitInspect',...target})
+  const commit={kind:'gitCommit' as const,...target,preview:scan.gitInspect!.preview,
+    message:'提交入口',files:[{repo:'one',path:'app.ts'}],push:false}
+  reattach()
+  assert.match((await request(commit)).error??'',/重新扫描/)
+  assert.equal(child.git('rev-parse','HEAD'),before)
+  const fresh=await request({kind:'gitInspect',...target})
+  assert.ok((await request({...commit,preview:fresh.gitInspect!.preview})).gitCommit?.results[0].commit)
+  const pending=(await request({kind:'gitInspect',...target})).gitInspect!
+  const repo=pending.repos[0]
+  reattach()
+  const old=await request({kind:'gitPush',...target,preview:pending.preview,repo:repo.repo,
+    branch:repo.branch,head:repo.pendingPush!.head,upstream:repo.upstream!})
+  assert.match(old.error??'',/重新扫描/)
+  assert.equal(gitSync(child.origin,['rev-parse','HEAD']),before)
+})
+
+test('A05 提交和补推期间不能移除项目，结束后释放关联',async t=>{
+  const {dir,project,projectPath,startDraft,waitIdle,request,association}=setup(t)
+  const child=childRepo(dir,projectPath,'one')
+  await startDraft('更新入口',{plan:undefined})
+  const target={project,taskId:(await waitIdle()).tasks![0].id}
+  writeFileSync(join(child.local,'app.ts'),'edited')
+  const scan=await request({kind:'gitInspect',...target})
+  const commit=request({kind:'gitCommit',...target,preview:scan.gitInspect!.preview,
+    message:'提交入口',files:[{repo:'one',path:'app.ts'}],push:false})
+  const removal=association('project.remove')
+  const result=await commit
+  assert.equal(removal.error,'OUTCOME_UNKNOWN')
+  assert.ok(result.gitCommit?.results[0].commit)
+  const pending=(await request({kind:'gitInspect',...target})).gitInspect!
+  const repo=pending.repos[0]
+  const push=request({kind:'gitPush',...target,preview:pending.preview,repo:repo.repo,
+    branch:repo.branch,head:repo.pendingPush!.head,upstream:repo.upstream!})
+  const during=association('project.remove')
+  assert.equal((await push).gitCommit?.results[0].pushed,true)
+  assert.equal(during.error,'OUTCOME_UNKNOWN')
+  assert.equal(association('project.remove').error,undefined)
 })
 
 test('A05 多仓交付异步期间排斥另一提交和同目录任务，失败释放后队列可领取',async t=>{
@@ -465,6 +534,9 @@ test('A05 首仓已推、次仓提交失败、末仓推送失败，重开只补�
   assert.equal(second.git('rev-list','--count','HEAD'),'1')
   assert.notEqual(gitSync(third.origin,['rev-parse','HEAD']),rows[2].commit)
   for(const hook of [rejectCommit,rejectPush])rmSync(hook)
+  const follow=await startDraft('说明入口改动',{taskId:target.taskId,plan:undefined,infer:false})
+  assert.equal(follow.accepted,true,follow.error)
+  assert.equal((await waitIdle()).tasks!.find(task=>task.id===target.taskId)?.latest,follow.target)
   await reopen()
   const retry=await inspect()
   assert.deepEqual(retry.receipts,rows)
@@ -477,6 +549,7 @@ test('A05 首仓已推、次仓提交失败、末仓推送失败，重开只补�
   assert.equal((await request(push)).gitCommit?.results[0].pushed,true)
   assert.ok((await request(push)).error)
   const remaining=await inspect()
+  assert.deepEqual(remaining.receipts?.map(row=>[row.repo,row.pushed]),[['first',true],['second',false],['third',true]])
   const done=await request({...commit,preview:remaining.preview,files:[commit.files[1]]})
   assert.equal(done.gitCommit?.results[0].pushed,true,done.error)
   await reopen()
@@ -487,6 +560,39 @@ test('A05 首仓已推、次仓提交失败、末仓推送失败，重开只补�
     assert.equal(child.git('rev-list','--count','HEAD'),'2')
     assert.equal(gitSync(child.origin,['rev-parse','HEAD']),child.git('rev-parse','HEAD'))
   }
+})
+
+test('A05 同路径的外部提交缺少本任务交付证据，扫描和直接补推都拒绝认领',async t=>{
+  const {dir,project,projectPath,request,startDraft,waitIdle}=setup(t,async run=>{
+    writeFileSync(join(projectPath,'src/app.ts'),'task change')
+    run.diff(gitSync(projectPath,['diff','--full-index','--','src/app.ts']))
+    run.text('[PASS] 完成')
+  })
+  const origin=join(dir,'origin.git')
+  gitSync(dir,['init','--bare',origin])
+  const git=(...args:string[])=>gitSync(projectPath,args)
+  git('init')
+  git('config','user.name','Fixture')
+  git('config','user.email','test@example.com')
+  git('remote','add','origin',origin)
+  git('add','src/app.ts')
+  git('commit','-m','init')
+  git('push','-u','origin','HEAD')
+  const before=git('rev-parse','HEAD')
+  await startDraft('修改入口',{plan:undefined})
+  const target={project,taskId:(await waitIdle()).tasks![0].id}
+  const initial=await request({kind:'gitInspect',...target})
+  assert.equal(initial.gitInspect?.repos[0]?.files.find(file=>file.path==='src/app.ts')?.fromTask,true)
+  writeFileSync(join(projectPath,'src/app.ts'),'unrelated change')
+  git('commit','--only','-m','external','--','src/app.ts')
+  writeFileSync(join(projectPath,'other.ts'),'unrelated')
+  const scan=(await request({kind:'gitInspect',...target})).gitInspect!
+  const repo=scan.repos[0]
+  assert.equal(repo.pendingPush,undefined)
+  const rejected=await request({kind:'gitPush',...target,preview:scan.preview,repo:repo.repo,
+    branch:repo.branch,head:git('rev-parse','HEAD'),upstream:repo.upstream!})
+  assert.ok(rejected.error)
+  assert.equal(gitSync(origin,['rev-parse','HEAD']),before)
 })
 
 test('快捷提交 · 复用宿主用户目录，干净工作区仅推送已核对的任务提交，拒绝过期提交及夹带历史',async t=>{

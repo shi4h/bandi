@@ -94,13 +94,17 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
         setError(reply.error??'操作失败，请重新扫描仓库状态。')
         return
       }
-      setDone(reply.gitCommit)
-      if(reply.gitCommit.results.every(row=>!!row.commit&&!row.warning))onCommitted()
+      // 单仓重试只更新本仓回执，保留同任务其余仓库待处理的结果和原始草稿。
+      const updated=reply.gitCommit.results
+      const pending=info.receipts?.filter(row=>row.warning&&!updated.some(item=>item.repo===row.repo))??[]
+      setDone({results:[...updated,...pending]})
+      if(!pending.length&&updated.length&&updated.every(row=>!!row.commit&&!row.warning))onCommitted()
     } catch(cause) {
       setError(cause instanceof Error?cause.message:'提交失败，请重试。')
     } finally {setBusy(false);setPushingRepo('')}
   }
 
+  const incomplete=done?.results.some(row=>!row.commit||row.warning)
   const allFiles=info?.repos.flatMap(repo=>repo.files)??[]
   const totalSelected=allFiles.filter(file=>selected.has(fileKey(file))).length
   const hasBlockingConflict=!!info?.repos.some(repo=>repo.conflicts>0&&repo.files.some(file=>selected.has(fileKey(file))))
@@ -126,8 +130,8 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
         {row.warning&&<p className="warm">{row.warning}</p>}
       </section>)}
       <div className="engineDone row">
-        {done.results.some(row=>row.warning&&!row.pushed)&&<button type="button" className="btn" onClick={()=>void scan()}>重新扫描待处理仓库</button>}
-        <button type="button" className="btn primary" onClick={close}>完成</button>
+        {incomplete&&<button type="button" className="btn" onClick={()=>void scan()}>重新扫描待处理仓库</button>}
+        <button type="button" className="btn primary" onClick={close}>{incomplete?'关闭':'完成'}</button>
       </div>
     </div>:<>
       <section className="deliverSummary">
@@ -139,8 +143,8 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
         <small className="deliverHint">按预览版本提交勾选的整个文件，包含文件内的其他修改。{hasDraft&&'保留输入框草稿。'}</small>
       </section>
 
-      {!!info?.receipts?.length&&<section className="deliverSummary" aria-label="本轮交付记录">
-        <b>本轮交付记录</b>
+      {!!info?.receipts?.length&&<section className="deliverSummary" aria-label="本任务交付记录">
+        <b>本任务交付记录</b>
         {info.receipts.map(row=><p key={row.repo} className={row.warning?'warm':''}>
           {row.repo==='.'?projectName:row.repo} · {row.branch} {row.commit.slice(0,8)} · {row.warning||(row.pushed?'已推送':'已本地提交')}
         </p>)}

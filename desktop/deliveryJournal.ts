@@ -21,10 +21,15 @@ export class DeliveryJournal {
       END;`)
   }
 
-  /** 按已核验的任务回合和根目录保存各仓最新结果。路径留在宿主，只用于复核同一笔待推送提交。 */
+  /** 同任务续聊沿用各仓最近回执，按回合顺序覆盖同仓旧结果。新结果仍关联本次来源回合。 */
   quick(job:string,root:Candidate) {
     const rows=this.db.prepare(`SELECT r.repo,r.identity,r.result,r.paths FROM local_projects.quick_receipts r
-      JOIN local_projects.jobs j ON j.id=r.job WHERE r.job=? AND r.root=? AND j.scope=? ORDER BY r.rowid`)
+      JOIN local_projects.jobs j ON j.id=r.job
+      JOIN local_projects.jobs current ON current.scope=j.scope AND current.project=j.project AND j.seq<=current.seq
+      WHERE current.id=? AND r.root=? AND j.scope=?
+        AND json_extract(j.body,'$.taskId')=json_extract(current.body,'$.taskId')
+        AND json_extract(j.body,'$.tree') IS json_extract(current.body,'$.tree')
+      ORDER BY j.seq,r.rowid`)
       .all(job,root.identity,this.scope)
     const receipts=new Map(rows.map(row=>[String(row.repo),{identity:String(row.identity),
       result:JSON.parse(String(row.result)) as GitCommitRepoResult,paths:JSON.parse(String(row.paths)) as string[]}]))
