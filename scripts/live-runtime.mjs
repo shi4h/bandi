@@ -1,9 +1,42 @@
+import {createRequire} from 'node:module'
 import {execFileSync} from 'node:child_process'
 import {existsSync,lstatSync,mkdirSync,readFileSync,realpathSync,writeFileSync} from 'node:fs'
 import {homedir,tmpdir} from 'node:os'
 import {basename,dirname,isAbsolute,join,relative,resolve} from 'node:path'
 
 const mac=process.platform==='darwin'
+
+/** 只给 Intel Mac 开放显式开发工作台。实测控制器、缺省问答入口仍用原平台范围。 */
+export function liveMode(args,platform=process.platform,arch=process.arch) {
+  const [mode]=args,apple=platform==='darwin'
+  const workbench=mode===undefined||mode==='--workbench'||apple&&mode==='--verify-workbench'
+  const verify=['--verify','--stop','--long'].includes(mode)||apple&&mode==='--verify-workbench'
+  const supported=platform==='win32'||apple&&(arch==='arm64'||arch==='x64'&&mode==='--workbench')
+  if(!supported||args.length>1||!workbench&&!verify)throw Error('UNSUPPORTED')
+  return {mode,workbench,verify}
+}
+
+// 沿用 W20 的本地寻址。缺件时不能加载会自动下载的 electron 入口，也不使用外部覆盖目录。
+export function macElectron(root) {
+  try {
+    const require=createRequire(import.meta.url)
+    const installed=dirname(require.resolve('electron'))
+    const binary=readFileSync(join(installed,'path.txt'),'utf8').trim()
+    if(binary!=='Electron.app/Contents/MacOS/Electron')throw Error()
+    const file=join(installed,'dist',binary)
+    const options={cwd:root,env:nativeEnvironment(root),encoding:'utf8',timeout:5000,killSignal:'SIGKILL',
+      maxBuffer:4096,stdio:['ignore','pipe','ignore']}
+    if(process.arch==='x64'&&execFileSync('/usr/sbin/sysctl',['-in','sysctl.proc_translated'],options).trim()==='1')
+      throw Error('TRANSLATED')
+    const actual=execFileSync(file,['-p',"[process.platform,process.arch,process.versions.electron].join(' ')"],
+      {...options,env:{...options.env,ELECTRON_RUN_AS_NODE:'1'}})
+    if(actual.trim()!=='darwin '+process.arch+' '+require('../package.json').devDependencies.electron)throw Error()
+    return file
+  } catch(error) {
+    if(error.message==='TRANSLATED')throw error
+    throw Error('ELECTRON')
+  }
+}
 
 /** 在 repo（string）用 env（进程环境对象）定位问答程序，node（string）为 Node 目录。返回位置 JSON 字符串，依赖缺失返回空串。 */
 export function runtime(repo=resolve('.'),env=process.env,node=dirname(process.execPath)) {
@@ -30,7 +63,11 @@ print(json.dumps(dict(home=str(Path.home()),python=sys.executable,cli=str(questi
 export function nativeEnvironment(root,source=process.env) {
   const env={TEMP:root,TMP:root,TMPDIR:root}
   // Mac 仍从工作台身份核准主目录。Windows 检测器只查固定的 npm、NVM 与本机安装根，不按文件名启动脚本。
-  if(mac)return {...env,PATH:root,HOME:root,USERPROFILE:root,APPDATA:root,LOCALAPPDATA:root}
+  if(mac){
+    // 离线实窗只允许关闭发现。绝不透传客户端位置、账号或启动参数。
+    if(source.BANDI_DISABLE_CLI==='1')env.BANDI_DISABLE_CLI='1'
+    return {...env,PATH:root,HOME:root,USERPROFILE:root,APPDATA:root,LOCALAPPDATA:root}
+  }
   for(const name of ['SystemRoot','WINDIR','USERPROFILE','APPDATA','LOCALAPPDATA','PATH','NVM_HOME','NVM_SYMLINK','ProgramFiles']) {
     if(source[name])env[name]=source[name]
   }

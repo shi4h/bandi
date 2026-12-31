@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import electron from 'electron'
 import {_electron} from 'playwright'
 import {samples} from './samples.mjs'
+import {interruptService} from './smoke-service.mjs'
 
 const cases=[
   {chat:'主会话',question:'【模拟】周一计划哪天上线？',text:'计划 6 月 18 日上线，周三再核对准备情况。',
@@ -25,7 +26,7 @@ const root=mkdtempSync(join(tmpdir(),'bandi-history-'))
 const env={...process.env,APPDATA:root,LOCALAPPDATA:root}
 for (const key of Object.keys(env)) if (key.toLowerCase()==='path') delete env[key]
 env.PATH=root
-const shots=resolve('docs/evidence/p1')
+const shots=process.platform==='darwin'?join(root,'screenshots'):resolve('docs/evidence/p1')
 const [monday]=samples(root)
 mkdirSync(shots,{recursive:true})
 
@@ -328,11 +329,7 @@ async function exercise(app,page) {
   assert.equal(await verify(page,'主会话'),first)
   await verifySource(app,page)
   // 只中断测试窗口的本地服务，恢复后仍应看到原片段和同一个待核实标识。
-  await app.evaluate(({app})=>{
-    const service=app.getAppMetrics().find(p=>p.name==='班底本地服务')
-    if (!service) throw Error('本地服务未找到')
-    process.kill(service.pid)
-  })
+  await interruptService(app,root)
   const reconnect=page.getByRole('button',{name:'重新连接'})
   await reconnect.waitFor()
   assert.ok(await page.locator('article button.citation').isDisabled())

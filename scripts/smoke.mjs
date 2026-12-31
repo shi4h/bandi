@@ -1,4 +1,5 @@
 import {samples} from './samples.mjs'
+import {interruptService} from './smoke-service.mjs'
 import {_electron} from 'playwright'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
@@ -215,11 +216,7 @@ try {
   assert.equal(await page.locator('.chip').count(),1)
   assert.equal(await page.locator('select').inputValue(),'Antigravity')
   // 仅中止本次临时工作窗口的本地服务。重连前可继续写，不能重新发送。
-  await app.evaluate(({app})=>{
-    const service=app.getAppMetrics().find(p=>p.name==='班底本地服务')
-    if(!service) throw Error('未找到本次本地服务')
-    process.kill(service.pid)
-  })
+  await interruptService(app,root)
   await byName('重新连接').waitFor()
   await draft.fill('离线编辑保留')
   await shot('服务失联')

@@ -28,7 +28,9 @@ function identity(file:string) {
 /** 仅在 Mac 专用构建按 home 检测固定入口。Windows 不得从这条路径启动命令或包装脚本。 */
 function discoverMac(home:string) {
   if(nativeWindows)throw Error('CLIENT')
-  const bins=macBins(home),clients=new Map<CliEngine,Client>()
+  const clients=new Map<CliEngine,Client>()
+  if(process.env.BANDI_DISABLE_CLI==='1')return clients
+  const bins=macBins(home)
   for(const engine of cliEngines) {
     for(const dir of bins) {
       const file=join(dir,commands[engine])

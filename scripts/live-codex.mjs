@@ -4,8 +4,7 @@ import {existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmS
 import {tmpdir} from 'node:os'
 import {join,relative} from 'node:path'
 import {application} from './live-build.mjs'
-import electron from 'electron'
-import {nativeEnvironment,runtime,userProfile} from './live-runtime.mjs'
+import {liveMode,macElectron,nativeEnvironment,runtime,userProfile} from './live-runtime.mjs'
 
 const mac=process.platform==='darwin'
 
@@ -42,15 +41,11 @@ async function measure(options,mode) {
 
 /** 根据 args（string[]）启动原生工作台或指定的历史验证，返回 Promise<void>。普通问答与主窗共用本机客户端，不读中转运行时。 */
 async function launch(args) {
-  const [mode]=args
-  const supported=process.platform==='win32'||(mac&&process.arch==='arm64')
-  // 用户点击问答或同窗只进本机客户端，只有明确指定旧版实测模式才走专用验收控制器。
-  const workbench=mode===undefined||mode==='--workbench'||mac&&mode==='--verify-workbench'
-  const verify=['--verify','--stop','--long'].includes(mode)||mac&&mode==='--verify-workbench'
-  if (!supported||args.length>1||(args.length&&!verify&&!workbench)) throw Error('UNSUPPORTED')
+  const {mode,workbench,verify}=liveMode(args)
   const root=realpathSync.native(mkdtempSync(join(tmpdir(),'bandi-live-')))
   const created=lstatSync(root,{bigint:true})
   try {
+    const electron=mac&&!verify?macElectron(root):(await import('electron')).default
     const folder=join(root,'app'),profile=verify?join(root,'profile'):userProfile(workbench)
     if (verify) mkdirSync(profile)
     await application(folder,profile,workbench,verify)
@@ -58,7 +53,7 @@ async function launch(args) {
     const env=verify?{SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:root,TEMP:root,TMP:root,TMPDIR:root,
       USERPROFILE:root,HOME:root,APPDATA:root,LOCALAPPDATA:root,BANDI_CODEX_RUNTIME:runtime()}:nativeEnvironment(root)
     if (verify) return await measure({root,folder,profile,workbench,env:{...env,BANDI_CODEX_MEASURE:'1'}},mode)
-    console.log('本机多引擎工作台已启动。请在设置中确认客户端和分工，仅使用虚构资料，可能计费。')
+    console.log('正在启动本机多引擎工作台。请在设置中确认客户端和分工，仅使用虚构资料，可能计费。')
     const child=spawn(electron,['--user-data-dir='+profile,folder],{cwd:root,env,stdio:'ignore'})
     const [code]=await once(child,'exit')
     if (code!==0) throw Error('EXIT')
@@ -73,7 +68,15 @@ async function launch(args) {
 }
 
 try {await launch(process.argv.slice(2))}
-catch {
-  console.error('未完成本轮单窗问答，请核对本机构建和客户端。未自动重试。')
+catch (error) {
+  const messages=new Map([
+    ['UNSUPPORTED','当前平台或启动参数不受支持。Intel Mac 仅支持 npm run live:workbench。'],
+    ['TRANSLATED','请使用与 Apple 芯片匹配的原生 arm64 Node 和 Electron 启动工作台。'],
+    ['ELECTRON','本项目 Electron 不可用或版本、架构不匹配，请核对已安装的 '+process.arch+' 运行时。'],
+    ['PROFILE','无法核实工作台数据目录或临时目录，请检查目录和文件身份。']
+  ])
+  const fallback=mac&&process.argv[2]==='--workbench'?'工作台未能正常启动或退出，请核对构建、运行时和数据目录权限。':
+    '未完成本轮单窗问答，请核对本机构建和客户端。未自动重试。'
+  console.error(mac&&messages.get(error.message)||fallback)
   process.exitCode=1
 }
