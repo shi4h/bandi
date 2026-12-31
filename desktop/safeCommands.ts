@@ -1,14 +1,21 @@
 import {lstatSync} from 'node:fs'
 import {isBuiltin} from 'node:module'
-import {isAbsolute,join,posix,relative,resolve} from 'node:path'
+import {isAbsolute,join,posix,relative,resolve,sep,win32} from 'node:path'
 import type {Node} from 'typescript'
 import {permittedWorkspaceEdit,readCheckoutTextSync} from './checkoutFiles'
 import {directory} from './projectIndex'
+import {windowsWorkbench} from './workbenchPlatform'
 
 /** 只在已绑定工作区内核实实际执行目录。先拒绝点段，避免在检查链接前折叠路径。 */
 function commandDirectory(cwd:string,execCwd:string) {
   if(!execCwd||execCwd.split(/[/\\]/).includes('..'))return
-  const path=resolve(cwd,execCwd),name=relative(cwd,path)
+  if(windowsWorkbench) {
+    // 拒绝按当前盘解释的路径、共享盘和设备地址，再按本机分隔符定位真实目录。
+    const root=win32.parse(execCwd).root
+    if(root&&win32.normalize(root).toLowerCase()!==win32.normalize(win32.parse(cwd).root).toLowerCase())return
+    execCwd=execCwd.replaceAll('\\',sep)
+  }
+  const path=resolve(cwd,execCwd),name=relative(cwd,path).split(sep).join('/')
   if(name&&(isAbsolute(name)||!permittedWorkspaceEdit(cwd,name)))return
   try {return directory(path)}catch {return}
 }

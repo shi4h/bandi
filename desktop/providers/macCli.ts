@@ -167,14 +167,17 @@ export class MacCli {
     return prompts?{...routes,prompts}:routes
   }
 
-  private working() {
-    return !!this.records.agents?.running||this.providers.list(this.scopeId).some(row=>row.busy)||this.relay?.status().state==='checking'
+  private working(probing=false) {
+    // 失联占位仍阻止改选，重开时可在隔离目录查询版本以恢复本机准入。
+    const agents=this.records.agents
+    const busy=probing?agents?.executionCounts.running:agents?.running
+    return !!busy||this.providers.list(this.scopeId).some(row=>row.busy)||this.relay?.status().state==='checking'
   }
 
   /** Windows 首次读取和手动重扫共用一批版本查询。等待期间若开始执行则保留原客户端。 */
   private async refresh() {
     const clients=await discoverWindowsClients(this.probes.signal)
-    if(this.probes.signal.aborted||this.working())return false
+    if(this.probes.signal.aborted||this.working(true))return false
     this.clients=clients
     this.register()
     this.initialized=true
@@ -191,7 +194,7 @@ export class MacCli {
     const op=toolOperation.parse(operation)
     if(this.probes.signal.aborted||op==='relay'&&!__RELAY_AVAILABLE__)throw Error('CLIENT')
     const scan=windows&&(op==='list'||op==='scan')
-    if(scan&&!this.detecting&&(!this.initialized||op==='scan')&&!this.working())
+    if(scan&&!this.detecting&&(!this.initialized||op==='scan')&&!this.working(true))
       this.detecting=this.refresh().finally(()=>{this.detecting=undefined})
     const accepted=scan&&this.detecting?await this.detecting:true
     if(this.probes.signal.aborted)throw Error('CLIENT')

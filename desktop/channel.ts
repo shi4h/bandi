@@ -164,10 +164,10 @@ export class Channel {
     if (key!==this.bound) throw Error('SCOPE_DENIED')
     if(action.op==='agent') {
       const agents=this.records.agents
-      if(!agents||paths.length)throw Error('INVALID_REQUEST')
+      if(!agents||paths.length&&(action.command.kind!=='attachImage'||paths.length!==1))throw Error('INVALID_REQUEST')
       const consumes=action.command.kind==='start'||action.command.kind==='steer'
       if(consumes&&revision!==current.revision)throw Error('REVISION_CONFLICT')
-      const agent=agents.handle(current,action.command,requestId,versions)
+      const agent=agents.handle(current,action.command,requestId,versions,paths[0])
       if(consumes&&agent.accepted) {
         this.questions.reset()
         return {requestId,viewId,agent,snapshot:this.records.snapshot(action,false)}

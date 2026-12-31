@@ -55,7 +55,8 @@ function windowsHost() {
     gitCalls.push({file,args,options})
     done(null,{stdout:'## example'})
   }
-  const messages=[]
+  const messages=[],inputs=[],answers=[]
+  const nested=process.argv[4]==='nested',decisions=[]
   process.kill=()=>assert.fail('不允许按进程组发送信号')
   let active,decision,handshake
   cp.spawn=(file,args,options)=>{
@@ -65,7 +66,7 @@ function windowsHost() {
       child.stdin.on('close',()=>child.emit('close'))
       const send=frame=>child.stdout.write(JSON.stringify(frame)+String.fromCharCode(10))
       child.stdin.on('data',line=>{
-        const {id,method,params}=JSON.parse(String(line))
+        const {id,method,params,result}=JSON.parse(String(line))
         messages.push(method)
         if(method==='initialize')send({id,result:{userAgent:'oncue/0.180.0'}})
         if(method==='config/read')send({id,result:{config:{}}})
@@ -73,7 +74,14 @@ function windowsHost() {
           thread:{id:'thread',ephemeral:params.ephemeral,modelProvider:handshake==='mismatch'?'other':'local'},
           sandbox:{type:'readOnly',networkAccess:handshake==='missing'?undefined:false}}})
         if(method==='turn/start') {
+          inputs.push(params.input[0].text)
           send({id,result:{turn:{id:'turn'}}})
+          if(handshake==='lost')return child.stdout.end()
+          if(handshake==='valid')return send({method:'item/tool/requestUserInput',id:'ask',params:{threadId:'thread',turnId:'turn',
+            questions:[{id:'q',question:'请补充'}]}})
+        }
+        if(id==='ask') {
+          answers.push(result.answers.q.answers[0])
           send({method:'turn/completed',params:{threadId:'thread',turn:{id:'turn',status:'completed'}}})
         }
       })
@@ -85,6 +93,10 @@ function windowsHost() {
       child.stdin.on('close',()=>child.emit('close'))
       const send=frame=>child.stdout.write(JSON.stringify({jsonrpc:'2.0',...frame})+String.fromCharCode(10))
       let prompt
+      const directories=['..\\outside','sub\\..\\sub','D:\\Other','\\\\server\\share','sub\\With Space','sub/With Space']
+      const approve=()=>send({method:'session/request_permission',id:'check'+decisions.length,params:{sessionId:'session',
+        toolCall:{kind:'execute',rawInput:{command:'node check.mjs',cwd:nested?directories[decisions.length]:options.cwd}},
+        options:[{name:'允许一次',kind:'allow_once',optionId:'yes'},{name:'拒绝',kind:'reject_once',optionId:'no'}]}})
       child.stdin.on('data',line=>{
         const {id,method,params,result}=JSON.parse(String(line))
         messages.push(method)
@@ -92,11 +104,13 @@ function windowsHost() {
         if(method==='session/new')send({id,result:{sessionId:'session'}})
         if(method==='session/prompt') {
           prompt=id
-          send({method:'session/request_permission',id:'check',params:{sessionId:'session',
-            toolCall:{kind:'execute',rawInput:{command:'node check.mjs',cwd:options.cwd}},
-            options:[{name:'允许一次',kind:'allow_once',optionId:'yes'},{name:'拒绝',kind:'reject_once',optionId:'no'}]}})
+          approve()
         }
-        if(id==='check')decision=result.outcome.optionId
+        if(id==='check'+decisions.length) {
+          decision=result.outcome.optionId
+          decisions.push(decision)
+          if(nested&&decisions.length<directories.length)approve()
+        }
         if(method==='session/cancel'&&params.sessionId==='session')send({id:prompt,result:{stopReason:'cancelled'}})
       })
       return child
@@ -141,6 +155,9 @@ function windowsHost() {
     const cwd=join(root,'Project With Spaces')
     fs.mkdirSync(cwd)
     fs.writeFileSync(join(cwd,'check.mjs'),'console.log(1)')
+    const sub=join(cwd,'sub','With Space')
+    fs.mkdirSync(sub,{recursive:true})
+    fs.writeFileSync(join(sub,'check.mjs'),'console.log(1)')
     // 项目自带的同名模块即使抛错也可能被核验逻辑捕获，单独检查是否执行过。
     const local=join(cwd,'node_modules','typescript')
     fs.mkdirSync(local,{recursive:true})
@@ -163,7 +180,9 @@ function windowsHost() {
     assert.equal((await act('project.add',{paths:[target]})).openChatId,undefined)
     assert.equal(readBelow,false,'父目录联接不能触发下级读取')
     fs.lstatSync=lstat
-    for(const body of ['请检查「'+path('D:/Project With Spaces')+'」','查看 //server/share','查看 file:///D:/Demo','请检查 ~/Demo']) {
+    const blocked=['请检查「'+path('D:/Project With Spaces')+'」','查看 //server/share','查看 file:///D:/Demo','请检查 ~/Demo',
+      '请检查「//server/share」','请读「/Users/demo/file」','目录：\\Users\\demo','查看 |D:/Demo|']
+    for(const body of blocked) {
       await act('draft.save',{body,engine:'Gemini'})
       view.revision++
       assert.match((await agent({...command,project:'manager'})).error,/添加项目/)
@@ -177,6 +196,35 @@ function windowsHost() {
     view.revision=0
     const subscribed=await act('view.subscribe')
     view.revision=subscribed.snapshot.revision
+    fs.writeFileSync(join(cwd,'demo.cmd'),'fixture')
+    const reveal={kind:'reveal',project,path:'demo.cmd'}
+    assert.match((await agent({...reveal,app:'editor'})).error,/资源管理器/)
+    assert.equal((await agent({...reveal,app:'finder'})).location,join(cwd,'demo.cmd'))
+    const folder=join(cwd,'My Files')
+    fs.mkdirSync(folder)
+    const dropped=join(folder,'demo note.txt')
+    fs.writeFileSync(dropped,'fixture')
+    const reference=path=>agent({kind:'referencePath',project,path})
+    const relativePath='My Files/demo note.txt'
+    assert.equal((await reference(path(dropped.replace(cwd,cwd.toUpperCase()))))?.file,relativePath)
+    for(const bad of [cwd+'-other/demo.txt',cwd+'/../outside',cwd+'/.git/config','//server/share','D:/Other',cwd+'/missing'])
+      assert.ok((await reference(bad)).error)
+    const image={kind:'attachImage',project,mime:'image/png',data:'iVBORw0KGgo='}
+    const save=async target=>(await act('agent',{command:image,paths:[target]})).agent
+    fs.lstatSync=(name,opts)=>name===folder?{isSymbolicLink:()=>true}:lstat(name,opts)
+    assert.ok((await reference(dropped)).error)
+    assert.ok((await save(join(folder,'redirect.png'))).error)
+    assert.equal(fs.existsSync(join(folder,'redirect.png')),false)
+    fs.lstatSync=lstat
+    assert.ok((await agent(image)).error)
+    assert.ok((await save(join(root,'outside.png'))).error)
+    assert.equal(fs.existsSync(join(root,'outside.png')),false)
+    assert.ok((await save(join(folder,'wrong.cmd'))).error)
+    const targetImage=join(folder,'screen shot.png')
+    const shot=(await save(targetImage)).attachment
+    assert.equal(shot.path,'My Files/screen shot.png')
+    assert.ok((await save(targetImage)).error)
+    assert.equal(fs.readFileSync(targetImage,'base64'),image.data)
     await act('draft.save',{body:'检查入口',engine:'Gemini'})
     view.revision++
     const start=await agent({...command,project})
@@ -190,7 +238,26 @@ function windowsHost() {
       }
       assert.fail(JSON.stringify({messages,decision,calls:calls.map(c=>c.args),jobs:(await agent({kind:'list'})).view.jobs.map(j=>[j.state,j.phase,j.error])}))
     }
-    const row=await until(row=>row.approvals.length||decision!==undefined)
+    const row=await until(row=>row.approvals.length||(!nested&&decision!==undefined)||decisions.length===6)
+    if(nested) {
+      assert.deepEqual(decisions,['no','no','no','no'])
+      assert.match(row.approvals[0].detail,/sub\\With Space/)
+      fs.renameSync(sub,sub+' old')
+      fs.mkdirSync(sub)
+      fs.writeFileSync(join(sub,'check.mjs'),'console.log(1)')
+      const answer=approval=>agent({kind:'answer',job,approval,value:'允许一次'})
+      await answer(row.approvals[0].id)
+      const next=await until(row=>row.approvals.length&&decisions.length===5)
+      assert.equal(decisions[4],'no')
+      assert.ok((await answer(next.approvals[0].id)).accepted)
+      await until(()=>decisions.length===6)
+      assert.equal(decisions[5],'yes')
+      assert.ok((await agent({kind:'stop',job})).accepted)
+      await until(row=>row.state==='stopped')
+      await request({op:'shutdown'})
+      console.log('checked')
+      return
+    }
     assert.equal(process.env.PROJECT_PARSER_LOADED,undefined)
     if(missing) {
       assert.equal(decision,'no')
@@ -247,20 +314,84 @@ function windowsHost() {
     assert.equal(gitCalls[0].options.windowsHide,true)
     assert.equal(gitCalls[0].options.env.GIT_ALLOW_PROTOCOL,'')
     assert.equal(gitCalls[0].options.env.GIT_CONFIG_NOSYSTEM,'1')
+    assert.ok(gitCalls[0].args.includes('--git-dir='+join(cwd,'.git')))
+    assert.ok(gitCalls[0].args.includes('--ignore-submodules=all'))
     process.env.PATH=[tmp,npm,node,bin].join(';')
     assert.equal(messages.filter(m=>m==='session/cancel').length,1)
     assert.equal(calls[4].file,path(system+'/System32/taskkill.exe'))
     assert.deepEqual(calls[4].args,['/PID','4321','/T','/F'])
     assert.equal(active.stdin.destroyed,true)
     assert.equal((await tools('Codex')).choice,'Codex')
+    if(process.argv[4]==='recover') {
+      handshake='lost'
+      view.revision=(await act('view.subscribe')).snapshot.revision
+      await act('draft.save',{body:'检查断管',engine:'Codex'})
+      view.revision++
+      const turn=await agent({...command,project,engine:'Codex',fresh:true,permission:'read'})
+      const pending=await until(row=>row.state==='interrupted',turn.target)
+      assert.ok(pending.stopReview)
+      await request({op:'shutdown'})
+      port.removeAllListeners('message')
+      delete require.cache[process.argv[1]]
+      require(process.argv[1])
+      const reopened=await tools('list')
+      assert.equal(reopened.busy,true)
+      assert.deepEqual(reopened.versions,{Gemini:'0.66.0'},'失联占位允许重开探测，原 Codex 版本已失效')
+      view.viewId=uuid()
+      view.revision=(await act('view.subscribe')).snapshot.revision
+      const held=(await agent({kind:'list'})).view
+      assert.equal(held.held,1)
+      assert.equal((await tools('Gemini')).choice,'Codex')
+      assert.ok((await agent({kind:'trace',job:turn.target})).traces.length)
+      await act('draft.save',{body:'暂时不能执行',engine:'Gemini'})
+      view.revision++
+      assert.ok((await agent({...command,project,worktree:true})).error)
+      const confirm={kind:'confirmStopped',project,job:turn.target,attempt:pending.attempt,review:pending.stopReview.digest}
+      assert.ok((await agent({...confirm,attempt:uuid()})).error)
+      assert.ok((await agent({...confirm,review:'0'.repeat(64)})).error)
+      assert.equal((await agent({kind:'list'})).view.held,1)
+      assert.ok((await agent(confirm)).accepted)
+      assert.ok((await agent({...command,project})).error)
+      assert.equal((await tools('Gemini')).choice,'Gemini')
+      assert.equal((await agent({kind:'list'})).view.held,0)
+      assert.equal(messages.filter(m=>m==='turn/start'||m==='session/prompt').length,2)
+      await request({op:'shutdown'})
+      console.log('checked')
+      return
+    }
     for(const mode of ['mismatch','missing','valid']) {
       handshake=mode
+      const before=gitCalls.length
+      const config=mode==='valid'?'[core]\n repositoryformatversion = 0\n':mode==='missing'?
+        '[includeIf "gitdir:**"]\n path = config-extra\n':'[filter "demo"]\n clean = fixture\n'
+      fs.writeFileSync(join(cwd,'.git','config'),config)
+      fs.writeFileSync(join(cwd,'.gitattributes'),'*.mjs filter=demo')
       view.revision=(await act('view.subscribe')).snapshot.revision
-      await act('draft.save',{body:'检查入口 '+mode,engine:'Codex'})
+      const body='检查入口 '+mode+' "'+relativePath+'" [截图附件: '+shot.path+']'
+      await act('draft.save',{body,engine:'Codex'})
       view.revision++
       const turn=await agent({...command,project,engine:'Codex',fresh:true,permission:'read'})
       assert.ok(turn.accepted,turn.error)
+      if(mode==='valid') {
+        const row=await until(row=>row.approvals.length,turn.target)
+        assert.ok(inputs[0].includes(relativePath)&&inputs[0].includes(shot.path))
+        assert.ok(!inputs[0].includes(cwd)&&!inputs[0].includes(path(cwd)))
+        const reply={kind:'answer',job:turn.target,approval:row.approvals[0].id}
+        for(const value of blocked)
+          assert.match((await agent({...reply,value})).error,/添加项目/)
+        view.revision=(await act('view.subscribe')).snapshot.revision
+        await act('draft.save',{body:path('D:/Secret'),engine:'Codex'})
+        view.revision++
+        assert.match((await agent({kind:'steer',job:turn.target})).error,/添加项目/)
+        assert.ok(!messages.includes('turn/steer'))
+        assert.deepEqual(answers,[])
+        assert.ok((await agent({...reply,value:'请读 src/demo.ts'})).accepted)
+      }
       await until(row=>row.state!=='running',turn.target)
+      if(mode==='valid') {
+        assert.deepEqual(answers,['请读 src/demo.ts'])
+        assert.ok(gitCalls.length>before)
+      } else assert.equal(gitCalls.length,before,'拒绝加载仓库过滤器和外部配置')
       assert.equal(messages.filter(m=>m==='turn/start').length,mode==='valid'?1:0,mode)
     }
     fs.writeFileSync(physical(script),'replacement')
@@ -300,6 +431,8 @@ async function checkWindowsHost(t,parserMode) {
 test('工作台核验受信安装和带空格的脚本，审批时重检改动，按原会话停止并回收本次进程',
   t=>checkWindowsHost(t,'bundled'))
 test('工作台缺少随包解析器时拒绝脚本，不加载项目同名模块',t=>checkWindowsHost(t,'missing'))
+test('断管重开仍可探测和凭证核停，已失效的默认客户端不能派发',t=>checkWindowsHost(t,'recover'))
+test('嵌套命令目录按原段判界并复验身份，反斜杠和正斜杠逐次审批',t=>checkWindowsHost(t,'nested'))
 
 test('原生工作台仅转交安装目录，拒绝不匹配的 Electron 和远程、相对或重定向目录名',()=>{
   const root='D:\\Temporary Files\\OnCue',local='C:\\Users\\Demo User\\AppData\\Local'

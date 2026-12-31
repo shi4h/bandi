@@ -238,6 +238,16 @@ async function intent(event:IpcMainInvokeEvent,raw:unknown) {
   }
   if(parsed.data.op==='agent') {
     if(typeof __CLI_SETTINGS__!=='boolean'||!__CLI_SETTINGS__)return {requestId:parsed.data.requestId,error:'INVALID_REQUEST'}
+    if(process.platform==='win32'&&parsed.data.command.kind==='attachImage') {
+      const {requestId,viewId,command}=parsed.data
+      if(!command.project)return {requestId,viewId,agent:{error:'请先选择截图所属项目。'}}
+      const ext=command.mime==='image/jpeg'?'jpg':command.mime.slice(6)
+      const picked=await dialog.showSaveDialog(win,{title:'在当前项目或工作树中保存新截图',
+        defaultPath:'paste-'+randomUUID().slice(0,12)+'.'+ext,filters:[{name:'截图',extensions:[ext]}],properties:['dontAddToRecent']})
+      check(event)
+      if(picked.canceled||!picked.filePath)return {requestId,viewId,agent:{error:'已取消保存截图。'}}
+      return ask({...parsed.data,paths:[picked.filePath]})
+    }
     const reply=await ask(parsed.data)
     if(reply.agent?.view)reply.agent.view.notificationFailed=notificationFailed
     // 仅由主进程执行外部打开，绝对路径在回传渲染进程前必须移除。
@@ -250,13 +260,11 @@ async function intent(event:IpcMainInvokeEvent,raw:unknown) {
           if(parsed.data.command.app==='finder') {
             if(parsed.data.command.path)shell.showItemInFolder(location)
             else await shell.openPath(location)
-          } else {
-            const editor=process.platform==='darwin'
-              ?(['Cursor','Visual Studio Code'].find(name=>existsSync(`/Applications/${name}.app`)))
-              :undefined
+          } else if(process.platform==='darwin') {
+            const editor=['Cursor','Visual Studio Code'].find(name=>existsSync(`/Applications/${name}.app`))
             if(editor)execFile('open',['-a',editor,location],()=>void 0)
             else await shell.openPath(location)
-          }
+          } else throw Error('EDITOR_UNAVAILABLE')
         } catch {return {requestId:parsed.data.requestId,agent:{error:'外部打开失败，请检查系统应用设置。'}}}
       }
     }

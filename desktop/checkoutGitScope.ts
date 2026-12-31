@@ -44,7 +44,7 @@ export function rules(dir:string,root:boolean) {
 }
 
 /** 只加载 Git 所需的普通文件。缺少可选索引或分支与损坏、链接及超限分别处理。 */
-function metadata(file:string,max:number,optional=false) {
+export function metadata(file:string,max:number,optional=false) {
   const stat=lstatSync(file,{bigint:true,throwIfNoEntry:false})
   if (!stat&&optional) return
   if (!stat) throw Error('SOURCE_UNSUPPORTED')
@@ -71,7 +71,7 @@ function line(file:string) {
 }
 
 /** 工作树指针先做纯字符串归属检查。仅允许同项目已核实主仓下的一层登记，不追踪未知主仓。 */
-function linked(input:GitInput,marker:string) {
+export function linked(input:Pick<GitInput,'root'|'allowedRoots'>,marker:string) {
   const value=line(marker)
   if (!value.startsWith('gitdir: ')) throw Error('SOURCE_UNSUPPORTED')
   const admin=pointer(input.root,value.slice(8))

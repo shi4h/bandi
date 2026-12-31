@@ -20,9 +20,9 @@ import type {Client} from './providers/cliSession'
 import {contextRole,readOnly,rolePrompt,roleSpecs} from '../shared/roles'
 import {recoveryFor,sessionSeed,shouldCompact} from './contextBudget'
 import {ContextFullError,projectTurn,type AgentRun,type TurnStage} from './providers/projectAgent'
-import {checkedRoot,createWorktree,git,gitChangedFiles,gitProject,gitSummary,projectStack} from './agentWorkspace'
+import {checkedRoot,createWorktree,git,gitChangedFiles,gitProject,gitSummary,projectReference,projectStack} from './agentWorkspace'
 import {SchedulingAdvice} from './schedulingAdvice'
-import {checkProjectInput,overlapsDirectory} from './workbenchPlatform'
+import {checkProjectInput,overlapsDirectory,windowsWorkbench} from './workbenchPlatform'
 import {DeliveryJournal,mergeDeliveryEvidence} from './deliveryJournal'
 import {captureDeliveryBaseline,collectDeliveryEvidence,candidateDeliveryEvidence,remainingDeliveryDiff} from './deliveryEvidence'
 import {deliveryVerdict,prepareDelivery,type CandidatePatch} from './deliveryPreparation'
@@ -403,14 +403,15 @@ export class AgentManager {
   }
 
   /** 用项目 id 和可选 tree（首次创建工作树的任务 UUID）恢复已登记的目录，state 是当前聊天。拒绝外部路径。 */
-  private checkout(state:State,id:string,tree?:string):Candidate {
+  private checkout(state:State,id:string,tree?:string):Candidate&{main?:Candidate} {
     const project=this.root(state,id)
     if(!tree)return project
     checkedRoot(project)
     const row=this.db.prepare('SELECT body FROM local_projects.jobs WHERE scope=? AND project=? AND id=?').get(this.scope,id,tree)
     const job:Job|undefined=row&&JSON.parse(String(row.body))
     if(!job?.treeIdentity||job.tree!==tree)throw Error('无法确认工作树的归属。')
-    return {name:project.name,path:job.cwd,identity:job.treeIdentity}
+    const root={name:project.name,path:job.cwd,identity:job.treeIdentity}
+    return windowsWorkbench?{...root,main:project}:root
   }
 
   /** 返回非运行回合按任务累计的毫秒数。旧记录只能从创建和完成时间估算，未领取的排队项不计时。 */
@@ -792,9 +793,13 @@ export class AgentManager {
   }
 
   /** 执行 cmd（已校验的 AgentCommand），state（当前聊天）、requestId（请求 UUID）均来自已绑定视图。versions 是宿主预收紧的任务版本映射。
-   * 返回受理或查询结果，长任务交由后台处理。 */
-  handle(state:State,cmd:AgentCommand,requestId:string,versions?:ReadonlyMap<string,number>):AgentReply {
-    if(this.closed||!this.records.personalDefault||(!state.project&&state.title!=='主会话'))return {error:'请切换到本机项目或主会话。'}
+   * imagePath 仅来自 Windows 系统保存框。返回受理或查询结果，长任务交由后台处理。 */
+  handle(state:State,cmd:AgentCommand,requestId:string,versions?:ReadonlyMap<string,number>,imagePath?:string):AgentReply {
+    if(this.closed||(!state.project&&state.title!=='主会话'))return {error:'请切换到本机项目或主会话。'}
+    if(!this.records.personalDefault) {
+      const review=windowsWorkbench&&(cmd.kind==='list'||cmd.kind==='trace'||cmd.kind==='confirmStopped')
+      if(!review||!this.executionCounts.unknown)return {error:'请在设置中核对本机客户端。'}
+    }
     const restrictions=cmd.kind==='start'?new Map(versions):undefined
     try {
       if(cmd.kind==='advice') {
@@ -931,15 +936,18 @@ export class AgentManager {
         return {file:text}
       }
       if(cmd.kind==='reveal') {
+        if(windowsWorkbench&&cmd.app==='editor')throw Error('请在资源管理器中定位文件，自行选择可信编辑器。')
         const root=this.checkout(state,cmd.project,cmd.tree)
         const base=checkedRoot(root)
         const location=cmd.path?resolveCheckoutItem(base,cmd.path):base
         checkedRoot(root)
         return {accepted:true,location}
       }
+      if(cmd.kind==='referencePath') {
+        if(!windowsWorkbench)throw Error('请使用本机文件拖放。')
+        return {file:projectReference(this.checkout(state,cmd.project,cmd.tree),cmd.path)}
+      }
       if(cmd.kind==='attachImage') {
-        const dir=this.records.projects?.attachmentDir()
-        if(!dir)throw Error('当前模式不支持图片附件。')
         const bytes=Buffer.from(cmd.data,'base64')
         if(!bytes.length||bytes.length>10*1024*1024)throw Error('图片大小超过 10 MB 限制。')
         const valid=cmd.mime==='image/png'
@@ -949,6 +957,15 @@ export class AgentManager {
             :bytes.length>=12&&bytes.subarray(0,4).toString('ascii')==='RIFF'&&bytes.subarray(8,12).toString('ascii')==='WEBP'
         if(!valid)throw Error('不支持的图片格式，仅支持 PNG、JPEG 或 WebP。')
         const ext=cmd.mime==='image/png'?'.png':cmd.mime==='image/jpeg'?'.jpg':'.webp'
+        if(windowsWorkbench) {
+          if(!imagePath||!cmd.project)throw Error('请先选择项目，再将截图保存到当前目录内。')
+          const root=this.checkout(state,cmd.project,cmd.tree)
+          const path=projectReference(root,imagePath,ext)
+          writeFileSync(join(checkedRoot(root),path),bytes,{mode:0o600,flag:'wx'})
+          return {accepted:true,attachment:{path,name:path.split('/').at(-1)!}}
+        }
+        const dir=this.records.projects?.attachmentDir()
+        if(!dir)throw Error('当前模式不支持图片附件。')
         const name='paste-'+randomUUID().slice(0,12)+ext
         const target=join(dir,name)
         writeFileSync(target,bytes,{mode:0o600,flag:'wx'})
@@ -996,7 +1013,10 @@ export class AgentManager {
         const prompt=item.job.approvals.find(a=>a.id===cmd.approval)
         if(!prompt||!respond||(!prompt.input&&!prompt.options.includes(cmd.value)))throw Error('请求已失效。')
         // 只有文字答复能收紧交付账本。文件审批的复用由当前原生请求回调核对。
-        if(prompt.input)atomic(this.db,()=>this.saveRestriction(item,cmd.value))?.()
+        if(prompt.input) {
+          checkProjectInput(cmd.value)
+          atomic(this.db,()=>this.saveRestriction(item,cmd.value))?.()
+        }
         if(!item.stop.signal.aborted)respond(cmd.value)
       }
       if(cmd.kind==='steer')return this.steer(state,item,requestId)
