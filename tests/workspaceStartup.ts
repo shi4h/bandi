@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {measure,order,review,type Sample} from './workspaceMetrics'
+import {frameCount,measure,order,review,type Sample} from './workspaceMetrics'
 
 function sample():Sample {
   const stages=['reserved','spawn','pipe','initialized','configured','session','submitted','started','ended','settled'] as const
@@ -56,16 +56,37 @@ for(const [name,corrupt] of Object.entries(corruptions))test('T06 拒绝'+name,(
 })
 
 test('T06 014、140、401 同机三轮取原始最大值，缺组、错序、换机与重复批次拒绝',()=>{
-  const four=measure(sample())
-  const groups=order.map((count,i)=>({...four,count,window:[1000*i,1000*i+800],
-    lanes:four.lanes.slice(4-count).map(lane=>({...lane,startupMs:i===4?1000.001:100}))}))
-  const [idle,one,all]=review(groups)
+  const groups=order.map((count,i)=>{
+    const input=sample(),offset=i*6000
+    input.count=count
+    input.lanes=input.lanes.slice(4-count)
+    // 把初始化等待加在真实分段上，三轮汇总从原事件重算。
+    const delay=i===4?960.001:60
+    for(const lane of input.lanes) {
+      lane.requested+=offset
+      lane.spawned+=offset
+      lane.ready+=offset
+      for(const event of lane.events)event.at+=offset+(event.at>=30?delay:0)
+    }
+    const rows=input.frames[0].rows.filter(r=>r.attempt==='host'||input.lanes.some(l=>l.attempt===r.attempt))
+    input.frames=Array.from({length:frameCount(count)},(_,index)=>{
+      const before=offset+delay+110+100*index
+      return {index,before,after:before+1,rows}
+    })
+    return input
+  })
+  const [idle,one,all]=review(groups).peaks
   assert.equal(idle.startupMs,null)
   assert.equal(one.startupMs,100)
-  assert.equal(all.startupMs,1000.001)
+  assert.ok(Math.abs(all.startupMs!-1000.001)<1e-8)
   assert.equal(all.over.startupMs,true)
+  assert.deepEqual(all.limits,{peakMiB:1300,peakCpu:15,requestToReserveMs:50,startupMs:1000})
+  assert.deepEqual([idle.limits.peakMiB,one.limits.peakMiB],[700,850])
   assert.throws(()=>review(groups.slice(0,3)))
   assert.throws(()=>review([...groups].reverse()))
   assert.throws(()=>review(groups.map((s,i)=>i===3?groups[1]:s)))
   assert.throws(()=>review(groups.map((s,i)=>i===7?{...s,cores:8}:s)))
+  assert.throws(()=>review(groups.map((s,i)=>i===2?{...s,frames:[]}:s)))
+  groups[4].frames[1].rows[0].cpu=NaN
+  assert.throws(()=>review(groups))
 })

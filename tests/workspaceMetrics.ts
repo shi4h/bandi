@@ -91,14 +91,15 @@ export function measure({cores,count,host,lanes,frames}:Sample) {
 }
 
 /** 轮换顺序、同机核数和独立批次都满足后才给逐档峰值。W19 阈值仅供对照。 */
-export function review(samples:ReturnType<typeof measure>[]) {
-  assert.deepEqual(samples.map(s=>s.count),order)
-  assert.equal(new Set(samples.map(s=>s.cores)).size,1)
+export function review(batches:Sample[]) {
+  assert.deepEqual(batches.map(s=>s.count),order)
+  assert.equal(new Set(batches.map(s=>s.cores)).size,1)
+  // 只接受原始事件与进程帧。各次峰值必须从本批重算，缺值不能经 Math.max 变成 NaN 后判作未超线。
+  const samples=batches.map(measure)
   for(const [i,sample] of samples.entries()) {
-    assert.equal(sample.lanes.length,sample.count)
     assert.ok(!i||sample.window[0]>samples[i-1].window[1])
   }
-  return ([0,1,4] as const).map(count=>{
+  const peaks=([0,1,4] as const).map(count=>{
     const groups=samples.filter(s=>s.count===count)
     const lanes=groups.flatMap(s=>s.lanes)
     const peakMiB=Math.max(...groups.map(s=>s.peakMiB)),peakCpu=Math.max(...groups.map(s=>s.peakCpu))
@@ -111,4 +112,5 @@ export function review(samples:ReturnType<typeof measure>[]) {
       startupMs:startupMs===null?null:startupMs>limits.startupMs}
     return {count,peakMiB,peakCpu,requestToReserveMs,startupMs,limits,over}
   })
+  return {samples,peaks}
 }

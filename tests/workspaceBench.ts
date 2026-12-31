@@ -11,7 +11,7 @@ import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
 import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
-import {frameCount,interval,measure,order,review,type Frame,type Reading,type Timing} from './workspaceMetrics'
+import {frameCount,interval,order,review,type Frame,type Reading,type Timing} from './workspaceMetrics'
 import type {Engine} from './providerPeer'
 
 const now=()=>performance.now()
@@ -143,7 +143,7 @@ async function batch(count:number) {
     assert.equal(events.length,lanes.reduce((n,lane)=>n+lane.events.length,0))
     for(const table of ['jobs','agent_runs','agent_traces'])
       assert.equal(records.db.prepare('SELECT COUNT(*) n FROM local_projects.'+table).get()?.n,count)
-    return measure({count,host:process.pid,cores,frames,lanes})
+    return {count,host:process.pid,cores,frames,lanes}
   } finally {
     channel.close()
     await manager.close()
@@ -154,8 +154,9 @@ async function batch(count:number) {
 }
 
 async function run() {
-  const samples=[]
-  for(const count of order)samples.push(await batch(count))
-  console.log(JSON.stringify({scope:'离线合成宿主与协议子进程',samples,peaks:review(samples)}))
+  const batches=[]
+  for(const count of order)batches.push(await batch(count))
+  const timing={reservedAt:'launch',Codex:'turn/start 应答',Antigravity:'agent_message_chunk'}
+  console.log(JSON.stringify({scope:'离线合成宿主与协议子进程',timing,...review(batches)}))
 }
 void run()

@@ -206,6 +206,27 @@ test('B 集成 · 旧核对快照不能确认新差异，原执行的退出记�
   assert.equal(w.peers.length,1)
 })
 
+test('T06 · ACP 同号非空思考片段先于正文时只计一次启动',async t=>{
+  const w=workbench(t,'Antigravity')
+  const starts:string[]=[]
+  w.manager.onTiming=e=>{if(e.stage==='started')starts.push(e.attempt)}
+  const job=w.submit().requestId
+  const port=await w.submitted()
+  const thought={sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'合成思考'}}
+  port.update({...thought,content:{type:'text',text:''}})
+  port.send({method:'session/update',params:{sessionId:'other',update:thought}})
+  assert.deepEqual(starts,[])
+  port.update(thought)
+  const attempt=w.row(job).attempt
+  assert.ok(attempt)
+  assert.deepEqual(starts,[attempt])
+  port.update(thought)
+  port.text()
+  port.end('end_turn')
+  await w.wait(job,'ended')
+  assert.deepEqual(starts,[attempt])
+})
+
 for(const engine of ['Codex','Antigravity'] as const) {
   const stopped=engine==='Codex'?'interrupted':'cancelled'
   const completed=engine==='Codex'?'completed':'end_turn'
