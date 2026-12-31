@@ -266,7 +266,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   function choosePermission(value:AgentPolicy['permission']) {
     setTurnPermission({target,task:continuing?.id,value})
   }
-  const active=view?.jobs.find(job=>job.project===(manager?d.chatId:selected)&&(job.state==='running'||job.state==='attention'&&job.approvals.length>0)&&job.tree===targetTree)
+  const activeJobs=view?.jobs.filter(job=>job.state==='running'||job.state==='attention'&&job.approvals.length>0)??[]
+  const active=activeJobs.find(job=>job.project===(manager?d.chatId:selected)&&job.tree===targetTree)
   // 普通交付复用宿主的完整句解析。弹窗仅查询 Git，提交与推送由用户核对分支、文件后另行确认。
   const quickCommitPrompt=!d.project&&!folder&&!reference&&!attachments.length&&!active&&!!currentTask?.latest&&
     !currentTask.closed&&!currentTask.consultation&&readyForCommit(currentTask)&&(!focus||focused?.id===currentTask.id)&&
@@ -278,7 +279,15 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const [epoch,reload]=useState(0)
   const locked=!!w.error||w.switching||w.sending
   const steering=!!active&&(manager||!creating&&(!continuing||continuing.id===active.taskId))&&!overview
-  const stoppingHere=steering&&active.id===stopping
+  // 先按手选或点名范围判断唯一性。最近项目和任务只能核对目标，不能替用户排除其他回合。
+  const explicitProject=!!selected&&(picked===selected||mentions.length===1)
+  const stopCandidates=explicitProject?activeJobs.filter(job=>job.project===selected&&
+    (!focus||job.taskId===focus)&&(!tree||job.tree===tree.tree)):activeJobs
+  const onlyJob=stopCandidates.length===1?stopCandidates[0]:undefined
+  // 切换聚焦期间，旧列表可能只含原任务的回合。
+  const stopTarget=!creating&&!overview&&view?.taskId===focus&&onlyJob&&
+    (manager||steering&&onlyJob.id===active.id)?onlyJob:undefined
+  const stoppingHere=stopTarget?.id===stopping
   const resolved=d.project?resolveRole(draft.body,role):undefined
   const readRole=!!resolved&&roleSpecs[resolved].mode==='read'
   const trustHint='只读仅回答分析；写入与命令在按需确认档需要你批准'
@@ -411,6 +420,13 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
 
     if(folder&&'error' in folder)return setError(folder.error)
     if(manager&&reference&&!overview)return setError('请指定执行项目后再引用其他项目。')
+    // 停止和按钮一样只发送当下的回合编号，不能等草稿保存后重新推断目标。
+    const action=project?draft.body.replace(project.title,'').replace(/\s/g,''):draft.body.trim()
+    if(!/^(?:请)?取消[。！!]*$/.test(action)&&/^(?:请)?(?:停止|取消|中止)(?:当前|这个|本次)?的?(?:任务|执行|回答)?[。！!]*$/.test(action)) {
+      if(!stopTarget)return setError('请在要结束的任务旁点击「停止」。')
+      if(await perform({kind:'stop',job:stopTarget.id})&&current.current.draft?.body===draft.body)w.update({body:''})
+      return
+    }
     if(w.busy||stoppingHere||(!policy&&!overview)){queue({body:draft.body,target,task:continuing?.id,reference});return}
     if(quickCommitPrompt&&currentTask) {
       if(pickCommitTask)return setError('有多个任务或工作树，请点选要提交的任务。')
@@ -426,16 +442,9 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       return
     }
     setSummary('')
-    const action=project?draft.body.replace(project.title,'').replace(/\s/g,''):draft.body.trim()
     if(/^(?:请)?暂停(?:当前|这个|本次)?的?(?:任务|执行|回答)?[。！!]*$/.test(action)) {
       if(!active?.replayable)return setError('请在要暂停的任务旁点击「暂停」。')
       if(await perform({kind:'control',job:active.id,action:'pause'})&&current.current.draft?.body===draft.body)w.update({body:''})
-      return
-    }
-    if(!/^(?:请)?取消[。！!]*$/.test(action)&&/^(?:请)?(?:停止|取消|中止)(?:当前|这个|本次)?的?(?:任务|执行|回答)?[。！!]*$/.test(action)) {
-      const target=active??(manager&&working.length===1?working[0]:undefined)
-      if(!target)return setError('请在要结束的任务旁点击「停止」。')
-      if(await perform({kind:'stop',job:target.id})&&current.current.draft?.body===draft.body)w.update({body:''})
       return
     }
     // 主会话补充与草稿消费一同写库，切换任务或退出窗口后仍能按原任务继续。
@@ -996,7 +1005,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             <select aria-label="本次权限" disabled={readRole}
               value={readRole?'read':chosen.permission??'ask'} onChange={e=>choosePermission(e.target.value as AgentPolicy['permission'])}>
               {Object.entries(permissions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></div>}
-          <div className="row">{steering&&<button className="btn" onClick={()=>void perform({kind:'stop',job:active.id})}><Square/>停止</button>}
+          <div className="row">{stopTarget&&<button className="btn" onClick={()=>void perform({kind:'stop',job:stopTarget.id})}><Square/>停止</button>}
             <button className="send" disabled={locked||!draft.body.trim()||!!pending} aria-label={steering?'追加要求':'发送'} onClick={()=>void submit()}><ArrowUp/></button>
           </div></div>
         </div>

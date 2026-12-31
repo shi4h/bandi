@@ -163,6 +163,23 @@ if(projectPage) {
   if(scene==='projectFollowTree')Object.assign(first,{tree:'tree1',cwd:'/tree1'})
   if(scene==='projectFollowAsk')Object.assign(first,{state:'attention',approvals:[{id:'ask',title:'请确认',input:true,options:['继续']}]})
 }
+if(scene==='stopManager') {
+  Object.assign(first,{state:'running',origin:'proj',taskId:undefined})
+  tasks.shift()
+}
+if(scene==='stopPrevious') {
+  Object.assign(first,{origin:'home',state:'running',tree:'other-tree'})
+  Object.assign(tasks[0],{tree:first.tree,active:first.id,latest:first.id})
+  Object.assign(tasks[1],{status:'待验收',latest:last.id})
+  tasks.reverse()
+}
+if(scene==='stopTargets') {
+  Object.assign(first,{origin:'home',state:'running'})
+  Object.assign(last,{origin:'home',state:'attention',tree:'second-tree',cwd:'/demo/tree',
+    approvals:[{id:'ask',title:'请确认',input:true,options:['继续']}]})
+  Object.assign(tasks[0],{active:first.id,latest:first.id})
+  Object.assign(tasks[1],{active:last.id,latest:last.id,tree:last.tree,status:'待确认'})
+}
 if(scene==='unfinished') {
   Object.assign(first,{state:'running',origin:'home'})
   Object.assign(last,{state:'paused',origin:'home',authorization:{push:true}})
@@ -222,7 +239,7 @@ if(scene==='personal'){
 
 /** 构造主会话 React 元素。每个页面独立记录命令，可模拟一次受理失败或延迟回执。 */
 function Workbench() {
-  const [recentProject,setRecentProject]=useState('proj')
+  const [recentProject,setRecentProject]=useState(scene==='stopManager'?'':'proj')
   const [listed,list]=useState(chats)
   const [theme,setTheme]=useState('light')
   useLayoutEffect(()=>{document.documentElement.dataset.theme=theme},[theme])
@@ -289,11 +306,12 @@ function Workbench() {
       const plan={...last,id:'plan',manager:true,project:'home',assignments:[assignment]}
       return {view:{jobs:[plan]}}
     }
+    if(command.kind==='list'&&window.holdList)return {error:'列表暂不可用'}
     if(command.kind==='list')return {view:{
       older:scene==='reconfirm'||scene==='history'?10:undefined,
       pendingMemory:scene==='unique'?{ref:2}:undefined,
       fileGrants:window.fileGrants,
-      project:command.project,tasks:projectPage?undefined:tasks,conversations,jobs:jobs.filter(job=>!command.taskId||job.taskId===command.taskId),
+      project:command.project,taskId:command.taskId,tasks:projectPage?undefined:tasks,conversations,jobs:jobs.filter(job=>!command.taskId||job.taskId===command.taskId),
       busy:[],policy:{...defaultPolicy,permission:'edit',handoff:false},handoffs:['摘要甲','摘要乙'],
       pendingApprovals:scene==='notice'?3:undefined
     }}
@@ -338,7 +356,7 @@ function Workbench() {
     }
     return true
   }
-  const workspace={draft,update,recentProject,data:{chats:listed,...chats[projectPage?1:0],defaultEngine:'Codex'},
+  const workspace={draft,update,recentProject,busy:!!window.savingDraft,data:{chats:listed,...chats[projectPage?1:0],defaultEngine:'Codex'},
     taskCenter:center,setTaskCenter:setCenter,projectPaths:[],agent,changeProject}
   return <div className="page"><div className="frame macWindow">
     <AgentBoard workspace={workspace} tools={{choice:scene==='result'?'Gemini':'Codex',roles:{},versions:scene==='result'?{Gemini:'1.2.3'}:{Codex:'0.10.0'}}} theme={theme} terminal={{projects:[]}}

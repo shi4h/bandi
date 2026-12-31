@@ -837,6 +837,114 @@ for(const [name,action] of [['恢复执行','resume'],['取消执行','cancel']]
   })
 }
 
+test('A02 · 新任务输入停止保留草稿，不停止原项目的活动回合',async()=>{
+  await open('unfinished')
+  await button('＋ 新任务').click()
+  await send('停止')
+  assert.equal(await lastCommand(),undefined)
+  assert.equal(await page.getByLabel('草稿').inputValue(),'停止')
+  assert.match(await page.getByRole('alert').innerText(),/点击「停止」/)
+})
+
+test('A02 · 主目录和独立工作树同时执行，未选择时输入区不猜测停止目标',async()=>{
+  await open('independent')
+  await send('停止当前任务')
+  assert.equal(await lastCommand(),undefined)
+  assert.equal(await page.locator('.mainSend').getByRole('button',{name:'停止'}).count(),0)
+  await page.locator('#job-job0').getByRole('button',{name:'停止'}).click()
+  assert.deepEqual(await lastCommand(),{kind:'stop',job:'job0'})
+})
+
+test('A02 · 总管唯一活动回合仅在退出新建后可停止',async()=>{
+  await open('stopManager')
+  await button('＋ 新任务').click()
+  assert.equal(await button('本轮选项').innerText(),'总管')
+  await send('停止')
+  assert.equal(await lastCommand(),undefined)
+  await button('取消新建').click()
+  await send('停止')
+  assert.deepEqual(await lastCommand(),{kind:'stop',job:'job0'})
+})
+
+test('A02 · 从待批工作树返回全部记录，列表未刷新时不能沿用局部唯一回合',async()=>{
+  await open('stopTargets')
+  await button('继续此工作树').click()
+  await page.locator('#job-job0').waitFor({state:'detached'})
+  await page.evaluate(()=>{window.holdList=true})
+  await button('全部记录').click()
+  await send('停止')
+  assert.equal(await lastCommand(),undefined)
+})
+
+test('A02 · 全部记录跨项目并行，最近项目不能替用户决定停止哪个回合',async()=>{
+  await open('legacyTarget')
+  await send('停止')
+  assert.equal(await lastCommand(),undefined)
+  await send('bandi 停止')
+  assert.deepEqual(await lastCommand(),{kind:'stop',job:'job1'})
+})
+
+test('A02 · 草稿保存中输入停止，按发送当时的活动回合直接控制',async()=>{
+  await open('unfinished')
+  await page.evaluate(()=>{window.savingDraft=true})
+  await send('停止')
+  assert.deepEqual(await lastCommand(),{kind:'stop',job:'job0'})
+})
+
+for(const [choice,job] of [['登录入口','job0'],['继续此工作树','job1']])for(const input of ['文字','按钮']) {
+  test('A02 · 主目录执行和工作树待批并行 · '+choice+' · '+input,async()=>{
+    await open('stopTargets')
+    if(choice==='登录入口')await page.locator('.sideItem').filter({hasText:choice}).click()
+    else await button(choice).click()
+    const stop=page.locator('.mainSend').getByRole('button',{name:'停止'})
+    await stop.waitFor()
+    if(input==='按钮')await stop.click()
+    else await send('停止')
+    assert.deepEqual(await lastCommand(),{kind:'stop',job})
+  })
+}
+
+test('A02 · 选择无任务编号的独立树只停止该树',async()=>{
+  await open('independent')
+  await button('继续此工作树').click()
+  await send('停止')
+  assert.deepEqual(await lastCommand(),{kind:'stop',job:'job1'})
+})
+
+test('A02 · 已结束任务没有停止目标，保留草稿',async()=>{
+  await open('result')
+  await page.locator('.sideItem').first().click()
+  await send('停止')
+  assert.equal(await lastCommand(),undefined)
+  assert.equal(await page.getByLabel('草稿').inputValue(),'停止')
+  assert.equal(await button('停止').count(),0)
+})
+
+test('A02 · 选中已结束任务，不能转停同项目另一活动回合',async()=>{
+  await open('liveActivity')
+  await page.locator('.sideItem').filter({hasText:'文档整理'}).click()
+  await send('停止')
+  assert.equal(await lastCommand(),undefined)
+  assert.equal(await page.getByLabel('草稿').inputValue(),'停止')
+})
+
+test('A02 · 勾选新建独立工作树后，文字停止不能命中主目录',async()=>{
+  await open('unfinished')
+  await turnOptions()
+  await page.getByLabel('独立工作树').check()
+  await send('停止')
+  assert.equal(await lastCommand(),undefined)
+  assert.equal(await page.locator('.mainSend').getByRole('button',{name:'停止'}).count(),0)
+})
+
+test('A02 · 输入区显示最近已结束任务时，不能转停旧工作树的唯一活动回合',async()=>{
+  await open('stopPrevious')
+  assert.equal(await page.locator('.taskContext strong').innerText(),'文档整理')
+  await send('停止')
+  assert.equal(await lastCommand(),undefined)
+  assert.equal(await page.locator('.mainSend').getByRole('button',{name:'停止'}).count(),0)
+})
+
 test('V04 · 唯一活动任务的撤销直接追加到原任务',async()=>{
   await open('dispatch')
   assert.ok(await button('追加要求').isVisible())
