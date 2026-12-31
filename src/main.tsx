@@ -165,12 +165,13 @@ function App() {
   const dialog=useRef<HTMLDialogElement>(null)
   const [collapsed,setCollapsed]=useState(false)
   const {questions,setQuestions}=w
-  const canWork=!!(local&&settings.tools&&w.mainChat)
+  const needsClient=settings.tools?.choice===''
+  const canWork=!!(local&&settings.tools?.choice&&w.mainChat)
   const destination=canWork&&automatic&&d&&!d.references.length?mainProject(w):undefined
   const command:AgentStart|undefined=destination?{kind:'start',project:destination.folder?'draft':destination.selected||'manager',
     role:'auto',engine:'',permission:'ask',fresh:false,worktree:false,test:false,review:false,infer:true,plan:true}:undefined
   const agent=canWork&&questions!==d?.chatId&&!w.running&&!w.review&&!d?.references.length
-  const shell=useWorkbench(w,local&&!!settings.tools)
+  const shell=useWorkbench(w,local&&!!settings.tools?.choice)
   const {org,overview,nav,overlay}=shell
   const disabled=!!w.error||w.busy
   // 分工只在隔离入口开放，个人问题仍走原聊天。新方案落库后才刷新任务卡。
@@ -251,7 +252,8 @@ function App() {
       {d&&<div className="bottom">
         {/* 重开失联会话后旧验证入口可能再次计费。按当前聊天的未知占用暂停发送，保留原稿和其他会话。 */}
         {d.project&&!local?<div className="warning">项目问答需要在设置里选择本机客户端。</div>:local?<div className="codexVerification row" role="status">
-          {destination?<><ShieldCheck/>{destination.folder&&'error' in destination.folder?destination.folder.error:
+          {needsClient?'引擎未就绪，请在设置中选择可用的本机客户端。':
+          destination?<><ShieldCheck/>{destination.folder&&'error' in destination.folder?destination.folder.error:
             destination.path||destination.project?.title||'OnCue 总管'}　{destination.choice&&turnHint(destination.choice)}</>:
           version?<><ShieldCheck/>{w.running?'下一题 · ':''}本机 {engine} · {target.model||version}<span className="small">{d.project?'发送时附带相关源码片段，可能计费。':
             automatic?'本次仅根据所选资料回答。':'发送时调用，可能计费。仅限虚构资料。'}</span></>:
@@ -261,8 +263,8 @@ function App() {
           <CodexVerification request={window.bandi.codex} running={w.running} disabled={disabled||w.running}
             reviewExpiry={w.delivery?.expiresAt} closeReview={w.closeReview}/>)}
         <div className="compose">
-        <Materials key={d.chatId} workspace={w} projectEnabled={local&&!!settings.tools&&w.mainChat&&!d.project}/>
-        <Composer workspace={w} tools={settings.tools} unavailable={local?!destination&&!version:!!d.project} command={command}/>
+        <Materials key={d.chatId} workspace={w} projectEnabled={canWork&&!d.project}/>
+        <Composer workspace={w} tools={settings.tools} unavailable={local?needsClient||!destination&&!version:!!d.project} command={command}/>
       </div><div className="center hint" role="status">{w.reason||(w.running&&!w.error?
         '回答中，可继续编辑下一题':window.bandi.tools?'Enter 发送 · Option / Alt + Enter 换行':'发送前请核对资料、接收方和本次权限')}</div></div>}
     </main>

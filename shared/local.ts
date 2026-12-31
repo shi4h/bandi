@@ -17,7 +17,7 @@ export {cliEngines} from './agent'
 const requestId=z.uuid()
 export const codeExtensions=['json','toml','xml','ts','tsx','js','jsx','mjs','vue','py','rs','go','java','swift','css']
 export type CliEngine=typeof cliEngines[number]
-export type EngineChoice=CliEngine|'relay'
+export type EngineChoice=CliEngine|'relay'|''
 export const workRoles=['development','review'] as const
 export const roleLabels={development:'主力开发',review:'代码审核'}
 const roleKey=z.enum(Object.keys(agentRoles) as AgentRole[])

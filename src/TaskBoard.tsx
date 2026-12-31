@@ -35,7 +35,7 @@ export function BoardTools({running,theme,toggleTheme,tools,onEngines}:Tools) {
   const motionLabel=reduced?'启用动效':'精简动效'
   const themeLabel=theme==='light'?'切换深色':'切换浅色'
   const readyEngines=tools?cliEngines.filter(name=>!!tools.versions[name]):[]
-  const activeReady=!!tools&&(tools.choice==='relay'?false:!!tools.versions[tools.choice])
+  const activeReady=!!tools?.choice&&tools.choice!=='relay'&&!!tools.versions[tools.choice]
   const healthLabel=tools?(tools.choice==='relay'?'中转模式':activeReady?`${tools.choice} 就绪`:`${tools.choice} 未就绪`):''
   const healthTitle=tools?(readyEngines.length
     ?`已就绪客户端：${readyEngines.map(n=>`${n} v${tools.versions[n]}`).join(' · ')}（点击管理或重检）`

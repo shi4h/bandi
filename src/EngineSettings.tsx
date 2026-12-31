@@ -210,7 +210,7 @@ export function useEngineSettings(w:Workspace) {
       <button className="center" aria-label="关闭设置" disabled={loading} onClick={()=>dialog.current?.close()}><X/></button></div>
     <div className="engineTabs row">
       <button aria-pressed={!routing} disabled={loading} onClick={()=>setRouting(false)}>本机客户端</button>
-      <button aria-pressed={routing} disabled={loading||!tools} onClick={()=>setRouting(true)}>模型分工</button>
+      <button aria-pressed={routing} disabled={loading||!tools?.choice} onClick={()=>setRouting(true)}>模型分工</button>
     </div>
     {routing&&current&&tools?<>
       <p>主会话默认自动分工。输入“Antigravity 开发，Gemini 审核”可指定当前任务的分工，后续补充会沿用这组客户端。</p>

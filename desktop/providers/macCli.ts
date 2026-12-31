@@ -107,7 +107,7 @@ export class MacCli {
         const saved=JSON.parse(readFileSync(this.preferences,'utf8'))
         // 旧版只存引擎字符串，首次主动保存时再写入带分工的结构。
         const choice=typeof saved==='string'?saved:saved.choice
-        if(choice==='relay'&&!__RELAY_AVAILABLE__)this.choice=this.clients.keys().next().value??'Codex'
+        if(choice==='relay'&&!__RELAY_AVAILABLE__)this.choice=''
         else if(choice==='relay'||cliEngines.includes(choice))this.choice=choice
         const roles=roleSettings.safeParse(saved.roles)
         if(roles.success)this.roles=roles.data
@@ -130,9 +130,10 @@ export class MacCli {
     const scopeId=this.scopeId
     for(const engine of cliEngines)this.providers.remove(scopeId,'cli-'+engine)
     this.relay.selectRelay(!this.local)
-    this.records.personalDefault=this.choice==='relay'?undefined:this.choice
-    this.records.personalRoles=this.local?this.roles:undefined
-    if(!this.local)return
+    // 不可用的中转选择须由本人改选。重扫只更新候选，不能启用问答或后台领取。
+    this.records.personalDefault=this.choice==='relay'||!this.choice?undefined:this.choice
+    this.records.personalRoles=this.records.personalDefault?this.roles:undefined
+    if(!this.records.personalDefault)return
     for(const [engine,client] of this.clients) {
       const instanceId='cli-'+engine
       this.providers.register({scopeId,engine,instanceId,driverKind:engine==='Codex'?'codex-app-server':'acp',
@@ -168,6 +169,7 @@ export class MacCli {
       if(op==='scan')this.clients=discover(this.home)
       else {
         const choice=typeof op==='string'?op:this.choice
+        if(!choice)throw Error('CLIENT')
         const roles=typeof op==='string'?this.roles:this.updateRoles(op)
         if(typeof op==='string'&&op!=='relay'&&!this.clients.get(op)?.current())throw Error('CLIENT')
         const file=this.preferences+'.'+randomUUID()

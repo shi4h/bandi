@@ -116,6 +116,12 @@ function settings({file,profile,root},operations) {
     const {EventEmitter,once}=require('node:events')
     const port=process.parentPort=new EventEmitter()
     port.postMessage=message=>port.emit('reply',message)
+    // 仅对本轮临时目录里的占位客户端模拟版本查询。进程权限仍禁止启动任何外部程序。
+    const codex=require('node:path').join(process.env.HOME,'.local/bin/codex')
+    require('node:child_process').spawnSync=(file,args)=>{
+      if(file===codex&&args.length===1&&args[0]==='--version')return {status:0,stdout:'codex-cli 1.2.3'}
+      throw Error('UNEXPECTED_CLIENT')
+    }
     require(process.argv[1])
     async function run() {
       const replies=[]
@@ -150,22 +156,36 @@ test('Intel 工作台引擎设置拒绝切换到中转，重新检测仍返回�
   assert.ok(!existsSync(join(app.profile,'personal-engine.json')))
 })
 
-test('Intel 工作台重开忽略旧中转偏好，保留模型分工，保存时使用本机引擎',intel,t=>{
+test('Intel 重开不可用中转时等待明确选择，重扫和保存分工不能启用已检测的客户端',intel,t=>{
   const app=fixture(t)
   assert.equal(app.launch('--workbench').status,0)
+  const bin=join(app.root,'.local/bin')
+  mkdirSync(bin,{recursive:true})
+  writeFileSync(join(bin,'codex'),'',{mode:0o700})
   const preferences=join(app.profile,'personal-engine.json')
+  const [fresh]=settings(app,['list'])
+  assert.equal(fresh.tools.choice,'Codex')
+  assert.equal(fresh.tools.versions.Codex,'1.2.3')
+  assert.ok(!existsSync(preferences))
   const roles={development:{engine:'Codex',model:'demo'},review:{engine:'',model:''}}
+  const prompt={kind:'rolePrompt',role:'review',prompt:'核对结果'}
   for(const saved of ['relay',{choice:'relay',roles}]) {
     writeFileSync(preferences,JSON.stringify(saved))
-    const [initial]=settings(app,['list'])
-    assert.equal(initial.tools.choice,'Codex')
+    const [initial,scan,missing,route,edit,after]=settings(app,['list','scan','Gemini',roles,prompt,'list'])
+    assert.equal(initial.tools.versions.Codex,'1.2.3')
+    assert.equal(initial.tools.choice,'')
+    assert.equal(scan.tools.choice,'')
+    for(const rejected of [missing,route,edit])assert.equal(rejected.error,'OFFLINE')
+    assert.equal(after.tools.choice,'')
     if(typeof saved==='object')assert.deepEqual(initial.tools.roles,roles)
     assert.deepEqual(JSON.parse(readFileSync(preferences,'utf8')),saved)
   }
-  const [updated]=settings(app,[{kind:'rolePrompt',role:'review',prompt:'核对结果'}])
+  const [selected,updated]=settings(app,['Codex',prompt])
+  assert.equal(selected.tools.choice,'Codex')
   assert.equal(updated.tools.choice,'Codex')
   assert.deepEqual(JSON.parse(readFileSync(preferences,'utf8')),
     {choice:'Codex',roles:{...roles,prompts:{review:'核对结果'}}})
+  assert.equal(settings(app,['list'])[0].tools.choice,'Codex')
 })
 
 test('重开拒绝目录替换、错误标记和主库、旁库、辅助文件及偏好的软硬链接',intel,t=>{
