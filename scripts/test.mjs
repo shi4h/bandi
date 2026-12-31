@@ -61,7 +61,13 @@ try {
   })
   process.exitCode=result.status??1
 } finally {
-  area?.cleanup()
+  try {
+    area?.cleanup()
+  } catch(error) {
+    // 测试成功时回收失败应阻止归档。测试已失败时保留原退出码和两份诊断。
+    if(result?.status===0)throw error
+    console.error('测试临时目录回收失败',error)
+  }
 }
 if(report){
   process.stdout.write(result.stdout??'')
