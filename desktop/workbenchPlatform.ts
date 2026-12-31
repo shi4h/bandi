@@ -5,6 +5,12 @@ declare const __WINDOWS_WORKBENCH__:boolean
 export const windowsWorkbench=typeof __WINDOWS_WORKBENCH__==='boolean'&&__WINDOWS_WORKBENCH__
 export const pathNotice='请先通过添加项目选择目录，并从要求中移除本机路径。'
 
+/** 沿用原生 Windows Codex 准入。服务商由本人客户端选择，线程与启动回执须一致，网络策略须显式关闭。 */
+export function validCodexThread(provider:unknown,threadProvider:unknown,network:unknown) {
+  if(!windowsWorkbench)return network===undefined||network===false
+  return typeof provider==='string'&&!!provider.trim()&&provider===threadProvider&&network===false
+}
+
 /** 判断 Windows 草稿 body 中是否可能有本机绝对路径，返回值只用于阻止投递，不解析目录、不访问磁盘。
  * 盘符和文件地址可能紧接中文，网络共享和根路径还需区分网址、相对源码名与 /compact 指令。 */
 export function containsWindowsPath(body:string):boolean {

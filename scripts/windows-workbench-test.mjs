@@ -52,10 +52,28 @@ function windowsHost() {
   }
   const messages=[]
   process.kill=()=>assert.fail('不允许按进程组发送信号')
-  let active,decision
+  let active,decision,handshake
   cp.spawn=(file,args,options)=>{
     calls.push({file,args,options})
     const child=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough(),stdin:new PassThrough()})
+    if(args[0]==='app-server') {
+      child.stdin.on('close',()=>child.emit('close'))
+      const send=frame=>child.stdout.write(JSON.stringify(frame)+String.fromCharCode(10))
+      child.stdin.on('data',line=>{
+        const {id,method,params}=JSON.parse(String(line))
+        messages.push(method)
+        if(method==='initialize')send({id,result:{userAgent:'oncue/0.180.0'}})
+        if(method==='config/read')send({id,result:{config:{}}})
+        if(method==='thread/start')send({id,result:{modelProvider:'local',cwd:options.cwd,approvalPolicy:params.approvalPolicy,
+          thread:{id:'thread',ephemeral:params.ephemeral,modelProvider:handshake==='mismatch'?'other':'local'},
+          sandbox:{type:'readOnly',networkAccess:handshake==='missing'?undefined:false}}})
+        if(method==='turn/start') {
+          send({id,result:{turn:{id:'turn'}}})
+          send({method:'turn/completed',params:{threadId:'thread',turn:{id:'turn',status:'completed'}}})
+        }
+      })
+      return child
+    }
     if(args.includes('--acp')) {
       active=child
       Object.assign(child,{pid:4321,exitCode:null,signalCode:null})
@@ -139,9 +157,9 @@ function windowsHost() {
     const start=await agent({...command,project})
     assert.ok(start.accepted,start.error)
     const job=start.target
-    async function until(check){
+    async function until(check,target=job){
       for(let i=0;i<100;i++) {
-        const row=(await agent({kind:'list'})).view.jobs.find(item=>item.id===job)
+        const row=(await agent({kind:'list'})).view.jobs.find(item=>item.id===target)
         if(check(row))return row
         await new Promise(resolve=>setTimeout(resolve,10))
       }
@@ -199,6 +217,16 @@ function windowsHost() {
     assert.deepEqual(calls[4].args,['/PID','4321','/T','/F'])
     assert.equal(active.stdin.destroyed,true)
     assert.equal((await tools('Codex')).choice,'Codex')
+    for(const mode of ['mismatch','missing','valid']) {
+      handshake=mode
+      view.revision=(await act('view.subscribe')).snapshot.revision
+      await act('draft.save',{body:'检查入口 '+mode,engine:'Codex'})
+      view.revision++
+      const turn=await agent({...command,project,engine:'Codex',fresh:true,permission:'read'})
+      assert.ok(turn.accepted,turn.error)
+      await until(row=>row.state!=='running',turn.target)
+      assert.equal(messages.filter(m=>m==='turn/start').length,mode==='valid'?1:0,mode)
+    }
     fs.writeFileSync(physical(script),'replacement')
     fs.writeFileSync(physical(codex),'replacement')
     assert.deepEqual((await tools('list')).versions,{})
@@ -208,7 +236,7 @@ function windowsHost() {
     assert.deepEqual((await tools('list')).versions,{})
     assert.ok((await agent({kind:'list'})).error)
     assert.equal(await tools('Codex'),undefined)
-    assert.equal(calls.length,8)
+    assert.equal(calls.length,11)
     await request({op:'shutdown'})
     console.log('checked')
   }
