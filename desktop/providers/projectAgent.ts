@@ -518,10 +518,13 @@ async function acpTurn(run:AgentRun) {
     const opened=run.session?await rpc.call('session/load',{...base,sessionId:run.session}):await rpc.call('session/new',base)
     session=key.parse(run.session??opened.sessionId)
     run.mark?.('session')
-    if(gemini&&read&&record.parse(opened.modes??{}).currentModeId!=='plan')
+    if(gemini&&read&&record.parse(opened.modes??{}).currentModeId!=='plan') {
+      checkResume(run)
       await rpc.call('session/set_mode',{sessionId:session,modeId:'plan'})
+    }
     if(run.model) {
       const option=z.array(record).parse(opened.configOptions??[]).find(item=>item.category==='model')
+      checkResume(run)
       if(option)await rpc.call('session/set_config_option',{sessionId:session,configId:option.id,value:run.model})
       else await rpc.call('session/set_model',{sessionId:session,modelId:run.model})
       run.mark?.('model')

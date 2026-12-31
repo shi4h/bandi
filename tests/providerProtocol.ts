@@ -436,6 +436,57 @@ for(const engine of ['Antigravity','Codex'] as const)test('C07 '+engine+' 握手
   assert.deepEqual(sent,engine==='Codex'?['initialize','initialized','config/read']:['initialize'])
 })
 
+// 合成客户端在指定请求的应答到达前切换路由，记录后续实际写入的协议方法。
+async function acpSettings(t:TestContext,changeAt:'session/load'|'session/set_mode'|'new',
+  {configOption=false,gemini=true}={}) {
+  const port=fixture(t,'Antigravity')
+  if(gemini)port.run.client.engine='Gemini'
+  port.run.permission='read'
+  port.run.model='audit-2'
+  if(changeAt!=='new')port.run.session='offline'
+  let current=changeAt!=='new'
+  port.run.canResume=()=>current
+  const sent:string[]=[]
+  port.child.stdin.removeAllListeners('data')
+  port.child.stdin.on('data',chunk=>{
+    const {method,id,params}=JSON.parse(String(chunk))
+    sent.push(method)
+    if(method===changeAt)current=false
+    if(method==='initialize')port.send({id,result:{protocolVersion:1,agentCapabilities:{loadSession:true},
+      agentInfo:{name:gemini?'gemini-cli':'Antigravity ACP Server',version:'1.0'}}})
+    else if(method==='session/load'||method==='session/new')port.send({id,result:{sessionId:'offline',modes:{currentModeId:'default'},
+      configOptions:configOption?[{category:'model',id:'model'}]:[]}})
+    else {
+      assert.equal(params.sessionId,'offline')
+      if(method==='session/prompt') {
+        port.text()
+        port.send({id,result:{stopReason:'end_turn'}})
+      } else port.send({id,result:{}})
+    }
+  })
+  if(changeAt==='new')await projectTurn(port.run)
+  else await assert.rejects(projectTurn(port.run),{code:'CLI_START',reason:'protocol'})
+  return sent
+}
+
+test('C07 ACP 恢复应答期间改选，旧会话不再设置模式',async t=>{
+  assert.deepEqual(await acpSettings(t,'session/load'),['initialize','session/load'])
+})
+
+test('C07 ACP 直接设置模型前改选，旧会话不再设置模型',async t=>{
+  assert.deepEqual(await acpSettings(t,'session/load',{gemini:false}),['initialize','session/load'])
+})
+
+for(const configOption of [false,true]) {
+  const method=configOption?'session/set_config_option':'session/set_model'
+  test('C07 ACP 等待模式应答时改选，旧会话不再发送 '+method,async t=>{
+    assert.deepEqual(await acpSettings(t,'session/set_mode',{configOption}),['initialize','session/load','session/set_mode'])
+  })
+  test('C07 ACP 新会话正常设置模式及模型 '+method,async t=>{
+    assert.deepEqual(await acpSettings(t,'new',{configOption}),['initialize','session/new','session/set_mode',method,'session/prompt'])
+  })
+}
+
 test('B02 ACP 恢复原会话仅接收发题后的正文，历史回放和重复终态不重发',async t=>{
   const port=fixture(t,'Antigravity')
   port.run.session='offline'
