@@ -1,7 +1,7 @@
 import {build} from 'esbuild'
 import {execFileSync,spawnSync} from 'node:child_process'
 import {realpathSync} from 'node:fs'
-import {join,resolve} from 'node:path'
+import {dirname,join,resolve} from 'node:path'
 import electron from 'electron'
 import {localGitTool} from './file-tools.mjs'
 import {windowsWorkbench} from './live-build.mjs'
@@ -72,7 +72,11 @@ if(t09&&!git)throw Error('T09 需要已核验的本机 Git。')
 // 只给合成仓专项绑定同一已验签程序。原生取证仍逐次校验程序身份、项目和每份差异。
 const macDeliveryGit={name:'mac-delivery-git',setup(ctx){
   ctx.onLoad({filter:/file-tools[.]mjs$/},({path})=>{
-    if(path===resolve('scripts/file-tools.mjs'))return {contents:'export function localGitTool(){return '+JSON.stringify(git)+'}'}
+    if(path!==resolve('scripts/file-tools.mjs'))return
+    // 夹具显式指定验签目录时才启用。空目录和其他搜索路径都表示缺工具，绝不从 PATH 解析程序。
+    return {contents:`export function localGitTool(){
+      return process.env.PATH===${JSON.stringify(dirname(git))}?${JSON.stringify(git)}:''
+    }`}
   })
 }}
 const tests={entryPoints:selected.map(name=>'tests/'+name+'.ts'),platform:'node',target:'node24',

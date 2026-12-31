@@ -79,7 +79,7 @@ export function openDelivery(base:string) {
 }
 
 /** 以正式的组织、方案、队列及用量表建立虚构任务。离线端故意不提供任何程序或投递能力。 */
-export function fixture(t:TestContext,mode:'develop'|'review'|'text'='review') {
+export function fixture(t:TestContext,mode:'develop'|'review'|'text'='review',budget=12) {
   const {base,file,root,cleanup}=project(t),db=openDelivery(base)
   const queue=enableNativeQueue(db,{bind:()=>'',preview:()=>{throw Error('禁止外发')},
     run:async()=>{throw Error('禁止启动客户端')},notify:()=>{}})
@@ -91,7 +91,7 @@ export function fixture(t:TestContext,mode:'develop'|'review'|'text'='review') {
     const scope=scopeOf(db,scopeId)
     if(mode!=='text')saveBindings(db,scopeId,[{id:resource,alias:'虚构项目',index}])
     setCapacity(db,1,0)
-    addBudget(db,scopeId,taskId,12,0)
+    addBudget(db,scopeId,taskId,budget,0)
     // 同一授权目录只发给明确参与的两名任职，文字步骤不分配目录。审核任职使用不同引擎和实际编号。
     return (mode==='develop'?['A']:['A','B']).map((key,position):PlanStep=>{
       const skill=mode==='text'?'资料整理':position?'代码复核':'代码开发'

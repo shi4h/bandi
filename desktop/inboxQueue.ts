@@ -9,7 +9,7 @@ import {meterView} from './queueMeter'
 import {descendants} from './queueImpact'
 import {fingerprint,items,type Item} from './queueRecords'
 import {checkSource} from './queueSource'
-import {barrier,frozen,isIsolatedProject,nativeReady,options,stepWithdrawn} from './queueState'
+import {barrier,blockedRetry,frozen,isIsolatedProject,nativeReady,options,stepWithdrawn} from './queueState'
 import {isNativeWorkStore,isReviewStore} from './records'
 import {nativeQueuePorts} from './nativeQueueBridge'
 import {nativeQueueSummary} from './nativeQueueSummary'
@@ -87,8 +87,10 @@ function stepRequests(db:DatabaseSync,area:Area,denied:Set<string>,inputs:Map<st
 /** 名额、会话、依赖只解释排队。额度与调度分别合并为本任务的一次决定，避免多名执行者重复计数。 */
 function waiting(db:DatabaseSync,item:Item,meter:Meter):Status|undefined {
   if (item.approvalId) return
-  const block=barrier(db,item)
   const decision='queue:'+item.id
+  const reason=blockedRetry(db,item)
+  if(reason)return {kind:'unknown',decision,reason}
+  const block=barrier(db,item)
   if (block==='approval'||block==='held'||block==='session') return
   // 本机工作须逐步核对完整输入，不能合并多步为一次授权。首次确认可同时设定额度，耗尽后则须另行追加。
   if(isNativeWorkStore(db)&&!item.armed&&block!=='dependency'){

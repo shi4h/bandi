@@ -175,6 +175,11 @@ export function options(db:DatabaseSync,item:Item) {
 export type QueueReading={prior:boolean,meter:Pick<ReturnType<typeof meterView>,'limit'|'used'|'held'>,
   needsParent?:ReturnType<typeof parentReader>}
 
+/** 升级前可能已点过重试。队列和总览均先核对原尝试，再判断是否需要派发或追加额度。 */
+export function blockedRetry(db:DatabaseSync,item:Item) {
+  if(item.attemptId&&isNativeWorkStore(db)&&!canRetryReview(db,item.source))return '本版不能补核，请查看原交付记录。'
+}
+
 /** 展示最新等待理由。撤权和外部冻结优先于旧排队状态，reading 仅是当前只读快照，不能作为领取凭证。 */
 export function describe(db:DatabaseSync,item:Item,reading?:QueueReading) {
   if (item.workState==='withdrawn'&&!item.attemptId) return {status:'已撤回',reason:item.workReason||'未启动。'}
@@ -189,10 +194,10 @@ export function describe(db:DatabaseSync,item:Item,reading?:QueueReading) {
   // 本机尝试已取得确定失败时给主会话和队列相同的终态，用原原因区分未启动与执行后失败。
   if(isNativeWorkStore(db)&&item.state==='failed')return {status:'已失败',reason:item.reason}
   if (item.state!=='queued') return {status:labels[item.state],reason:item.reason}
+  const blocked=blockedRetry(db,item)
+  if(blocked)return {status:'待核实',reason:blocked}
   // 本步仍须本人确认时，不消耗名额、目录或调用次数。不能把能核对的待派发步骤误标成已经排队。
   if (isNativeWorkStore(db)&&!item.armed){
-    // 升级前可能已点过重试。旧排队行仍有原尝试号，不能继续提示用户核对投递。
-    if(item.attemptId&&!canRetryReview(db,item.source))return {status:'待核实',reason:'本版不能补核，请查看原交付记录。'}
     const waiting=stepBarrier(db,item,reading)
     if(waiting)return {status:waits[waiting][0],reason:waits[waiting][1]}
     // 初次确认允许一并明确新增额度。额度已耗尽时必须先单独追加，不能仍提示可直接投递。

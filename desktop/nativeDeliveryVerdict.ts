@@ -9,7 +9,7 @@ export function filteredVerdict(answer:string) {
 }
 
 export function filteredReason(review:DeliveryReview) {
-  if(review.filtered==='denied')return '独立复核已否决本版，敏感正文已过滤。请重新确认分工。'
+  if(review.filtered==='denied')return '独立复核已否决本版，正文已过滤。请重新确认分工。'
   if(review.failure===privateFailure&&review.filtered!=='other')
     return '旧版复核正文已过滤，无法核实原结论。本版不能补核或验收，请重新确认分工。'
 }

@@ -42,6 +42,7 @@ export async function reviewDelivery(db:DatabaseSync,input:DeliveryRun,send=askC
   if(!saved||saved.edition.reviewer!==source.step)throw Error('REVISION_CONFLICT')
   const {edition}=saved,{view}=edition
   let seal=saved.seal,answer='',sent=false,terminal='',declined=false
+  let oversized:ReturnType<typeof filteredVerdict>|undefined
   // 原始提示会在另一客户端收到。审批时展示最终发出的规则和材料正文，协议里不拼接任何不可见的上下文。
   const current=liveApproval(()=>{
     deliveryAttempt(db,input)
@@ -76,6 +77,8 @@ export async function reviewDelivery(db:DatabaseSync,input:DeliveryRun,send=askC
       seal=saveDelivery(db,edition,seal)
       return send({...packet,submitted:()=>{packet.submitted?.();sent=true},
         ended:state=>{packet.ended?.(state);terminal=state},
+        // 超长正文只就地分类。预览和中断都不能登记否决。
+        onOversize:text=>{if(sent&&terminal==='end_turn')oversized=filteredVerdict(text)},
         beforeSend:async()=>!!await packet.beforeSend?.()&&current()})
     })
     deliveryAttempt(db,input)
@@ -104,8 +107,9 @@ export async function reviewDelivery(db:DatabaseSync,input:DeliveryRun,send=askC
     // 未投题、已投题断线和原件变化分别保留。无从证明已结束时保留未知占用，不让队列自动发第二份。
     const unknown=sent&&(!terminal||error instanceof Error&&error.message==='OUTCOME_UNKNOWN')
     view.stage=unknown?'unknown':!deliveryCurrent(root,edition)?'stale':sent?'rejected':'reviewing'
-    const failure=explainFailure(terminal,error)
+    const failure=oversized?'独立复核答复超长，未签收正文。':explainFailure(terminal,error)
     if(sent&&terminal&&view.review?.attemptId===attemptId) {
+      if(oversized&&view.stage==='rejected')view.review.filtered=oversized
       view.review.failure=failure
       view.review.finishedAt=now()
     }

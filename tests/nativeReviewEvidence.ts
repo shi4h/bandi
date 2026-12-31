@@ -4,6 +4,7 @@ import {copyFileSync,mkdirSync,mkdtempSync,realpathSync,renameSync,writeFileSync
 import {tmpdir} from 'node:os'
 import {dirname,isAbsolute,join} from 'node:path'
 import {test,type TestContext} from 'node:test'
+import {localGit} from '../desktop/nativeCheckout'
 import {reviewEvidence,safeText} from '../desktop/nativeReviewEvidence'
 import {directory} from '../desktop/projectIndex'
 import {releaseGitSample} from './reviewRepo'
@@ -133,11 +134,29 @@ test('无仓转有仓、指针、无工具和换根时均不可采信原材料',
   renameSync(join(root,'.git'),join(root,'废弃样本'))
   mkdirSync(join(root,'.git'))
   writeFileSync(join(root,'.git','HEAD'),'ref: refs/heads/main\n')
+  assert.ok(!localGit().git,'已清空工具目录却仍发现 Git')
   await assert.rejects(reviewEvidence(project,'app.ts'),denied)
   renameSync(root,root+'旧')
   mkdirSync(root)
   writeFileSync(join(root,'app.ts'),'初始')
   await assert.rejects(reviewEvidence(project,'app.ts'),denied)
+})
+
+if(git)test('完整同仓仅切换工具目录，无工具时拒绝，恢复已核验 Git 才能读取',async t=>{
+  const {project,baseline}=fixture(t)
+  baseline()
+  const check=async()=>{
+    assert.ok(localGit().git===git)
+    assert.equal(JSON.parse((await reviewEvidence(project,'app.ts')).materials).git,true)
+  }
+  await check()
+  process.env.PATH=''
+  assert.ok(!localGit().git,'完整仓清空工具目录后仍发现 Git')
+  await assert.rejects(reviewEvidence(project,'app.ts'),denied)
+  process.env.PATH=project.path
+  assert.ok(!localGit().git,'项目目录不能替代已核验的工具目录')
+  process.env.PATH=dirname(git)
+  await check()
 })
 
 test('同一独立仓的暂存与未暂存分别给行号和增删，不带提交头及索引；同字节换索引即失效',windowsGit,async t=>{

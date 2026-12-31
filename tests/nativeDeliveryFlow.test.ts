@@ -5,9 +5,10 @@ import {syncBuiltinESMExports} from 'node:module'
 import {join} from 'node:path'
 import type {DatabaseSync} from 'node:sqlite'
 import {test,type TestContext} from 'node:test'
-import {setImmediate as tick} from 'node:timers/promises'
+import {setImmediate as tick,setTimeout as wait} from 'node:timers/promises'
 import {createElement} from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
+import {projectSources} from '../desktop/inboxProjects'
 import {NativeDelivery} from '../desktop/nativeDelivery'
 import {latestDelivery,saveDelivery} from '../desktop/nativeDeliveryRecords'
 import {NativeRuns} from '../desktop/nativeRuns'
@@ -24,8 +25,8 @@ const sensitive=' api_key='+marker
 const reasons=['改成加法实现','保留零值并复验负数']
 
 /** 两版都经一次写入和另一次实测许可，独立合成仓中的检查器实际执行三条断言。 */
-async function secondEdition(t:TestContext){
-  const task=fixture(t)
+async function secondEdition(t:TestContext,budget?:number){
+  const task=fixture(t,'review',budget)
   async function develop(expression:string){
     let approvals=0
     await task.develop('export const twice = n => '+expression+';\n',async(request,current)=>{
@@ -78,13 +79,14 @@ function inspect(db:DatabaseSync,base:string,target:DeliveryTarget,used:number){
 
 /** 只在两次研发结束后接管虚构 ACP 进程。走正式预览、确认、独立交接许可和同号回执。 */
 type Scenario=Awaited<ReturnType<typeof secondEdition>>
+type Reply=string|readonly string[]|{first:string;afterPreview:string}
 function connect(t:TestContext,input:Scenario){
   const {task}=input
   const host=attachTurns(t,task.db,task.base)
   const {runs,peers,send,group,prepare,service}=host
   const {scopeId,taskId}=task.target()
   const row=()=>group(taskId).rows.at(-1)!
-  async function review(text:string,reason='end_turn',prior?:{attemptId:string,decisionId:string,permit:string}){
+  async function review(body:Reply,reason='end_turn',prior?:{attemptId:string,decisionId:string,permit:string}){
     const itemId=row().itemId,index=peers.length,ticket=prepare(row())
     send(ticket)
     await t.waitFor(()=>assert.equal(runs.approvals,1),{timeout:15000})
@@ -103,7 +105,17 @@ function connect(t:TestContext,input:Scenario){
     await t.waitFor(()=>assert.equal(peers[index]?.prompts.length,1),{timeout:15000})
     const port=peers[index]
     assert.equal(port.engine,'Antigravity')
-    if(text)port.update({sessionUpdate:'agent_message_chunk',content:{type:'text',text}})
+    function chunk(text:string){
+      if(text)port.update({sessionUpdate:'agent_message_chunk',content:{type:'text',text}})
+    }
+    if(typeof body==='string')chunk(body)
+    else if('afterPreview' in body){
+      chunk(body.first)
+      await t.waitFor(()=>assert.ok(runs.handle({...target,op:'read',requestId:randomUUID()}).runs?.[0].firstAt))
+      // 先确认首响已落账，再跨过 50 ms 预览节流窗口，强制经过第二次预览检查。
+      await wait(55)
+      chunk(body.afterPreview)
+    }else body.forEach(chunk)
     port.end(reason)
     await t.waitFor(()=>assert.equal(runs.busy,false),{timeout:15000})
     await tick()
@@ -114,10 +126,14 @@ function connect(t:TestContext,input:Scenario){
   return {...input,review,retry,host}
 }
 
-async function flow(t:TestContext,expected:'rejected'|'accepted'|'unknown',work:(ctx:ReturnType<typeof connect>)=>Promise<number>){
-  const ctx=connect(t,await secondEdition(t)),{task,host}=ctx
-  let used:number
-  try{used=await work(ctx)}
+async function flow(t:TestContext,expected:'rejected'|'accepted'|'unknown',work:(ctx:ReturnType<typeof connect>)=>Promise<number>,budget?:number){
+  const ctx=connect(t,await secondEdition(t,budget)),{task,host}=ctx
+  let used:number,seal:string
+  const {scopeId,taskId}=task.target()
+  try{
+    used=await work(ctx)
+    seal=latestDelivery(task.db,scopeId,taskId)!.seal
+  }
   finally{
     try{await host.close()}finally{
       t.mock.restoreAll()
@@ -126,11 +142,13 @@ async function flow(t:TestContext,expected:'rejected'|'accepted'|'unknown',work:
   }
   await reopen(task.base,db=>{
     const {page,row}=inspect(db,task.base,task.target(),used)
+    assert.equal(latestDelivery(db,scopeId,taskId)?.seal,seal)
     assert.deepEqual(page.editions.map(e=>e.stage),['returned',expected])
     const accepted=expected==='accepted'
     assert.equal(db.prepare("SELECT count(*) n FROM native_delivery_events WHERE action='accept'").get()?.n,accepted?1:0)
     if(!accepted){
       assert.ok(!page.available.includes('accept')&&!row.actions.includes('retry'))
+      assert.ok(!projectSources(db,task.target().scopeId).some(item=>item.kind==='dispatch'||item.kind==='budget'))
       const denied=controls(db).service.handle({op:'queue',requestId:randomUUID(),command:{kind:'act',action:'retry',...ref(row)}})
       assert.ok(denied.error)
     }
@@ -150,11 +168,41 @@ for(const sensitiveReply of [false,true])test('T09 明确否决阻止当场和�
   })
 })
 
-for(const queued of [false,true])test('T09 旧版只留过滤提示，缺证不能补核或认定结论'+(queued?'，原已排队':''),async t=>{
+// 同一正文拆成两个合法帧。对照同步发送和首响后跨节流窗口才收到完整标签。
+const oversized=[fail.padEnd(32000,'甲'),sensitive.padEnd(32001,'乙')]
+for(const delayed of [false,true])test('T09 两片合计 64001 字的敏感否决，同号正常结束后不可补核'+(delayed?'，标签跨帧':''),async t=>{
+  await flow(t,'rejected',async({task,review,retry})=>{
+    const body=oversized.join('')
+    await review(delayed?{first:body.slice(0,3),afterPreview:body.slice(3)}:oversized)
+    const {row,page,history}=inspect(task.db,task.base,task.target(),4)
+    const trace=history.runs![0],entry=page.editions[1].review!
+    assert.ok(trace.firstAt&&trace.endedAt&&trace.attemptId===entry.attemptId&&!trace.answer&&!entry.text)
+    assert.deepEqual([entry.filtered,row.actions.includes('retry'),!!retry().error],['denied',false,true])
+    return 4
+  })
+})
+
+test('T09 分片超长后取消，保留中断和用量，不从首片认定否决',async t=>{
+  await flow(t,'rejected',async({task,review})=>{
+    await review(oversized,'cancelled')
+    const {page,history}=inspect(task.db,task.base,task.target(),4)
+    const entry=page.editions[1].review!
+    assert.ok(!entry.filtered&&!entry.text&&entry.failure?.includes('中断'))
+    assert.equal(history.runs![0].stage,'已停止')
+    return 4
+  })
+})
+
+for(const [queued,budget,scenario] of [[false,12,''],[true,12,'，原已排队'],[true,4,'，原已排队且额度耗尽']] as const)
+test('T09 旧版只留过滤提示，缺证不能补核或认定结论'+scenario,async t=>{
   await flow(t,'rejected',async({task,review,retry})=>{
     await review(pass+sensitive)
-    if(queued)assert.ok(retry().queue)
     const {db,base,target}=task,{scopeId,taskId}=target()
+    const reminders=()=>projectSources(db,scopeId).filter(item=>item.target.page==='queue').map(item=>item.kind)
+    if(queued){
+      assert.ok(retry().queue)
+      assert.deepEqual(reminders(),[budget===4?'budget':'dispatch'])
+    }
     const {edition,seal}=latestDelivery(db,scopeId,taskId)!
     // 只在本例合成库按 98bfbde 的字段集合保存已过滤的回执。
     const {attemptId,reviewer,at,decision,materials,finishedAt}=edition.view.review!
@@ -164,12 +212,15 @@ for(const queued of [false,true])test('T09 旧版只留过滤提示，缺证不�
     const prior=saveDelivery(db,edition,seal)
     const {row,html,history}=inspect(db,base,target(),4)
     assert.ok(retry().error&&!row.actions.includes('retry'))
-    if(queued)assert.ok(row.native!=='preview'&&row.status==='待核实')
+    if(queued){
+      assert.ok(row.native!=='preview'&&row.status==='待核实')
+      assert.deepEqual(reminders(),['unknown'])
+    }
     assert.ok(html.includes('无法核实')&&!html.includes('否决')&&!html.includes('重试须'))
     assert.ok(!history.runs?.[0].detail?.includes('重试须'))
     assert.equal(latestDelivery(db,scopeId,taskId)?.seal,prior)
     return 4
-  })
+  },budget)
 })
 
 test('T09 旧过滤记录已进同版历史，后续补核已提交仍不能签收',async t=>{
@@ -194,8 +245,9 @@ test('T09 旧过滤记录已进同版历史，后续补核已提交仍不能签�
 
 for(const [name,body,terminal] of [
   ['正常两版',pass,'end_turn'],['空答','','end_turn'],['敏感通过',pass+sensitive,'end_turn'],
-  ['截断否决',fail+sensitive,'max_tokens']
-])test('T09 '+name+'，逐项核实签收再重开',async t=>{
+  ['截断否决',fail+sensitive,'max_tokens'],['超长截断',oversized,'max_tokens'],
+  ['超长通过',[pass.padEnd(32000,'甲'),'乙'.repeat(32001)],'end_turn']
+] as const)test('T09 '+name+'，逐项核实签收再重开',async t=>{
   await flow(t,'accepted',async({task,edition,first,review,retry,host})=>{
     const {read,decide,proof,delivery,db,base,target}=task
     const {ticket,approval}=await review(body,terminal)
@@ -204,6 +256,7 @@ for(const [name,body,terminal] of [
     const repeat=name!=='正常两版'
     if(repeat){
       assert.ok(!failed.text&&failed.finishedAt&&failed.failure)
+      if(terminal==='max_tokens')assert.ok(!failed.filtered&&failed.failure.includes('输出上限'))
       assert.ok(row.actions.includes('retry'))
       assert.ok(delivery.handle({...proof(),op:'submit'}).error)
       assert.ok(retry().queue)

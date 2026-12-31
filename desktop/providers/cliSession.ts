@@ -20,6 +20,7 @@ const args={
 const message=z.object({method:z.string().optional(),id:z.number().optional(),params:z.record(z.string(),z.unknown()).optional(),
   result:z.record(z.string(),z.unknown()).optional(),error:z.unknown().optional()})
 const key=z.string().min(1).max(256)
+const maxAnswer=64000
 
 /** 比对本机 Codex 本次启动回执 opened 与对应线程 thread 的服务商标识。只返回一致性，标识不出宿主。
  * 过去把某种登录类型当作可用条件，误拒了本机已登录的客户端。由 Codex 自己选服务商，缺证或不一致仍拒发。 */
@@ -115,9 +116,9 @@ async function codexAnswer(pipe:AcpConnection,threadId:string,prompt:string,prev
 
 /** 解析 raw（string）最终回答，count（number）为所选片段数。返回正文和引用编号，拒绝凭空引用及无依据的资料回答。 */
 function parseAnswer(raw:string,count:number) {
-  if(!count)return {text:z.string().trim().min(1).max(64000).parse(raw),citations:[]}
+  if(!count)return {text:z.string().trim().min(1).max(maxAnswer).parse(raw),citations:[]}
   const json=raw.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'')
-  return z.strictObject({text:z.string().trim().min(1).max(64000),citations:z.array(z.int().min(1).max(count)).min(1)}).parse(JSON.parse(json))
+  return z.strictObject({text:z.string().trim().min(1).max(maxAnswer),citations:z.array(z.int().min(1).max(count)).min(1)}).parse(JSON.parse(json))
 }
 
 /** 从带引用的累计回包 raw（string）提取可见正文前缀（string）。仅预览首字段 text，其他字段顺序等终态再解析。 */
@@ -128,6 +129,7 @@ function citedPreview(raw:string):string {
 }
 
 type PersonalQuestion=TurnEvents&{client:Client;packet:ReturnType<typeof textInput>;emit:(text:string)=>void;signal:AbortSignal;
+  onOversize?:(text:string)=>void
   canSend:()=>boolean;model?:string;beforeSend?:()=>Promise<boolean>;reportTokens?:(count:number)=>void}
 
 /** 用 question 的 client 和本题 packet 建立隔离问答，已取消或失权不启动。返回回答及引用，启动失败也只清理新建目录。 */
@@ -149,7 +151,7 @@ export async function askCli(question:PersonalQuestion) {
 
 /** 在 root（本题独占临时目录）打开原生会话，emit 追加正文，signal 负责停止，canSend 复核发送，model 仅对本轮生效。
  * beforeSend 可在握手后重新核对材料，reportTokens 接收 ACP 本轮实际用量。返回回答与核实的片段编号，失联不另开线程。 */
-async function askInDirectory({client,packet,emit,signal,canSend,model,beforeSend,reportTokens,submitted,started,ended}:PersonalQuestion,root:string) {
+async function askInDirectory({client,packet,emit,signal,canSend,model,beforeSend,reportTokens,submitted,started,ended,onOversize}:PersonalQuestion,root:string) {
   const {engine}=client
   // 每次只启动一个固定程序，正文只经管道发送，不复用历史会话或绑定项目目录。
   const {child,exited,stop}=startCli(client,args[engine],root,true)
@@ -193,6 +195,7 @@ async function askInDirectory({client,packet,emit,signal,canSend,model,beforeSen
     const session=engine==='Codex'?await openCodex(pipe,client.version,model):
       await openPersonalAcp(pipe,engine==='Gemini'?'gemini-cli':'Antigravity ACP Server',client.version,model)
     const count=packet.excerpts.length
+    const oversizedReview=engine==='Antigravity'&&!count?onOversize:undefined
     const format='仅返回 JSON 对象，先写 text（回答正文），再写 citations（实际引用的正整数片段编号数组）。'
     const {rule,...content}=packet
     const prompt=rule+(count?format:'')+'\n'+(count||packet.project?JSON.stringify(content):packet.question)
@@ -203,7 +206,12 @@ async function askInDirectory({client,packet,emit,signal,canSend,model,beforeSen
       if(shown&&now-last<50)return
       const text=(count?citedPreview(raw):raw).trim().replace(/[\uD800-\uDBFF]$/,'')
       if(!text||text===shown)return
-      if(text.length>64000||!text.startsWith(shown)||signal.aborted||!canSend()||!client.current())throw Error('OUTCOME_UNKNOWN')
+      if(!text.startsWith(shown)||signal.aborted||!canSend()||!client.current())throw Error('OUTCOME_UNKNOWN')
+      if(text.length>maxAnswer){
+        // 独立交付复核只记首响。停止预览，仍按 ACP 原帧数和累计上限等待同号终态。
+        if(oversizedReview)return
+        throw Error('OUTCOME_UNKNOWN')
+      }
       emit(text.slice(shown.length))
       shown=text
       last=now
@@ -221,7 +229,14 @@ async function askInDirectory({client,packet,emit,signal,canSend,model,beforeSen
       raw=await collectAcp(pipe,session,signal,true,preview)
     }
     if(signal.aborted||!client.current())throw Error('OUTCOME_UNKNOWN')
-    try {return parseAnswer(raw,count)} catch {throw Error('CLI_FORMAT')}
+    try {return parseAnswer(raw,count)} catch {
+      // collectAcp 只在同号自然结束时返回。仅供宿主就地分类，超长正文始终拒收。
+      if(oversizedReview&&raw.trim().length>maxAnswer){
+        if(!canSend())throw Error('OUTCOME_UNKNOWN')
+        oversizedReview(raw)
+      }
+      throw Error('CLI_FORMAT')
+    }
   } catch(error) {
     if(error instanceof Error&&['CLI_AUTH','CLI_PROVIDER','CLI_FORMAT','CLI_MODEL','MODEL_FAILED'].includes(error.message))throw error
     throw Error(sent?'OUTCOME_UNKNOWN':'CLI_START')
