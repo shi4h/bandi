@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {mkdirSync,mkdtempSync,readdirSync,renameSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {DatabaseSync} from 'node:sqlite'
+import {DatabaseSync,StatementSync} from 'node:sqlite'
 import {join} from 'node:path'
 import {test,type TestContext} from 'node:test'
 import {directory} from '../desktop/projectIndex'
@@ -815,6 +815,46 @@ test('只读审核工具受阻且无回答仅补审一次，补审不能直接�
   assert.equal(row().verification?.checks.review,'unknown')
   assert.equal(row().deliveryRequest,undefined)
   assert.ok(send({kind:'trace',job:row().id}).traces?.some(trace=>trace.failed))
+})
+
+test('C03 主会话按原范围归组旧交付，列表读库次数不随候选数增长',t=>{
+  const {send,records,project,other,dir}=fixture(t)
+  const {scopeId,chatId}=records.locate()
+  const jobs=records.db.prepare('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,0)')
+  const tasks=records.db.prepare('INSERT INTO local_projects.agent_tasks(id,scope,project,tree,title,latest,state,closed) VALUES(?,?,?,?,?,?,?,?)')
+  function add(question:string,owner=project,version=3) {
+    const id=randomUUID()
+    const job:Job={id,taskId:id,project:owner,origin:chatId,name:'样本',cwd:dir,question,source:'user',plan:true,
+      authorizationRuleVersion:version,role:'主力开发',engine:'Codex',model:'',created:1000,finished:1000,
+      state:'ended',phase:'回合结束',output:'',steps:[],diff:'',approvals:[],tokens:0,added:2}
+    const row=jobs.run(id,scopeId,owner,JSON.stringify(job))
+    tasks.run(id,scopeId,owner,'',question,row.lastInsertRowid,'ended',Number(question!=='提交代码'))
+    return id
+  }
+  const reads=[t.mock.method(StatementSync.prototype,'get'),t.mock.method(StatementSync.prototype,'all'),t.mock.method(StatementSync.prototype,'iterate')]
+  function refresh() {
+    for(const read of reads)read.mock.resetCalls()
+    const list=send({kind:'list'}).view!.tasks!
+    return {list,count:reads.reduce((sum,read)=>sum+read.mock.callCount(),0)}
+  }
+  const original=add('检查登录')
+  const delivered=add('提交代码')
+  refresh() // 预热累计时长及用量
+  const small=refresh()
+  assert.deepEqual(small.list.map(task=>[task.id,task.relatedTaskId]),[[delivered,original]])
+  const separate=add('其他项目',other)
+  add('提交代码')
+  const modern=add('当前版本')
+  add('提交代码',project,4)
+  for(let i=0;i<20;i++) {
+    add('旧任务 '+i)
+    add('提交代码')
+  }
+  const large=refresh()
+  assert.equal(large.list.length,25)
+  assert.ok(large.list.some(task=>task.id===separate))
+  assert.ok(large.list.some(task=>task.id===modern))
+  assert.equal(large.count,small.count)
 })
 
 test('旧版分成两张卡且又取消原任务新方案，按原始交付相邻回合归组并接续点名交付',async t=>{
