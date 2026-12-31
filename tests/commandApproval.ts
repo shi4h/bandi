@@ -132,6 +132,105 @@ test('Codex 单次同意只对申请时的清单和直接脚本有效，变化�
   assert.deepEqual(decisions,['decline','decline','accept'])
 })
 
+test('项目测试的字面参数逐次展示并绑定，换参或等待时替换入口均拒绝',async t=>{
+  const cwd=workspace(t)
+  const watch={cwd,command:'npm run test -- --watch'}
+  const once={cwd,command:'pnpm test --watch=false'}
+  const decisions=codex(t,[watch,watch,once,once,{...watch,itemCommand:once.command}])
+  const asked:string[]=[]
+  await projectTurn(runAt(cwd,async request=>{
+    asked.push(request.detail.split('\n')[0])
+    if(asked.length===3)writeFileSync(join(cwd,'scripts/test.mjs'),'// changed')
+    return asked.length===2?'拒绝':'允许一次'
+  }))
+  assert.deepEqual(decisions,['accept','decline','decline','accept','decline'])
+  assert.deepEqual(asked,[watch.command,watch.command,once.command,once.command])
+})
+
+test('测试脚本仅在未选择报告分支时可确认，仍绑定字面报告依赖并拒绝实际动态加载',async t=>{
+  const cwd=workspace(t)
+  const source=["const one=process.argv.includes('--report'),two=process.argv.includes('--file-report')",
+    'const report=one||two',"if(report){await import('./report.mjs')}"]
+  writeFileSync(join(cwd,'scripts/test.mjs'),source.join('\n'))
+  writeFileSync(join(cwd,'scripts/report.mjs'),'// A')
+  const command='npm run test -- --watch'
+  const decisions=codex(t,Array.from({length:5},()=>({cwd,command})))
+  let asked=0
+  await projectTurn(runAt(cwd,async()=>{
+    if(++asked===2)writeFileSync(join(cwd,'scripts/report.mjs'),'// B')
+    if(asked===4)writeFileSync(join(cwd,'scripts/test.mjs'),source.join('\n').replace('--report','--watch'))
+    return '允许一次'
+  }))
+  assert.deepEqual(decisions,['accept','decline','accept','decline','decline'])
+  assert.equal(asked,4)
+})
+
+test('参数被改写、钩子换参或加载目标不明时，不能推断动态分支未执行',async t=>{
+  const root=workspace(t)
+  const requests=["process.argv.push('--report')",'', ''].map((prefix,index)=>{
+    const cwd=join(root,'demo'+index)
+    mkdirSync(join(cwd,'scripts'),{recursive:true})
+    const target=index===2?'process.env.ENTRY':"'./report.mjs'"
+    writeFileSync(join(cwd,'scripts/report.mjs'),'// report')
+    writeFileSync(join(cwd,'scripts/test.mjs'),prefix+"\nif(process.argv.includes('--report'))await import("+target+")")
+    const test='node scripts/test.mjs'
+    writeFileSync(join(cwd,'package.json'),JSON.stringify({scripts:{test,posttest:index===1?test:undefined}}))
+    return {cwd,command:'npm run test -- --watch'}
+  })
+  const decisions=codex(t,requests)
+  await projectTurn(runAt(root,async()=> '允许一次'))
+  assert.deepEqual(decisions,['decline','decline','decline'])
+})
+
+test('包管理器内置动作、配置与工作区选项、动态和组合参数均不能当作项目脚本透传',async t=>{
+  const cwd=workspace(t)
+  const scripts={test:'node scripts/test.mjs',install:'echo ok',exec:'echo ok',add:'echo ok',dev:'echo ok'}
+  writeFileSync(join(cwd,'package.json'),JSON.stringify({scripts}))
+  const commands=['pnpm install','pnpm exec','pnpm add --watch','npm dev','npm run test --watch',
+    'pnpm test --filter demo','npm run test -- --workspace demo','npm run test -- --config=demo',
+    'npm run test -- --watch && echo ok','pnpm test --watch | echo ok','pnpm test --watch=$FLAG',
+    'npm run test -- --import=./entry.mjs','npm run test -- --watch; echo ok','npm run test -- ../outside']
+  const decisions=codex(t,commands.map(command=>({command,cwd})))
+  await projectTurn(runAt(cwd,async()=> '允许一次'))
+  assert.deepEqual(decisions,commands.map(()=> 'decline'))
+})
+
+test('pnpm dev 逐层核验同仓 build、start 及其前后置脚本，变更后须重新确认',async t=>{
+  const cwd=workspace(t)
+  const scripts={dev:'pnpm build && pnpm start',build:'tsc --noEmit && vite build && node scripts/build.mjs',
+    start:'electron .',prestart:'node scripts/test.mjs'}
+  writeFileSync(join(cwd,'package.json'),JSON.stringify({scripts,main:'dist/main.cjs'}))
+  writeFileSync(join(cwd,'scripts/build.mjs'),"import {build} from 'esbuild'")
+  const requests=['pnpm dev','pnpm dev','pnpm dev','pnpm run dev','pnpm dev','electron .','pnpm start']
+  const decisions=codex(t,requests.map(command=>({cwd,command})))
+  let asked=0
+  await projectTurn(runAt(cwd,async request=>{
+    assert.deepEqual(request.options,['拒绝','允许一次'])
+    if(++asked===2)writeFileSync(join(cwd,'scripts/build.mjs'),'// changed')
+    if(asked===3)writeFileSync(join(cwd,'scripts/test.mjs'),'// changed')
+    return asked===5?'拒绝':'允许一次'
+  }))
+  assert.deepEqual(decisions,['accept','decline','decline','accept','decline','decline','decline'])
+  assert.equal(asked,5)
+})
+
+test('仅清单内的 vite 开发入口可审批，配置变化、嵌套循环和空壳构建均拒绝',async t=>{
+  const cwd=workspace(t)
+  const scripts={dev:'vite',loop:'npm run loop',build:'echo ok',start:'electron .'}
+  const manifest=join(cwd,'package.json')
+  writeFileSync(manifest,JSON.stringify({scripts}))
+  const commands=['vite','npm run loop','pnpm dev','pnpm dev','pnpm dev','pnpm dev']
+  const decisions=codex(t,commands.map(command=>({command,cwd})))
+  let asked=0
+  await projectTurn(runAt(cwd,async()=>{
+    if(++asked===2)writeFileSync(join(cwd,'vite.config.ts'),'// new config')
+    if(asked===3)writeFileSync(manifest,JSON.stringify({main:'dist/main.cjs',scripts:{...scripts,dev:'pnpm build && pnpm start'}}))
+    return '允许一次'
+  }))
+  assert.deepEqual(decisions,['decline','decline','accept','decline','decline','decline'])
+  assert.equal(asked,3)
+})
+
 test('同仓形构建的内建模块和包静态导入可逐次批准，锁文件变化使旧确认失效',async t=>{
   const cwd=workspace(t)
   const scripts={build:'tsc --noEmit && vite build && node scripts/build.mjs'}
