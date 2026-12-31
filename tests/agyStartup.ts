@@ -3,7 +3,7 @@ import cp,{type SpawnOptions} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {syncBuiltinESMExports} from 'node:module'
-import {join} from 'node:path'
+import path,{join} from 'node:path'
 import {test,type TestContext} from 'node:test'
 import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
@@ -89,19 +89,27 @@ function workbench(t:TestContext,waits:Waits={session:60,first:80},mode:Mode='no
   for(const path of paths)mkdirSync(path)
   const settings=mode==='settings'
   const bin=join(dir,'.local/bin')
-  const file=settings?join(bin,'agy'):join(dir,'offline.exe')
+  const file=settings?join(bin,process.platform==='win32'?'agy.exe':'agy'):join(dir,'offline.exe')
   if(settings) {
     // 探测只接触合成 HOME 的三个空文件，版本应答在进程边界返回。
     mkdirSync(bin,{recursive:true})
-    for(const name of ['agy','codex','gemini'])writeFileSync(join(bin,name),'',{mode:0o700})
+    // 普通测试包沿用 Mac 设置入口，Windows 的进程校验要求 exe。仅映射本次合成目录下的 agy。
+    const originalJoin=path.join
+    const alias=join(bin,'agy')
+    const mapping=alias===file?undefined:t.mock.method(path,'join',(...parts:string[])=>{
+      const name=originalJoin(...parts)
+      return name===alias?file:name
+    })
+    for(const program of [file,join(bin,'codex'),join(bin,'gemini')])writeFileSync(program,'',{mode:0o700})
     const versions=t.mock.method(cp,'spawnSync',(program:string,args:string[])=>{
-      assert.ok(program.startsWith(bin+'/'))
+      assert.equal(path.dirname(program),bin)
       assert.deepEqual(args,['--version'])
       return {status:0,stdout:'1.0.0'}
     })
     Object.assign(globalThis,{__RELAY_AVAILABLE__:false})
     t.after(()=>{
       versions.mock.restore()
+      mapping?.mock.restore()
       syncBuiltinESMExports()
       Reflect.deleteProperty(globalThis,'__RELAY_AVAILABLE__')
     })
@@ -113,7 +121,8 @@ function workbench(t:TestContext,waits:Waits={session:60,first:80},mode:Mode='no
     assert.equal(program,file)
     assert.ok(paths.includes(String(options.cwd)))
     assert.deepEqual(args,['acp','--stdio','--disable-telemetry','--include-default-customizations=false','--sandbox','--process-per-session'])
-    const env=settings?fixtureEnv('1.0.0'):options.env
+    // 沿用 workspaceBench，只给已核对的替身注入 Node 模式和脚本参数。Windows 会过滤客户端环境。
+    const env=fixtureEnv(host.version)
     const port=connect({...options,env},args,()=>{if(mode==='replace')current=false})
     ports.push(port)
     return port.child
@@ -134,7 +143,7 @@ function workbench(t:TestContext,waits:Waits={session:60,first:80},mode:Mode='no
     const tools=settings?new MacCli(records,new ProviderInstances(),undefined,profile):undefined
     const local=records.projects??=new LocalProjects(records.db,profile)
     if(!projects.length)projects.push(...paths.map(path=>local.add(scopeId,botId,path)))
-    const env=fixtureEnv(version)
+    const env={HOME:dir,PATH:'',TMPDIR:dir}
     let selection:{instanceId:string;generation:string}|undefined
     function select(instanceId?:string) {
       selection=instanceId?{instanceId,generation:randomUUID()}:undefined
@@ -151,7 +160,7 @@ function workbench(t:TestContext,waits:Waits={session:60,first:80},mode:Mode='no
       await manager.close()
       records.db.close()
     }
-    return {view,channel,close,select,tools}
+    return {view,channel,close,select,tools,version:settings?'1.0.0':version}
   }
   let host=open()
   async function reopen(version?:string) {

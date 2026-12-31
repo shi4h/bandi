@@ -11,7 +11,7 @@ const require=createRequire(import.meta.url)
 const installed=dirname(require.resolve('electron'))
 const electron=join(installed,'dist',readFileSync(join(installed,'path.txt'),'utf8').trim())
 const suites=[
-  'providerProtocol','providerLifecycle','workspaceStartup',
+  'providerProtocol','providerLifecycle','workspaceStartup','agyStartup','engineCost',
   'planFlow','deliveryEvidence','projectMemory','personalDesk','schedulingAdvice','agentHistory','quickUx','commandApproval',
   'planRules','briefOrder','briefAccess','briefProjection','leadTasks','memoryRules','feedback',
   'briefService','briefIsolation','briefStage','briefSampleTest','planWork','queueFailure','queueEdges',
