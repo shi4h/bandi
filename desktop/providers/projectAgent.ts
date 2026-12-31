@@ -351,8 +351,9 @@ function acpCommand(call:Payload,engine:Client['engine'],root:string) {
   }
   if(!raw||call.args!==undefined&&!args)return null
   // Antigravity 1.6.7 同时发送 args 和 rawInput。标题和 toolSummary 不能补齐缺失的命令。
-  const paired=engine==='Antigravity'&&raw.CommandLine===args?.CommandLine
-  const command=raw.command??(paired?raw.CommandLine:undefined)
+  const hasCommandLine=values(['CommandLine']).length>0
+  if(hasCommandLine&&(engine!=='Antigravity'||raw.CommandLine!==args?.CommandLine))return null
+  const command=hasCommandLine?raw.CommandLine:raw.command
   if(typeof command!=='string'||!command.trim()||commands.some(value=>value!==command))return null
   const dirs=values(['cwd','directory','Cwd','Directory','WorkingDirectory','workingDirectory'])
   const cwd=dirs.length?dirs[0]:root

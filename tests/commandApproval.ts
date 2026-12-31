@@ -552,6 +552,27 @@ for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯
 const agyInput={CommandLine:'node check.mjs',WaitMsBeforeAsync:500,toolSummary:'检查脚本'}
 const agyTool={toolCallId:'op',kind:'execute',title:'测试',args:agyInput,rawInput:agyInput}
 
+for(const engine of ['Antigravity','Gemini'] as const)test(engine+' 混合命令字段不能绕过双份 CommandLine 核对',async t=>{
+  const cwd=workspace(t),standard={command:'node check.mjs'},mixed={...standard,...agyInput}
+  writeFileSync(join(cwd,'check.mjs'),'// local')
+  const requests=[
+    {args:agyInput,rawInput:standard}, {args:{},rawInput:mixed},
+    {CommandLine:standard.command,args:{},rawInput:standard},
+    {args:mixed,rawInput:mixed}, {args:undefined,rawInput:standard}
+  ]
+  const {decisions,approve}=acp(t,engine,index=>({options:onceOptions,toolCall:{...agyTool,...requests[index]}}))
+  const asked:number[]=[]
+  for(const [index] of requests.entries()) {
+    await approve(runAt(cwd,async(_prompt,_files,check)=>{
+      assert.ok(check?.current())
+      asked.push(index)
+      return '允许一次'
+    }))
+  }
+  assert.deepEqual(asked,engine==='Antigravity'?[3,4]:[4])
+  assert.deepEqual(decisions,['deny','deny','deny',engine==='Antigravity'?'once':'deny','once'])
+})
+
 test('Antigravity 1.6.7 两处 CommandLine 一致时逐次审批，等待期间脚本变化使原许可失效',async t=>{
   const cwd=workspace(t),script=join(cwd,'check.mjs')
   writeFileSync(script,'// version A')
