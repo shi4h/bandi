@@ -1582,6 +1582,28 @@ test('V12 P08 只接受本轮编号，拒绝缺失、重复、自指、环、孤
     assert.throws(()=>checkedDependencies(choice,3))
 })
 
+test('B02 并行子仓同时失联，重开保留两个占用，联测不启动',async t=>{
+  let calls=0
+  const {submit,row,idle,send,dir,restart}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    calls++
+    await new Promise(resolve=>setTimeout(resolve,80))
+    throw Error('OUTCOME_UNKNOWN')
+  })
+  pairedModules(dir)
+  await submit('前端和后端新增登录功能')
+  await idle()
+  const result=send(decision(row()))
+  assert.ok(result.accepted,result.error)
+  await t.waitFor(()=>assert.notEqual(row().state,'running'),{timeout:5000})
+  assert.equal(row().state,'interrupted')
+  assert.equal(send({kind:'list'}).view!.running,2)
+  await restart()
+  assert.equal(send({kind:'list'}).view!.running,2)
+  assert.equal(row().flow?.at(-1)?.status,'blocked')
+  assert.equal(calls,2)
+})
+
 for(const mode of ['并行','顺序','上游失败','暂停重启'])test('V12 P08 前后端独立子仓与联测共用一张主卡 · '+mode,async t=>{
   let active=0,peak=0,tests=0,backend=0,frontend=0
   const {submit,row,idle,send,dir,restart}=fixture(t,async run=>{

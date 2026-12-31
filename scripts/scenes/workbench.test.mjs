@@ -1213,6 +1213,23 @@ test('纯交付只展示简洁交付确认，核对后发送版本和编号',asy
   assert.deepEqual(await lastCommand(),{kind:'proposal',action:'confirm',project:'proj',taskId:'task0',job:'job0',version:3})
 })
 
+test('B02 · 结果待核实仅可查看原回合，已核停可显式重试',async()=>{
+  await open('unresolved')
+  const pending=page.locator('#job-job0')
+  assert.equal(await pending.getByRole('button',{name:/重试|继续任务|重新编辑/}).count(),0)
+  assert.match(await pending.innerText(),/占用.*重复执行/)
+  await pending.getByRole('button',{name:'核对原回合'}).click()
+  await page.getByText('调用流程与交接提示词',{exact:true}).click()
+  await page.locator('.historyStep').getByText(/未收到回执/).waitFor()
+  assert.equal(await lastCommand(),undefined)
+  await open('unresolved')
+  await page.locator('.sideItem').filter({hasText:'登录入口'}).click()
+  assert.equal(await page.locator('.taskContext').getByRole('button',{name:'标记完成'}).count(),0)
+  await open('unresolved')
+  await page.locator('#job-job1').getByRole('button',{name:'重试'}).click()
+  assert.deepEqual(await lastCommand(),{kind:'control',job:'job1',action:'retry'})
+})
+
 test('调用流程按需展开，按阶段展示交接提示词、回执并遮盖敏感字段',async()=>{
   await open('closedDelivery')
   await page.locator('#job-job0').getByRole('button',{name:/对话记录/}).click()

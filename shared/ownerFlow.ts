@@ -5,7 +5,7 @@ export const flowChoice=z.strictObject({number:index,after:z.array(index).max(4)
 export type FlowChoice=z.infer<typeof flowChoice>
 export type FlowStep={id:string;number:number;after:number[];role:'development'|'test';label:string;
   folder?:string;identity:string;input:string;initial?:string;version?:string;output?:string;failure?:string;
-  status:'pending'|'running'|'done'|'failed'|'paused'|'blocked'}
+  status:'pending'|'running'|'done'|'failed'|'paused'|'blocked'|'interrupted'}
 
 /** 根据 choices（模型提出的依赖关系）和 count（宿主本轮候选总数，末项为联测）校验计划，返回按原编号排列的 FlowChoice[]。
  * 末项必须汇合所有写入，拒绝孤立、自指、重复、跨快照编号以及循环。 */

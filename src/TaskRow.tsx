@@ -2,7 +2,7 @@ import {useEffect,useId,useRef,useState} from 'react'
 import {Check,Ellipsis,History,Square} from 'lucide-react'
 import {parseDeliveryRequest} from '../shared/authorization'
 import {policyPending} from '../shared/policy'
-import {agentRoles,type AgentCommand,type Approval,type Job} from '../shared/agent'
+import {agentRoles,pendingOutcome,retryableStates,type AgentCommand,type Approval,type Job} from '../shared/agent'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {CodeBlock,MessageBody} from './MessageBody'
 import {formatElapsed,stageOwner} from './boardTasks'
@@ -160,6 +160,7 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
   const menuRef=useRef<HTMLDivElement>(null)
   const project=names.get(job.project)
   const label=project?.duplicate?projectLabel(project):undefined
+  const unresolved=job.state==='interrupted'||job.state==='paused'&&job.error===pendingOutcome
   const running=job.state==='running'||job.approvals.length>0
   const oldDelivery=job.state==='failed'&&!job.deliveryRequest&&!job.confirmedPlan?.delivery&&!!parseDeliveryRequest(job.question)
   const canReplay=!!job.replayable&&(!job.proposal||job.proposal.status==='drafting')
@@ -167,7 +168,7 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
   const showRaise=canReplay&&job.state==='queued'
   const showCancel=canReplay&&['paused','queued'].includes(job.state)
   const showRetry=canReplay&&!running&&!oldDelivery&&!deliveryStopped(job)&&(!job.confirmedPlan?.delivery||latest&&!job.deliveryRequest)&&
-    ['attention','failed','interrupted','stopped','cancelled'].includes(job.state)
+    retryableStates.includes(job.state)
   const hasSecondary=showPause||showRaise||(showCancel&&job.phase!==policyPending)
   // 已确认的纯交付占位卡不含执行正文和步骤，收敛成极简一行避免占据整屏对话空间。
   if(job.proposal?.delivery&&job.proposal.status==='confirmed'&&!job.output&&!job.steps.length&&!job.error&&!job.approvals.length) {
@@ -187,13 +188,14 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
     <div className="row userRow outgoing"><span className="userBadge">{job.source==='assignment'?'总管':job.scheduled?'定时':job.source==='user'?'我':'历史'}</span><div className="flex"><div className="user">{confirmedLabel(job)}</div></div></div>
     <div className="row agent"><RoleAvatar role={stageOwner(job).role} size={running?40:32} working={running&&!job.approvals.length}/><div className="flex">
       <div className="row agentMeta"><b>OnCue</b>{!job.manager&&<span>{label??job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
-        {job.scheduled&&<small>定时检查</small>}{job.tree&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
+        {job.scheduled&&<small>定时检查</small>}{job.tree&&!unresolved&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
         <span className={'pill '+job.state}>{job.approvals.length||job.proposal?.status==='pending'?'待确认':job.phase===policyPending?policyPending:jobStates[job.state]}</span>
-        <button className="link center" aria-label="查看调用详情与对话记录" title="查看调用详情与对话记录" onClick={history}><History size={15}/></button>
+        {unresolved?<button className="link" onClick={history}>核对原回合</button>:
+          <button className="link center" aria-label="查看调用详情与对话记录" title="查看调用详情与对话记录" onClick={history}><History size={15}/></button>}
         {fileGrant&&<button className="link" title="已允许当前目录内的普通文件新增和修改"
           onClick={()=>void perform({kind:'revokeFileGrant',task:job.taskId??job.id,approval:fileGrant})}>恢复逐次确认</button>}
         {running&&<button className="link row" onClick={stop}><Square/>停止</button>}
-        {canReplay&&job.state==='paused'&&<button className="link" onClick={()=>control('resume')}>恢复执行</button>}
+        {canReplay&&!unresolved&&job.state==='paused'&&<button className="link" onClick={()=>control('resume')}>恢复执行</button>}
         {showCancel&&job.phase===policyPending&&<button className="link" onClick={()=>control('cancel')}>取消执行</button>}
         {showRetry&&<button className="link" onClick={()=>control('retry')}>重试</button>}
         {hasSecondary&&<>
@@ -205,22 +207,23 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
           </div>
         </>}
       </div>
-      {job.proposal&&<Proposal job={job} perform={perform} revise={resume}/>}
+      {unresolved&&<p className="warm" role="alert">{pendingOutcome}</p>}
+      {!unresolved&&job.proposal&&<Proposal job={job} perform={perform} revise={resume}/>}
       {job.advice&&<small className="adviceLine">{job.advice.reason}</small>}
       {job.flow&&job.confirmedPlan&&<section className="detailCard" aria-label="执行分工">
         {job.flow.map(step=><details key={step.id} className="jobSteps">
-          <summary>{step.label} · {({pending:'待执行',running:'执行中',done:'已完成',failed:'未通过',paused:'暂停',blocked:'等待上游'})[step.status]}</summary>
+          <summary>{step.label} · {({pending:'待执行',running:unresolved?'待核实':'执行中',interrupted:'待核实',done:'已完成',failed:'未通过',paused:'暂停',blocked:'等待上游'})[step.status]}</summary>
           {step.after.length>0&&<p>依赖　{step.after.map(n=>job.flow![n-1].label).join('、')}</p>}
           <p>{step.failure||step.output||agentRoles[step.role]}</p>
         </details>)}
       </section>}
       {!running&&job.state!=='queued'&&job.audit&&!(job.audit.state==='unknown'&&(!job.deliveryRequest||deliveryStopped(job)))&&<DeliveryFacts job={job}/>}
-      {(job.confirmedPlan||job.repair)&&job.finished?<TaskReport job={job} file={file} resume={resume}
+      {!unresolved&&(job.confirmedPlan||job.repair)&&job.finished?<TaskReport job={job} file={file} resume={resume}
         inspectDiff={job.diff?inspectDiff:undefined} commit={commit} finish={finish}
         retry={latest&&job.replayable?()=>perform({kind:'control',job:job.id,action:'retry'}):undefined}/>:
         job.output&&!job.proposal?.body&&<MessageBody text={job.output} file={job.manager?undefined:file}/>}
       {running&&!job.approvals.length&&<RunActivity job={job}/>}
-      {job.assignments?.map(task=>{
+      {!unresolved&&job.assignments?.map(task=>{
         const target=names.get(task.project)
         const action=task.started?'已派发':'派发任务'
         const suffix=target&&task.name.startsWith(target.title+' · ')?task.name.slice(target.title.length):''
@@ -234,7 +237,7 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
         </section>
       })}
       {job.approvals.map(a=><ApprovalForm key={a.id} job={job.id} cwd={job.cwd} approval={a} answer={value=>answer(a.id,value)}/>)}
-      {job.error&&!((job.confirmedPlan||job.repair)&&job.finished)&&<p role="alert" className="warm">{job.error==='ACP 回合未正常结束，请检查客户端。'?
+      {job.error&&job.error!==pendingOutcome&&!((job.confirmedPlan||job.repair)&&job.finished)&&<p role="alert" className="warm">{job.error==='ACP 回合未正常结束，请检查客户端。'?
         '这次 ACP 调用未完成，旧记录未保存具体原因。':job.error}</p>}
       <div className="jobDetailsGroup">
         {job.coordination?.source==='owner'&&<details className="jobSteps jobPlan">
@@ -268,8 +271,8 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
         })()}
       </div>
       {!running&&<div className="row jobFoot"><small>{new Date(job.created).toLocaleString()}{job.tokens>0?' · 本轮合计 '+job.tokens.toLocaleString()+' tokens':''}{job.finished?' · 耗时 '+formatElapsed(job.elapsedMs??job.finished-job.created):''}</small>
-        {!job.manager&&!job.tree&&<button className="link" onClick={resume}>{job.consultation?'继续咨询':job.taskId?'继续任务':'在此项目继续'}</button>}
-        {!job.proposal&&<button className="link" onClick={retry}>{oldDelivery?'重新填写交付要求':'重新编辑'}</button>}</div>}
+        {!unresolved&&!job.manager&&!job.tree&&<button className="link" onClick={resume}>{job.consultation?'继续咨询':job.taskId?'继续任务':'在此项目继续'}</button>}
+        {!unresolved&&!job.proposal&&<button className="link" onClick={retry}>{oldDelivery?'重新填写交付要求':'重新编辑'}</button>}</div>}
     </div></div>
   </article>
 }

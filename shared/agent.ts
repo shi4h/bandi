@@ -76,6 +76,8 @@ export type Step={id:string;title:string;detail?:string;state:'active'|'done'|'f
 // 宿主生成的验证步骤使用独立编号前缀。客户端工具步骤始终以宿主的阶段 UUID 开头。
 export const verificationStepPrefix='verification:'
 export const allowTaskFiles='始终允许'
+export const pendingOutcome='原回合结果待核实，仍占用执行名额和目录。请核对原调用、文件差异及客户端退出记录，避免重复执行。'
+export const retryableStates=['failed','stopped','attention','cancelled']
 export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';command?:boolean}
 export type Assignment={delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;projectRevision?:number;
   id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
@@ -107,7 +109,7 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   deliveryIssue?:{reason:string;kind:'check'|'scope'|'revoked'};
   manager?:boolean;managerScoped?:boolean;sourceQuestion?:string;assignments?:Assignment[];source?:'user'|'assignment'|'schedule';
   engine:string;model:string;state:'queued'|'paused'|'cancelled'|'running'|'ended'|'failed'|'stopped'|'interrupted'|'attention';phase:string;
-  priority?:boolean;finished?:number;replayable?:boolean;started?:boolean;resumed?:boolean;retryOf?:string;
+  priority?:boolean;finished?:number;replayable?:boolean;started?:boolean;resumed?:boolean;retryOf?:string;requestFingerprint?:string;attempt?:string;
   predecessor?:{id:string;state:Job['state'];confirmed:boolean};clarificationCount?:number;usedReference?:boolean;deliveryUnclear?:boolean;
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}

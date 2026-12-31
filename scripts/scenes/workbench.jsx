@@ -22,6 +22,12 @@ const jobs=tasks.map((task,i)=>({
   steps:[],approvals:[],state:'ended',created:1234+i,role:'主力开发',engine:'Codex',name:chats.find(chat=>chat.chatId===task.project).title
 }))
 const [first,last]=jobs
+if(scene==='unresolved') {
+  Object.assign(first,{origin:'home',state:'interrupted',replayable:true,hasTrace:true,phase:'结果待核实'})
+  Object.assign(tasks[0],{latest:first.id,status:'待核实'})
+  Object.assign(last,{origin:'home',state:'stopped',replayable:true,phase:'已停止'})
+  Object.assign(tasks[1],{latest:last.id,status:'已停止'})
+}
 const conversations=[]
 if(scene==='consultation') {
   Object.assign(first,{origin:'home',role:'需求分析',consultation:true})
@@ -299,6 +305,9 @@ function Workbench() {
     if(scene==='owner'&&command.kind==='trace')return {traces:[
       {id:'one',role:'项目负责人',stage:'项目负责人',engine:'Gemini',created:1000,finished:1100,prompt:'核实项目目标',reply:'ONCUE_ROLE=review',permission:'read'},
       {id:'two',role:'代码审核',stage:'代码审核',engine:'Codex',created:1200,finished:1300,prompt:'核查登录入口',reply:'已审核',permission:'read'}
+    ]}
+    if(command.kind==='trace'&&scene==='unresolved')return {traces:[
+      {id:'lost',role:'主力开发',stage:'核对入口',engine:'Codex',created:1000,prompt:'检查入口',permission:'read'}
     ]}
     if(command.kind==='trace')return {traces:[
       {id:'one',role:'主力开发',stage:'故障修复',engine:'Codex',created:1000,finished:1100,prompt:'复现登录故障',reply:'已补充验证'},
