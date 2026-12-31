@@ -39,8 +39,30 @@ function stable() {
     const rows=roles.map((role,id)=>[id,role,id<5?null:id-5,id===index?100:1,100,index])
     return [before,before+2,before*1e6,0,rows]
   })
-  return {cores:4,periodMs:100,skipped:0,frames,offsets:roles.slice(5).map((_,i)=>[0,0,0,0,i?1:0,10,401])}
+  const offsets=roles.slice(5).map((_,i)=>[0,0,0,0,i?1:0,10,401])
+  return {cores:4,periodMs:100,skipped:0,frames,offsets,native:offsets.map(()=>[0,10])}
 }
+
+test('四路单调计时全部缺失时仍复算窗口和峰值，完整低负载样本也不能通过预算',()=>{
+  const sample=stable()
+  delete sample.native
+  const result=analyze(sample)
+  assert.equal(result.withinBudget,false)
+  assert.equal(result.comparable,false)
+  assert.equal(result.nativeMaxMs,null)
+  assert.deepEqual([result.window,result.valid,result.peakKiB,result.maxMs],[[1,401],2,108,10])
+})
+
+test('任一路单调计时缺项、额外字段、非有限或顺序错误均拒收',()=>{
+  for(const entry of [[0,10,1],undefined,null,[0],[0,NaN],[Infinity,10],[-1,10],[11,10],[0,12]]) {
+    const sample=stable()
+    sample.native[2]=entry
+    assert.throws(()=>analyze(sample),assert.AssertionError)
+  }
+  const sample=stable()
+  sample.native.pop()
+  assert.throws(()=>analyze(sample),assert.AssertionError)
+})
 
 test('窗口由实际投递和终态固定，跨界帧仅作边缘证据，漏帧、漏边、时钟逆跳均不可比',()=>{
   const result=analyze(stable())
@@ -60,6 +82,7 @@ test('窗口由实际投递和终态固定，跨界帧仅作边缘证据，漏�
   assert.equal(analyze({...stable(),skipped:1}).comparable,false)
   const late=stable()
   late.offsets[0][5]=1000.001
+  late.native[0][1]=1000
   late.offsets[0][6]=1100
   assert.equal(analyze(late).withinBudget,false)
 })
@@ -152,6 +175,8 @@ test('macOS 原生采样在同一帧抓取五个应用成员、四个服务直�
   const bindings=apps.map((pid,i)=>[pid,['Browser','service','Tab','GPU','network'][i]])
   const probe=await observeMac(bindings)
   t.after(()=>probe.close())
+  const missing=await observeMac(bindings)
+  t.after(()=>missing.close())
   const submitted=Date.now()
   await delay(620)
   const ended=Date.now()
@@ -163,6 +188,8 @@ test('macOS 原生采样在同一帧抓取五个应用成员、四个服务直�
     for(const event of lane.events)event.at=when[event.stage]
     Object.assign(lane.write,{at:submitted,pid:pids[i]})
   }
+  await assert.rejects(missing.stop(lanes),/单调计时/)
+  for(const lane of lanes)lane.native=[1,submitted+5-(start-10)]
   const sample=await probe.stop(lanes)
   const report=analyze(sample)
   assert.equal(report.comparable,true)
@@ -238,6 +265,9 @@ test('离线复算命令每轮逐一对照，六轮均报告覆盖未知，禁�
   const reports=JSON.parse(execFileSync(process.execPath,['scripts/workspace-mac.mjs','--replay']))
   assert.equal(reports.length,6)
   assert.equal(reports.filter(r=>r.comparable).length,0)
+  assert.ok(reports.every(r=>!r.withinBudget))
+  assert.ok(reports.slice(0,3).every(r=>r.nativeMaxMs===null))
+  assert.ok(reports.slice(3).every(r=>r.nativeMaxMs>1000))
   assert.deepEqual(reports.map(r=>r.gaps.length),[6,6,6,6,6,7])
   assert.ok(reports.every(r=>r.rootFrames===0&&r.cadence.invalid.length===0&&r.cadence.skipped===0))
   assert.ok(reports.flatMap(r=>r.gaps).every(g=>g.lanes.length&&g.lanes.every(l=>l===2||l===3)))

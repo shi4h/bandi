@@ -49,8 +49,10 @@ function timing(offsets,native) {
   const startupMs=offsets.map(row=>row[5]-row[0])
   const maxMs=Math.max(...startupMs)
   if(native!==undefined) {
-    assert.equal(native.length,4)
-    for(const [i,[publish,elapsed]] of native.entries()) {
+    assert.ok(Array.isArray(native)&&native.length===4,'四路均须提供原尝试单调计时')
+    for(const [i,pair] of native.entries()) {
+      assert.ok(Array.isArray(pair)&&pair.length===2,'每路须提供发布与启动两项单调计时')
+      const [publish,elapsed]=pair
       assert.ok(Number.isFinite(publish)&&Number.isFinite(elapsed)&&publish>=0&&publish<=elapsed)
       assert.ok(Math.abs(elapsed-startupMs[i])<=1,'原尝试单调时钟与归档不符')
     }
@@ -144,10 +146,11 @@ export function analyze({offsets,native,frames,cores,periodMs,skipped,failure=fa
     const rss=sum(b[4])
     if(rss>peakKiB) {peakKiB=rss;peakAt=b[1]}
   }
-  const comparable=valid>0&&!failure&&!gaps.length&&complete
+  // 旧档可复算系统时钟与进程帧，缺同源单调计时的轮次只保留观察值。
+  const comparable=nativeMaxMs!==null&&valid>0&&!failure&&!gaps.length&&complete
   return {window:[start,end],edges,cadence,valid,readFrames,rootFrames:invalidRoots.size,errors,changes,gaps,
     failure,readCauses,zeroRss,rawPeakKiB,peakAt,peakKiB,startupMs,maxMs,nativeMaxMs,comparable,
-    withinBudget:comparable&&peakKiB<=1300*1024&&maxMs<=1000&&(nativeMaxMs===null||nativeMaxMs<=1000)}
+    withinBudget:comparable&&peakKiB<=1300*1024&&maxMs<=1000&&nativeMaxMs<=1000}
 }
 
 /** roots 为采样器看到的服务直接子进程 [匿名号, PID, 出生毫秒]，仅在控制器内关联。 */
@@ -216,13 +219,9 @@ export async function observeMac(bindings) {
         if(row[1]==='client')row[1]=engines[row[2]]
       }
     }
-    const sample={offsets,frames,cores,periodMs:100,skipped}
-    if(lanes.some(lane=>lane.native)) {
-      sample.native=lanes.map(({native})=>{
-        assert.ok(Array.isArray(native)&&native.length===2&&native.every(Number.isFinite))
-        return native
-      })
-    }
+    const native=lanes.map(lane=>lane.native)
+    timing(offsets,native)
+    const sample={offsets,native,frames,cores,periodMs:100,skipped}
     safeJson(sample)
     return sample
   }
