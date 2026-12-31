@@ -27,7 +27,7 @@ export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver
   const acp=client.engine!=='Codex'
   const child=spawn(client.file,args,{cwd,env:client.env,detached:true,stdio:['pipe','pipe','ignore']})
   const lines=createInterface({input:child.stdout,crlfDelay:Infinity})
-  const pending=new Map<number,{resolve:(result:Payload)=>void;reject:(error:Error)=>void}>()
+  const pending=new Map<number,{resolve:(result:Payload)=>void;reject:(error:Error)=>void;onResult?:(result:Payload)=>void}>()
   let closed=false,next=1
   const exited=new Promise<void>(resolve=>child.once('close',()=>resolve()))
   let fail!:(reason:Error)=>void
@@ -56,12 +56,12 @@ export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver
   function send(frame:Payload) {
     if(!closed)child.stdin.write(JSON.stringify(acp?{jsonrpc:'2.0',...frame}:frame)+'\n')
   }
-  /** 发送 method（协议方法名）及 params（参数对象），返回按编号匹配的应答 Promise。 */
-  function call(method:string,params:Payload):Promise<Payload> {
+  /** 按编号匹配应答。readline 可在同一数据块内连读多行，onResult 在下一条通知前同步核对归属。 */
+  function call(method:string,params:Payload,onResult?:(result:Payload)=>void):Promise<Payload> {
     if(closed)return failure
     const id=next++
     return new Promise((resolve,reject)=>{
-      pending.set(id,{resolve,reject})
+      pending.set(id,{resolve,reject,onResult})
       send({id,method,params})
     })
   }
@@ -83,7 +83,11 @@ export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver
       const waiter=pending.get(id)
       if(!waiter)return
       if(error)waiter.reject(rpcFailure(error))
-      else waiter.resolve(z.record(z.string(),z.unknown()).parse(result??{}))
+      else {
+        const reply=z.record(z.string(),z.unknown()).parse(result??{})
+        waiter.onResult?.(reply)
+        waiter.resolve(reply)
+      }
       // 畸形回包也必须由 close 拒绝本次等待，解析成功后才移除。
       pending.delete(id)
     } catch {void close(Error('客户端协议异常，请检查版本。'))}
