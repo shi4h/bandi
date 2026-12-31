@@ -907,7 +907,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             const canFinish=!!task&&!task.consultation&&!task.proposal
             return <TaskRow key={job.id} names={choices} job={job}
               latest={!!task} file={path=>void file(job.project,path,job)}
-              perform={perform} manage={manage} openSource={openSource} fileGrant={view?.fileGrants?.[job.id]} commandGrant={view?.commandGrants?.[job.id]}
+              perform={perform} manage={manage} openSource={openSource} fileGrant={view?.fileGrants?.[job.id]}
               inspectDiff={job.diff?()=>{resume(job);openInspector('差异')}:undefined}
               commit={canCommit?()=>selectFiles(task,job):undefined}
               finish={canFinish?async()=>{

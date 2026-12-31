@@ -58,7 +58,6 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('steer'),job}),
   z.strictObject({kind:z.literal('answer'),job,approval:z.uuid(),value:z.string().max(5000)}),
   z.strictObject({kind:z.literal('revokeFileGrant'),task:job,approval:z.uuid()}),
-  z.strictObject({kind:z.literal('revokeCommandGrant'),task:job,approval:z.uuid()}),
   z.strictObject({kind:z.literal('file'),project,tree:job.optional(),path:z.string().min(1).max(4096)}),
   z.strictObject({kind:z.literal('deliver'),project,taskId:job,latest:job,push:z.boolean(),branch:z.string().trim().max(128).optional()}),
   z.strictObject({kind:z.literal('gitInspect'),project,taskId:job,tree:job.optional()}),
@@ -77,8 +76,7 @@ export type Step={id:string;title:string;detail?:string;state:'active'|'done'|'f
 // 宿主生成的验证步骤使用独立编号前缀。客户端工具步骤始终以宿主的阶段 UUID 开头。
 export const verificationStepPrefix='verification:'
 export const allowTaskFiles='始终允许'
-export const allowTaskCommands='本轮始终允许此查询'
-export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';commandScope?:'task'|'turn'}
+export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';command?:boolean}
 export type Assignment={delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;projectRevision?:number;
   id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
 export type LedgerTask={index:number;id:string;title:string;status:string;closed:boolean;goal?:string;phase:string;
@@ -119,7 +117,7 @@ export type AgentTask={id:string;project:string;title:string;consultation?:boole
   role?:string;engine?:string;added?:number;removed?:number;
   status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
 export type AgentView={jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
-  fileGrants?:Record<string,string>;commandGrants?:Record<string,string>;
+  fileGrants?:Record<string,string>;
   pendingMemory?:Record<string,number>;running?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
 export type GitFileChange={repo:string;path:string;status:'M'|'A'|'D'|'?'|'U';added?:number;removed?:number;fromTask:boolean;scratch:boolean;staged:boolean}
 export type GitRepoSummary={repo:string;branch:string;upstream?:string;ahead:number;behind:number;conflicts:number;files:GitFileChange[];

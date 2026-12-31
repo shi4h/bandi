@@ -12,8 +12,7 @@ import {AgentManager} from '../desktop/agentManager'
 import {LocalProjects} from '../desktop/localProjects'
 import {projectTurn,type AgentRun} from '../desktop/providers/projectAgent'
 import {Records} from '../desktop/records'
-import {isSafeLocalTestCommand} from '../desktop/safeCommands'
-import {allowTaskCommands,type AgentCommand} from '../shared/agent'
+import type {AgentCommand} from '../shared/agent'
 
 function workspace(t:TestContext) {
   const parent=realpathSync.native(tmpdir())
@@ -27,12 +26,19 @@ function workspace(t:TestContext) {
   return root
 }
 
-test('命令许可只接受完整的只读形式，脚本、扩参和组合命令逐次审批',t=>{
-  const root=workspace(t)
-  assert.equal(isSafeLocalTestCommand('git branch --show-current',root),true)
-  for(const command of ['npm test','node scripts/test.mjs','pnpm test --filter demo','git branch demo',
-    'git diff --output=sample','git status & echo demo',"/bin/zsh -lc 'git status'",'git status && npm test'])
-    assert.equal(isSafeLocalTestCommand(command,root),false,command)
+test('分支查询、脚本、扩参和组合命令不能自动取得许可',async t=>{
+  const cwd=workspace(t)
+  const commands=['git branch --show-current','npm test','node scripts/test.mjs','pnpm test --filter demo','git branch demo',
+    'git diff --output=sample','git status & echo demo',"/bin/zsh -lc 'git status'",'git status && npm test',
+    'pnpm run typecheck','npx tsc --noEmit','cd demo && pnpm test','NODE_ENV=test vitest run','git status',
+    'echo ok','git commit -m test','git push origin main','npm test && git push','npm test; echo demo',
+    'npm test | echo demo','npm test $(echo demo)','node -e "0"','cd .. && npm test','PATH=/tmp/demo npm test']
+  const decisions=codex(t,commands.map(command=>({command,cwd})))
+  await projectTurn(runAt(cwd,async request=>{
+    assert.deepEqual(request.options,['拒绝','允许一次'])
+    return '拒绝'
+  }))
+  assert.deepEqual(decisions,commands.map(()=>'decline'))
 })
 
 type Request={command:string;cwd:string;[key:string]:unknown}
@@ -93,7 +99,7 @@ test('Codex 单次同意只对申请时的清单和直接脚本有效，变化�
   const decisions=codex(t,Array.from({length:3},()=>({cwd,command:'npm test'})))
   let asked=0
   await projectTurn(runAt(cwd,async(_request,_files,command)=>{
-    assert.equal(command?.reuseKey,undefined)
+    assert.ok(command?.current())
     if(++asked===1)writeFileSync(join(cwd,'scripts/test.mjs'),'// version B')
     if(asked===2)writeFileSync(join(cwd,'package.json'),JSON.stringify({scripts:{test:'node scripts/test.mjs',posttest:'echo ok'}}))
     return '允许一次'
@@ -101,7 +107,97 @@ test('Codex 单次同意只对申请时的清单和直接脚本有效，变化�
   assert.deepEqual(decisions,['decline','decline','accept'])
 })
 
-test('同回合同目录才复用已核实的查询，换目录、撤销或续发均重问',async t=>{
+test('构建串末段脚本在审批期间被替换，旧同意拒绝，新申请可确认',async t=>{
+  const cwd=workspace(t),entry=join(cwd,'scripts/build.mjs')
+  const build='tsc --noEmit && vite build && node scripts/build.mjs'
+  writeFileSync(join(cwd,'package.json'),JSON.stringify({scripts:{build}}))
+  writeFileSync(entry,'// 合成入口 A')
+  const command="/bin/zsh -lc 'pnpm run build'"
+  const decisions=codex(t,[{cwd,command},{cwd,command}])
+  let asked=0
+  await projectTurn(runAt(cwd,async()=>{
+    if(++asked===1) {
+      writeFileSync(entry+'.new','// 合成入口 B')
+      renameSync(entry+'.new',entry)
+    }
+    return '允许一次'
+  }))
+  assert.deepEqual(decisions,['decline','accept'])
+  assert.equal(asked,2)
+})
+
+test('构建的前后置入口和执行配置均参加答复时的版本复验',async t=>{
+  const cwd=workspace(t)
+  const scripts={prebuild:'node scripts/pre.mjs',build:'tsc --noEmit && vite build && node scripts/build.mjs',
+    postbuild:'node scripts/post.mjs'}
+  writeFileSync(join(cwd,'package.json'),JSON.stringify({scripts}))
+  for(const name of ['pre','build','post'])writeFileSync(join(cwd,'scripts',name+'.mjs'),'// initial')
+  const changes=['scripts/pre.mjs','scripts/post.mjs','vite.config.mts','tsconfig.json']
+  const decisions=codex(t,Array.from({length:5},()=>({cwd,command:'npm run build'})))
+  let asked=0
+  await projectTurn(runAt(cwd,async()=>{
+    const file=changes[asked++]
+    if(file)writeFileSync(join(cwd,file),file==='tsconfig.json'?'{}':'// changed')
+    return '允许一次'
+  }))
+  assert.equal(asked,5)
+  assert.deepEqual(decisions,['decline','decline','decline','decline','accept'])
+})
+
+test('清单内动态路径、嵌套调度、越界或缺失入口不能用不完整的版本审批',async t=>{
+  const cwd=workspace(t)
+  const scripts={dynamic:'vite build && node "$ENTRY"',nested:'npm run dynamic',
+    missing:'tsc --noEmit && node scripts/missing.mjs',outside:'node ../outside.js',
+    unknown:'vite build && custom-runner',hook:'node scripts/test.mjs',prehook:'sh scripts/setup.sh'}
+  writeFileSync(join(cwd,'package.json'),JSON.stringify({scripts}))
+  const commands=['npm run dynamic','pnpm nested','npm run missing','yarn outside','bun run unknown','npm run hook',
+    'npm run absent','npm run hook --workspace demo','node --import ./setup.mjs scripts/test.mjs',
+    'npm run missing && node scripts/test.mjs','cd scripts && npm test']
+  const decisions=codex(t,commands.map(command=>({cwd,command})))
+  let asked=0
+  await projectTurn(runAt(cwd,async()=>{asked++;return '允许一次'}))
+  assert.deepEqual(decisions,commands.map(()=>'decline'))
+  assert.equal(asked,0)
+})
+
+test('脚本路径、解释器或执行目录不能确定时拒绝，普通查询仍能单次同意',async t=>{
+  const cwd=workspace(t)
+  const commands=['./scripts/test.mjs','sh scripts/demo.sh','python3 scripts/demo.py',
+    '$RUNNER scripts/test.mjs','./tool','git status && ./tool','pwd','git status','echo ok']
+  const decisions=codex(t,commands.map(command=>({cwd,command})))
+  const asked:string[]=[]
+  await projectTurn(runAt(cwd,async request=>{
+    asked.push(request.detail)
+    return '允许一次'
+  }))
+  assert.deepEqual(decisions,[...Array(6).fill('decline'),'accept','accept','accept'])
+  assert.equal(asked.length,3)
+})
+
+test('入口继续加载其他脚本时不能仅以入口版本申请执行',async t=>{
+  const cwd=workspace(t)
+  writeFileSync(join(cwd,'scripts/next.mjs'),'// 合成依赖')
+  writeFileSync(join(cwd,'scripts/test.mjs'),"import './next.mjs'")
+  writeFileSync(join(cwd,'scripts/loader.mjs'),'await import(process.env.ENTRY)')
+  writeFileSync(join(cwd,'scripts/loader.cjs'),"require('./next.mjs')")
+  writeFileSync(join(cwd,'scripts/indirect.cjs'),"globalThis['pro'+'cess'].getBuiltinModule('fs').readFileSync('next.mjs')")
+  writeFileSync(join(cwd,'scripts/report.mjs'),"console.log('test complete')")
+  const commands=['npm test','node scripts/loader.mjs','node scripts/loader.cjs','node scripts/indirect.cjs','node scripts/report.mjs']
+  const decisions=codex(t,commands.map(command=>({cwd,command})))
+  await projectTurn(runAt(cwd,async()=> '允许一次'))
+  assert.deepEqual(decisions,['decline','decline','decline','decline','accept'])
+})
+
+test('查询参数引入外部程序、文件输出或写分支时不能沿用普通查询的核验范围',async t=>{
+  const cwd=workspace(t)
+  const commands=['rg --pre ./helper demo','git diff --output=sample','git branch demo',
+    'git log --ext-diff','git branch --show-current','git status -sb','rg demo src']
+  const decisions=codex(t,commands.map(command=>({cwd,command})))
+  await projectTurn(runAt(cwd,async()=> '允许一次'))
+  assert.deepEqual(decisions,['decline','decline','decline','decline','accept','accept','accept'])
+})
+
+test('同回合同目录重复查询也要逐次审批，旧答复不能确认下一条命令',async t=>{
   const root=workspace(t),cwd=join(root,'scripts'),child=join(cwd,'demo')
   mkdirSync(child)
   const records=new Records(root)
@@ -131,26 +227,27 @@ test('同回合同目录才复用已核实的查询，换目录、撤销或续�
     await t.waitFor(()=>assert.ok(pending()||!manager.running))
     const approval=pending()
     assert.ok(approval,'应重新确认，实际结果 '+view().jobs.find(row=>row.id===job)?.phase)
+    assert.deepEqual(approval.options,['拒绝','允许一次'])
+    assert.equal(approval.command,true)
+    assert.ok(send({kind:'answer',job,approval:approval.id,value:'本轮始终允许此查询'}).error)
     assert.ok(send({kind:'answer',job,approval:approval.id,value}).accepted)
     return approval
   }
-  requests.push(query,query,{...query,cwd:child},query,query)
+  requests.push(query,query,{...query,cwd:child})
   const job=start()
-  const first=await answer(job,allowTaskCommands)
-  assert.equal(first.commandScope,'turn')
+  const first=await answer(job,'允许一次')
   await t.waitFor(()=>assert.ok(view().jobs[0]?.approvals.length||!manager.running))
-  assert.deepEqual(decisions,['accept','accept'])
-  assert.ok(send({kind:'revokeCommandGrant',task:job,approval:first.id}).accepted)
+  assert.deepEqual(decisions,['accept'])
+  assert.ok(send({kind:'answer',job,approval:first.id,value:'允许一次'}).error)
   await answer(job,'拒绝')
   await answer(job,'允许一次')
-  await answer(job,allowTaskCommands)
   await t.waitFor(()=>assert.equal(manager.running,0))
   requests.push(query)
   const next=start()
   await answer(next,'拒绝')
   await t.waitFor(()=>assert.equal(manager.running,0))
   assert.equal(view().jobs.find(row=>row.id===next)?.taskId,job)
-  assert.deepEqual(decisions,['accept','accept','decline','accept','accept','decline'])
+  assert.deepEqual(decisions,['accept','decline','accept','decline'])
   requests.push({cwd,command:'node test.mjs'})
   const last=start()
   const pending=()=>view().jobs.find(row=>row.id===last)?.approvals[0]
@@ -169,12 +266,13 @@ test('Codex 原始工具与审批范围须相符，缺原文、换命令、扩�
     {...query,networkApprovalContext:{host:'example.invalid'}},{...query,grantRoot:cwd},
     {...query,command:'',itemCommand:query.command},{...query,itemCommand:'npm test'},
     {...query,cwd:''},{...query,cwd:join(cwd,'..')},{...query,turnId:''}])
-  const reusable:boolean[]=[]
-  await projectTurn(runAt(cwd,async(_request,_files,check)=>{
-    reusable.push(!!check?.reuseKey)
+  let asked=0
+  await projectTurn(runAt(cwd,async request=>{
+    assert.deepEqual(request.options,['拒绝','允许一次'])
+    asked++
     return '允许一次'
   }))
-  assert.deepEqual(reusable,[true,false,false,false])
+  assert.equal(asked,4)
   assert.deepEqual(decisions,['accept','accept','accept','accept',...Array(6).fill('decline')])
 })
 
@@ -183,10 +281,10 @@ test('Codex 工具带扩权不能复用，等待时工具或目录更换使同�
   const query={cwd:folder,command:'git branch --show-current'}
   const requests=[{...query,expanded:true},{...query,replace:true},query]
   const decisions=codex(t,requests)
-  const reusable:boolean[]=[]
-  const run=runAt(cwd,async(_request,_files,check)=>{
-    reusable.push(!!check?.reuseKey)
-    if(reusable.length===3) {
+  let asked=0
+  const run=runAt(cwd,async request=>{
+    assert.deepEqual(request.options,['拒绝','允许一次'])
+    if(++asked===3) {
       renameSync(folder,join(cwd,'old'))
       mkdirSync(folder)
     }
@@ -195,7 +293,7 @@ test('Codex 工具带扩权不能复用，等待时工具或目录更换使同�
   await projectTurn(run)
   requests.push(query)
   await projectTurn({...run,permission:'read'})
-  assert.deepEqual(reusable,[false,true,true])
+  assert.equal(asked,3)
   assert.deepEqual(decisions,['accept','decline','decline','decline'])
 })
 
@@ -223,7 +321,8 @@ for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯
       if(method==='session/prompt') {
         const options=[{kind:'allow_once',optionId:'once',name:'允许一次'},{kind:'reject_once',optionId:'deny',name:'拒绝'},
           {kind:'allow_always',optionId:decisions.length===2?'once':'always',name:'总是允许'}]
-        const toolCall={toolCallId:'op',kind:'execute',title:'测试',rawInput:{command:'npm test',cwd}}
+        const rawInput=decisions.length===4?{cwd}:{command:'npm test',cwd}
+        const toolCall={toolCallId:'op',kind:'execute',title:'测试',rawInput}
         send({id:'request',method:'session/request_permission',params:{sessionId,toolCall,options}})
         child.stdin.once('data',()=>{
           send({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'收到'}}}})
@@ -239,9 +338,9 @@ for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯
   syncBuiltinESMExports()
   t.after(()=>{probe.mock.restore();syncBuiltinESMExports()})
   let asks=0
-  for(const permission of ['ask','ask','ask','read'] as const) {
+  for(const permission of ['ask','ask','ask','read','ask'] as const) {
     const run=runAt(cwd,async(_prompt,_files,check)=>{
-      assert.equal(check?.reuseKey,undefined)
+      assert.ok(check?.current())
       if(++asks===1)writeFileSync(join(cwd,'scripts/test.mjs'),'// version B')
       return '允许一次'
     })
@@ -249,6 +348,6 @@ for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯
     run.client.engine=engine
     await projectTurn(run)
   }
-  assert.deepEqual(decisions,['deny','once','cancelled','deny'])
+  assert.deepEqual(decisions,['deny','once','cancelled','deny','deny'])
   assert.equal(asks,2)
 })

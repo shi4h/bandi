@@ -76,7 +76,7 @@ export function ApprovalForm({job,cwd,approval,answer}:{job:string;cwd?:string;a
       return <button className={'btn'+(primary?' primary':'')} key={option} onClick={()=>answer(option)}>{option}</button>
     })}
       {approval.fileScope&&<small>点「始终允许」后，本{approval.fileScope==='task'?'任务':'回合'}当前目录内的普通文件修改将自动放行，可随时恢复逐次确认。</small>}
-      {approval.commandScope&&<small>仅在本轮当前阶段和同一目录复用这条只读查询的许可，可随时撤销。</small>}
+      {approval.command&&<small>仅允许本次执行。再次运行同一命令也需确认。</small>}
     </div>
     {approval.input&&<form className="row" onSubmit={event=>{event.preventDefault();if(value.trim())answer(value)}}>
       <input className="flex" value={value} aria-label="补充信息" onChange={event=>setValue(event.target.value)}/>
@@ -136,7 +136,7 @@ export function RunActivity({job}:{job:Job}) {
 }
 
 type TaskRowProps={
-  job:Job;latest:boolean;fileGrant?:string;commandGrant?:string;names:ReturnType<typeof projectChoices>
+  job:Job;latest:boolean;fileGrant?:string;names:ReturnType<typeof projectChoices>
   file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;control:(action:JobControl)=>void;history:()=>void
   perform:(command:AgentCommand)=>Promise<boolean>;manage:(project:string,job?:string)=>void;openSource:(project:string,task:string)=>void
   stop:()=>void;retry:()=>void;resume:()=>void;inspectDiff?:()=>void;commit?:()=>void;finish?:()=>Promise<void>|void
@@ -155,7 +155,7 @@ function confirmedLabel(job:Job) {
 }
 
 /** 展示 job（Job），采用三层降噪：精简抬头、核心结论/决策卡、折叠技术明细。 */
-export function TaskRow({job,latest,fileGrant,commandGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish}:TaskRowProps) {
+export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish}:TaskRowProps) {
   const menuId=useId()
   const menuRef=useRef<HTMLDivElement>(null)
   const project=names.get(job.project)
@@ -192,8 +192,6 @@ export function TaskRow({job,latest,fileGrant,commandGrant,names,file,answer,sto
         <button className="link center" aria-label="查看调用详情与对话记录" title="查看调用详情与对话记录" onClick={history}><History size={15}/></button>
         {fileGrant&&<button className="link" title="已允许当前目录内的普通文件新增和修改"
           onClick={()=>void perform({kind:'revokeFileGrant',task:job.taskId??job.id,approval:fileGrant})}>恢复逐次确认</button>}
-        {commandGrant&&<button className="link" title="已允许本轮同目录的这条只读查询"
-          onClick={()=>void perform({kind:'revokeCommandGrant',task:job.taskId??job.id,approval:commandGrant})}>恢复命令确认</button>}
         {running&&<button className="link row" onClick={stop}><Square/>停止</button>}
         {canReplay&&job.state==='paused'&&<button className="link" onClick={()=>control('resume')}>恢复执行</button>}
         {showCancel&&job.phase===policyPending&&<button className="link" onClick={()=>control('cancel')}>取消执行</button>}
