@@ -405,6 +405,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     const result=await w.agent(command)
     if(command.kind==='stop'&&!result.accepted)setStopping('')
     if(command.kind==='control'&&command.action==='retry'&&result.accepted)follow.current=true
+    if(command.kind==='confirmStopped'&&result.accepted){setOlder([]);setBefore(undefined)}
     if(command.kind==='proposal'&&result.accepted){
       setOlder(rows=>rows.map(row=>row.id===command.job&&row.proposal?{...row,proposal:{...row.proposal,
         status:command.action==='confirm'?'confirmed':'cancelled'}}:row))

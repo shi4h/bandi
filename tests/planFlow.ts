@@ -1601,6 +1601,11 @@ test('B02 并行子仓同时失联，重开保留两个占用，联测不启动'
   await restart()
   assert.equal(send({kind:'list'}).view!.running,2)
   assert.equal(row().flow?.at(-1)?.status,'blocked')
+  const check={kind:'confirmStopped',project:row().project,job:row().id,attempt:row().attempt!} as const
+  assert.ok(send(check).accepted)
+  assert.equal(send({kind:'list'}).view!.running,0)
+  assert.equal(row().flow?.at(-1)?.status,'blocked')
+  assert.equal(row().state,'stopped')
   assert.equal(calls,2)
 })
 
@@ -1616,7 +1621,7 @@ for(const mode of ['并行','顺序','上游失败','暂停重启'])test('V12 P0
       if(mode==='暂停重启'&&!front&&backend===1)await new Promise<void>(resolve=>run.signal.addEventListener('abort',()=>resolve(),{once:true}))
       else await new Promise(resolve=>setTimeout(resolve,80))
       active--
-      if(run.signal.aborted)throw Error('已停止')
+      if(run.signal.aborted)throw Object.assign(Error('子仓原回合已核停'),{code:'TURN_STOPPED'})
       if(mode==='上游失败'&&!front)throw Error('后端未完成')
       writeFileSync(join(run.cwd,'login.ts'),'base\n模块实现\n')
       return run.text('模块完成')

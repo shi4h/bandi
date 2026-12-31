@@ -208,6 +208,7 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
         </>}
       </div>
       {unresolved&&<p className="warm" role="alert">{pendingOutcome}</p>}
+      {job.state==='interrupted'&&<StopCheck key={job.attempt??job.id} job={job} perform={perform}/>}
       {!unresolved&&job.proposal&&<Proposal job={job} perform={perform} revise={resume}/>}
       {job.advice&&<small className="adviceLine">{job.advice.reason}</small>}
       {job.flow&&job.confirmedPlan&&<section className="detailCard" aria-label="执行分工">
@@ -275,4 +276,23 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
         {!unresolved&&!job.proposal&&<button className="link" onClick={retry}>{oldDelivery?'重新填写交付要求':'重新编辑'}</button>}</div>}
     </div></div>
   </article>
+}
+
+/** 原始调用保留在只读记录中。人工核实只处理本次占用，重试仍须另行发起。 */
+function StopCheck({job,perform}:Pick<TaskRowProps,'job'|'perform'>) {
+  const [checked,setChecked]=useState(false)
+  const [saving,setSaving]=useState(false)
+  return <details className="jobSteps" onToggle={event=>{if(!event.currentTarget.open)setChecked(false)}}>
+    <summary>人工核实停止</summary>
+    <p>{job.engine} · {job.cwd} · {new Date(job.created).toLocaleString()}</p>
+    <p>回合 {job.id}{job.attempt&&' · 执行尝试 '+job.attempt}</p>
+    <p>请先查看原回合及执行详情，再到客户端核对退出记录。无法确定时请保留占用。</p>
+    <label><input type="checkbox" checked={checked} onChange={event=>setChecked(event.target.checked)}/>
+      已核对文件改动和已执行的操作，确认原客户端及全部子步骤都已停止</label>
+    <button className="btn" disabled={!checked||saving} onClick={async()=>{
+      setSaving(true)
+      try {await perform({kind:'confirmStopped',job:job.id,project:job.project,attempt:job.attempt??null})}
+      finally {setChecked(false);setSaving(false)}
+    }}>确认已停止并释放占用</button>
+  </details>
 }

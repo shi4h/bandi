@@ -23,7 +23,7 @@ const jobs=tasks.map((task,i)=>({
 }))
 const [first,last]=jobs
 if(scene==='unresolved') {
-  Object.assign(first,{origin:'home',state:'interrupted',replayable:true,hasTrace:true,phase:'结果待核实'})
+  Object.assign(first,{origin:'home',attempt:'attempt0',state:'interrupted',replayable:true,hasTrace:true,phase:'结果待核实'})
   Object.assign(tasks[0],{latest:first.id,status:'待核实'})
   Object.assign(last,{origin:'home',state:'stopped',replayable:true,phase:'已停止'})
   Object.assign(tasks[1],{latest:last.id,status:'已停止'})
@@ -333,6 +333,7 @@ function Workbench() {
       pendingApprovals:scene==='notice'?3:undefined
     }}
     window.commands.push(command)
+    if(scene==='unresolved'&&command.kind==='confirmStopped')Object.assign(first,{state:'stopped',phase:'已人工核停'})
     if(scene==='fileApproval'&&command.kind==='answer'&&command.approval==='edit') {
       first.approvals=[]
       if(command.value==='始终允许')window.fileGrants={[first.id]:command.approval}

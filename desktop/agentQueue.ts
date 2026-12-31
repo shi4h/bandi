@@ -76,6 +76,17 @@ export class AgentQueue {
       FROM local_projects.jobs WHERE scope=? AND json_extract(body,'$.state')='interrupted'`).all(this.scope)
   }
 
+  /** 最后一项占用核实后仍保持暂停，后继须由用户明确恢复，再由领取入口复验前序。 */
+  reviewDependents(job:Job) {
+    if(!job.taskId||this.unresolved().some(row=>row.task===job.taskId))return
+    this.db.prepare(`UPDATE local_projects.jobs SET body=json_set(body,
+      '$.phase','已暂停','$.error','上一轮需要核实，请检查后继续。',
+      '$.predecessor',json_object('id',?,'state','stopped','confirmed',json('false')))
+      WHERE seq IN (SELECT j.seq FROM local_projects.agent_runs r JOIN local_projects.jobs j ON ${runBinding}
+        WHERE r.scope=? AND r.project=? AND r.task=? AND r.state='paused' AND j.running=0
+          AND json_extract(j.body,'$.error')=?)`).run(job.id,this.scope,job.project,job.taskId,pendingOutcome)
+  }
+
   /** 保存 job（Job）的 spec（RunSpec），seq（SQLite 插入序号）与草稿消费在同一事务内。 */
   add(seq:number|bigint,job:Job,spec:RunSpec) {
     this.db.prepare('INSERT INTO local_projects.agent_runs(seq,scope,project,task,spec,state) VALUES(?,?,?,?,?,?)')

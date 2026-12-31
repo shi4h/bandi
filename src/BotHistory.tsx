@@ -108,7 +108,7 @@ function CallDetails({workspace,job,author}:{workspace:Workspace;job:Job;author:
       const prompt=splitPrompt(trace.prompt)
       const reply=historyText(trace.reply||'暂无回复')
       return <details key={trace.id} className="historyStep">
-        <summary>{previous&&previous.role!==trace.role?previous.role+' → ':''}{trace.stage} · {trace.engine} {trace.model} · {trace.failed?'异常':trace.finished?'结束':'未收到回执'}</summary>
+        <summary>{previous&&previous.role!==trace.role?previous.role+' → ':''}{trace.stage} · {trace.engine} {trace.model} · {trace.stopped?'已核停':trace.failed?'异常':trace.finished?'结束':'未收到回执'}</summary>
         <small>{new Date(trace.created).toLocaleString()} · {trace.permission}{trace.tokens?' · '+trace.tokens.toLocaleString()+' tokens':''}{trace.truncated?' · 内容已截断':''}</small>
         <div className="spread historySubHead"><p>OnCue 发送的提示词</p><CopyButton text={historyText(trace.prompt)} label="复制提示词"/></div>
         <pre>{prompt.core}</pre>
@@ -233,7 +233,7 @@ export function BotHistory({workspace,target,close,openTask,showNav}:Props) {
     void current.current.agent({
       kind:'list',
       history:true,
-      project:(project||target.project)||undefined,
+      project:single?.manager?undefined:(project||target.project)||undefined,
       taskId:target.taskId,
       before,
       query:embedded&&debouncedQuery?debouncedQuery:undefined,

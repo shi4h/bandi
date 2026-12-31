@@ -41,6 +41,7 @@ export const agentCommand=z.discriminatedUnion('kind',[
     history:z.literal(true).optional(),query:z.string().trim().max(120).optional(),status:z.enum(['all','failed','running','ended']).optional()}),
   z.strictObject({kind:z.literal('finish'),project,taskId:job,latest:job,closed:z.boolean()}),
   z.strictObject({kind:z.literal('control'),job,action:z.enum(['pause','resume','retry','cancel','raise','normal'])}),
+  z.strictObject({kind:z.literal('confirmStopped'),project,job,attempt:z.uuid().nullable()}),
   z.strictObject({kind:z.literal('forget'),project}),
   z.strictObject({kind:z.literal('trace'),job}),
   z.strictObject({kind:z.literal('audit'),project,taskId:job,latest:job}),
@@ -95,7 +96,7 @@ export function historyText(text:string):string {
 }
 
 export type CallTrace={id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
-  stage:string;permission:AgentPolicy['permission'];failed?:boolean;truncated?:boolean;tokens?:number}
+  stage:string;permission:AgentPolicy['permission'];failed?:boolean;stopped?:boolean;truncated?:boolean;tokens?:number}
 export type Job={authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
   replies?:ReplySection[];elapsedMs?:number;runningSince?:number;hasTrace?:boolean;
   activity?:{stage:string;since:number;updated?:number;action?:string;operations:number;writing?:boolean};

@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict'
+import cp from 'node:child_process'
+import {randomUUID} from 'node:crypto'
+import {mkdirSync,mkdtempSync,realpathSync,rmSync} from 'node:fs'
+import {syncBuiltinESMExports} from 'node:module'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {test,type TestContext} from 'node:test'
+import {setImmediate as tick} from 'node:timers/promises'
+import {AgentManager} from '../desktop/agentManager'
+import {Channel} from '../desktop/channel'
+import {LocalProjects} from '../desktop/localProjects'
+import {Records} from '../desktop/records'
+import type {AgentCommand,AgentStart,Job} from '../shared/agent'
+import {peer,type Engine,type Start} from './providerPeer'
+
+/** 仅模拟客户端发现与传输，重开时连同库、通道和订阅一起重建。 */
+function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
+  const parent=realpathSync.native(tmpdir())
+  const local=process.platform==='darwin'&&parent.startsWith('/private/')
+  const dir=mkdtempSync(join(local?process.cwd():parent,'oncue-lifecycle-'))
+  const cwd=join(dir,'demo')
+  mkdirSync(cwd)
+  const peers:ReturnType<typeof peer>[]=[]
+  const probe=t.mock.method(cp,'spawn',(file:string,_args:string[],options:{cwd:string})=>{
+    assert.equal(file,'fixture')
+    assert.ok(options.cwd===cwd||options.cwd===join(dir,'OnCue'))
+    const port=peer(engine,options.cwd,mode)
+    peers.push(port)
+    return port.child
+  })
+  syncBuiltinESMExports()
+  function open(projectId?:string) {
+    const records=new Records(dir)
+    records.personalDefault=engine
+    const {scopeId,botId}=records.identity()
+    const projects=records.projects=new LocalProjects(records.db,dir)
+    const project=projectId??projects.add(scopeId,botId,cwd)
+    const manager=records.agents=new AgentManager(records,name=>({engine:name,file:'fixture',env:{},version:'1.0',current:()=>true}))
+    const channel=new Channel(records)
+    const binding={scopeId,chatId:records.locate().chatId,viewId:randomUUID()}
+    const view=()=>({...binding,revision:records.locate().revision,requestId:randomUUID()})
+    assert.equal(channel.handle({...view(),op:'view.subscribe'}).error,undefined)
+    function send(command:AgentCommand,requestId:string=randomUUID()) {
+      const reply=channel.handle({...view(),requestId,op:'agent',command})
+      assert.ok(reply.agent,reply.error)
+      return reply.agent
+    }
+    async function close() {
+      channel.close()
+      await manager.close()
+      records.db.close()
+    }
+    return {send,close,project,view,channel}
+  }
+  let host=open()
+  t.after(async()=>{
+    await host.close()
+    probe.mock.restore()
+    syncBuiltinESMExports()
+    rmSync(dir,{recursive:true,force:true})
+  })
+  async function reopen() {
+    await host.close()
+    host=open(host.project)
+  }
+  const send=(command:AgentCommand,id?:string)=>host.send(command,id)
+  const list=()=>send({kind:'list'}).view!
+  const row=(id:string)=>list().jobs.find(job=>job.id===id)!
+  const wait=(id:string,state:Job['state'])=>t.waitFor(()=>assert.equal(row(id)?.state,state),{timeout:4000})
+  const start:AgentStart={kind:'start',project:host.project,role:'auto',engine:'',permission:'read',fresh:false,worktree:false,review:false,test:false}
+  function submit(project=start.project) {
+    const saved=host.channel.handle({...host.view(),op:'draft.save',body:'检查入口',engine})
+    assert.equal(saved.error,undefined)
+    const request={...host.view(),op:'agent',command:{...start,project}}
+    const reply=host.channel.handle(request)
+    assert.ok(reply.agent?.accepted,reply.agent?.error??reply.error)
+    assert.equal(reply.agent.target,request.requestId)
+    return request
+  }
+  async function submitted(index=0) {
+    await t.waitFor(()=>assert.equal(peers[index]?.prompts.length,1),{timeout:4000})
+    return peers[index]
+  }
+  return {submit,submitted,reopen,send,list,row,wait,peers,project:host.project,
+    replay:(request:ReturnType<typeof submit>)=>host.channel.handle(request)}
+}
+
+test('B 集成 · 总管独立回合协议异常，重开后从主会话核实',async t=>{
+  const w=workbench(t,'Codex')
+  const job=w.submit('manager').requestId
+  const port=await w.submitted()
+  port.end('unexpected')
+  await w.wait(job,'interrupted')
+  await w.reopen()
+  const current=w.send({kind:'list',history:true}).view!.jobs.find(row=>row.id===job)!
+  assert.ok(current.manager)
+  assert.equal(w.list().running,1)
+  assert.equal(w.send({kind:'trace',job}).traces![0].finished,undefined)
+  assert.ok(w.send({kind:'confirmStopped',job,project:current.project,attempt:current.attempt!}).accepted)
+  assert.equal(w.list().running,0)
+  assert.equal(w.peers.length,1)
+})
+
+for(const engine of ['Codex','Antigravity'] as const) {
+  const stopped=engine==='Codex'?'interrupted':'cancelled'
+  const completed=engine==='Codex'?'completed':'end_turn'
+  for(const reason of ['timeout','close'])test('B 集成 · '+engine+' 超时保占 · '+reason,async t=>{
+    const w=workbench(t,engine)
+    t.mock.timers.enable({apis:['setTimeout']})
+    const job=w.submit().requestId
+    const port=await w.submitted()
+    if(reason==='close') {
+      port.child.stdin.removeAllListeners('close')
+      port.text()
+      port.end(completed)
+      await tick()
+    }
+    t.mock.timers.tick(reason==='close'?4001:600001)
+    await tick()
+    t.mock.timers.reset()
+    await w.wait(job,'interrupted')
+    assert.equal(w.list().running,1)
+    assert.equal(w.row(job).finished,undefined)
+    assert.ok(w.send({kind:'control',job,action:'retry'}).error)
+    assert.equal(w.peers.length,1)
+  })
+  test('B 集成 · '+engine+' 已发请求被拒绝，保留占用',async t=>{
+    const w=workbench(t,engine,'manual')
+    const job=w.submit().requestId
+    const port=await w.submitted()
+    port.send({id:port.prompts[0],error:{code:-1}})
+    await w.wait(job,'interrupted')
+    assert.equal(w.list().running,1)
+    assert.ok(w.send({kind:'control',job,action:'retry'}).error)
+    assert.equal(w.peers.length,1)
+  })
+  test('B 集成 · '+engine+' 本地停止后错号回执，等到停止超时仍保占',async t=>{
+    const w=workbench(t,engine)
+    const job=w.submit().requestId
+    const port=await w.submitted()
+    assert.ok(w.send({kind:'stop',job}).accepted)
+    port.end(stopped,true)
+    await w.wait(job,'interrupted')
+    assert.equal(w.list().running,1)
+    assert.equal(w.send({kind:'trace',job}).traces![0].finished,undefined)
+    assert.equal(w.peers.length,1)
+  })
+  test('B 集成 · '+engine+' 停止后断管，重开和重放仍保占',async t=>{
+    const w=workbench(t,engine)
+    const request=w.submit(),job=request.requestId
+    const port=await w.submitted()
+    assert.equal(w.replay(request).error,'REVISION_CONFLICT')
+    const stop={kind:'stop',job} as const
+    const id=randomUUID()
+    assert.ok(w.send(stop,id).accepted)
+    assert.ok(w.send(stop,id).accepted)
+    await t.waitFor(()=>assert.equal(port.stops.length,1))
+    port.end(stopped,true)
+    port.child.stdout.end()
+    await w.wait(job,'interrupted')
+    const attempt=w.row(job).attempt
+    assert.ok(attempt)
+    for(let i=0;i<2;i++) {
+      await w.reopen()
+      assert.equal(w.replay(request).error,'SCOPE_DENIED')
+      assert.match(w.send(request.command,job).error!,/请求编号已用于其他工作/)
+      assert.ok(w.send({kind:'control',job,action:'retry'}).error)
+      assert.equal(w.send({kind:'trace',job}).traces![0].finished,undefined)
+      assert.equal(w.row(job).attempt,attempt)
+      assert.equal(w.row(job).finished,undefined)
+      assert.equal(w.list().running,1)
+      assert.deepEqual(w.list().busy,[w.project])
+      assert.equal(w.peers.length,1)
+    }
+    const confirm={kind:'confirmStopped',project:w.project,job,attempt} as const
+    assert.ok(w.send({...confirm,project:randomUUID()}).error)
+    assert.ok(w.send({...confirm,attempt:randomUUID()}).error)
+    assert.ok(w.send({...confirm,attempt:null}).error)
+    assert.equal(w.list().running,1)
+    const check=randomUUID()
+    assert.ok(w.send(confirm,check).accepted)
+    await w.reopen()
+    assert.ok(w.send(confirm,check).accepted)
+    assert.ok(w.send(confirm).error)
+    assert.equal(w.list().running,0)
+    assert.equal(w.row(job).state,'stopped')
+    assert.deepEqual(w.list().busy,[])
+    assert.match(w.row(job).phase,/人工核停/)
+    assert.equal(w.send({kind:'trace',job}).traces![0].finished,undefined)
+    assert.equal(w.peers.length,1)
+    const next=w.send({kind:'control',job,action:'retry'}).target!
+    const retry=await w.submitted(1)
+    assert.ok(w.send(confirm,check).accepted)
+    assert.ok(w.send({...confirm,job:next}).error)
+    assert.equal(w.row(next).state,'running')
+    retry.text()
+    retry.end(completed)
+    await w.wait(next,'ended')
+    assert.equal(w.peers.length,2)
+  })
+  test('B 集成 · '+engine+' 投递前握手失败，释放占用',async t=>{
+    const w=workbench(t,engine,'reject')
+    const job=w.submit().requestId
+    await w.wait(job,'failed')
+    assert.match(w.row(job).error!,/本轮未发送/)
+    assert.equal(w.peers[0].prompts.length,0)
+    assert.equal(w.list().running,0)
+  })
+  test('B 集成 · '+engine+' 原回合明确失败，释放占用',async t=>{
+    const w=workbench(t,engine)
+    const job=w.submit().requestId
+    const port=await w.submitted()
+    port.end(engine==='Codex'?'failed':'refusal')
+    await w.wait(job,'failed')
+    assert.equal(w.list().running,0)
+    assert.ok(w.send({kind:'trace',job}).traces![0].failed)
+  })
+  test('B 集成 · '+engine+' 停止与明确失败相遇，以原号失败为准',async t=>{
+    const w=workbench(t,engine)
+    const job=w.submit().requestId
+    const port=await w.submitted()
+    assert.ok(w.send({kind:'stop',job}).accepted)
+    port.end(engine==='Codex'?'failed':'refusal')
+    await w.wait(job,'failed')
+    assert.equal(w.list().running,0)
+    assert.ok(w.send({kind:'trace',job}).traces![0].failed)
+  })
+  test('B 集成 · '+engine+' 停止后须等原号核停',async t=>{
+    const w=workbench(t,engine)
+    const job=w.submit().requestId
+    const port=await w.submitted()
+    assert.ok(w.send({kind:'stop',job}).accepted)
+    await t.waitFor(()=>assert.equal(port.stops.length,1))
+    port.end(stopped,true)
+    assert.ok(w.send({kind:'control',job,action:'retry'}).error)
+    assert.equal(w.list().running,1)
+    port.end(stopped)
+    await w.wait(job,'stopped')
+    const trace=w.send({kind:'trace',job}).traces![0]
+    assert.ok(trace.finished)
+    assert.ok(trace.stopped)
+    assert.equal(trace.failed,undefined)
+    assert.equal(w.list().running,0)
+  })
+  test('B 集成 · '+engine+' 原回合主动核停，重开后显式重试一次，旧回执无效',async t=>{
+    const w=workbench(t,engine)
+    const request=w.submit(),job=request.requestId
+    const first=await w.submitted()
+    first.end(stopped)
+    await w.wait(job,'stopped')
+    assert.equal(w.list().running,0)
+    await w.reopen()
+    assert.equal(w.row(job).state,'stopped')
+    const retry={kind:'control',job,action:'retry'} as const
+    const id=randomUUID()
+    assert.equal(w.send(retry,id).target,id)
+    assert.equal(w.send(retry,id).target,id)
+    const next=await w.submitted(1)
+    first.end(completed)
+    next.end(stopped,true)
+    await tick()
+    assert.equal(w.row(id).state,'running')
+    next.text()
+    next.end(completed)
+    await w.wait(id,'ended')
+    await w.reopen()
+    assert.equal(w.send(retry,id).target,id)
+    assert.ok(w.send(retry).error)
+    assert.equal(w.row(job).state,'stopped')
+    assert.equal(w.row(id).retryOf,job)
+    assert.match(w.row(id).output,/离线回报/)
+    assert.equal(w.peers.length,2)
+    assert.equal(w.list().running,0)
+  })
+}

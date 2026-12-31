@@ -1230,6 +1230,23 @@ test('B02 · 结果待核实仅可查看原回合，已核停可显式重试',as
   assert.deepEqual(await lastCommand(),{kind:'control',job:'job1',action:'retry'})
 })
 
+test('B02 · 查看原回合和差异保占，人工核停须单独确认，仅提交原尝试',async()=>{
+  await open('unresolved')
+  const pending=page.locator('#job-job0')
+  await pending.getByRole('button',{name:'核对原回合'}).click()
+  await button('关闭对话记录').click()
+  await pending.getByText(/^执行详情/).click()
+  await pending.getByText('查看本轮差异').click()
+  await pending.getByText('人工核实停止',{exact:true}).click()
+  const confirm=pending.getByRole('button',{name:'确认已停止并释放占用'})
+  assert.ok(await confirm.isDisabled())
+  await pending.getByRole('checkbox',{name:/已核对.*子步骤/}).check()
+  assert.equal(await lastCommand(),undefined)
+  await confirm.click()
+  await pending.getByRole('button',{name:'重试'}).waitFor()
+  assert.deepEqual(await page.evaluate(()=>window.commands),[{kind:'confirmStopped',job:'job0',project:'proj',attempt:'attempt0'}])
+})
+
 test('调用流程按需展开，按阶段展示交接提示词、回执并遮盖敏感字段',async()=>{
   await open('closedDelivery')
   await page.locator('#job-job0').getByRole('button',{name:/对话记录/}).click()

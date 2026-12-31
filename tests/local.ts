@@ -171,6 +171,10 @@ test('OnCue 持久队列重启保留未领取工作，加急不得越过同任�
   await manager.close()
   manager=new AgentManager(records,()=>undefined)
   assert.equal(queue.get(interrupted.id).job.state,'interrupted')
+  const check={kind:'confirmStopped',project,job:interrupted.id,attempt:null} as const
+  assert.ok(manager.handle(records.locate(),{...check,attempt:randomUUID()},randomUUID()).error)
+  assert.ok(manager.handle(records.locate(),check,randomUUID()).accepted)
+  assert.equal(queue.get(interrupted.id).job.state,'stopped')
   assert.equal(queue.get(later.id).job.state,'queued')
   assert.equal(queue.counts().get(task)?.head,'paused')
   assert.deepEqual(queue.ready().map(r=>r.id),[urgent.id,regular.id])
@@ -329,6 +333,10 @@ test('OnCue 绑定视图隔离项目，客户端缺失保留草稿，移除解�
   assert.equal(job?.state,'interrupted')
   assert.deepEqual(job?.approvals,[])
   assert.ok(send({kind:'answer',job:id,approval,value:'允许一次'}).agent?.error)
+  const check={kind:'confirmStopped',project,job:id,attempt:null} as const
+  assert.ok(send({...check,project:other}).agent?.error)
+  assert.ok(send(check).agent?.accepted)
+  assert.equal(send({kind:'list'}).agent?.view?.jobs[0].state,'stopped')
   assert.equal(send({...command,project:'manager'}).error,'REVISION_CONFLICT')
   const current={...view,revision:records.locate(view).revision}
   assert.ok(channel.handle({...current,op:'agent',requestId:randomUUID(),command:{...command,project:'manager'}}).agent?.error)
@@ -711,6 +719,42 @@ for(const reason of ['OUTCOME_UNKNOWN','取消中','旧版断线','终态无效'
   assert.equal(manager.running,1)
   assert.ok(send({kind:'control',job,action:'retry'}).error)
   assert.equal(calls,1)
+})
+
+test('B02 交付投递后失联，人工核停保留原调度边界并拒绝重放',async t=>{
+  let deliveries=0
+  const {start,send,project}=agentFixture(t,async run=>{
+    if(run.prompt.includes('用户本轮明确授权的操作：')) {
+      deliveries++
+      throw Object.assign(Error('断线'),{code:'OUTCOME_UNKNOWN',reason:'pipe'})
+    }
+    run.text(run.prompt.includes('ONCUE_ROLE=')?'ONCUE_ROLE=development':'[PASS] 已核对')
+  })
+  const job=start('请提交并推送')
+  const current=()=>send({kind:'list'}).view!.jobs[0]
+  await t.waitFor(()=>assert.equal(current().state,'interrupted'))
+  const request=current().deliveryRequest
+  assert.ok(request)
+  assert.ok(send({kind:'confirmStopped',project,job,attempt:current().attempt!}).accepted)
+  assert.deepEqual(current().deliveryRequest,request)
+  assert.ok(current().deliveryUnclear)
+  assert.equal(current().replayable,false)
+  assert.match(send({kind:'control',job,action:'retry'}).error!,/交付结果待核实/)
+  assert.equal(deliveries,1)
+})
+
+test('B04 只有本地中断异常，未收到原回合核停时保占',async t=>{
+  const {manager,start,send}=agentFixture(t,async run=>{
+    await run.ask({title:'请求',detail:'等待',options:['拒绝']})
+    run.signal.throwIfAborted()
+  })
+  const job=start('核对入口')
+  const view=()=>send({kind:'list'}).view!
+  await t.waitFor(()=>assert.equal(view().pendingApprovals,1))
+  assert.ok(send({kind:'stop',job}).accepted)
+  await t.waitFor(()=>assert.equal(view().jobs[0].state,'interrupted'))
+  assert.equal(manager.running,1)
+  assert.ok(send({kind:'control',job,action:'retry'}).error)
 })
 
 test('B04 取消与暂停竞态只接受首次意图，撤下审批，迟到的答复不能改写结果',async t=>{
@@ -3640,6 +3684,7 @@ for(const mode of ['正常排队','failed','attention','interrupted','cancelled'
         writers.push(run.prompt)
         if(writers.length===1) {
           await run.ask({title:'核对入口',detail:'等待排队',options:['拒绝']})
+          if(mode==='stopped'||mode==='cancelled')throw Object.assign(Error('原回合已核停'),{code:'TURN_STOPPED'})
           if(mode!=='ended'&&mode!=='attention')throw Error('模拟前序失败')
         }
       }
@@ -3677,6 +3722,10 @@ for(const mode of ['正常排队','failed','attention','interrupted','cancelled'
         assert.equal(row(second).state,'paused')
         assert.equal(send({kind:'list'}).view!.tasks![0].status,'待核实')
         assert.match(send({kind:'control',job:second,action:'resume'}).error??'',/待核实/)
+        assert.ok(send({kind:'confirmStopped',project:f.project,job:first,attempt:row(first).attempt!}).accepted)
+        assert.equal(row(second).state,'paused')
+        assert.equal(row(second).error,'上一轮需要核实，请检查后继续。')
+        assert.deepEqual(row(second).predecessor,{id:first,state:'stopped',confirmed:false})
         assert.equal(queue.ready().length,0)
         assert.equal(routes,1)
         assert.deepEqual(deliveries,[])

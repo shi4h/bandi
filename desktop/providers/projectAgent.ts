@@ -320,7 +320,7 @@ async function codexTurn(run:AgentRun) {
     const status=await Promise.race([completed,rpc.failure])
     if(status!=='completed'&&status!=='failed'&&status!=='interrupted')throw channelError(true,'protocol')
     if(status==='interrupted')throw Object.assign(Error('Codex 已中断当前回合。'),{code:'TURN_STOPPED',reason:status})
-    if(status!=='completed')throw typeof failureReason==='string'?Error(failureReason):failureReason
+    if(status==='failed')throw Object.assign(typeof failureReason==='string'?Error(failureReason):failureReason,{code:'TURN_FAILED'})
     messages.finish(compact?'上下文已压缩。':'回合结束，请查看工具结果。')
   } finally {
     run.steer=undefined
@@ -439,7 +439,8 @@ async function acpTurn(run:AgentRun) {
       case 'refusal':reason='模型拒绝了本次请求。';break
       case 'end_turn':reason='回合已结束，客户端没有返回回答。';break
     }
-    throw Error('ACP '+reason+(denied?'本阶段有工具操作未获许可。':'')+(answer.trim()?'已保留部分回答。':''))
+    const message='ACP '+reason+(denied?'本阶段有工具操作未获许可。':'')+(answer.trim()?'已保留部分回答。':'')
+    throw Object.assign(Error(message),{code:'TURN_FAILED'})
   } finally {
     run.signal.removeEventListener('abort',stop)
     await rpc.dispose()
