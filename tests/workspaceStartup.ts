@@ -15,6 +15,7 @@ function observe(){
   const start=performance.now(),calls:Call[]=[]
   let created:number|undefined
   return {
+    get handshake(){return calls[0]},
     created(){created=performance.now()},
     request(method:string){
       const at=performance.now()
@@ -62,17 +63,22 @@ const samples=[
   {count:4,name:'模型同号',declaration:{models},selection:'选模'},
   {count:4,name:'配置同号',declaration:{configOptions},selection:'配置选模'},
   {count:4,name:'模型异号',declaration:{models:other},selection:'选模'},
-  {count:4,name:'声明冲突',declaration:{models:other,configOptions},selection:'配置选模'}
+  {count:4,name:'声明冲突',declaration:{models:other,configOptions},selection:'配置选模'},
+  {count:4,name:'无声明双路握手',selection:'选模',paired:true}
 ]
 
 for(const sample of samples)test('T06 离线 '+sample.name,async t=>{
-  const {count,name,selection,acpModel,declaration}=sample
+  const {count,name,selection,acpModel,declaration,paired}=sample
   const traces:ReturnType<typeof observe>[]=[]
-  const {db,peers,send,prepare,group}=fixture(t,'auto',{acpModel,declaration,observe(){
-    const trace=observe()
-    traces.push(trace)
-    return trace
-  }})
+  const pending:(()=>void)[]=[],overlaps:number[]=[]
+  const {db,peers,send,prepare,group}=fixture(t,'auto',{
+    acpModel,declaration,holdInitialize:paired?reply=>pending.push(reply):undefined,
+    observe(){
+      const trace=observe()
+      traces.push(trace)
+      return trace
+    }
+  })
   const jobs=Array.from({length:count},(_,i)=>{
     const engine=count===4&&i<2?'Antigravity':'Codex'
     return {engine,taskId:publish(db,{engine}).taskId}
@@ -81,22 +87,42 @@ for(const sample of samples)test('T06 离线 '+sample.name,async t=>{
   const listMs=elapsed(start,performance.now())
   assert.equal(initial.occupied,0)
   assert.equal(initial.groups.length,count)
-  // 与实窗一样逐项预览、确认，先等前两路投递。所有原号同时在途后才交回终态。
+  // 每次只确认一项。重叠组扣住同一对的初始化应答，前两路完成投递后才确认后两路。
   for(const [i,job] of jobs.entries()){
     send(prepare(group(job.taskId).rows[0],count,1))
     await tick()
     const port=peers[i]
     assert.equal(port.engine,job.engine)
+    if(paired){
+      assert.equal(pending.length,i%2+1)
+      if(i%2===0)continue
+      const [first,next]=[traces[i-1].handshake,traces[i].handshake]
+      assert.ok([first,next].every(call=>call.stage==='初始化'&&call.end===undefined))
+      assert.ok(peers.slice(i-1).every(peer=>peer.prompts.length===0))
+      // 交集截止于放行前。应答写回、解析的开销不算在两路同时等待的区间内。
+      const release=performance.now()
+      assert.ok(first.start<=next.start&&next.start<release)
+      overlaps.push(elapsed(next.start,release))
+      for(const reply of pending.splice(0))reply()
+      assert.ok(first.end!==undefined&&next.end!==undefined)
+      assert.ok(release<=first.end&&first.end<=next.end)
+      await tick()
+      assert.ok(peers.every(peer=>peer.prompts.length===1))
+      assert.equal(db.prepare('SELECT count(*) n FROM native_run_log WHERE submitted_at IS NOT NULL').get()?.n,i+1)
+      peers[i-1].text()
+    }
     assert.equal(port.prompts.length,1)
     port.text()
     await tick()
   }
+  if(paired)assert.equal(overlaps.length,2)
   assert.equal(send({kind:'list'}).view.occupied,count)
   assert.equal(db.prepare("SELECT count(*) n FROM queue_calls WHERE state='started'").get()?.n,count)
   for(const port of peers)port.end(port.engine==='Codex'?'completed':'end_turn')
   await tick()
   assert.equal(send({kind:'list'}).view.occupied,0)
   assert.equal(peers.length,count)
+  assert.ok(peers.every(peer=>peer.prompts.length===1))
   assert.equal(traces.length,count)
   assert.equal(db.prepare('SELECT count(*) n FROM queue_attempts').get()?.n,count)
   const lanes=jobs.map(({taskId,engine},i)=>{
@@ -112,7 +138,8 @@ for(const sample of samples)test('T06 离线 '+sample.name,async t=>{
     assert.equal(summary.单调分段.选模.毫秒===null,!(acp&&selection))
     return {协议:acp?'ACP':'Codex',预留至启动毫秒:started-reserved,预留至投递毫秒:submitted-reserved,...summary}
   })
-  t.diagnostic('T06 '+JSON.stringify({离线对照:name,路数:count,首次列表毫秒:listMs,各路:lanes}))
+  const timing=paired?{启动方式:'两两重叠（含屏障等待，非真实时延）',握手重叠毫秒:overlaps}:{启动方式:'顺序启动'}
+  t.diagnostic('T06 '+JSON.stringify({离线对照:name,...timing,路数:count,首次列表毫秒:listMs,各路:lanes}))
 })
 
 test('默认夹具关闭计时，拒绝记录未知方法',async t=>{

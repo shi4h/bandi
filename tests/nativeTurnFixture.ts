@@ -23,6 +23,7 @@ type Options={
   acpModel?:string
   declaration?:object
   observe?:()=>Observer
+  holdInitialize?:(reply:()=>void)=>void
 }
 
 /** 只替换客户端发现和进程。每次启动独占一对流，没有进程号，握手、请求号和回调仍由产品解析。 */
@@ -42,7 +43,11 @@ function peer(engine:Engine,cwd:string,start:Start,options:Options){
       replied?.()
     }
     if(method==='initialize'&&start==='reject')return send({id,error:{code:-1}})
-    if(method==='initialize')result(codex?{userAgent:'oncue/1.0'}:{agentInfo:{name:'Antigravity ACP Server',version:'1.0'}})
+    if(method==='initialize'){
+      const reply=()=>result(codex?{userAgent:'oncue/1.0'}:{agentInfo:{name:'Antigravity ACP Server',version:'1.0'}})
+      if(options.holdInitialize)return options.holdInitialize(reply)
+      reply()
+    }
     if(method==='config/read')result({config:{}})
     if(method==='thread/start')result({modelProvider:'offline',thread:{id:'thread',ephemeral:params.ephemeral,modelProvider:'offline'},
       cwd,model:params.model,approvalPolicy:params.approvalPolicy,sandbox:{type:'readOnly',networkAccess:false}})
