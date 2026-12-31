@@ -56,7 +56,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     return
   }
   const responses={
-    initialize:{},'config/read':{config:{}},
+    initialize:{userAgent:'oncue/'+process.versions.node},'config/read':{config:{}},
     'thread/start':{thread:{id:'thread'},cwd:process.cwd(),approvalPolicy:process.env.FILE_REQUESTS?params.approvalPolicy:'never',sandbox:{type:'readOnly',networkAccess:false}},
     'turn/start':{turn:{id:'turn'}}
   }

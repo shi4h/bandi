@@ -163,6 +163,14 @@ async function codexTurn(run:AgentRun) {
   let session='',turn='',started=false,submitted=false
   const compact=run.prompt.trim()==='/compact'
   const priorTurns=new Set<string>()
+  /** 启动应答与开始通知共用同一归属核对，附带的外层回合号和内层线程号必须一致。 */
+  function openingTurn(frame:Payload) {
+    const candidate=record.parse(frame.turn)
+    const id=key.parse(candidate.id)
+    if(frame.turnId!==undefined&&frame.turnId!==id||candidate.threadId!==undefined&&candidate.threadId!==session)
+      throw Error('Codex 回合不匹配。')
+    return {id,status:candidate.status}
+  }
   let tokenBaseline:number|undefined
   let failureReason:string|ContextFullError='Codex 回合未完成，请核实模型和执行记录。'
   const messages=codexMessages(run.text)
@@ -177,9 +185,9 @@ async function codexTurn(run:AgentRun) {
     // 开始通知可先到，但普通回合必须由本次启动应答确认。压缩请求只返回空对象。
     if(!request&&method==='turn/started') {
       if(started&&turn)return
-      const id=key.parse(record.parse(p.turn).id)
+      const {id}=openingTurn(p)
       if(priorTurns.has(id))return
-      if(turn&&turn!==id||p.turnId!==undefined&&p.turnId!==id)throw Error()
+      if(turn&&turn!==id)throw Error()
       turn=id
       return
     }
@@ -269,7 +277,8 @@ async function codexTurn(run:AgentRun) {
   run.signal.addEventListener('abort',stop,{once:true})
   try {
     const init=await rpc.call('initialize',{clientInfo:{name:'oncue',title:'OnCue',version:'1.0.0'},capabilities:{experimentalApi:true}})
-    if(init.userAgent!==undefined&&z.string().parse(init.userAgent).split(' ')[0]!=='oncue/'+run.client.version)
+    // 与本机探针一致，按握手首段核对检测版本，预发布后缀也必须完整匹配。
+    if(!run.client.version||z.string().parse(init.userAgent).split(/\s/,1)[0]!=='oncue/'+run.client.version)
       throw channelError(false,'protocol')
     rpc.send({method:'initialized'})
     const config:Payload={}
@@ -300,10 +309,8 @@ async function codexTurn(run:AgentRun) {
       await rpc.call('turn/start',{threadId:session,input:input(run.prompt),approvalPolicy,approvalsReviewer:'user',
         sandboxPolicy:edit?{type:'workspaceWrite',writableRoots:[run.cwd],networkAccess:false}:
           {type:'readOnly',networkAccess:false}},result=>{
-        const openedTurn=record.parse(result.turn)
-        const id=key.parse(openedTurn.id)
-        if(priorTurns.has(id)||openedTurn.threadId!==undefined&&openedTurn.threadId!==session||
-          openedTurn.status!==undefined&&openedTurn.status!=='inProgress'||turn&&turn!==id)throw Error('Codex 回合不匹配。')
+        const {id,status}=openingTurn(result)
+        if(priorTurns.has(id)||status!==undefined&&status!=='inProgress'||turn&&turn!==id)throw Error('Codex 回合不匹配。')
         turn=id
         started=true
         rpc.progress()
