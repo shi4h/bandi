@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict'
-import {mkdirSync,existsSync,realpathSync,writeFileSync} from 'node:fs'
+import {once} from 'node:events'
+import {copyFileSync,mkdirSync,existsSync,readFileSync,realpathSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
 import {setTimeout as wait} from 'node:timers/promises'
 import {DatabaseSync} from 'node:sqlite'
 import {application} from './live-build.mjs'
-import {liveMode,macElectron,nativeEnvironment,userProfile} from './live-runtime.mjs'
+import {developmentWorkspace,liveMode,macElectron,nativeEnvironment,userProfile} from './live-runtime.mjs'
 import {createTestDirectory} from './test-directory.mjs'
 import {button} from './home-check.mjs'
+import {interruptService} from './smoke-service.mjs'
 
 assert.equal(process.platform,'darwin')
+const checkFailure=process.argv[2]==='--check-failure'
 const args=['--workbench']
 for(const arch of ['x64','arm64'])assert.deepEqual(liveMode(args,'darwin',arch),
   {mode:'--workbench',workbench:true,verify:false})
@@ -32,22 +35,27 @@ try {
   Object.assign(process.env,env,{HOME:home,CFFIXED_USER_HOME:home,BANDI_DISABLE_CLI:'1'})
   assert.equal(homedir(),home)
   const {_electron}=await import('playwright')
-  const {workbench,verify}=liveMode(args)
+  const {mode,workbench,verify}=liveMode(args)
+  const daily=userProfile(true)
+  assert.equal(daily,join(home,'Library/Application Support/Bandi-Workbench-Fiction-v1'))
+  const run=join(root,'trial')
+  mkdirSync(run)
+  const executablePath=macElectron(run),isolated=nativeEnvironment(run)
+  assert.ok(!('BANDI_DISABLE_CLI' in isolated))
+  let checkDaily
   for(let round=0;round<3;round++) {
-    const run=join(root,'run-'+round),folder=join(run,'app')
-    mkdirSync(run)
-    const executablePath=macElectron(run),profile=userProfile(workbench)
-    assert.equal(profile,join(home,'Library/Application Support/Bandi-Workbench-Fiction-v1'))
-    await application(folder,profile,workbench,verify)
-    const isolated=nativeEnvironment(run)
-    assert.equal(isolated.BANDI_DISABLE_CLI,'1')
+    const folder=join(run,'app-'+round)
+    const {profile,offline}=developmentWorkspace(run,mode)
+    assert.ok(offline&&profile===join(run,'Library/Application Support/Bandi-Offline'))
+    await application(folder,profile,workbench,verify,offline)
     const ui=await _electron.launch({executablePath,args:['--user-data-dir='+profile,folder],cwd:run,env:isolated,timeout:15000})
     const child=ui.process()
     let service
     try {
       service=await exercise(ui,{profile,folder,first:round===0})
-    } finally {
-      if(child.exitCode===null)await ui.close()
+    } catch(error) {
+      await closeFailedWindow(ui,child,{executablePath,profile,folder})
+      throw error
     }
     assert.equal(child.exitCode,0)
     // 只用信号 0 查询本次服务是否退出，不向其他进程发送终止信号。
@@ -60,9 +68,51 @@ try {
     }
     assert.throws(()=>process.kill(service,0),{code:'ESRCH'})
     checkRecords(profile)
+    if(!checkDaily)checkDaily=seedDaily(profile,daily)
+    else checkDaily()
     console.log('Mac 工作台实窗通过',round+1,'项目 1，草稿 2，尝试 0，任务 0')
   }
 } finally {cleanup()}
+
+/** 只处理本次 Playwright 启动的 Electron 子进程。主线程被系统弹框阻塞时也要限时收尾。 */
+async function closeFailedWindow(ui,child,{executablePath,profile,folder}) {
+  const exited=()=>child.exitCode!==null||child.signalCode!==null
+  if(exited())return
+  assert.ok(child.spawnfile===executablePath&&child.spawnargs.at(-1)===folder&&
+    child.spawnargs.at(-2)==='--user-data-dir='+profile,'测试进程归属异常')
+  const close=async()=>{
+    await ui.evaluate(({app,dialog},{profile,folder,pid})=>{
+      if(process.pid!==pid||app.getPath('userData')!==profile||app.getPath('sessionData')!==profile||app.getAppPath()!==folder)
+        throw Error('退出窗口归属错误')
+      dialog.showMessageBoxSync=(_owner,options)=>Number(options.title==='关闭工作空间')
+    },{profile,folder,pid:child.pid})
+    await ui.close()
+  }
+  try {
+    await Promise.race([close(),wait(6000,undefined,{ref:false})])
+  } finally {
+    if(!exited()) {
+      const stopped=once(child,'exit',{signal:AbortSignal.timeout(2000)})
+      child.kill('SIGKILL')
+      await stopped
+    }
+  }
+}
+
+/** 在独立合成日常库放入已选引擎和到期计划。体验重扫、重开后核对原库及偏好。 */
+function seedDaily(profile,daily) {
+  const names=['bandi-p2.sqlite','local-projects-v1.sqlite','personal-engine.json']
+  const files=names.map(name=>join(daily,name))
+  for(const name of names.slice(0,2))copyFileSync(join(profile,name),join(daily,name))
+  writeFileSync(files[2],JSON.stringify({choice:'Codex'}),{flag:'wx'})
+  const db=new DatabaseSync(files[1])
+  try {
+    const policy={permission:'ask',memory:'',review:false,test:false,fixes:1,interval:'hourly',schedule:'虚构检查',skill:'',mcp:false}
+    assert.equal(db.prepare('INSERT INTO options(project,settings,due) SELECT chat,?,1 FROM folders').run(JSON.stringify(policy)).changes,1)
+  } finally {db.close()}
+  const before=files.map(file=>readFileSync(file))
+  return ()=>assert.ok(files.every((file,i)=>readFileSync(file).equals(before[i])),'体验改写了日常库或偏好')
+}
 
 /** 仅代选新建的虚构目录，项目关联、客户端状态、草稿和主题均由原窗口处理。 */
 async function exercise(ui,{profile,folder,first}) {
@@ -89,6 +139,8 @@ async function exercise(ui,{profile,folder,first}) {
   await button(page,'设置').click()
   await page.locator('.engineRow').filter({hasText:'未检测到'}).nth(2).waitFor()
   assert.equal(await page.locator('.engineRow button:disabled').count(),3)
+  const scan=await page.evaluate(()=>window.bandi.tools('scan'))
+  assert.ok(!scan.choice&&!Object.keys(scan.versions).length)
   await button(page,'关闭设置').click()
 
   async function checkDraft(body) {
@@ -111,6 +163,11 @@ async function exercise(ui,{profile,folder,first}) {
   else await button(page,'晨岚示例').click()
   await page.locator('.localProject .active').getByText('晨岚示例').waitFor()
   await checkDraft(projectDraft)
+  if(checkFailure) {
+    await interruptService(ui,profile)
+    await button(page,'重新连接').waitFor()
+    throw Error('模拟服务失联后的实窗断言失败')
+  }
   await Promise.all([ui.waitForEvent('close',{timeout:10000}),button(page,'退出应用').click()])
   return service
 }

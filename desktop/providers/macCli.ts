@@ -15,6 +15,7 @@ import type {QuestionDriver} from './questions'
 import {askCli,type Client} from './cliSession'
 
 const commands={Codex:'codex',Antigravity:'agy',Gemini:'gemini'}
+declare const __MAC_OFFLINE__:boolean
 
 /** 返回入口 file（string）及其实际目标的身份串。替换链接或程序后要求重新检测。 */
 function identity(file:string) {
@@ -29,7 +30,7 @@ function identity(file:string) {
 function discoverMac(home:string) {
   if(nativeWindows)throw Error('CLIENT')
   const clients=new Map<CliEngine,Client>()
-  if(process.env.BANDI_DISABLE_CLI==='1')return clients
+  if(typeof __MAC_OFFLINE__==='boolean'&&__MAC_OFFLINE__)return clients
   const bins=macBins(home)
   for(const engine of cliEngines) {
     for(const dir of bins) {

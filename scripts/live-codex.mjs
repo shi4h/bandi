@@ -4,7 +4,7 @@ import {existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmS
 import {tmpdir} from 'node:os'
 import {join,relative} from 'node:path'
 import {application} from './live-build.mjs'
-import {liveMode,macElectron,nativeEnvironment,runtime,userProfile} from './live-runtime.mjs'
+import {developmentWorkspace,liveMode,macElectron,nativeEnvironment,runtime} from './live-runtime.mjs'
 
 const mac=process.platform==='darwin'
 
@@ -46,19 +46,21 @@ async function launch(args) {
   const created=lstatSync(root,{bigint:true})
   try {
     const electron=mac&&!verify?macElectron(root):(await import('electron')).default
-    const folder=join(root,'app'),profile=verify?join(root,'profile'):userProfile(workbench)
+    const folder=join(root,'app')
+    const {profile,offline}=verify?{profile:join(root,'profile'),offline:false}:developmentWorkspace(root,mode)
     if (verify) mkdirSync(profile)
-    await application(folder,profile,workbench,verify)
+    await application(folder,profile,workbench,verify,offline)
     // Electron 只得到程序位置和独立环境。运行目录与原生客户端的配置、历史和安装包分开。
     const env=verify?{SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:root,TEMP:root,TMP:root,TMPDIR:root,
       USERPROFILE:root,HOME:root,APPDATA:root,LOCALAPPDATA:root,BANDI_CODEX_RUNTIME:runtime()}:nativeEnvironment(root)
     if (verify) return await measure({root,folder,profile,workbench,env:{...env,BANDI_CODEX_MEASURE:'1'}},mode)
-    console.log('正在启动本机多引擎工作台。请在设置中确认客户端和分工，仅使用虚构资料，可能计费。')
+    console.log(offline?'离线体验使用独立临时库，已关闭客户端发现，退出后清除本次项目关联、草稿及设置。':
+      '正在启动本机多引擎工作台。请在设置中确认客户端和分工，仅使用虚构资料，可能计费。')
     const child=spawn(electron,['--user-data-dir='+profile,folder],{cwd:root,env,stdio:'ignore'})
     const [code]=await once(child,'exit')
     if (code!==0) throw Error('EXIT')
   } finally {
-    // Mac 仅回收此次手动包。工作台和个人专用库均位于包外，验收保留各批证据。
+    // Mac 回收此次开发包和随包创建的体验库。日常专库位于包外，验收保留各批证据。
     if (mac&&!verify) {
       const current=lstatSync(root,{bigint:true})
       if (current.dev!==created.dev||current.ino!==created.ino||realpathSync.native(root)!==root) throw Error('PROFILE')
@@ -72,6 +74,8 @@ catch (error) {
   const messages=new Map([
     ['UNSUPPORTED','当前平台或启动参数不受支持。Intel Mac 仅支持 npm run live:workbench。'],
     ['TRANSLATED','请使用与 Apple 芯片匹配的原生 arm64 Node 和 Electron 启动工作台。'],
+    ['EXPLICIT_WORKBENCH','离线体验请显式运行 BANDI_DISABLE_CLI=1 npm run live:workbench。'],
+    ['ELECTRON_MISSING','缺少 Electron 的 path.txt 或本地程序。请在项目根目录手动运行 pnpm exec install-electron，可能需要联网下载。'],
     ['ELECTRON','本项目 Electron 不可用或版本、架构不匹配，请核对已安装的 '+process.arch+' 运行时。'],
     ['PROFILE','无法核实工作台数据目录或临时目录，请检查目录和文件身份。']
   ])

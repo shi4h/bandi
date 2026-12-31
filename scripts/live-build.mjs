@@ -8,9 +8,10 @@ export function windowsWorkbench() {
   return {__WORKBENCH__:'"questions"',__QUEUE_TRIAL__:'true',__CLI_SETTINGS__:'true',__NATIVE_WINDOWS_CLI__:'true'}
 }
 
-/** 在 folder（string）构建应用，返回 Promise<void>。workbench（boolean）启用组织，profile（string）省略时由应用绑定。verify（boolean）固定原中转验收入口。 */
-export async function application(folder,profile,workbench,verify=false) {
+/** 在 folder 构建应用，省略 profile 时由安装件绑定。verify 固定原中转验收，offline 只供 Mac 临时体验库。 */
+export async function application(folder,profile,workbench,verify=false,offline=false) {
   const packaged=profile===undefined
+  if(offline&&(packaged||verify||!workbench||process.platform!=='darwin'))throw Error('PROFILE')
   if(packaged&&(!workbench||process.platform!=='darwin'))throw Error('PROFILE')
   mkdirSync(folder)
   // Mac 包使用 OnCue 的标识。Windows 的用户区仍由原应用名决定，不迁移或覆盖历史。
@@ -31,6 +32,7 @@ export async function application(folder,profile,workbench,verify=false) {
   if(tools&&process.platform==='win32')Object.assign(define,windowsWorkbench())
   if(tools&&process.platform==='darwin'&&!packaged)execFileSync('/usr/bin/sips',['-s','format','png','-z','512','512','src/logo.svg','--out',join(folder,'oncue.png')])
   if(tools)define.__CLI_SETTINGS__='true'
+  if(tools&&process.platform==='darwin')define.__MAC_OFFLINE__=String(offline)
   const inject=packaged?['scripts/mac-entry.mjs']:[]
   const options={bundle:true,platform:'node',target:'node24',outdir:folder,outExtension:{'.js':'.cjs'},
     define,external:['electron','node-pty'],logLevel:'silent'}

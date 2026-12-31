@@ -18,9 +18,12 @@
 
 ## Mac 工作台
 
-Intel 和 Apple 芯片 Mac 均可从普通终端进入项目根目录，运行 `npm run live:workbench` 构建并打开 OnCue 开发工作台。使用本机架构的 Node.js（建议 24 或 26）、npm 和项目锁定的同架构 Electron。首次准备依赖用 pnpm 10.33.0 执行 `pnpm install --frozen-lockfile`。Mac 上的 `npm start` 打开个人预览。
+Intel 和 Apple 芯片 Mac 均可从普通终端进入项目根目录，使用本机架构的 Node.js（建议 24 或 26）、npm 和同架构 Electron。已有依赖可直接启动。新检出先用 pnpm 10.33.0 执行 `pnpm install --frozen-lockfile`。若提示缺少 Electron 的 `path.txt` 或本地程序，手动运行 `pnpm exec install-electron`（等价于 `node node_modules/electron/install.js`），可能需要联网下载 45.8.2 运行时。
 
-没有可用客户端时可添加本地项目、切换主题、保存草稿。点左下角「退出应用」，按提示核对未完成工作，等终端返回。再次运行同一命令会打开原工作台目录 `~/Library/Application Support/Bandi-Workbench-Fiction-v1`。以下发送与执行操作需要已登录的客户端，可能计费。Windows 原生执行队列、交付验收和手动终端仅在 Windows 提供。
+- **首次离线体验**　`BANDI_DISABLE_CLI=1 npm run live:workbench` 每次新建独立临时库，关闭客户端发现，可用虚构目录试加项目、切换主题和编辑草稿。正常退出后清除本次关联、设置和草稿。此开关仅用于 Mac 开发工作台，正式包忽略它。
+- **日常开发**　`npm run live:workbench` 打开 `~/Library/Application Support/Bandi-Workbench-Fiction-v1`，保留项目、会话、主题和草稿。启动会探测本机客户端，已有的到期计划可自动执行并产生费用。缺少客户端时仍可保存草稿，到期检查可能记为失败。
+
+点左下角「退出应用」，按提示核对未完成工作，等终端返回。Mac 上的 `npm start` 打开个人预览。Windows 原生执行队列、交付验收和手动终端仅在 Windows 提供。以下发送与执行操作需要已登录的客户端，可能计费。
 
 1. 在右上角「设置」检查 Codex、Gemini 或 Antigravity，选择已登录的本机客户端。检测只读取版本。模型、账号和计费沿用各 CLI 的配置。
 2. 主会话直接与 OnCue 总管聊天，空项目列表也可使用。把 `~/gptPro/demo 看一下这个项目` 中的路径换成自己的文件夹，回车后自动关联目录并执行。路径含空格时使用双引号，也可用「本地项目 → 添加项目」。Enter 发送，Option / Alt + Enter 换行。展开操作查看实际命令、输出和文件差异。

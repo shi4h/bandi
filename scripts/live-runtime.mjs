@@ -21,9 +21,12 @@ export function macElectron(root) {
   try {
     const require=createRequire(import.meta.url)
     const installed=dirname(require.resolve('electron'))
-    const binary=readFileSync(join(installed,'path.txt'),'utf8').trim()
+    const marker=join(installed,'path.txt')
+    if(!existsSync(marker))throw Error('ELECTRON_MISSING')
+    const binary=readFileSync(marker,'utf8').trim()
     if(binary!=='Electron.app/Contents/MacOS/Electron')throw Error()
     const file=join(installed,'dist',binary)
+    if(!existsSync(file))throw Error('ELECTRON_MISSING')
     const options={cwd:root,env:nativeEnvironment(root),encoding:'utf8',timeout:5000,killSignal:'SIGKILL',
       maxBuffer:4096,stdio:['ignore','pipe','ignore']}
     if(process.arch==='x64'&&execFileSync('/usr/sbin/sysctl',['-in','sysctl.proc_translated'],options).trim()==='1')
@@ -33,7 +36,7 @@ export function macElectron(root) {
     if(actual.trim()!=='darwin '+process.arch+' '+require('../package.json').devDependencies.electron)throw Error()
     return file
   } catch(error) {
-    if(error.message==='TRANSLATED')throw error
+    if(error.message==='TRANSLATED'||error.message==='ELECTRON_MISSING')throw error
     throw Error('ELECTRON')
   }
 }
@@ -63,15 +66,22 @@ print(json.dumps(dict(home=str(Path.home()),python=sys.executable,cli=str(questi
 export function nativeEnvironment(root,source=process.env) {
   const env={TEMP:root,TMP:root,TMPDIR:root}
   // Mac 仍从工作台身份核准主目录。Windows 检测器只查固定的 npm、NVM 与本机安装根，不按文件名启动脚本。
-  if(mac){
-    // 离线实窗只允许关闭发现。绝不透传客户端位置、账号或启动参数。
-    if(source.BANDI_DISABLE_CLI==='1')env.BANDI_DISABLE_CLI='1'
-    return {...env,PATH:root,HOME:root,USERPROFILE:root,APPDATA:root,LOCALAPPDATA:root}
-  }
+  if(mac)return {...env,PATH:root,HOME:root,USERPROFILE:root,APPDATA:root,LOCALAPPDATA:root}
   for(const name of ['SystemRoot','WINDIR','USERPROFILE','APPDATA','LOCALAPPDATA','PATH','NVM_HOME','NVM_SYMLINK','ProgramFiles']) {
     if(source[name])env[name]=source[name]
   }
   return env
+}
+
+/** 体验只用本次启动器新建的 root。先选择数据区再启动服务，避免加载旧计划和引擎偏好。 */
+export function developmentWorkspace(root,mode) {
+  if(!mac||process.env.BANDI_DISABLE_CLI!=='1')return {profile:userProfile(true),offline:false}
+  if(mode!=='--workbench')throw Error('EXPLICIT_WORKBENCH')
+  // 与 Mac 工作台相同的三层结构，项目路径中的 ~ 也只指向临时主目录。
+  const base=join(root,'Library','Application Support')
+  mkdirSync(base,{recursive:true,mode:0o700})
+  const profile=checkedProfile({profile:join(base,'Bandi-Offline'),scope:'bandi-offline-1',workbench:true,create:true})
+  return {profile,offline:true}
 }
 
 /** 按 workbench（boolean）返回工作台或个人专用目录（string）。首次创建标志，重开检查数据库和辅助文件，异常时拒绝启动。 */
