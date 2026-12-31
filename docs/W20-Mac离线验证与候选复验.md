@@ -229,6 +229,11 @@ Apple 芯片 Mac 在仓库根目录运行 `npm run pack:mac`，双击末行路�
 - 隔离 Electron 实窗使用环回响应和 ACP 模拟端验证排队、加急、暂停后重启再恢复、取消与重试、返修后复测复审、任务筛选及看板，以及 Git 工作树并行。系统通知调用返回 `UNErrorDomain 1`，实测后台 Dock 角标为 1、回到窗口后清零并在任务中心提示通知权限。通知横幅需在 macOS 授权后复验。
 - `npm run build`、`git diff --check` 通过。`npm test` 610 通过、83 跳过、0 失败。`node scripts/w20-offline.mjs` 137 项通过。
 
+### Intel Mac 原生开发工作台启动边界（2026-12-31）
+
+- 源码对照：复用 `base@b14f9ab` 的 `scripts/live-runtime.mjs` 原生架构、Electron 版本和库文件身份检查。沿用上文 One 实例隔离与 [ADR 0012](adr/0012-个人可信电脑与引擎准入.md) 的客户端准入。Intel 仅开放 `npm run live:workbench`，沿用 OnCue 本机引擎和队列，跳过限 ARM64 的 Python 中转定位。新建 `~/Library/Application Support/OnCue-Workbench-v1`，标记为 `oncue-workbench-1`，主库、项目旁库和引擎偏好均在此目录持久化。
+- 本机 Intel x64、Node 26.15.1。临时 HOME 和 Electron 替身下 `node --test scripts/mac-workbench-test.mjs` 6/6，通过显式入口、额外参数拒绝、错架构、错版、缺件、合成 SQLite 重开及链接拒绝核对。`tsc --noEmit` 通过。临时副本离线构建并运行 `npm run live:workbench`，替身核对四项构建产物和用户目录参数，退出 0。实窗重启、真实 Codex 问答另验。
+
 ## 六个重点场景的证据
 
 | 场景 | 复用的检查 | 本轮新增操作和实际观察 | 交给 Windows 补验 |

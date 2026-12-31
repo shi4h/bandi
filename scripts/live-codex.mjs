@@ -1,13 +1,34 @@
-import {spawn} from 'node:child_process'
+import {execFileSync,spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync} from 'node:fs'
+import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
-import {join,relative} from 'node:path'
+import {dirname,join,relative} from 'node:path'
 import {application} from './live-build.mjs'
-import electron from 'electron'
-import {runtime,userProfile} from './live-runtime.mjs'
+import {intelProfile,runtime,userProfile} from './live-runtime.mjs'
 
 const mac=process.platform==='darwin'
+
+// 沿用 base 的原生核验。直接定位本地安装件，缺件时不加载 Electron 的自动下载入口。
+function intelElectron(root,env) {
+  const options={cwd:root,env,encoding:'utf8',timeout:5000,killSignal:'SIGKILL',
+    maxBuffer:4096,stdio:['ignore','pipe','ignore']}
+  if(execFileSync('/usr/sbin/sysctl',['-in','sysctl.proc_translated'],options).trim()==='1')throw Error('TRANSLATED')
+  try {
+    const require=createRequire(import.meta.url)
+    const installed=dirname(require.resolve('electron'))
+    const binary=readFileSync(join(installed,'path.txt'),'utf8').trim()
+    if(binary!=='Electron.app/Contents/MacOS/Electron')throw Error('ELECTRON')
+    const file=join(installed,'dist',binary)
+    const actual=execFileSync(file,['-p',"[process.platform,process.arch,process.versions.electron].join(' ')"],
+      {...options,env:{...env,ELECTRON_RUN_AS_NODE:'1'}})
+    if(actual.trim()!=='darwin x64 '+require('../package.json').devDependencies.electron)throw Error('ELECTRON')
+    return file
+  } catch (error) {
+    if(error.code==='ENOENT'||error.code==='MODULE_NOT_FOUND')throw Error('ELECTRON_MISSING')
+    throw Error('ELECTRON')
+  }
+}
 
 /** 只读本次临时验收计数，未经调用的阶段没有记录。用户入口不写此文件。 */
 function meters(profile) {
@@ -50,19 +71,23 @@ async function launch(args) {
     process.exitCode=code??1
     return
   }
-  const supported=process.platform==='win32'||(mac&&process.arch==='arm64')
+  const intelWorkbench=mac&&process.arch==='x64'&&mode==='--workbench'
+  const supported=process.platform==='win32'||(mac&&process.arch==='arm64')||intelWorkbench
   const workbench=mac&&(mode==='--workbench'||mode==='--verify-workbench')
   const verify=['--verify','--stop','--long'].includes(mode)||mac&&mode==='--verify-workbench'
   if (!supported||args.length>1||(args.length&&!verify&&!workbench)) throw Error('UNSUPPORTED')
   const root=realpathSync.native(mkdtempSync(join(tmpdir(),'bandi-live-')))
   const created=lstatSync(root,{bigint:true})
   try {
-    const folder=join(root,'app'),profile=verify?join(root,'profile'):userProfile(workbench)
+    const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:root,TEMP:root,TMP:root,TMPDIR:root,
+      USERPROFILE:root,HOME:root,APPDATA:root,LOCALAPPDATA:root}
+    const electron=intelWorkbench?intelElectron(root,env):(await import('electron')).default
+    const folder=join(root,'app')
+    const profile=verify?join(root,'profile'):intelWorkbench?intelProfile():userProfile(workbench)
     if (verify) mkdirSync(profile)
     await application(folder,profile,workbench,verify)
-    // Electron 只得到程序位置和独立环境。运行目录与原生客户端的配置、历史和安装包分开。
-    const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,PATH:root,TEMP:root,TMP:root,TMPDIR:root,
-      USERPROFILE:root,HOME:root,APPDATA:root,LOCALAPPDATA:root,BANDI_CODEX_RUNTIME:runtime()}
+    // Intel 使用工作台本机客户端，旧中转定位器只支持 Apple 芯片的 npm 安装布局。
+    if(!intelWorkbench)env.BANDI_CODEX_RUNTIME=runtime()
     if (verify) return await measure({root,folder,profile,workbench,env:{...env,BANDI_CODEX_MEASURE:'1'}},mode)
     if (workbench) console.log('OnCue 工作台已启动。项目智能体使用本机客户端的登录与模型配置，可能计费。')
     else console.log('仅限虚构资料。点击“验证第三方 Codex”会外发四题，可能计费。')
@@ -80,7 +105,12 @@ async function launch(args) {
 }
 
 try {await launch(process.argv.slice(2))}
-catch {
-  console.error('未完成本轮单窗问答，请核对本机构建和客户端。未自动重试。')
+catch (error) {
+  if(mac&&process.arch==='x64'&&error.message==='UNSUPPORTED')console.error('Intel Mac 仅支持 npm run live:workbench。')
+  else if(error.message==='TRANSLATED')console.error('请使用 Apple 芯片原生的 arm64 Node 和 Electron。')
+  else if(error.message==='ELECTRON_MISSING')console.error('缺少本地 Electron 安装件，请先补齐项目依赖。')
+  else if(error.message==='ELECTRON')console.error('请核对本地 Electron 版本与 Intel Mac 架构。')
+  else if(mac&&process.arch==='x64')console.error('Intel Mac 工作台启动失败，请核对专用目录和本机构建。')
+  else console.error('未完成本轮单窗问答，请核对本机构建和客户端。未自动重试。')
   process.exitCode=1
 }

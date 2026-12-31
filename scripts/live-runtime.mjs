@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process'
-import {existsSync,lstatSync,mkdirSync,readFileSync,realpathSync,writeFileSync} from 'node:fs'
+import {lstatSync,mkdirSync,readFileSync,realpathSync,writeFileSync} from 'node:fs'
 import {homedir} from 'node:os'
 import {dirname,join,relative,resolve} from 'node:path'
 
@@ -26,21 +26,31 @@ print(json.dumps(dict(home=str(Path.home()),python=sys.executable,cli=str(questi
   return ''
 }
 
-/** 按 workbench（boolean）返回工作台或个人专用目录（string）。首次创建标志，重开检查数据库和辅助文件，异常时拒绝启动。 */
+/** 仅显式 Intel 开发工作台使用。与旧库同层，供本机客户端从目录层级核实用户主目录。 */
+export function intelProfile() {
+  return checkedProfile('OnCue-Workbench-v1','oncue-workbench-1',['bandi-p2.sqlite','local-projects-v1.sqlite'],['personal-engine.json'])
+}
+
 export function userProfile(workbench) {
+  return workbench?checkedProfile('Bandi-Workbench-Fiction-v1','bandi-workbench-fiction-1',['bandi-p2.sqlite']):
+    checkedProfile('Bandi-Codex-Fiction-v1','bandi-codex-fiction-1',['bandi-p1.sqlite'])
+}
+
+/** 首次创建标志，重开检查数据库和辅助文件，异常时拒绝启动。 */
+function checkedProfile(name,scope,databases,settings=[]) {
   const base=mac?join(homedir(),'Library','Application Support'):process.env.LOCALAPPDATA
   if (mac&&relative(base,realpathSync.native(base))) throw Error('PROFILE')
-  const profile=join(base,workbench?'Bandi-Workbench-Fiction-v1':'Bandi-Codex-Fiction-v1')
-  const scope=workbench?'bandi-workbench-fiction-1':'bandi-codex-fiction-1'
-  const db=workbench?'bandi-p2.sqlite':'bandi-p1.sqlite'
+  const profile=join(base,name)
   const marker=join(profile,'fiction.scope')
-  if (!existsSync(profile)) {
+  if (!lstatSync(profile,{throwIfNoEntry:false})) {
     mkdirSync(profile,{mode:0o700})
     writeFileSync(marker,scope,{flag:'wx'})
   }
   // 仅验目录标记会漏掉被单独替换成链接的库。服务启动可能收紧未结束尝试，必须在打开 SQLite 前拒绝。
   if (!lstatSync(profile).isDirectory()||relative(profile,realpathSync.native(profile))) throw Error('PROFILE')
-  for (const file of [marker,...['','-wal','-shm','-journal'].map(suffix=>join(profile,db+suffix))]) {
+  const files=databases.flatMap(db=>['','-wal','-shm','-journal'].map(suffix=>db+suffix))
+  for (const name of ['fiction.scope',...files,...settings]) {
+    const file=join(profile,name)
     const info=lstatSync(file,{throwIfNoEntry:false})
     if (info&&(!info.isFile()||info.nlink!==1||relative(file,realpathSync.native(file)))) throw Error('PROFILE')
   }
