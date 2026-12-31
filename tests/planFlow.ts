@@ -392,6 +392,32 @@ test('A01 移除后重加同一目录，旧选择和未派发的卡片均失效'
   assert.equal(calls.length,1)
 })
 
+test('B02 归属判断失联保留主会话原尝试和草稿，重开后禁止再投递',async t=>{
+  let routes=0
+  const {submit,send,idle,restart,records}=fixture(t,async run=>{
+    if(!run.manager)return run.text('项目原回报')
+    routes++
+    throw Object.assign(Error('离线样本'),{code:'OUTCOME_UNKNOWN',reason:'pipe'})
+  })
+  await submit('新任务：查看入口',{plan:undefined,infer:false,permission:'read'})
+  await idle()
+  const route=()=>submit('核对效果',{plan:undefined,permission:'read'})
+  assert.match((await route()).error!,/待核实/)
+  const list=()=>send({kind:'list'}).view!
+  assert.equal(list().running,1)
+  const pending=list().jobs.at(-1)!
+  assert.ok(pending.manager&&pending.attempt)
+  assert.equal(pending.state,'interrupted')
+  assert.equal(pending.finished,undefined)
+  assert.equal(send({kind:'trace',job:pending.id}).traces![0].stage,'任务归属判断')
+  assert.equal(records.locate().draft.body,'核对效果')
+  await restart()
+  assert.match((await route()).error!,/待核实/)
+  assert.equal(list().running,1)
+  assert.equal(list().jobs.at(-1)!.attempt,pending.attempt)
+  assert.equal(routes,1)
+})
+
 test('A01 执行项目不授权总管，归属判断和回落均只接收本条原话',async t=>{
   const {submit,idle,calls,project}=fixture(t,async run=>{
     if(run.manager)return run.text('{"target":-1}')
@@ -524,7 +550,7 @@ test('分析失败展示原因，重试只恢复只读分析，已确认执行�
   let analyses=0,writers=0
   const {submit,row,send,idle,calls}=fixture(t,async run=>{
     if(run.prompt.includes('拟定需求方案'))return run.text(++analyses===1?'非法回复':JSON.stringify(content))
-    if(run.prompt.includes('本轮职责：主力开发')&&++writers===1)throw Error('模拟开发失败')
+    if(run.prompt.includes('本轮职责：主力开发')&&++writers===1)throw Object.assign(Error('模拟开发失败'),{code:'TURN_FAILED'})
     run.text('[PASS] 核对通过')
   })
   await submit('实现验证码')
@@ -739,7 +765,7 @@ test('只读审核工具受阻且无回答仅补审一次，补审不能直接�
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
     if(run.prompt.includes('你仅负责审核')) {
       assert.equal(run.permission,'read')
-      if(++reviews===1)throw Error('ACP 回合已结束，客户端没有返回回答。本阶段有工具操作未获许可。')
+      if(++reviews===1)throw Object.assign(Error('ACP 回合已结束，客户端没有返回回答。本阶段有工具操作未获许可。'),{code:'TURN_FAILED'})
       assert.match(run.prompt,/不调用工具/)
     }
     run.text('[PASS] 验证')
@@ -885,7 +911,7 @@ test('自动协调按上下文直接答复、派发只读审核或发起写入�
 test('交付状况查询走一次只读核查，排队故障修复在重试时复核原话',async t=>{
   let attempts=0
   const {submit,row,idle,calls,send}=fixture(t,async run=>{
-    if(run.prompt.includes('这是一项故障修复')&&!attempts++)throw Error('执行失败')
+    if(run.prompt.includes('这是一项故障修复')&&!attempts++)throw Object.assign(Error('执行失败'),{code:'TURN_FAILED'})
     run.text('[PASS] 核对完毕')
   })
   await submit('推送成功没有')
@@ -1323,7 +1349,7 @@ test('项目负责人只读交接简报，确认一次后复用原安排和真�
 test('项目负责人转审核失败后重试仍由审核只读处理',async t=>{
   const {submit,send,calls,idle,restart,row}=fixture(t,async run=>{
     if(run.prompt.includes('只派发必要职责'))return run.text('ONCUE_ROLE=review')
-    if(calls.length===2)throw Error('审核失败')
+    if(calls.length===2)throw Object.assign(Error('审核失败'),{code:'TURN_FAILED'})
     run.text('[PASS] 已核对')
   })
   await submit('风险在哪')
@@ -1601,11 +1627,11 @@ test('B02 并行子仓同时失联，重开保留两个占用，联测不启动'
   await restart()
   assert.equal(send({kind:'list'}).view!.running,2)
   assert.equal(row().flow?.at(-1)?.status,'blocked')
-  const check={kind:'confirmStopped',project:row().project,job:row().id,attempt:row().attempt!} as const
-  assert.ok(send(check).accepted)
-  assert.equal(send({kind:'list'}).view!.running,0)
+  const check={kind:'confirmStopped',project:row().project,job:row().id,attempt:row().attempt!,review:'0'.repeat(64)} as const
+  assert.ok(send(check).error)
+  assert.equal(send({kind:'list'}).view!.running,2)
   assert.equal(row().flow?.at(-1)?.status,'blocked')
-  assert.equal(row().state,'stopped')
+  assert.equal(row().state,'interrupted')
   assert.equal(calls,2)
 })
 
@@ -1622,7 +1648,7 @@ for(const mode of ['并行','顺序','上游失败','暂停重启'])test('V12 P0
       else await new Promise(resolve=>setTimeout(resolve,80))
       active--
       if(run.signal.aborted)throw Object.assign(Error('子仓原回合已核停'),{code:'TURN_STOPPED'})
-      if(mode==='上游失败'&&!front)throw Error('后端未完成')
+      if(mode==='上游失败'&&!front)throw Object.assign(Error('后端未完成'),{code:'TURN_FAILED'})
       writeFileSync(join(run.cwd,'login.ts'),'base\n模块实现\n')
       return run.text('模块完成')
     }
@@ -1664,7 +1690,7 @@ for(const changed of [false,true])test('V12 P09 重启后审核重试复用需�
   let tests=0,reviews=0
   const {dir,submit,send,row,idle,restart}=fixture(t,async run=>{
     if(run.prompt.includes('根据改动选择并运行相关测试'))tests++
-    if(run.prompt.includes('你仅负责审核')&&++reviews===1)throw Error('审核暂时失败')
+    if(run.prompt.includes('你仅负责审核')&&++reviews===1)throw Object.assign(Error('审核暂时失败'),{code:'TURN_FAILED'})
     run.text('[PASS] 登录验证码回归已通过')
   })
   const path=join(dir,'ayt')
@@ -1706,6 +1732,7 @@ test('V12 P09 相同故障无进展只返修一次，超长 PASS 不放行',asyn
 test('V12 P09 运行中的权限收紧立即中止原调用并撤下旧审批',async t=>{
   const {project,submit,send,row,idle,calls}=fixture(t,async run=>{
     await run.ask({title:'写入',detail:'本轮',options:['拒绝','允许一次']})
+    if(run.signal.aborted)throw Object.assign(Error('客户端已核停'),{code:'TURN_STOPPED'})
     run.text('已结束')
   })
   await submit('修复登录验证码加载失败')

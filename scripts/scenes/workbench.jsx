@@ -22,8 +22,9 @@ const jobs=tasks.map((task,i)=>({
   steps:[],approvals:[],state:'ended',created:1234+i,role:'主力开发',engine:'Codex',name:chats.find(chat=>chat.chatId===task.project).title
 }))
 const [first,last]=jobs
-if(scene==='unresolved') {
+if(scene==='unresolved'||scene==='closedProcess') {
   Object.assign(first,{origin:'home',attempt:'attempt0',state:'interrupted',replayable:true,hasTrace:true,phase:'结果待核实'})
+  if(scene==='closedProcess')first.stopReview={digest:'a'.repeat(64),calls:[{id:'lost',stage:'核对入口',closedAt:2500}]}
   Object.assign(tasks[0],{latest:first.id,status:'待核实'})
   Object.assign(last,{origin:'home',state:'stopped',replayable:true,phase:'已停止'})
   Object.assign(tasks[1],{latest:last.id,status:'已停止'})
@@ -306,7 +307,7 @@ function Workbench() {
       {id:'one',role:'项目负责人',stage:'项目负责人',engine:'Gemini',created:1000,finished:1100,prompt:'核实项目目标',reply:'ONCUE_ROLE=review',permission:'read'},
       {id:'two',role:'代码审核',stage:'代码审核',engine:'Codex',created:1200,finished:1300,prompt:'核查登录入口',reply:'已审核',permission:'read'}
     ]}
-    if(command.kind==='trace'&&scene==='unresolved')return {traces:[
+    if(command.kind==='trace'&&['unresolved','closedProcess'].includes(scene))return {traces:[
       {id:'lost',role:'主力开发',stage:'核对入口',engine:'Codex',created:1000,prompt:'检查入口',permission:'read'}
     ]}
     if(command.kind==='trace')return {traces:[
@@ -333,7 +334,7 @@ function Workbench() {
       pendingApprovals:scene==='notice'?3:undefined
     }}
     window.commands.push(command)
-    if(scene==='unresolved'&&command.kind==='confirmStopped')Object.assign(first,{state:'stopped',phase:'已人工核停'})
+    if(scene==='closedProcess'&&command.kind==='confirmStopped')Object.assign(first,{state:'stopped',phase:'已人工核停'})
     if(scene==='fileApproval'&&command.kind==='answer'&&command.approval==='edit') {
       first.approvals=[]
       if(command.value==='始终允许')window.fileGrants={[first.id]:command.approval}

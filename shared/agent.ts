@@ -41,7 +41,7 @@ export const agentCommand=z.discriminatedUnion('kind',[
     history:z.literal(true).optional(),query:z.string().trim().max(120).optional(),status:z.enum(['all','failed','running','ended']).optional()}),
   z.strictObject({kind:z.literal('finish'),project,taskId:job,latest:job,closed:z.boolean()}),
   z.strictObject({kind:z.literal('control'),job,action:z.enum(['pause','resume','retry','cancel','raise','normal'])}),
-  z.strictObject({kind:z.literal('confirmStopped'),project,job,attempt:z.uuid().nullable()}),
+  z.strictObject({kind:z.literal('confirmStopped'),project,job,attempt:z.uuid(),review:z.string().regex(/^[a-f0-9]{64}$/)}),
   z.strictObject({kind:z.literal('forget'),project}),
   z.strictObject({kind:z.literal('trace'),job}),
   z.strictObject({kind:z.literal('audit'),project,taskId:job,latest:job}),
@@ -96,6 +96,7 @@ export function historyText(text:string):string {
 }
 
 export type CallTrace={id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
+  attempt?:string;closedAt?:number;closeReason?:string;
   stage:string;permission:AgentPolicy['permission'];failed?:boolean;stopped?:boolean;truncated?:boolean;tokens?:number}
 export type Job={authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
   replies?:ReplySection[];elapsedMs?:number;runningSince?:number;hasTrace?:boolean;
@@ -111,6 +112,7 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   manager?:boolean;managerScoped?:boolean;sourceQuestion?:string;assignments?:Assignment[];source?:'user'|'assignment'|'schedule';
   engine:string;model:string;state:'queued'|'paused'|'cancelled'|'running'|'ended'|'failed'|'stopped'|'interrupted'|'attention';phase:string;
   priority?:boolean;finished?:number;replayable?:boolean;started?:boolean;resumed?:boolean;retryOf?:string;requestFingerprint?:string;attempt?:string;
+  lostCalls?:string[];stopReview?:{digest:string;calls:{id:string;stage:string;closedAt:number}[]};
   predecessor?:{id:string;state:Job['state'];confirmed:boolean};clarificationCount?:number;usedReference?:boolean;deliveryUnclear?:boolean;
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}

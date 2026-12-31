@@ -51,7 +51,7 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
       await manager.close()
       records.db.close()
     }
-    return {send,close,project,view,channel}
+    return {send,close,project,view,channel,records}
   }
   let host=open()
   t.after(async()=>{
@@ -69,10 +69,10 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
   const row=(id:string)=>list().jobs.find(job=>job.id===id)!
   const wait=(id:string,state:Job['state'])=>t.waitFor(()=>assert.equal(row(id)?.state,state),{timeout:4000})
   const start:AgentStart={kind:'start',project:host.project,role:'auto',engine:'',permission:'read',fresh:false,worktree:false,review:false,test:false}
-  function submit(project=start.project) {
+  function submit(project=start.project,options:Partial<AgentStart>={}) {
     const saved=host.channel.handle({...host.view(),op:'draft.save',body:'检查入口',engine})
     assert.equal(saved.error,undefined)
-    const request={...host.view(),op:'agent',command:{...start,project}}
+    const request={...host.view(),op:'agent',command:{...start,project,...options}}
     const reply=host.channel.handle(request)
     assert.ok(reply.agent?.accepted,reply.agent?.error??reply.error)
     assert.equal(reply.agent.target,request.requestId)
@@ -82,7 +82,14 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
     await t.waitFor(()=>assert.equal(peers[index]?.prompts.length,1),{timeout:4000})
     return peers[index]
   }
-  return {submit,submitted,reopen,send,list,row,wait,peers,project:host.project,
+  async function route() {
+    const saved=host.channel.handle({...host.view(),op:'draft.save',body:'核对效果',engine})
+    assert.equal(saved.error,undefined)
+    const result=await host.channel.receive({...host.view(),op:'agent',command:{...start,infer:true}})
+    return result.agent!
+  }
+  return {submit,submitted,reopen,send,list,row,wait,peers,project:host.project,route,
+    get db(){return host.records.db},
     replay:(request:ReturnType<typeof submit>)=>host.channel.handle(request)}
 }
 
@@ -97,8 +104,51 @@ test('B 集成 · 总管独立回合协议异常，重开后从主会话核实',
   assert.ok(current.manager)
   assert.equal(w.list().running,1)
   assert.equal(w.send({kind:'trace',job}).traces![0].finished,undefined)
-  assert.ok(w.send({kind:'confirmStopped',job,project:current.project,attempt:current.attempt!}).accepted)
+  assert.ok(current.stopReview)
+  assert.ok(w.send({kind:'confirmStopped',job,project:current.project,attempt:current.attempt!,review:current.stopReview.digest}).accepted)
   assert.equal(w.list().running,0)
+  assert.equal(w.peers.length,1)
+})
+
+test('B 集成 · 归属判断仅在失联后展示原记录，重开核停不重发',async t=>{
+  const w=workbench(t,'Codex')
+  const job=w.submit().requestId
+  const first=await w.submitted()
+  first.text()
+  first.end('completed')
+  await w.wait(job,'ended')
+  const response=w.route()
+  const port=await w.submitted(1)
+  const before=w.list().jobs.map(row=>row.id)
+  port.end('unexpected')
+  assert.match((await response).error!,/待核实/)
+  await w.reopen()
+  const pending=w.list().jobs.at(-1)!
+  assert.ok(pending.manager&&pending.stopReview)
+  assert.equal(pending.state,'interrupted')
+  assert.match((await w.route()).error!,/待核实/)
+  assert.ok(w.send({kind:'confirmStopped',project:pending.project,job:pending.id,attempt:pending.attempt!,review:pending.stopReview.digest}).accepted)
+  assert.equal(w.list().running,0)
+  assert.equal(w.peers.length,2)
+  assert.deepEqual(before,[job])
+})
+
+test('B 集成 · 旧核对快照不能确认新差异，原执行的退出记录缺失后拒绝释放',async t=>{
+  const w=workbench(t,'Codex')
+  const job=w.submit().requestId
+  const port=await w.submitted()
+  port.end('unexpected')
+  await w.wait(job,'interrupted')
+  const pending=w.row(job)
+  const confirm={kind:'confirmStopped',project:w.project,job,attempt:pending.attempt!,review:pending.stopReview!.digest} as const
+  w.db.prepare("UPDATE local_projects.jobs SET body=json_set(body,'$.diff','补充改动') WHERE id=?").run(job)
+  assert.ok(w.send(confirm).error)
+  const next=w.row(job).stopReview!
+  assert.notEqual(next.digest,confirm.review)
+  w.db.prepare("UPDATE local_projects.agent_traces SET body=json_set(body,'$.closedAt','无响应') WHERE job=?").run(job)
+  assert.equal(w.row(job).stopReview,undefined)
+  assert.ok(w.send({...confirm,review:next.digest}).error)
+  assert.equal(w.list().running,1)
   assert.equal(w.peers.length,1)
 })
 
@@ -123,6 +173,18 @@ for(const engine of ['Codex','Antigravity'] as const) {
     assert.equal(w.list().running,1)
     assert.equal(w.row(job).finished,undefined)
     assert.ok(w.send({kind:'control',job,action:'retry'}).error)
+    if(reason==='close') {
+      const pending=w.row(job)
+      assert.equal(pending.stopReview,undefined)
+      assert.ok(w.send({kind:'confirmStopped',project:w.project,job,attempt:pending.attempt!,review:'0'.repeat(64)}).error)
+      assert.equal(w.list().running,1)
+    } else {
+      const trace=w.send({kind:'trace',job}).traces![0]
+      assert.equal(trace.closeReason,'timeout')
+      assert.ok(trace.closedAt)
+      assert.equal(trace.finished,undefined)
+      assert.equal(w.row(job).stopReview?.calls[0].id,trace.id)
+    }
     assert.equal(w.peers.length,1)
   })
   test('B 集成 · '+engine+' 已发请求被拒绝，保留占用',async t=>{
@@ -173,10 +235,13 @@ for(const engine of ['Codex','Antigravity'] as const) {
       assert.deepEqual(w.list().busy,[w.project])
       assert.equal(w.peers.length,1)
     }
-    const confirm={kind:'confirmStopped',project:w.project,job,attempt} as const
+    const review=w.row(job).stopReview
+    assert.ok(review)
+    assert.deepEqual(review.calls.map(call=>call.id),w.send({kind:'trace',job}).traces!.map(trace=>trace.id))
+    const confirm={kind:'confirmStopped',project:w.project,job,attempt,review:review.digest} as const
     assert.ok(w.send({...confirm,project:randomUUID()}).error)
     assert.ok(w.send({...confirm,attempt:randomUUID()}).error)
-    assert.ok(w.send({...confirm,attempt:null}).error)
+    assert.ok(w.send({...confirm,review:'0'.repeat(64)}).error)
     assert.equal(w.list().running,1)
     const check=randomUUID()
     assert.ok(w.send(confirm,check).accepted)
@@ -215,6 +280,32 @@ for(const engine of ['Codex','Antigravity'] as const) {
     await w.wait(job,'failed')
     assert.equal(w.list().running,0)
     assert.ok(w.send({kind:'trace',job}).traces![0].failed)
+  })
+  test('B 集成 · '+engine+' 停止与成功回执相遇不能开放重试',async t=>{
+    const w=workbench(t,engine)
+    const job=w.submit().requestId
+    const port=await w.submitted()
+    port.text()
+    assert.ok(w.send({kind:'stop',job}).accepted)
+    port.end(completed)
+    await t.waitFor(()=>assert.equal(w.list().running,0))
+    assert.equal(w.row(job).state,'ended')
+    assert.ok(w.send({kind:'control',job,action:'retry'}).error)
+    assert.equal(w.peers.length,1)
+  })
+  test('B 集成 · '+engine+' 开发完成时请求停止，保留回执并阻止联测和整轮重放',async t=>{
+    const w=workbench(t,engine)
+    const job=w.submit(w.project,{permission:'ask',role:'development',test:true,review:true}).requestId
+    const port=await w.submitted()
+    port.text()
+    assert.ok(w.send({kind:'stop',job}).accepted)
+    port.end(completed)
+    await w.wait(job,'attention')
+    assert.match(w.row(job).error!,/阶段完成回执/)
+    assert.ok(w.send({kind:'trace',job}).traces![0].finished)
+    await w.reopen()
+    assert.ok(w.send({kind:'control',job,action:'retry'}).error)
+    assert.equal(w.peers.length,1)
   })
   test('B 集成 · '+engine+' 停止与明确失败相遇，以原号失败为准',async t=>{
     const w=workbench(t,engine)

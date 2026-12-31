@@ -208,7 +208,7 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
         </>}
       </div>
       {unresolved&&<p className="warm" role="alert">{pendingOutcome}</p>}
-      {job.state==='interrupted'&&<StopCheck key={job.attempt??job.id} job={job} perform={perform}/>}
+      {job.state==='interrupted'&&<StopCheck key={job.stopReview?.digest??job.id} job={job} perform={perform}/>}
       {!unresolved&&job.proposal&&<Proposal job={job} perform={perform} revise={resume}/>}
       {job.advice&&<small className="adviceLine">{job.advice.reason}</small>}
       {job.flow&&job.confirmedPlan&&<section className="detailCard" aria-label="执行分工">
@@ -282,16 +282,21 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
 function StopCheck({job,perform}:Pick<TaskRowProps,'job'|'perform'>) {
   const [checked,setChecked]=useState(false)
   const [saving,setSaving]=useState(false)
+  const {attempt,stopReview}=job
+  if(!attempt||!stopReview)return <p>缺少原执行尝试的完整退出记录，暂时无法核停。</p>
   return <details className="jobSteps" onToggle={event=>{if(!event.currentTarget.open)setChecked(false)}}>
     <summary>人工核实停止</summary>
     <p>{job.engine} · {job.cwd} · {new Date(job.created).toLocaleString()}</p>
-    <p>回合 {job.id}{job.attempt&&' · 执行尝试 '+job.attempt}</p>
-    <p>请先查看原回合及执行详情，再到客户端核对退出记录。无法确定时请保留占用。</p>
+    <p>执行尝试 {attempt}</p>
+    {stopReview.calls.map(call=><p key={call.id}>{call.stage} · 进程已关闭 · {new Date(call.closedAt).toLocaleString()}<br/>调用 {call.id}</p>)}
+    <p>原调用缺少结果回执。请核对已执行的操作和文件改动，避免重复执行。</p>
+    {job.diff?<CodeBlock source={job.diff} lang="diff"/>:<p>未记录本轮差异，请核对实际工作目录。</p>}
+    {job.git&&<pre>{job.git}</pre>}
     <label><input type="checkbox" checked={checked} onChange={event=>setChecked(event.target.checked)}/>
-      已核对文件改动和已执行的操作，确认原客户端及全部子步骤都已停止</label>
+      已核对原调用、文件差异和已执行的操作</label>
     <button className="btn" disabled={!checked||saving} onClick={async()=>{
       setSaving(true)
-      try {await perform({kind:'confirmStopped',job:job.id,project:job.project,attempt:job.attempt??null})}
+      try {await perform({kind:'confirmStopped',job:job.id,project:job.project,attempt,review:stopReview.digest})}
       finally {setChecked(false);setSaving(false)}
     }}>确认已停止并释放占用</button>
   </details>

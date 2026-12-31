@@ -171,10 +171,9 @@ test('OnCue 持久队列重启保留未领取工作，加急不得越过同任�
   await manager.close()
   manager=new AgentManager(records,()=>undefined)
   assert.equal(queue.get(interrupted.id).job.state,'interrupted')
-  const check={kind:'confirmStopped',project,job:interrupted.id,attempt:null} as const
-  assert.ok(manager.handle(records.locate(),{...check,attempt:randomUUID()},randomUUID()).error)
-  assert.ok(manager.handle(records.locate(),check,randomUUID()).accepted)
-  assert.equal(queue.get(interrupted.id).job.state,'stopped')
+  const check={kind:'confirmStopped',project,job:interrupted.id,attempt:randomUUID(),review:'0'.repeat(64)} as const
+  assert.ok(manager.handle(records.locate(),check,randomUUID()).error)
+  assert.equal(queue.get(interrupted.id).job.state,'interrupted')
   assert.equal(queue.get(later.id).job.state,'queued')
   assert.equal(queue.counts().get(task)?.head,'paused')
   assert.deepEqual(queue.ready().map(r=>r.id),[urgent.id,regular.id])
@@ -333,10 +332,10 @@ test('OnCue 绑定视图隔离项目，客户端缺失保留草稿，移除解�
   assert.equal(job?.state,'interrupted')
   assert.deepEqual(job?.approvals,[])
   assert.ok(send({kind:'answer',job:id,approval,value:'允许一次'}).agent?.error)
-  const check={kind:'confirmStopped',project,job:id,attempt:null} as const
+  const check={kind:'confirmStopped',project,job:id,attempt:randomUUID(),review:'0'.repeat(64)} as const
   assert.ok(send({...check,project:other}).agent?.error)
-  assert.ok(send(check).agent?.accepted)
-  assert.equal(send({kind:'list'}).agent?.view?.jobs[0].state,'stopped')
+  assert.ok(send(check).agent?.error)
+  assert.equal(send({kind:'list'}).agent?.view?.jobs[0].state,'interrupted')
   assert.equal(send({...command,project:'manager'}).error,'REVISION_CONFLICT')
   const current={...view,revision:records.locate(view).revision}
   assert.ok(channel.handle({...current,op:'agent',requestId:randomUUID(),command:{...command,project:'manager'}}).agent?.error)
@@ -591,7 +590,11 @@ function agentFixture(t:TestContext,turn:(run:AgentRun)=>Promise<void>) {
   const folder=join(dir,'demo')
   fs.mkdirSync(folder)
   const project=projects.add(scopeId,botId,folder)
-  const manager=new AgentManager(records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),turn)
+  // 本组模拟客户端在中止后正常退出时回传原号核停。断线异常直接传播，成功竞态走协议夹具。
+  const manager=new AgentManager(records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),async run=>{
+    await turn(run)
+    if(run.signal.aborted)throw Object.assign(Error('模拟客户端已核停'),{code:'TURN_STOPPED'})
+  })
   t.after(async()=>{await manager.close();records.db.close();fs.rmSync(dir,{recursive:true,force:true})})
   const send=(cmd:AgentCommand)=>manager.handle(records.locate(),cmd,randomUUID())
   /** 写入 question（string 合成需求），按 permission（可选本轮权限）通过主会话真实受理，返回回合 UUID。 */
@@ -626,7 +629,7 @@ test('B03 队列不领取归属错配的回合，同号暂停在恢复后重放�
   assert.throws(()=>queue.get(job))
 })
 
-test('B04 核对 Git 期间收到停止也只结算为已停止，随后可显式重试',async t=>{
+test('B04 成功回执后核对 Git 期间收到停止仍保留成功，禁止重复执行',async t=>{
   let calls=0
   const {manager,start,send}=agentFixture(t,async run=>{
     calls++
@@ -636,13 +639,14 @@ test('B04 核对 Git 期间收到停止也只结算为已停止，随后可显�
   const current=()=>send({kind:'list'}).view!.jobs[0]
   for(let i=0;i<30&&current().phase!=='正在核对 Git 状态';i++)await Promise.resolve()
   assert.equal(current().phase,'正在核对 Git 状态')
-  assert.ok(send({kind:'stop',job}).accepted)
+  const stop=send({kind:'stop',job})
   await t.waitFor(()=>assert.equal(manager.running,0))
-  assert.equal(current().state,'stopped')
-  assert.ok(send({kind:'stop',job}).accepted)
-  assert.ok(send({kind:'control',job,action:'retry'}).accepted)
-  await t.waitFor(()=>assert.equal(send({kind:'list'}).view!.jobs.at(-1)!.state,'ended'),{timeout:4000})
-  assert.equal(calls,2)
+  assert.equal(current().state,'ended')
+  assert.match(current().output,/核对完毕/)
+  assert.ok(stop.error)
+  assert.ok(send({kind:'control',job,action:'retry'}).error)
+  assert.equal(send({kind:'list'}).view!.total,1)
+  assert.equal(calls,1)
 })
 
 test('B03 同回合已换执行尝试，旧调用不能结算新尝试或补写原生线程',async t=>{
@@ -689,7 +693,7 @@ test('B03 重开后原执行者的回执无法覆盖失联回合或补记成功'
   assert.doesNotMatch(job.output,/迟到/)
 })
 
-for(const reason of ['OUTCOME_UNKNOWN','取消中','旧版断线','终态无效'])test('B02 客户端失联不结算、不释放、不重跑 · '+reason,async t=>{
+for(const reason of ['OUTCOME_UNKNOWN','取消中','旧版断线','终态无效','无代码','未知代码'])test('B02 客户端失联不结算、不释放、不重跑 · '+reason,async t=>{
   let calls=0
   const cancel=reason==='取消中'
   const {manager,project,start,send,records,scopeId}=agentFixture(t,async run=>{
@@ -698,6 +702,8 @@ for(const reason of ['OUTCOME_UNKNOWN','取消中','旧版断线','终态无效'
     if(cancel)throw Object.assign(Error('未收到停止回执'),{code:'OUTCOME_UNKNOWN'})
     if(reason==='旧版断线')throw Error('连接已断开，请核对已产生的改动。')
     if(reason==='终态无效')throw Error('ACP 客户端未返回有效的结束标记。已保留部分回答。')
+    if(reason==='无代码')throw Error('没有约定的回执')
+    if(reason==='未知代码')throw Object.assign(Error('回合结束'),{code:'UNRECOGNIZED'})
     throw Error('OUTCOME_UNKNOWN')
   })
   const job=start('核对入口')
@@ -721,7 +727,7 @@ for(const reason of ['OUTCOME_UNKNOWN','取消中','旧版断线','终态无效'
   assert.equal(calls,1)
 })
 
-test('B02 交付投递后失联，人工核停保留原调度边界并拒绝重放',async t=>{
+test('B02 交付投递后仅有断线码，缺少原进程退出证据时保留调度边界并拒绝重放',async t=>{
   let deliveries=0
   const {start,send,project}=agentFixture(t,async run=>{
     if(run.prompt.includes('用户本轮明确授权的操作：')) {
@@ -735,11 +741,11 @@ test('B02 交付投递后失联，人工核停保留原调度边界并拒绝重�
   await t.waitFor(()=>assert.equal(current().state,'interrupted'))
   const request=current().deliveryRequest
   assert.ok(request)
-  assert.ok(send({kind:'confirmStopped',project,job,attempt:current().attempt!}).accepted)
+  assert.equal(current().stopReview,undefined)
+  assert.ok(send({kind:'confirmStopped',project,job,attempt:current().attempt!,review:'0'.repeat(64)}).error)
   assert.deepEqual(current().deliveryRequest,request)
-  assert.ok(current().deliveryUnclear)
-  assert.equal(current().replayable,false)
-  assert.match(send({kind:'control',job,action:'retry'}).error!,/交付结果待核实/)
+  assert.equal(current().state,'interrupted')
+  assert.match(send({kind:'control',job,action:'retry'}).error!,/结果待核实/)
   assert.equal(deliveries,1)
 })
 
@@ -786,7 +792,7 @@ test('B04 取消与暂停竞态只接受首次意图，撤下审批，迟到的�
 test('B03 同号启动和重试重放只查原回执，新请求不能重试旧轮',async t=>{
   let calls=0
   const {manager,project,records,send}=agentFixture(t,async run=>{
-    if(++calls===1)throw Error('模拟失败')
+    if(++calls===1)throw Object.assign(Error('模拟失败'),{code:'TURN_FAILED'})
     run.text('重试后的新结果')
   })
   const first=randomUUID(),retry=randomUUID()
@@ -1589,7 +1595,7 @@ test('OnCue 汇报独立读取各任务最新回合，失败优先，结果按�
     if(prompts.length===1)return run.text('旧结果')
     if(prompts.length===2)return run.text('登录结论 '+hidden+' '+'甲'.repeat(300))
     run.text('失败前草稿')
-    throw Error('文档失败 Bearer abcdefghijklmnop '+'乙'.repeat(300))
+    throw Object.assign(Error('文档失败 Bearer abcdefghijklmnop '+'乙'.repeat(300)),{code:'TURN_FAILED'})
   })
   const login=start('检查登录')
   await t.waitFor(()=>assert.equal(manager.running,0))
@@ -1901,7 +1907,7 @@ for(const ending of ['完成','停止','失败'])test('OnCue 引用派生资料�
     if(run.prompt==='/compact')return run.text('已压缩')
     if(calls.length===4)return run.text('摘录草稿\nONCUE_QUESTION={"question":"摘录问题？"}')
     if(calls.length===5&&ending!=='停止') {
-      if(ending==='失败')throw Error('摘录失败')
+      if(ending==='失败')throw Object.assign(Error('摘录失败'),{code:'TURN_FAILED'})
       return run.text('摘录结论')
     }
     if(ending==='完成'&&calls.length<=7)return run.text('[PASS] 摘录证据')
@@ -2248,7 +2254,7 @@ for(const success of [true,false])test('OnCue 手动压缩保留待处理回合�
     calls.push(run)
     if(run.prompt==='/compact') {
       await new Promise<void>(resolve=>{finish=resolve;run.signal.addEventListener('abort',()=>resolve(),{once:true})})
-      if(!success)throw Error('压缩失败')
+      if(!success)throw Object.assign(Error('压缩失败'),{code:'TURN_FAILED'})
       return run.text('已压缩')
     }
     run.sessionReady('业务线程')
@@ -2425,7 +2431,7 @@ for(const mode of ['压缩','重建','关闭','预防'])test('OnCue 执行阶段
       if(mode==='预防')run.tokens(120000)
       run.text('ONCUE_ROLE=analysis')
     } else if(run.prompt==='/compact')run.text('已压缩')
-    else if(mode!=='预防'&&(calls.length===2||mode==='重建'&&run.session))throw Error('上下文已满')
+    else if(mode!=='预防'&&(calls.length===2||mode==='重建'&&run.session))throw new ContextFullError('上下文已满')
     else run.text('已恢复')
   })
   if(mode==='关闭')assert.ok(send({kind:'save',project,policy:{...defaultPolicy,compact:false}}).accepted)
@@ -2659,7 +2665,7 @@ for(const stage of ['开发','测试','审核','交付','重试','重启','再�
     const current=run.prompt.includes('用户本轮明确授权的操作：')?'交付':run.prompt.includes('你仅负责审核')?'审核':
       run.prompt.includes('根据改动选择并运行相关测试')?'测试':'开发'
     if(current==='开发')writers.push(run.prompt)
-    if(stage==='重试'&&current==='开发'&&writers.length===1)throw Error('模拟执行失败')
+    if(stage==='重试'&&current==='开发'&&writers.length===1)throw Object.assign(Error('模拟执行失败'),{code:'TURN_FAILED'})
     if(current===(['重启','再次暂停'].includes(stage)?'开发':stage)&&blocked<(stage==='再次暂停'?2:1)) {
       blocked++
       await run.ask({title:'核对',detail:'模拟',options:['拒绝']})
@@ -2758,7 +2764,7 @@ for(const target of [1,0,-1,'挂起','异常'])for(const multiple of [false,true
       if(run.prompt.startsWith('只判断用户本条消息归属')) {
         routes++
         if(target==='挂起')await hold
-        if(target==='异常')throw Error('模拟判断失败')
+        if(target==='异常')throw Object.assign(Error('模拟判断失败'),{code:'TURN_FAILED'})
         return run.text(JSON.stringify({target:target==='挂起'?1:target}))
       }
       if(run.manager)return run.text('已了解')
@@ -3056,7 +3062,7 @@ for(const mode of ['当前派发','旧派发','缺少依据'])test('OnCue W03 '+
   const {manager,send,records,project}=agentFixture(t,async run=>{
     if(run.manager)return run.text('```oncue\n{"tasks":[{"project":1,"request":"请提交并推送并发布"}]}\n```')
     if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
-    if(!failed){failed=true;throw Error('模拟开发中断')}
+    if(!failed){failed=true;throw Object.assign(Error('模拟开发中断'),{code:'TURN_FAILED'})}
     const delivery=run.prompt.match(/用户本轮明确授权的操作：([^。]+)。/)
     if(delivery)deliveries.push(delivery[1])
     run.text('[PASS] 完成')
@@ -3209,7 +3215,7 @@ for(const mode of ['暂停','非队首','待重试','取消后重试','聚焦重
       if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
       if(first) {
         first=false
-        if(mode.endsWith('重试')&&mode!=='取消后重试')throw Error('模拟失败')
+        if(mode.endsWith('重试')&&mode!=='取消后重试')throw Object.assign(Error('模拟失败'),{code:'TURN_FAILED'})
         await run.ask({title:'等待',detail:'模拟审批',options:['拒绝']})
       }
       const action=run.prompt.match(/用户本轮明确授权的操作：([^。]+)。/)
@@ -3287,7 +3293,7 @@ for(const [message,expected] of [
   let first=true
   const {start,send,manager,records,project,scopeId}=agentFixture(t,async run=>{
     if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
-    if(first){first=false;throw Error('模拟开发失败')}
+    if(first){first=false;throw Object.assign(Error('模拟开发失败'),{code:'TURN_FAILED'})}
     const delivery=run.prompt.match(/用户本轮明确授权的操作：([^。]+)。/)
     if(delivery)deliveries.push(delivery[1])
     run.text('[PASS] 通过')
@@ -3442,7 +3448,7 @@ for(const target of [0,-1,1,'异常','挂起','聚焦','独立回合','X02 复�
   const {records,manager,project,scopeId,send,start}=agentFixture(t,async run=>{
     if(run.prompt.startsWith('只判断用户本条消息归属')) {
       routes++
-      if(target==='异常')throw Error('模拟归属失败')
+      if(target==='异常')throw Object.assign(Error('模拟归属失败'),{code:'TURN_FAILED'})
       if(target==='挂起'||target==='独立回合')await hold
       return run.text(JSON.stringify({target:typeof target==='number'?target:0}))
     }
@@ -3685,7 +3691,7 @@ for(const mode of ['正常排队','failed','attention','interrupted','cancelled'
         if(writers.length===1) {
           await run.ask({title:'核对入口',detail:'等待排队',options:['拒绝']})
           if(mode==='stopped'||mode==='cancelled')throw Object.assign(Error('原回合已核停'),{code:'TURN_STOPPED'})
-          if(mode!=='ended'&&mode!=='attention')throw Error('模拟前序失败')
+          if(mode!=='ended'&&mode!=='attention')throw Object.assign(Error('模拟前序失败'),{code:'TURN_FAILED'})
         }
       }
       if(mode==='attention'&&writers.length===1&&run.prompt.includes('根据改动选择并运行相关测试'))return run.text('[UNKNOWN] 缺少环境')
@@ -3722,10 +3728,10 @@ for(const mode of ['正常排队','failed','attention','interrupted','cancelled'
         assert.equal(row(second).state,'paused')
         assert.equal(send({kind:'list'}).view!.tasks![0].status,'待核实')
         assert.match(send({kind:'control',job:second,action:'resume'}).error??'',/待核实/)
-        assert.ok(send({kind:'confirmStopped',project:f.project,job:first,attempt:row(first).attempt!}).accepted)
+        assert.ok(send({kind:'confirmStopped',project:f.project,job:first,attempt:row(first).attempt!,review:'0'.repeat(64)}).error)
         assert.equal(row(second).state,'paused')
-        assert.equal(row(second).error,'上一轮需要核实，请检查后继续。')
-        assert.deepEqual(row(second).predecessor,{id:first,state:'stopped',confirmed:false})
+        assert.match(row(second).error!,/结果待核实/)
+        assert.equal(row(first).state,'interrupted')
         assert.equal(queue.ready().length,0)
         assert.equal(routes,1)
         assert.deepEqual(deliveries,[])
@@ -3952,7 +3958,7 @@ if(process.platform==='darwin')for(const mode of ['未跟踪代码','多种凭�
       }
       if(run.prompt.includes('根据改动选择并运行相关测试')&&++tests===1) {
         if(mode==='暂停恢复')await run.ask({title:'暂停',detail:'等待',options:['拒绝']})
-        if(mode==='重试')throw Error('模拟测试中断')
+        if(mode==='重试')throw Object.assign(Error('模拟测试中断'),{code:'TURN_FAILED'})
         if(mode==='重复核对')return run.text('[FAIL] 需要复验')
       }
       run.text('[PASS] 完成')
