@@ -45,7 +45,11 @@ function windowsHost() {
   fs.mkdtempSync=name=>disk(name)?virtual(mkdir(physical(name))):mkdir(name)
   fs.rmSync=(name,opts)=>remove(disk(name)?physical(name):name,opts)
   require('node:os').tmpdir=()=>tmp
-  const calls=[]
+  const calls=[],gitCalls=[]
+  cp.execFile=(file,args,options,done)=>{
+    gitCalls.push({file,args,options})
+    done(null,{stdout:'## example'})
+  }
   const messages=[]
   process.kill=()=>assert.fail('不允许按进程组发送信号')
   let active,decision
@@ -110,20 +114,29 @@ function windowsHost() {
     fs.mkdirSync(cwd)
     fs.writeFileSync(join(cwd,'check.mjs'),'console.log(1)')
     const uuid=require('node:crypto').randomUUID
-    const {scopeId,chatId,revision}=(await request({op:'workspace.open',requestId:uuid()})).snapshot
+    const {scopeId,chatId,revision,permission,skillRevision}=(await request({op:'workspace.open',requestId:uuid()})).snapshot
     const view={scopeId,chatId,revision,viewId:uuid()}
     const act=(op,fields={})=>request({...view,op,requestId:uuid(),...fields})
     await act('view.subscribe')
+    const agent=async command=>(await act('agent',{command})).agent
+    const command={kind:'start',role:'development',engine:'Gemini',permission:'ask',fresh:false,worktree:false,review:false,test:false}
+    for(const body of ['请检查「'+path('D:/Project With Spaces')+'」','查看 //server/share','查看 file:///D:/Demo','请检查 ~/Demo']) {
+      await act('draft.save',{body,engine:'Gemini'})
+      view.revision++
+      assert.match((await agent({...command,project:'manager'})).error,/添加项目/)
+      assert.match((await act('chat.check',{permission,skillRevision})).reason,/添加项目/)
+      assert.equal(calls.length,3)
+    }
     const project=(await act('project.add',{paths:[cwd]})).openChatId
     assert.ok(project)
     view.chatId=project
     view.viewId=uuid()
+    view.revision=0
     const subscribed=await act('view.subscribe')
     view.revision=subscribed.snapshot.revision
     await act('draft.save',{body:'检查入口',engine:'Gemini'})
     view.revision++
-    const agent=async command=>(await act('agent',{command})).agent
-    const start=await agent({kind:'start',project,role:'development',engine:'Gemini',permission:'ask',fresh:false,worktree:false,review:false,test:false})
+    const start=await agent({...command,project})
     assert.ok(start.accepted,start.error)
     const job=start.target
     async function until(check){
@@ -143,11 +156,44 @@ function windowsHost() {
     assert.equal(calls[3].options.shell,false)
     assert.equal(calls[3].options.windowsHide,true)
     assert.equal((await tools('scan')).busy,true)
+    // 模拟用户另选相同盘符下不同大小写的子目录；原任务仍在等审批。
+    const child=join(root,'PROJECT WITH SPACES','Sub Folder')
+    fs.mkdirSync(child,{recursive:true})
+    // 宿主文件系统可能折叠大小写，保留选框原拼写，仍核实实际目录。
+    const lookup=fs.realpathSync.native
+    fs.realpathSync.native=name=>{
+      const result=lookup(name)
+      return name===child&&result.toLowerCase()===child.toLowerCase()?child:result
+    }
+    const saved={...view}
+    view.revision=(await act('view.subscribe')).snapshot.revision
+    view.chatId=(await act('project.add',{paths:[child]})).openChatId
+    assert.ok(view.chatId)
+    view.viewId=uuid()
+    view.revision=0
+    await act('view.subscribe')
+    await act('draft.save',{body:'检查 src/index.ts 和 https://example.org/demo',engine:'Gemini'})
+    view.revision++
+    assert.match((await agent({...command,project:view.chatId})).error,/占用/)
+    assert.equal(calls.length,4)
+    Object.assign(view,saved)
+    view.revision=(await act('view.subscribe')).snapshot.revision
     fs.writeFileSync(join(cwd,'check.mjs'),'console.log(2)')
     await agent({kind:'answer',job,approval:row.approvals[0].id,value:'允许一次'})
     await until(()=>decision==='no')
+    const gitDir=path('C:/Program Files/Git/cmd'),git=win32.join(gitDir,'git.exe')
+    fs.mkdirSync(physical(gitDir),{recursive:true})
+    fs.writeFileSync(physical(git),'fixture')
+    process.env.PATH=tmp+';'+gitDir
+    fs.mkdirSync(join(cwd,'.git'))
     assert.ok((await agent({kind:'stop',job})).accepted)
     await until(row=>row.state==='stopped')
+    assert.equal(gitCalls[0].file,git)
+    assert.equal(gitCalls[0].options.cwd,cwd)
+    assert.equal(gitCalls[0].options.windowsHide,true)
+    assert.equal(gitCalls[0].options.env.GIT_ALLOW_PROTOCOL,'')
+    assert.equal(gitCalls[0].options.env.GIT_CONFIG_NOSYSTEM,'1')
+    process.env.PATH=[tmp,npm,node,bin].join(';')
     assert.equal(messages.filter(m=>m==='session/cancel').length,1)
     assert.equal(calls[4].file,path(system+'/System32/taskkill.exe'))
     assert.deepEqual(calls[4].args,['/PID','4321','/T','/F'])

@@ -1,9 +1,10 @@
 import {spawn,type ChildProcess} from 'node:child_process'
 import {isAbsolute,win32} from 'node:path'
 import type {Client} from './cliSession'
+import {windowsWorkbench} from '../workbenchPlatform'
+import {local} from '../windowsPaths'
 
-declare const __WINDOWS_WORKBENCH__:boolean
-const windows=typeof __WINDOWS_WORKBENCH__==='boolean'?__WINDOWS_WORKBENCH__:process.platform==='win32'
+const windows=windowsWorkbench||process.platform==='win32'
 
 const systemKeys=['USERPROFILE','HOME','APPDATA','LOCALAPPDATA','SystemRoot','PATH','NO_COLOR','GEMINI_CLI_NO_RELAUNCH']
 
@@ -14,10 +15,6 @@ function windowsEnv(env:NodeJS.ProcessEnv,temporary?:string) {
   for(const key of systemKeys)if(env[key]!==undefined)safe[key]=env[key]
   if(temporary)Object.assign(safe,{TMPDIR:temporary,TEMP:temporary,TMP:temporary})
   return safe
-}
-
-function local(file:string) {
-  return /^[a-z]:\\[^:]+$/i.test(file)&&win32.normalize(file)===file
 }
 
 /** 按已核客户端 client 组装协议参数 args。只启动固定本机程序，保留客户端当前登录和模型选择。 */

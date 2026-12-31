@@ -81,7 +81,7 @@ export function addBudget(db:DatabaseSync,scope:string,taskId:string,amount:numb
 }
 
 /** 输入仅来自服务核准的规范目录。统一 Windows 路径边界供占位比较，这里不访问磁盘或推断目录权限。 */
-function directoryKey(path:string) {
+export function directoryKey(path:string) {
   identifier(path)
   if (!win32.isAbsolute(path)) throw Error('INVALID_REQUEST')
   // 末尾保留恰好一个分隔符，前端和前端备份是兄弟目录，前端与前端下的子目录才冲突。

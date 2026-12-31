@@ -1,6 +1,7 @@
 import {ProviderInstances} from './providers/registry'
 import type {LiveCodex} from './providers/liveCodex'
 import type {MacCli} from './providers/macCli'
+import {windowsWorkbench} from './workbenchPlatform'
 import {ProjectTracking} from './providers/projectTracking'
 import {questionProvider} from './providers/questions'
 import {Channel} from './channel'
@@ -47,7 +48,6 @@ if (personal&&(trial||process.argv[2]!==__QUESTION_PROFILE__)) throw Error('问�
 declare const __LIVE_PROFILE__:string
 declare const __LIVE_SETUP__:typeof LiveCodex
 declare const __LOCAL_CLI__:typeof MacCli
-declare const __WINDOWS_WORKBENCH__:boolean
 const live=typeof __LIVE_PROFILE__==='string'
 declare const __WORKBENCH__:boolean|'questions'
 const workbench=typeof __WORKBENCH__!=='undefined'&&__WORKBENCH__
@@ -109,9 +109,8 @@ function start() {
     } else auth?.changed('')
     // 仅宿主可登记该范围的问答实例。选中它不授予任务执行器或任何项目端口。
     const harness=personal?__QUESTION_SETUP__(providers,records.identity().scopeId):undefined
-    const windows=typeof __WINDOWS_WORKBENCH__==='boolean'&&__WINDOWS_WORKBENCH__
-    const codex=!windows&&(live||workbench)?new __LIVE_SETUP__(records,providers):undefined
-    const tools=workbench==='questions'&&typeof __LOCAL_CLI__==='function'&&(windows||codex)?
+    const codex=!windowsWorkbench&&(live||workbench)?new __LIVE_SETUP__(records,providers):undefined
+    const tools=workbench==='questions'&&typeof __LOCAL_CLI__==='function'&&(windowsWorkbench||codex)?
       new __LOCAL_CLI__(records,providers,codex,process.argv[2]):undefined
     if(records.agents) {
       records.agents.notify=agentEvent=>process.parentPort.postMessage({agentEvent})

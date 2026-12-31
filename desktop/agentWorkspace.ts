@@ -4,6 +4,7 @@ import {promisify} from 'node:util'
 import {lstatSync} from 'node:fs'
 import {dirname,join} from 'node:path'
 import {directory,entries,manifests} from './projectIndex'
+import {workbenchGit} from './workbenchGit'
 import type {Candidate} from '../shared/projectIndex'
 
 const execute=promisify(execFile)
@@ -24,9 +25,11 @@ export function projectStack(root:Candidate):string[] {
 export async function git(root:Candidate,args:string[],exact=false) {
   const cwd=checkedRoot(root)
   if(!lstatSync(join(cwd,'.git'),{throwIfNoEntry:false}))throw Error('需要选择 Git 仓库根目录。')
-  const {stdout}=await execute('/usr/bin/git',['--no-optional-locks','-c','core.hooksPath=/dev/null',
-    '-c','core.fsmonitor=false','-c','color.ui=false',...args],{cwd,timeout:15000,maxBuffer:1024*1024,
-    env:{PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_NO_LAZY_FETCH:'1',GIT_ALLOW_PROTOCOL:'',GIT_NO_REPLACE_OBJECTS:'1',LC_ALL:'C'}})
+  const tool=workbenchGit()
+  const {stdout}=await execute(tool.file,['--no-optional-locks','-c','core.hooksPath='+tool.empty,
+    '-c','core.fsmonitor=false','-c','color.ui=false',...args],{cwd,windowsHide:true,timeout:15000,maxBuffer:1024*1024,
+    env:{...tool.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:tool.empty,GIT_TERMINAL_PROMPT:'0',GIT_NO_LAZY_FETCH:'1',GIT_ALLOW_PROTOCOL:'',GIT_NO_REPLACE_OBJECTS:'1',LC_ALL:'C'}})
+  tool.verify()
   checkedRoot(root)
   return exact?stdout:stdout.trimEnd()
 }

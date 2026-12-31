@@ -7,7 +7,7 @@ import type {Address,Chat} from './records'
 import {directory,entries,resolveLocal} from './projectIndex'
 import {atomic} from './queueRecords'
 
-/** 仅在 Mac 手动入口挂载。项目索引与个人聊天共用事务，原工作台库沿用自己的版本和表结构。 */
+/** 原生工作台的项目索引与个人聊天共用事务，原工作台库沿用自己的版本和表结构。 */
 export class LocalProjects {
   /** db（DatabaseSync）为个人库，folder（string）为应用数据目录，home（string）为宿主核实的用户目录。 */
   constructor(private db:DatabaseSync,private folder:string,readonly home?:string) {

@@ -13,10 +13,9 @@ import type {ProviderInstances} from './registry'
 import type {QuestionDriver} from './questions'
 import {askCli,type Client} from './cliSession'
 import {discoverWindowsClients} from './windowsClients'
+import {windowsWorkbench as windows} from '../workbenchPlatform'
 
 declare const __RELAY_AVAILABLE__:boolean
-declare const __WINDOWS_WORKBENCH__:boolean
-const windows=typeof __WINDOWS_WORKBENCH__==='boolean'&&__WINDOWS_WORKBENCH__
 const commands={Codex:'codex',Antigravity:'agy',Gemini:'gemini'}
 
 /** 从 home（string，当前用户目录）读取 Gemini 已配置的本机网关，返回仅包含地址的环境变量。

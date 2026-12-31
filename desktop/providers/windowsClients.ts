@@ -1,9 +1,10 @@
 import {spawn,type ChildProcess} from 'node:child_process'
-import {lstatSync,mkdtempSync,readlinkSync,realpathSync,rmSync} from 'node:fs'
+import {lstatSync,mkdtempSync,readlinkSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {win32} from 'node:path'
 import {cliEngines,type CliEngine} from '../../shared/local'
 import type {Client} from './cliSession'
+import {directory,identity,local} from '../windowsPaths'
 
 const {basename,dirname,join}=win32
 
@@ -12,27 +13,6 @@ type Program={engine:CliEngine;file:string;entry?:string;sites:Site[]}
 const npmCodex='node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe'
 const npmGemini='node_modules/@google/gemini-cli/bundle/gemini.js'
 const version=/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/
-
-/** 判断 path 是否为本机盘符绝对路径。对未经核实的 PATH 项只作字符串判断，不访问共享、设备和相对入口。 */
-function local(path?:string):path is string {
-  if(!path||!/^[a-z]:\\[^:*?"<>|\x00-\x1f]+$/i.test(path))return false
-  return path.slice(3).split('\\').every(part=>part&&!/[. ]$/.test(part)&&
-    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))
-}
-
-/** 核对 path 的物理目录链，任何父级跳转均不进入。返回原路径，保留系统大小写供宿主定位系统工具。 */
-function directory(path?:string):string {
-  if(!local(path))throw Error('CLIENT')
-  // 逐级检查后才取真实路径，避免未授权连接点把固定相对入口转到别的卷、网络或当前项目。
-  let dir=path.slice(0,3)
-  for(const part of path.slice(3).split('\\')) {
-    dir=join(dir,part)
-    const info=lstatSync(dir)
-    if(!info.isDirectory()||info.isSymbolicLink())throw Error('CLIENT')
-  }
-  if(realpathSync.native(path).toLowerCase()!==path.toLowerCase())throw Error('CLIENT')
-  return path
-}
 
 /** 只允许 Windows NVM 的显式 alias 链接指向 home 直属版本目录，返回物理根。执行文件绝不使用活动链接。 */
 function nvm(alias:string,home:string) {
@@ -43,15 +23,6 @@ function nvm(alias:string,home:string) {
   if(!local(target)||dirname(target).toLowerCase()!==directory(home).toLowerCase()||
     !/^v\d+\.\d+\.\d+$/.test(basename(target)))throw Error('CLIENT')
   return directory(target)
-}
-
-/** 对 file 取物理路径、卷、文件号和变更信息。JS 与其 Node 宿主分别核验，拒绝链接、别名和不可辨认的文件。 */
-function identity(file:string) {
-  directory(dirname(file))
-  const info=lstatSync(file,{bigint:true})
-  if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1n||!info.ino||!info.size||
-    realpathSync.native(file).toLowerCase()!==file.toLowerCase())throw Error('CLIENT')
-  return [file,info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].join(':')
 }
 
 /** 返回本次 program 的全部执行入口身份。NVM 切换后旧程序通常仍在原位，必须连同活动版本一并重验。 */
