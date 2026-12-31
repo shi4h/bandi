@@ -17,13 +17,28 @@ import type {Engine} from './providerPeer'
 const now=()=>performance.now()
 const spawn=cp.spawn
 const cores=cpus().length
+const macTree=process.argv[2]==='--mac-tree'
 
 /** 仅接受已登记的独立合成项目，原通道的 cwd、参数、进程句柄和关停逻辑均由适配器持有。 */
 function connect(options:SpawnOptions,args:string[]) {
   // Windows 客户端环境会滤掉 Electron 开关，仅在启动本测试替身时设置 Node 模式。
   const child=spawn(process.execPath,[join(__dirname,'workspacePeer.cjs'),...args],{
     ...options,env:{...options.env,ELECTRON_RUN_AS_NODE:'1'},stdio:['pipe','pipe','ignore','ipc']})
-  const probe={child,spawned:NaN,ready:NaN,closed:false}
+  const probe={child,spawned:NaN,ready:NaN,closed:false,written:NaN}
+  if(macTree) {
+    // 只在四路进程树夹具中记录本管道的实际写返回，submitted 标记发生在写入前。
+    assert.ok(child.stdin)
+    const write=child.stdin.write.bind(child.stdin)
+    child.stdin.write=(chunk:string)=>{
+      const ok=write(chunk)
+      const at=now(),{method}=JSON.parse(chunk)
+      if(method==='turn/start'||method==='session/prompt') {
+        assert.ok(Number.isNaN(probe.written))
+        probe.written=at
+      }
+      return ok
+    }
+  }
   child.once('spawn',()=>{probe.spawned=now()})
   child.once('message',message=>{
     assert.equal(message,'ready')
@@ -79,7 +94,11 @@ async function batch(count:number) {
   const paths=new Map<string,Request>()
   const requests:Request[]=[]
   const events:Timing[]=[]
-  manager.onTiming=event=>events.push(event)
+  const published=new Map<string,number>()
+  manager.onTiming=event=>{
+    if(macTree&&event.stage==='reserved')published.set(event.job,now())
+    events.push(event)
+  }
   cp.spawn=((file:string,args:string[],options:SpawnOptions)=>{
     assert.equal(file,fixture)
     const request=paths.get(String(options.cwd))
@@ -140,6 +159,7 @@ async function batch(count:number) {
       const {attempt,trace}=rows[0]
       assert.ok(typeof attempt==='string'&&typeof trace==='string')
       return {job,engine,requested,attempt,trace,pid:probe.child.pid,spawned:probe.spawned,ready:probe.ready,
+        written:probe.written,published:published.get(job),
         events:events.filter(e=>e.job===job)}
     })
     assert.equal(events.length,lanes.reduce((n,lane)=>n+lane.events.length,0))
@@ -156,6 +176,19 @@ async function batch(count:number) {
 }
 
 async function run() {
+  if(macTree) {
+    assert.ok(process.send&&process.platform==='darwin')
+    await once(process,'message')
+    const {lanes}=await batch(4)
+    const epoch=(ms:number)=>performance.timeOrigin+ms
+    process.send(lanes.map(({job,engine,attempt,trace,pid,events,written,published})=>{
+      const started=events.find(event=>event.stage==='started')
+      assert.ok(started&&published!==undefined)
+      return {job,engine,attempt,trace,native:[published-events[0].at,started.at-events[0].at],
+        events:events.map(event=>({...event,at:epoch(event.at)})),write:{job,attempt,trace,pid,at:epoch(written)}}
+    }))
+    return
+  }
   const batches=[]
   for(const count of order)batches.push(await batch(count))
   const timing={reservedAt:'同一尝试写入 running=1，提交成功后发布',Codex:'turn/start 应答',Antigravity:'agent_message_chunk'}
