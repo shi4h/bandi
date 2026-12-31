@@ -167,6 +167,12 @@ if(scene==='stopManager') {
   Object.assign(first,{state:'running',origin:'proj',taskId:undefined})
   tasks.shift()
 }
+if(scene==='stopParallelManager') {
+  Object.assign(first,{state:'running',origin:'home'})
+  Object.assign(tasks[0],{active:first.id,latest:first.id})
+  tasks.pop()
+  Object.assign(last,{state:'running',origin:'home',manager:true,project:'home',taskId:undefined,role:'总管'})
+}
 if(scene==='stopPrevious') {
   Object.assign(first,{origin:'home',state:'running',tree:'other-tree'})
   Object.assign(tasks[0],{tree:first.tree,active:first.id,latest:first.id})

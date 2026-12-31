@@ -200,6 +200,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     return ()=>window.removeEventListener('keydown',shortcut)
   },[])
   const [fresh,newSession]=useState(false)
+  const beforeNewTask=useRef('')
   const [worktree,toggleTree]=useState(false)
   const [pickedTree,setTree]=useState<{tree?:string;cwd?:string}>()
   const [pickedTask,setFocus]=useState<string>()
@@ -285,8 +286,11 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const steering=!!active&&(manager||!creating&&(!continuing||continuing.id===active.taskId))&&!overview
   // 先按手选或点名范围判断唯一性。最近项目和任务只能核对目标，不能替用户排除其他回合。
   const explicitProject=!!selected&&(picked===selected||mentions.length===1)
-  const stopCandidates=explicitProject?activeJobs.filter(job=>job.project===selected&&
-    (!focus||job.taskId===focus)&&(!tree||job.tree===tree.tree)):activeJobs
+  const stopCandidates=activeJobs.filter(job=>{
+    if(manager&&picked==='manager')return job.manager&&job.project===d.chatId
+    if(!explicitProject)return true
+    return job.project===selected&&(!focus||job.taskId===focus)&&(!tree||job.tree===tree.tree)
+  })
   const onlyJob=stopCandidates.length===1?stopCandidates[0]:undefined
   // 切换聚焦期间，旧列表可能只含原任务的回合。
   const stopTarget=!creating&&!overview&&view?.taskId===focus&&onlyJob&&
@@ -676,9 +680,16 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   }
   /** 复用主会话新建入口，项目独立页只切到本轮新会话。 */
   function createTask() {
+    // 重复点新建也只记住最初的手选值，避免把自动推断的默认项目当作手选。
+    if(!fresh)beforeNewTask.current=picked
     openTask()
     pick(selected)
     newSession(true)
+  }
+  function cancelNewTask() {
+    const previous=beforeNewTask.current
+    pick(previous==='manager'||registered.has(previous)?previous:'')
+    newSession(false)
   }
   /** 按 id（string 在册项目编号）切换项目，项目独立页先经过保存与订阅核验。 */
   function jumpProject(id:string) {
@@ -709,7 +720,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     if(document.querySelector('dialog[open]:not(.commandPalette)'))return
     if(command==='command-palette')showPalette(value=>!value)
     else {showPalette(false);createTask()}
-  }),[selected])
+  }),[selected,picked,fresh])
   /** 从左侧导航或命令面板打开当前工作空间的对话记录，保留主会话选择。 */
   function openHistory(){showSources(false);showHistory({})}
   const navProject=board==='chat'?(d.project?d.chatId:focused?.project??''):boardProject
@@ -769,7 +780,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       project={boardProject} onProject={setBoardProject}
       open={openTask} locate={(job,approval)=>{resume(job);setDestination({job,approval})}} perform={perform}
       onChat={()=>switchBoard('chat',boardProject)} showNav={()=>showSources(true)}
-      create={()=>{switchBoard('chat',boardProject);newSession(true)}}
+      create={()=>{beforeNewTask.current=boardProject;switchBoard('chat',boardProject);newSession(true)}}
       notice={error&&<p className="warning" role="alert">{error}</p>}>
       <form className="boardComposer row" onSubmit={event=>{
         event.preventDefault()
@@ -950,7 +961,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
               }
             }}>{currentTask.closed?'重新打开':'标记完成'}</button>}
             <button className="link row" title="开启一项新任务" onClick={createTask}><Plus size={12}/>新任务</button></>:!manager&&<strong>新任务 · {header}</strong>}
-          {fresh&&<button className="link" onClick={()=>newSession(false)}>取消新建</button>}
+          {fresh&&<button className="link" onClick={cancelNewTask}>取消新建</button>}
           <button type="button" className={'modeChip row'+(fastMode?' fast':'')} aria-pressed={fastMode}
             title={fastMode?'快速直跑：新任务跳过方案确认直接执行':'先出方案：改动任务先拟定方案，确认后再执行'}
             onClick={()=>{
