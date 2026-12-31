@@ -1702,7 +1702,7 @@ export class AgentManager {
         proposal:job.proposal?{...job.proposal,body:undefined}:undefined,
         id,attempt:undefined,lostCalls:undefined,requestFingerprint:undefined,created:Date.now(),state:'queued',phase:'等待重试',started:false,resumed:false,retryOf:job.id,
         predecessor:{id:job.id,state:job.state,confirmed:true},clarificationCount:0,finished:undefined,
-        elapsedMs:undefined,runningSince:undefined,hasTrace:undefined,
+        elapsedMs:undefined,runningSince:undefined,hasTrace:undefined,commandWriteDenied:undefined,
         error:undefined,output:'',replies:undefined,audit:undefined,deliveryRequest:undefined,deliveryIssue:undefined,memoryUse:undefined,added:undefined,removed:undefined,steps:[],diff:'',git:undefined,tokens:0,priority:false}
       if(job.tree&&job.treeIdentity) {
         spec.cmd={...spec.cmd,tree:job.tree,worktree:false}
@@ -1946,7 +1946,12 @@ export class AgentManager {
         // 客户端只能提供工具内容，编号和来源始终由宿主确定。
         const update:Step={id,source:'tool',state:step.state,title:display(historyText(step.title||row?.title||'工具调用'),1200),
           detail:display(historyText(step.detail||row?.detail||''),8000)}
-        if(step.commandWriteDenied&&client.engine==='Antigravity'&&permission!=='read')update.commandWriteDenied=true
+        if(step.commandWriteDenied&&client.engine==='Antigravity'&&permission!=='read') {
+          update.commandWriteDenied=true
+          // 工具步骤仅保留最近 150 项。并行子阶段也须将拒写结论保留在所属回合。
+          owner.job.commandWriteDenied=true
+          owner.dirty=true
+        }
         activity.updated=Date.now()
         activity.writing=false
         activity.action=update.title.slice(0,240)
@@ -2005,14 +2010,15 @@ export class AgentManager {
         // checkFiles 与 checkCommand 仅来自适配器核实的原生事件。模型提问和交付阶段都不能获取或使用此许可。
         const task=job.taskId??job.id
         const parent=owner.job
-        /** 在申请和确认两个时点核实当前阶段、目录身份与整批路径，返回能否复用文件许可（boolean）。 */
-        const canRemember=()=>{
-          if(!checkFiles||request.input||permission!=='ask'||client.engine!=='Codex'||job.manager||item.delivering||
-            role==='lead'||roleSpecs[role].mode!=='write')return false
+        const filesCurrent=()=>{
+          if(!checkFiles||request.input||permission==='read')return false
           try {
             return item.run===run&&run.valid()&&checkFiles()&&this.options(job.project).policy.permission!=='read'
           } catch {return false}
         }
+        /** 仅 Codex 的原生文件变更清单可复用许可。 */
+        const canRemember=()=>permission==='ask'&&client.engine==='Codex'&&!job.manager&&!item.delivering&&
+          role!=='lead'&&roleSpecs[role].mode==='write'&&filesCurrent()
         /** 单次同意前复验同一阶段、执行目录和脚本版本。 */
         const commandCurrent=()=>{
           if(!checkCommand||request.input||permission==='read')return false
@@ -2040,7 +2046,9 @@ export class AgentManager {
         item.answers.set(id,answer=>{
           const rememberFile=eligible&&answer===allowTaskFiles
           // 审批等待期间可能替换补丁、命令、目录或客户端。核验失败保留逐次确认模式。
-          const expired=(rememberFile&&!canRemember())||
+          const expiredFile=(rememberFile&&!canRemember())||
+            (client.engine==='Antigravity'&&!!checkFiles&&answer==='允许一次'&&!filesCurrent())
+          const expired=expiredFile||
             (!!checkCommand&&answer==='允许一次'&&!commandCurrent())
           if(expired)answer='拒绝'
           else if(rememberFile)this.fileGrants.set(task,{project:job.project,tree:job.tree,identity:root.identity,approval:id})
@@ -2051,7 +2059,7 @@ export class AgentManager {
           item.dirty=true
           appendStep(parent,{id,source:request.input?'answer':'approval',title:request.input?'补充信息':'操作许可 · '+answer,state:'done'})
           resolve(rememberFile&&!expired?'允许一次':answer)
-          if(expired)throw Error(rememberFile?'文件申请已变化，已拒绝本次修改。':'命令申请已变化，已拒绝本次执行。')
+          if(expired)throw Error(expiredFile?'文件申请已变化，已拒绝本次修改。':'命令申请已变化，已拒绝本次执行。')
         })
         if(item.parent)owner.answers.set(id,item.answers.get(id)!)
       })}

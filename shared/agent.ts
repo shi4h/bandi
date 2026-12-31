@@ -117,6 +117,7 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   lostCalls?:string[];stopReview?:{digest:string;calls:{id:string;stage:string;closedAt:number}[]};
   predecessor?:{id:string;state:Job['state'];confirmed:boolean};clarificationCount?:number;usedReference?:boolean;deliveryUnclear?:boolean;
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
+  commandWriteDenied?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
 export type AgentTask={id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
   elapsedMs?:number;runningSince?:number;verificationHint?:string;relatedTaskId?:string;
