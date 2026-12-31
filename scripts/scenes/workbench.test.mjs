@@ -996,6 +996,51 @@ test('A02 · 输入区显示最近已结束任务时，不能转停旧工作树�
   assert.equal(await page.locator('.mainSend').getByRole('button',{name:'停止'}).count(),0)
 })
 
+test('A02 · 手选总管时不代停唯一活动项目',async()=>{
+  await open('stopManager')
+  await turnOptions()
+  await page.getByLabel('执行项目').selectOption('manager')
+  await send('停止')
+  assert.equal(await lastCommand(),undefined)
+  assert.equal(await page.getByLabel('草稿').inputValue(),'停止')
+  assert.equal(await page.locator('.mainSend').getByRole('button',{name:'停止'}).count(),0)
+})
+
+for(const input of ['文字','按钮'])test('A02 · 总管和项目并行时手选总管只停止总管 · '+input,async()=>{
+  await open('stopParallelManager')
+  await turnOptions()
+  await page.getByLabel('执行项目').selectOption('manager')
+  await page.keyboard.press('Escape')
+  if(input==='文字')await send('停止')
+  else await page.locator('.mainSend').getByRole('button',{name:'停止'}).click()
+  assert.deepEqual(await lastCommand(),{kind:'stop',job:'job1'})
+})
+
+test('A02 · 新建再取消仍按自动范围判断，跨项目并行不代停最近项目',async()=>{
+  await open('legacyTarget')
+  await button('＋ 新任务').click()
+  await button('取消新建').click()
+  await send('停止')
+  assert.equal(await lastCommand(),undefined)
+  assert.equal(await page.locator('.mainSend').getByRole('button',{name:'停止'}).count(),0)
+  await turnOptions()
+  assert.equal(await page.getByLabel('执行项目').inputValue(),'')
+})
+
+test('A02 · 手选总管新建再取消后仍只控制总管',async()=>{
+  await open('stopParallelManager')
+  await turnOptions()
+  const target=page.getByLabel('执行项目')
+  await target.selectOption('manager')
+  await page.keyboard.press('Escape')
+  await button('＋ 新任务').click()
+  await button('取消新建').click()
+  await turnOptions()
+  assert.equal(await target.inputValue(),'manager')
+  await send('停止')
+  assert.deepEqual(await lastCommand(),{kind:'stop',job:'job1'})
+})
+
 test('V04 · 唯一活动任务的撤销直接追加到原任务',async()=>{
   await open('dispatch')
   assert.ok(await button('追加要求').isVisible())
