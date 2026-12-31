@@ -1,9 +1,29 @@
 import {build} from 'esbuild'
-import {spawnSync} from 'node:child_process'
+import {execFileSync,spawnSync} from 'node:child_process'
+import {realpathSync} from 'node:fs'
 import electron from 'electron'
 import {localGitTool} from './file-tools.mjs'
 import {windowsWorkbench} from './live-build.mjs'
 import {createTestDirectory} from './test-directory.mjs'
+
+// /usr/bin 下的开发工具启动器可能请求安装。只核验已安装的 Apple 命令行工具，允许 Python 在包内链接到实体程序。
+function macTestTool(name) {
+  const root='/Library/Developer/CommandLineTools/'
+  const options={cwd:'/',timeout:3000,killSignal:'SIGKILL',maxBuffer:4096,encoding:'utf8',stdio:['ignore','pipe','pipe'],
+    env:{PATH:'',HOME:'/var/empty',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_ALLOW_PROTOCOL:''}}
+  try {
+    const path=realpathSync.native(root+'usr/bin/'+name)
+    if(!path.startsWith(root))return ''
+    const requirement='-R=anchor apple and identifier "com.apple.'+name+'"'
+    execFileSync('/usr/bin/codesign',['--verify','--strict',requirement,path],options)
+    const args=name==='git'?['--version']:['-I','-S','-B','--version']
+    const version=execFileSync(path,args,options)
+    if(version.startsWith(name==='git'?'git version ':'Python 3.'))return path
+  } catch {
+    // 缺少工具、签名不符或探测超时均交由原用例报告跳过。
+  }
+  return ''
+}
 
 // 系统 Node 可能没有 SQLite，使用已安装的 Electron 同款运行时，不启动应用或打开用户目录。
 const suites=['local','input','admission','readonly','events','history','accept','delivery','send','task','memory','dispatch','taskSources','memoryInput','memoryStop','memoryRules','cardReceipts','quick','document','taskDesk','taskProof','taskTrial','versions','feedback','revision','review','exportFile','export']
@@ -38,8 +58,13 @@ const windows=process.platform==='win32'?['windowsClients','cliProcess','agentWo
   'w20DeliveryReading.test','w20DeliveryChoice.test','w20DeskDelivery.test','w20Transfer.test','w20ReceiveDesk.test','w20Platform.test','w20ChatIsolation.test','w20Document.test','w20Exit','w20ReadingPersonal.test','w20LoginForm.test',
   'w20QueueReason.test','w20Permit.test','w20PlanRuleReview.test']:[]
 const selected=groups[0]??[...suites,...brief,...checkout,...approval,...reviews,...dual,...recovery,...windows]
-// 文件专项与普通全量入口使用同一份本机 Git 核验结果。归档只需知道是否已找到，不传递实际安装位置。
-const git=briefReport||authOnly||dualOnly||recoveryOnly?'':localGitTool()
+// 仅 Mac 默认全量测试补齐合成仓工具。Python 只供依赖 Git 的 DUAL-01 虚构对端使用。
+let git=briefReport||authOnly||dualOnly||recoveryOnly?'':localGitTool()
+const toolEnv={}
+if(process.platform==='darwin'&&!groups.length){
+  git=macTestTool('git')
+  toolEnv.BANDI_TEST_PYTHON=git?macTestTool('python3'):''
+}
 await build({entryPoints:selected.map(name=>'tests/'+name+'.ts'),platform:'node',target:'node24',
   bundle:true,outdir:'dist/tests',outExtension:{'.js':'.cjs'}})
 // 真实本机策略只能在独立构建中启用。仅全量包含该套离线实例测试，其他套件不可沿用它的能力标记。
@@ -56,7 +81,7 @@ const area=createTestDirectory('bandi-test-')
 let result
 try {
   result=spawnSync(electron,['--test','--test-concurrency=4','--test-reporter=spec',...files],{
-    env:{...process.env,...area?.env,Path:'',PATH:'',BANDI_TEST_GIT:git,BANDI_TEST_NODE:process.execPath,ELECTRON_RUN_AS_NODE:'1'},
+    env:{...process.env,...area?.env,...toolEnv,Path:'',PATH:'',BANDI_TEST_GIT:git,BANDI_TEST_NODE:process.execPath,ELECTRON_RUN_AS_NODE:'1'},
     stdio:report?'pipe':'inherit',encoding:'utf8'
   })
   process.exitCode=result.status??1
