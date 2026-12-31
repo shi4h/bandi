@@ -617,3 +617,41 @@ test('B01 Codex 终态后的同号追加应答也不能确认为已接收',async
   const checked=assert.rejects(port.run.steer!('补充'),unknown)
   await Promise.all([turn,checked])
 })
+
+test('B01 Codex 启动应答两个回合号冲突时，中断终态不能核停',async t=>{
+  const port=fixture(t,'Codex','manual')
+  const turn=projectTurn(port.run)
+  await tick()
+  port.send({id:port.prompts[0],result:{turnId:'other',turn:{id:'turn'}}})
+  port.controller.abort()
+  port.end('interrupted')
+  await assert.rejects(turn,unknown)
+  assert.deepEqual(port.stops,[])
+})
+
+test('B02 Codex 压缩开始通知嵌套线程冲突时，中断终态不能核停',async t=>{
+  const port=fixture(t)
+  port.run.prompt='/compact'
+  const turn=projectTurn(port.run)
+  await tick()
+  port.send({method:'turn/started',params:{threadId:'thread',turn:{id:'turn',threadId:'other'}}})
+  port.controller.abort()
+  port.end('interrupted')
+  await assert.rejects(turn,unknown)
+  assert.deepEqual(port.stops,[])
+})
+
+test('B01 Codex 初始化缺失 userAgent 时不得建线程或投递',async t=>{
+  const port=fixture(t)
+  const sent:string[]=[]
+  port.child.stdin.prependListener('data',chunk=>{
+    const {id,method}=JSON.parse(String(chunk))
+    sent.push(method)
+    if(method==='initialize')port.send({id,result:{}})
+  })
+  const rejected=assert.rejects(projectTurn(port.run),{code:'CLI_START',reason:'protocol'})
+  await tick()
+  port.child.stdout.end()
+  await rejected
+  assert.deepEqual(sent,['initialize'])
+})

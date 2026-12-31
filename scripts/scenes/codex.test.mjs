@@ -21,7 +21,7 @@ before(async()=>{
 async function approvals(requests,permission='ask') {
   const checks=[]
   let reply=''
-  await projectTurn({cwd,client:{engine:'Codex',file:process.execPath,env:{PATH:'',FILE_REQUESTS:JSON.stringify(requests)}},
+  await projectTurn({cwd,client:{engine:'Codex',file:process.execPath,version:process.versions.node,env:{PATH:'',FILE_REQUESTS:JSON.stringify(requests)}},
     permission,mcp:false,prompt:'调整界面',signal:AbortSignal.timeout(8000),valid:()=>true,sessionReady:()=>{},step:()=>{},
     ask:async(request,checkFiles)=>{
       const eligible=checkFiles?.()??false
@@ -65,7 +65,7 @@ for(const [scenario,title,answer,history] of [
 ]) {
   test('模拟 Codex RPC · '+title,async()=>{
     const frames=[]
-    await projectTurn({cwd,client:{engine:'Codex',file:process.execPath,env:{PATH:'',SCENE:scenario}},
+    await projectTurn({cwd,client:{engine:'Codex',file:process.execPath,version:process.versions.node,env:{PATH:'',SCENE:scenario}},
       permission:'read',mcp:false,prompt:'检查入口',signal:AbortSignal.timeout(8000),valid:()=>true,
       sessionReady:id=>assert.equal(id,'thread'),text:(body,previous='')=>frames.push([body,previous.trimEnd()])})
     assert.deepEqual(frames[0],['[PASS] 预检通过',''])
@@ -75,7 +75,7 @@ for(const [scenario,title,answer,history] of [
 
 test('模拟 Codex RPC · 协作只显示公开交接和成员回执，凭据在截断前遮盖',async()=>{
   const steps=[]
-  await projectTurn({cwd,client:{engine:'Codex',file:process.execPath,env:{PATH:'',SCENE:'collaboration'}},
+  await projectTurn({cwd,client:{engine:'Codex',file:process.execPath,version:process.versions.node,env:{PATH:'',SCENE:'collaboration'}},
     permission:'read',mcp:false,prompt:'检查入口',signal:AbortSignal.timeout(8000),valid:()=>true,
     sessionReady:()=>{},text:()=>{},step:step=>steps.push(step)})
   const item=steps.find(step=>step.id==='handoff')

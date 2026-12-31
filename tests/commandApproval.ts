@@ -78,7 +78,7 @@ function codex(t:TestContext,requests:Request[],batched=false) {
         decisions.push(result?.decision??'unsupported')
         return next()
       }
-      const responses:Record<string,object>={initialize:{},'config/read':{config:{}},
+      const responses:Record<string,object>={initialize:{userAgent:'oncue/1'},'config/read':{config:{}},
         'thread/start':{thread:{id:'thread'},cwd:params.cwd,approvalPolicy:params.approvalPolicy,sandbox:{type:'readOnly'}},
         'thread/resume':{thread:{id:'thread'},cwd:params.cwd,approvalPolicy:params.approvalPolicy,sandbox:{type:'readOnly'}},
         'turn/start':{turn:{id:'turn'}}}
