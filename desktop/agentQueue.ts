@@ -1,11 +1,16 @@
 import type {DatabaseSync} from 'node:sqlite'
 import {authorizations} from '../shared/authorization'
-import {atomic} from './queueRecords'
-import {pendingOutcome,retryableStates,type AgentStart,type Job,type TurnChoice,type agentRoles} from '../shared/agent'
+import {atomic,fingerprint} from './queueRecords'
+import {pendingOutcome,retryableStates,type AgentStart,type CallTrace,type Job,type TurnChoice,type agentRoles} from '../shared/agent'
 export {retryableStates} from '../shared/agent'
 
 export type RunSpec={verification?:Job['verification'];cmd:AgentStart;task:string;choice?:TurnChoice;role:keyof typeof agentRoles;identity:string;settings?:string;policySnapshot?:Job['policySnapshot']}
 export type QueueEntry={job:Job;spec:RunSpec}
+
+/** 内置客户端在 dispose 等到原进程 close 后仍会保留的失联原因。 */
+export function closedCallReason(reason:unknown):reason is string {
+  return typeof reason==='string'&&['pipe','protocol','rejected','stop','timeout'].includes(reason)
+}
 
 // 控制和领取核对同一组持久绑定。等待答复时正文允许为 attention，运行位仍属原回合。
 const runBinding=`r.seq=j.seq AND r.scope=j.scope AND r.project=j.project
@@ -74,6 +79,28 @@ export class AgentQueue {
       max(1,(SELECT count(*) FROM json_each(body,'$.flow') step
         WHERE json_extract(step.value,'$.status') IN ('running','interrupted'))) slots
       FROM local_projects.jobs WHERE scope=? AND json_extract(body,'$.state')='interrupted'`).all(this.scope)
+  }
+
+  /** 只签发本尝试所有失联调用均已关闭的核对快照。缺失的档案、旧尝试及未完子步骤均保占。 */
+  stopReview(job:Job):Job['stopReview'] {
+    if(job.state!=='interrupted'||!job.attempt||!Array.isArray(job.lostCalls)||!job.lostCalls.length)return
+    const rows=this.db.prepare(`SELECT t.id,t.body FROM local_projects.agent_traces t
+      JOIN local_projects.jobs j ON j.id=t.job WHERE j.scope=? AND j.project=? AND j.id=? AND j.running=0
+        AND json_extract(j.body,'$.attempt')=? AND json_extract(t.body,'$.attempt')=?
+        AND json_extract(t.body,'$.finished') IS NULL ORDER BY t.rowid`)
+      .all(this.scope,job.project,job.id,job.attempt,job.attempt)
+    const outstanding=job.flow?.filter(step=>step.status==='interrupted'||step.status==='running').length??0
+    if(rows.length!==job.lostCalls.length||rows.length!==Math.max(1,outstanding))return
+    const calls=[]
+    for(const row of rows) {
+      const trace:CallTrace=JSON.parse(String(row.body))
+      if(!trace.id||trace.id!==row.id||!job.lostCalls.includes(trace.id)||!closedCallReason(trace.closeReason))return
+      if(!Number.isSafeInteger(trace.created)||!trace.closedAt||!Number.isSafeInteger(trace.closedAt)||
+        trace.closedAt<trace.created||trace.closedAt>Date.now())return
+      calls.push({id:trace.id,stage:trace.stage,closedAt:trace.closedAt})
+    }
+    const digest=fingerprint([this.scope,job.project,job.taskId,job.id,job.attempt,rows,job.cwd,job.diff,job.git,job.steps,job.flow,job.deliveryRequest])
+    return {digest,calls}
   }
 
   /** 最后一项占用核实后仍保持暂停，后继须由用户明确恢复，再由领取入口复验前序。 */

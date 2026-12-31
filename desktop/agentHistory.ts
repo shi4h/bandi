@@ -47,7 +47,9 @@ export function queryJobPage(params:HistoryParams):{jobs:Job[];older?:number} {
   const before=cmd.before??Number.MAX_SAFE_INTEGER
   const term=cmd.history?cmd.query?.trim().toLowerCase()??'':''
   const status=cmd.history?cmd.status:'all'
+  // 受理前的归属判断只登记恢复依据，失联后才作为需核实的记录展示。
   const baseSql=`SELECT seq,id,body FROM local_projects.jobs j WHERE scope=? AND (? IS NULL OR project=?)
+    AND (j.running=0 OR json_extract(j.body,'$.routing') IS NOT 1)
     AND (j.project=? OR EXISTS(SELECT 1 FROM local_projects.folders f WHERE f.scope=j.scope AND f.chat=j.project AND f.path IS NOT NULL))`
     +(taskId?" AND json_extract(body,'$.taskId') IN (?,?) ":'')+' AND seq<? ORDER BY seq DESC LIMIT ?'
 

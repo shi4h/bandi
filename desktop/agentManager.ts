@@ -33,7 +33,7 @@ import {buildLedger,progressLimit} from './ledger'
 import {decodeContext,ensureContext,ensureContextTable,readContext,writeContext} from './contextStore'
 import {buildPhaseBase,renderRecent} from './contextPrompt'
 import {appendAuthorization,ensureAuthLedger,recheckAuthorization,refreshAuthorization,restrictJob} from './authLedger'
-import {AgentQueue,retryableStates,type RunSpec} from './agentQueue'
+import {AgentQueue,closedCallReason,retryableStates,type RunSpec} from './agentQueue'
 import {queryJobPage} from './agentHistory'
 import {executeQuickCommit,inspectTaskGit,pushExistingCommit,type GitPreview} from './quickCommit'
 import {readCheckoutTextSync,resolveCheckoutItem} from './checkoutFiles'
@@ -47,28 +47,23 @@ type Target={role:Role;client:Client;model:string}
 type Thread={id:string;contextTokens?:number}
 type Dispatch={plan:Job;assignment:Assignment;basis:ReturnType<typeof applyAuthorization>}
 type Active={job:Job;stop:AbortController;answers:Map<string,(answer:string)=>void>;run?:AgentRun;interrupt?:'paused'|'cancelled';
-  task?:Promise<void>;dirty:boolean;reference?:{project:string;threads:Map<string,Thread>};packet?:TaskContext;
+  task?:Promise<void>;dirty:boolean;settling?:boolean;reference?:{project:string;threads:Map<string,Thread>};packet?:TaskContext;
   root:Candidate;managerTurn?:{threads:Map<string,Thread>;valid:()=>boolean};
-  compacted?:boolean;rebuilt?:boolean;delivering?:boolean;parent?:Active;childSlots?:number;unconfirmed?:boolean;turnStopped?:boolean}
+  compacted?:boolean;rebuilt?:boolean;delivering?:boolean;parent?:Active;childSlots?:number;unconfirmed?:boolean;turnStopped?:boolean;
+  completedOnStop?:boolean}
 export {readOnly} from '../shared/roles'
 const intervalMs={off:0,hourly:3600000,daily:86400000}
 // 与客户端单次消息上限一致。协议必须完整校验，不能把展示用的 64000 字符当成完整回复。
 const replyLimit=256000
 const clarificationLimit=3
 
-/** 沿用宿主的失联码，兼容旧 RPC 通道在断开、协议或归属校验失败时给出的固定错误。 */
-function turnFailure(error:unknown,aborted:boolean) {
+/** 只有协议确认的错误码和原有结构化超窗异常可结算，旧通道无凭据的异常一律保占。 */
+function turnFailure(error:unknown) {
   if(error&&typeof error==='object'&&'code' in error) {
     const {code}=error
     if(code==='OUTCOME_UNKNOWN'||code==='TURN_STOPPED'||code==='CLI_START'||code==='TURN_FAILED')return code
   }
-  if(aborted)return 'OUTCOME_UNKNOWN'
-  if(error instanceof Error&&(error.message.startsWith('ACP 客户端未返回有效的结束标记。')||[
-    'OUTCOME_UNKNOWN','连接已断开，请核对已产生的改动。','客户端协议异常，请检查版本。',
-    '无法核实客户端事件或所属任务，已中止接收。','Codex 回合不匹配。','Codex 初始化或压缩超时。',
-    'Codex 回合未完成，请核实模型和执行记录。'
-  ].includes(error.message)))return 'OUTCOME_UNKNOWN'
-  return 'TURN_FAILED'
+  return error instanceof ContextFullError?'TURN_FAILED':'OUTCOME_UNKNOWN'
 }
 
 /** 在等待审批、暂停或结束时停止 job（当前回合）的活动计时。重复等待只结算一次。 */
@@ -290,7 +285,7 @@ export class AgentManager {
     } else if(!tasks.length||follow||turnChoice(question,root.name))return cmd
     const candidates=tasks.slice(0,progressLimit)
     if(this.unresolved(this.checkout(state,cmd.project,cmd.tree),cmd.project,cmd.taskId))throw Error(pendingOutcome)
-    const decision=serializeRouting(this.routing,()=>this.inferRoute(cmd,candidates,question))
+    const decision=serializeRouting(this.routing,()=>this.inferRoute(cmd,candidates,question,state.chatId))
     if(!count)return decision
     this.deliveryHolds.set(decision,new Set([...targets.map(task=>task.id),...independent.map(item=>item.job.id)]))
     return decision.finally(()=>this.deliveryHolds.delete(decision))
@@ -303,32 +298,67 @@ export class AgentManager {
 
   /** 取得队首后按 tasks（AgentTask[] 本轮快照）判断 question（string 原话）归属。
    * 返回绑定后的 cmd（Promise<AgentStart>），服务关闭或需要澄清时抛错以保留草稿。 */
-  private async inferRoute(cmd:AgentStart,tasks:AgentTask[],question:string):Promise<AgentStart> {
+  private async inferRoute(cmd:AgentStart,tasks:AgentTask[],question:string,chatId:string):Promise<AgentStart> {
     if(this.closed)throw Error('服务已关闭，请重新发送。')
+    // 串行队首重新核对。上一条在等待期间失联时，不能再投递本条或回落总管。
+    const root=this.records.projects!.managerRoot()
+    if(this.unresolved(root,chatId))throw Error(pendingOutcome)
+    if(this.running>=5)throw Error('执行名额已满，请等待空闲后再判断任务归属。')
+    let targetClient:Target
+    try {targetClient=this.target('lead',undefined,cmd.project)}catch {return routeFallback(cmd)}
+    const {client,model}=targetClient
+    const cwd=checkedRoot(root)
+    const id=randomUUID(),attempt=randomUUID(),created=Date.now()
+    const stage='任务归属判断'
+    const job:Job={id,attempt,created,project:chatId,origin:chatId,manager:true,name:root.name,role:agentRoles.lead,
+      engine:client.engine,model,cwd,question:stage,phase:stage,state:'running',hasTrace:true,
+      output:'',steps:[],diff:'',approvals:[],tokens:0}
+    const trace:CallTrace={id:randomUUID(),attempt,created,role:job.role,stage,engine:client.engine,model,permission:'read',prompt:''}
+    // 先登记执行尝试，崩溃后也走队列恢复。归属判断不复制草稿、候选或模型回答。
+    atomic(this.db,()=>{
+      this.db.prepare('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,1)')
+        .run(id,this.scope,chatId,JSON.stringify({...job,routing:true}))
+      this.db.prepare('INSERT INTO local_projects.agent_traces(job,id,body) VALUES(?,?,?)').run(id,trace.id,JSON.stringify(trace))
+    })
     const controller=new AbortController()
     let reply=''
     // 排队耗时不占本轮的判断时限。关闭时同样中止，但不再创建新的总管请求。
     const timer=setTimeout(()=>controller.abort(),45000)
     try {
-      const {client,model}=this.target('lead',undefined,cmd.project)
-      const cwd=checkedRoot(this.records.projects!.managerRoot())
       const call=this.turn({client,model,cwd,manager:true,permission:'read',signal:controller.signal,mcp:false,
-        prompt:rolePrompt('lead',this.records.personalRoles?.prompts?.lead)+routingPrompt(redactSecrets(question)),valid:()=>!controller.signal.aborted&&!this.closed&&client.current(),
+        prompt:rolePrompt('lead',this.records.personalRoles?.prompts?.lead)+routingPrompt(redactSecrets(question)),valid:()=>!controller.signal.aborted&&!this.closed&&client.current()&&this.queue.owns(job),
         text:value=>{reply=value},ask:async()=>'拒绝',step:()=>{},tokens:()=>{},diff:()=>{},sessionReady:()=>{}})
       this.routes.set(controller,call)
       await call
     } catch(error) {
-      if(this.closed)throw error
-      const failure=turnFailure(error,controller.signal.aborted)
-      if(failure==='OUTCOME_UNKNOWN')throw Error('任务归属判断失联，结果待核实，请查看客户端记录。')
-      if(failure==='TURN_STOPPED')throw error
+      const failure=turnFailure(error)
+      if(failure==='OUTCOME_UNKNOWN') {
+        job.state='interrupted'
+        job.phase='任务归属判断失联，结果待核实'
+        job.error=pendingOutcome
+        atomic(this.db,()=>{
+          if(!this.queue.owns(job))throw Error(pendingOutcome)
+          this.recordLostCall(job,trace,error)
+          this.db.prepare('UPDATE local_projects.agent_traces SET body=? WHERE job=? AND id=?').run(JSON.stringify(trace),id,trace.id)
+          this.db.prepare('UPDATE local_projects.jobs SET running=0,body=? WHERE scope=? AND id=?').run(JSON.stringify(job),this.scope,id)
+        })
+        this.totals.clear()
+        this.emitChange()
+        throw Error(job.phase+'，请查看原回合。')
+      }
+      if(this.closed||controller.signal.aborted||failure==='TURN_STOPPED')throw error
       return routeFallback(cmd)
     } finally {
       clearTimeout(timer)
       this.routes.delete(controller)
+      if(job.state==='running') {
+        const removed=this.db.prepare(`DELETE FROM local_projects.jobs WHERE scope=? AND id=? AND running=1
+          AND json_extract(body,'$.attempt')=?`).run(this.scope,id,attempt)
+        if(!removed.changes)throw Error(pendingOutcome)
+      }
     }
     if(this.closed)throw Error('服务已关闭，请重新发送。')
-    if(controller.signal.aborted)return routeFallback(cmd)
+    if(controller.signal.aborted)throw Error('本次判断已中止，请核对任务归属。')
     const target=reply.length>replyLimit?-2:routingTarget(reply,tasks.length)
     if(target===-2)throw Error('请从任务中心选择要继续的任务，或点击「＋ 新任务」。')
     if(target===-1)return routeFallback(cmd)
@@ -602,6 +632,7 @@ export class AgentManager {
     const fileGrants:Record<string,string>={}
     const shown=new Set<string>()
     for(const job of jobs) {
+      if(job.state==='interrupted')job.stopReview=this.queue.stopReview(job)
       const task=job.taskId??job.id,grant=this.fileGrants.get(task)
       if(grant&&!shown.has(task)&&grant.project===job.project&&grant.tree===job.tree) {
         fileGrants[job.id]=grant.approval
@@ -770,11 +801,11 @@ export class AgentManager {
       if(cmd.kind==='control')return this.control(state,cmd,requestId)
       if(cmd.kind==='confirmStopped') {
         if(state.project||cmd.project!==state.chatId)this.root(state,cmd.project)
-        // 同事务复核原尝试，旧库缺少尝试号时只匹配同一条未迁移记录。
-        this.queue.controlOnce(requestId,cmd.job,fingerprint([cmd.kind,cmd.project,cmd.attempt]),()=>{
+        this.queue.controlOnce(requestId,cmd.job,fingerprint([cmd.kind,cmd.project,cmd.attempt,cmd.review]),()=>{
           const job=this.queue.receipt(cmd.job)
           if(!job||job.id!==cmd.job||job.project!==cmd.project||job.state!=='interrupted'||
-            (job.attempt??null)!==cmd.attempt||this.active.has(cmd.job))throw Error('原回合已变化，请刷新后重新核对。')
+            !job.attempt||job.attempt!==cmd.attempt||this.active.has(cmd.job))throw Error('原回合已变化，请刷新后重新核对。')
+          if(!cmd.review||this.queue.stopReview(job)?.digest!==cmd.review)throw Error('缺少本次执行的退出证据或核对内容已变化，仍保留占用。')
           job.state='stopped'
           job.phase='已人工核停'
           job.finished=Date.now()
@@ -841,6 +872,7 @@ export class AgentManager {
           if(targets.length!==1)throw Error('请在任务中心选择要控制的任务。')
           const item=targets[0]
           this.root(state,item.job.project)
+          if(item.settling)throw Error('执行已结束，正在核对结果。')
           if(control[1]==='暂停'&&!item.job.replayable)throw Error('当前回合无法暂停。')
           const intent=control[1]==='暂停'?'paused':undefined
           if(item.stop.signal.aborted&&item.interrupt!==intent)throw Error('已在处理先前的停止请求。')
@@ -934,6 +966,7 @@ export class AgentManager {
       }
       if(!item)throw Error('该任务已结束，请刷新。')
       if(!item.job.manager||state.chatId!==item.job.project)this.root(state,item.job.project)
+      if(item.settling)throw Error('执行已结束，正在核对结果。')
       if(item.stop.signal.aborted&&(cmd.kind!=='stop'||item.interrupt))throw Error('已在处理先前的停止请求。')
       if(cmd.kind==='stop')this.stop(item)
       if(cmd.kind==='answer') {
@@ -1549,6 +1582,7 @@ export class AgentManager {
       }
       if(this.active.has(job.id))throw Error('当前回合正在执行。')
       if(job.deliveryRequest&&job.deliveryUnclear)throw Error('交付结果待核实，请核对已经执行的操作。')
+      if(job.replayable===false)throw Error('当前回合不能重复执行，请核对原回执。')
       this.checkConfirmation(job,spec)
       if(!retryableStates.includes(job.state))throw Error('当前回合无须重试。')
       const task=this.db.prepare('SELECT t.closed,j.id FROM local_projects.agent_tasks t JOIN local_projects.jobs j ON j.seq=t.latest WHERE t.id=? AND t.scope=?').get(job.taskId!,this.scope)
@@ -1572,7 +1606,7 @@ export class AgentManager {
       }
       const next:Job={...job,policySnapshot:spec.policySnapshot,verification,riskFiles:job.riskFiles&&verification.files,
         proposal:job.proposal?{...job.proposal,body:undefined}:undefined,
-        id,attempt:undefined,requestFingerprint:undefined,created:Date.now(),state:'queued',phase:'等待重试',started:false,resumed:false,retryOf:job.id,
+        id,attempt:undefined,lostCalls:undefined,requestFingerprint:undefined,created:Date.now(),state:'queued',phase:'等待重试',started:false,resumed:false,retryOf:job.id,
         predecessor:{id:job.id,state:job.state,confirmed:true},clarificationCount:0,finished:undefined,
         elapsedMs:undefined,runningSince:undefined,hasTrace:undefined,
         error:undefined,output:'',replies:undefined,audit:undefined,deliveryRequest:undefined,deliveryIssue:undefined,memoryUse:undefined,added:undefined,removed:undefined,steps:[],diff:'',git:undefined,tokens:0,priority:false}
@@ -1599,6 +1633,7 @@ export class AgentManager {
   private transition(job:Job,spec:RunSpec,action:Extract<AgentCommand,{kind:'control'}>['action']) {
     const live=this.active.get(job.id)
     if(live) {
+      if(live.settling)throw Error('执行已结束，正在核对结果。')
       if(action!=='pause'&&action!=='cancel')throw Error('当前回合正在执行。')
       const intent=action==='pause'?'paused':'cancelled'
       if(live.stop.signal.aborted&&live.interrupt!==intent)throw Error('已在处理先前的停止请求。')
@@ -1923,7 +1958,7 @@ export class AgentManager {
         if(item.parent)owner.answers.set(id,item.answers.get(id)!)
       })}
     // 调用档案独立于回合及交接包。跨项目摘录仅随本次执行存在，不复制到档案。
-    const trace:CallTrace={id:phaseId,role:agentRoles[role],stage,engine:client.engine,model,permission,
+    const trace:CallTrace={id:phaseId,attempt:owner.job.attempt,role:agentRoles[role],stage,engine:client.engine,model,permission,
       created:activity.since,prompt:''}
     /** 处理 value（阶段输入或输出字符串），先遮盖后限长，返回本机可展示文本。 */
     const visibleText=(value:string)=>{
@@ -1940,6 +1975,8 @@ export class AgentManager {
     try {
       await this.turn(run)
       returned=true
+      // 停止请求不能推翻原号成功回执，也不能再解析指令或派发下一阶段。
+      if(stop.signal.aborted)owner.completedOnStop=true
       if(!run.valid())throw Error('项目已更改，结果待核实。')
       if(oversized)throw Error('客户端回复超出处理上限，请缩短回复后重试。')
       if(prompt==='/compact'&&slot&&session)this.saveThread(item,slot,{id:session.id})
@@ -1965,10 +2002,11 @@ export class AgentManager {
       return {text:body,question,verdict,traceId:phaseId,preflight:job.confirmedPlan?.delivery&&role==='development'?deliveryVerdict(text):undefined}
     } catch(error) {
       // 只有原生调用在途时才需要核停。已收到正常回执后，宿主仍可中止后续阶段。
-      const failure=returned?undefined:turnFailure(error,stop.signal.aborted)
+      const failure=returned?undefined:turnFailure(error)
       if(failure==='OUTCOME_UNKNOWN') {
         item.unconfirmed=true
         owner.unconfirmed=true
+        this.recordLostCall(owner.job,trace,error)
       } else if(failure==='TURN_STOPPED') {
         owner.turnStopped=true
         trace.stopped=true
@@ -1984,6 +2022,18 @@ export class AgentManager {
       for(const reply of item.answers.values())reply('拒绝')
       for(const step of job.steps)if(step.state==='active')step.state='pending'
       item.dirty=true
+    }
+  }
+
+  /** 内置 projectTurn 的两个协议都在 finally 等待 rpc.dispose()。只有原进程 close 后才会保留原错误，
+   * 关闭未获证实时 dispose 会以 reason=close 覆盖它。旧协议、外部执行器和单独的中止信号均无此保证。 */
+  private recordLostCall(job:Job,trace:CallTrace,error:unknown) {
+    job.lostCalls??=[]
+    job.lostCalls.push(trace.id)
+    if(this.turn!==projectTurn||!(error instanceof Error)||!('code' in error)||error.code!=='OUTCOME_UNKNOWN'||!('reason' in error))return
+    if(closedCallReason(error.reason)) {
+      trace.closeReason=error.reason
+      trace.closedAt=Date.now()
     }
   }
 
@@ -2098,7 +2148,7 @@ export class AgentManager {
     if(enabled&&!fresh&&writer.client.engine==='Codex'&&!item.compacted&&shouldCompact(before?.contextTokens??0)) {
       if(await compact())record('上下文用量达到阈值，已自动压缩')
     }
-    const full=(error:unknown)=>error instanceof ContextFullError||error instanceof Error&&error.message.includes('上下文已满')
+    const full=(error:unknown)=>error instanceof ContextFullError&&turnFailure(error)==='TURN_FAILED'
     try {
       return await this.phase(item,writer,prompt,policy,mode,slot,fresh,canAsk)
     } catch(error) {
@@ -2653,7 +2703,7 @@ export class AgentManager {
               result=await this.phase(item,review,reviewPrompt,policy,'read')
             } catch(error) {
               // 只在只读客户端正常结束、曾拒绝工具且完全无回答时补审一次。中止和部分回复不触发。
-              if(item.stop.signal.aborted||!(error instanceof Error)||error.message!=='ACP 回合已结束，客户端没有返回回答。本阶段有工具操作未获许可。'||
+              if(item.stop.signal.aborted||turnFailure(error)!=='TURN_FAILED'||!(error instanceof Error)||error.message!=='ACP 回合已结束，客户端没有返回回答。本阶段有工具操作未获许可。'||
                 job.steps.some(step=>step.id==='review-recheck'))throw error
               appendStep(job,{id:'review-recheck',source:'host',title:'审核未返回结论，使用已有证据补审一次',state:'done'})
               result=await this.phase(item,review,reviewPrompt+'\n本次仅根据所附资料给出书面复核，不调用工具。不能独立核对实际变更时必须返回 [UNKNOWN] 并列出缺少的证据。',policy,'read')
@@ -2748,12 +2798,21 @@ export class AgentManager {
       }
     } catch(error) {
       outcome='failed'
-      confirmedFailure=error instanceof Error&&'code' in error&&(error.code==='CLI_START'||error.code==='TURN_FAILED')
+      const failure=turnFailure(error)
+      confirmedFailure=failure==='CLI_START'||failure==='TURN_FAILED'
+      if(item.completedOnStop&&!item.unconfirmed) {
+        const pending=!item.delivering&&!compact&&!job.manager&&
+          (job.proposal||job.flow||checks.test||checks.review||cmd.permission!=='read'||writer.role==='test'||writer.role==='review')
+        outcome=pending?'attention':'ended'
+        job.replayable=false
+        if(pending)job.error='已收到阶段完成回执，已停止后续工作。请核对执行记录和文件改动。'
+      }
       if(!item.turnStopped&&!item.unconfirmed&&(!item.stop.signal.aborted||confirmedFailure)) {
         const reason=error instanceof Error&&/^(Codex |ACP |[\u4e00-\u9fff])/.test(error.message)?error.message:'无法核实执行结果，请查看项目及客户端状态。'
         job.error=job.phase+' · '+reason
       }
     } finally {
+      item.settling=true
       // 核对 Git 期间目录还在占用中。终态和解锁一起发布，避免用户看到结束后立即发送被拒绝。
       if(!job.manager&&!compact&&!job.proposal?.delivery) {
         job.phase='正在核对 Git 状态'
@@ -2771,15 +2830,15 @@ export class AgentManager {
         this.fileGrants.delete(job.taskId??job.id)
         return
       }
-      // 最后一次异步核对期间仍可收到停止。失联优先于停止意图，不能用请求代替原生回执。
+      // 收尾前已收到的停止请求也不能替代原生回执。
       if(item.unconfirmed) {
         outcome='interrupted'
         job.error=pendingOutcome
-      } else if(item.turnStopped||item.stop.signal.aborted&&!confirmedFailure) {
+      } else if(!item.completedOnStop&&(item.turnStopped||item.stop.signal.aborted&&!confirmedFailure)) {
         outcome=item.interrupt??'stopped'
       }
       if(job.proposal&&(item.unconfirmed||item.turnStopped||item.stop.signal.aborted))job.proposal.body=undefined
-      if(job.proposal&&outcome==='attention') {
+      if(job.proposal&&outcome==='attention'&&!item.completedOnStop) {
         const current=this.db.prepare(`SELECT 1 FROM local_projects.agent_tasks t JOIN local_projects.jobs j ON j.seq=t.latest
           WHERE t.scope=? AND t.project=? AND t.id=? AND j.id=? AND t.closed=0`).get(this.scope,job.project,job.taskId!,job.id)
         job.proposal.status=current?'pending':'superseded'
@@ -2795,6 +2854,7 @@ export class AgentManager {
       job.finished=outcome==='interrupted'?undefined:Date.now()
       job.phase={ended:'回合结束',attention:'需处理验证意见',stopped:'已停止',failed:'执行异常',paused:'已暂停',cancelled:'已取消',interrupted:'连接中断，结果待核实'}[outcome]
       if(job.deliveryIssue&&outcome==='attention')job.phase='交付待处理'
+      if(item.completedOnStop&&outcome==='attention')job.phase='阶段已结束，后续工作待核对'
       if(job.proposal?.status==='pending')job.phase=job.proposal.delivery?'待确认交付':'待确认方案'
       if(job.proposal?.status==='superseded')job.phase='方案已修订'
       if(!job.taskId||outcome==='failed'||item.unconfirmed||item.turnStopped||item.stop.signal.aborted) {
@@ -2803,10 +2863,10 @@ export class AgentManager {
       atomic(this.db,()=>{
         this.saveJob(job,true)
         if(outcome==='interrupted')this.queue.pauseDependents()
-        if(!compact&&outcome==='ended'&&!job.manager&&!job.proposal&&!cmd.reference)this.memory.complete(job)
+        if(!compact&&outcome==='ended'&&!item.completedOnStop&&!job.manager&&!job.proposal&&!cmd.reference)this.memory.complete(job)
       })
       this.active.delete(job.id)
-      if(!compact&&outcome==='ended'&&policy.handoff&&!cmd.reference&&job.taskId&&!job.proposal)this.finishContext(item)
+      if(!compact&&outcome==='ended'&&!item.completedOnStop&&policy.handoff&&!cmd.reference&&job.taskId&&!job.proposal)this.finishContext(item)
       if(!compact&&!this.closed&&job.taskId&&!(cmd.deliveryFor&&job.proposal?.status==='pending')) {
         const complete=this.queue.pending(job.project,job.taskId)?'本轮结束，仍有排队工作':'待验收'
         if(!job.consultation||outcome!=='ended')this.notify?.({job:job.id,phase:outcome==='ended'?complete:job.phase})
@@ -2816,7 +2876,7 @@ export class AgentManager {
 
   /** 停止 item（当前任务），废弃全部待批许可并通知对应原生进程。 */
   private stop(item:Active,intent?:Active['interrupt']) {
-    if(item.stop.signal.aborted)return
+    if(item.settling||item.stop.signal.aborted)return
     item.interrupt=intent
     this.fileGrants.delete(item.job.taskId??item.job.id)
     item.stop.abort()
