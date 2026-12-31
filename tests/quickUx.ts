@@ -231,9 +231,31 @@ test('快捷交付 deliver 对上次中断的回合直接拦截并给出明确�
   assert.match(blocked.error??'',/中断或异常未正常结束/)
 })
 
-test('C09 回合结束后展示命令拒写，重开仍提示核对产物，正文不能触发提示',async t=>{
+test('C09 Antigravity 文件审批在确认时失效，界面与回执都记为拒绝',async t=>{
+  let current=true,answer=''
+  const {startDraft,waitIdle,send,project}=setup(t,async run=>{
+    answer=await run.ask({title:'允许文件工具写入此项目文件？',detail:'marker.txt',options:['拒绝','允许一次']},()=>current)
+    run.text('完成')
+  })
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,test:false,review:false,fixes:0}}).accepted)
+  const started=await startDraft('@Antigravity 开发，请写入文件',{permission:'ask',plan:undefined})
+  assert.ok(started.accepted,started.error)
+  const pending=()=>send({kind:'list',project}).view!.jobs.find(row=>row.id===started.target)?.approvals[0]
+  await t.waitFor(()=>assert.ok(pending()))
+  const request=pending()!
+  assert.deepEqual(request.options,['拒绝','允许一次'])
+  current=false
+  const result=send({kind:'answer',job:started.target!,approval:request.id,value:'允许一次'})
+  assert.match(result.error??'',/文件申请已变化/)
+  const job=(await waitIdle()).jobs.find(row=>row.id===started.target)!
+  assert.equal(answer,'拒绝')
+  assert.equal(job.steps.find(step=>step.id===request.id)?.title,'操作许可 · 拒绝')
+})
+
+for(const count of [0,151])test('C09 命令拒写后再追加 '+count+' 步，重开仍提示核对产物，正文不能触发提示',async t=>{
   const {startDraft,waitIdle,reopen,send,project}=setup(t,async run=>{
     run.step({id:'tool',title:'node check.mjs',state:'failed',commandWriteDenied:true})
+    for(let i=0;i<count;i++)run.step({id:String(i),title:'查看',state:'done'})
     run.text('EPERM')
   })
   assert.ok(send({kind:'save',project,policy:{...defaultPolicy,test:false,review:false,fixes:0}}).accepted)
@@ -244,6 +266,7 @@ test('C09 回合结束后展示命令拒写，重开仍提示核对产物，正�
   const job=(await waitIdle()).jobs.find(row=>row.id===started.target)!
   assert.equal(job.engine,'Antigravity')
   assert.equal(job.state,'ended')
+  assert.equal(job.steps.some(step=>step.commandWriteDenied),count===0)
   const noop=()=>{}
   const render=()=>renderToStaticMarkup(createElement(TaskRow,{job,latest:true,names:new Map(),file:noop,answer:noop,
     dispatch:noop,control:noop,history:noop,perform:async()=>false,manage:noop,openSource:noop,stop:noop,retry:noop,resume:noop}))
@@ -253,6 +276,9 @@ test('C09 回合结束后展示命令拒写，重开仍提示核对产物，正�
   job.verification.verified=true
   job.verification.checks={test:'pass',review:'pass'}
   assert.doesNotMatch(render(),/验证通过 · 待验收/)
+  // 旧记录仅有工具步骤，仍须识别。仅正文含 EPERM 的独立记录不能触发提示。
+  delete job.commandWriteDenied
+  if(!count)assert.match(render(),/命令写入被拒/)
   job.steps=[]
   assert.doesNotMatch(render(),/命令写入被拒/)
   assert.match(render(),/验证通过 · 待验收/)

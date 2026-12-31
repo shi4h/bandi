@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import cp from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import {EventEmitter} from 'node:events'
-import {mkdirSync,mkdtempSync,realpathSync,renameSync,rmSync,writeFileSync} from 'node:fs'
+import {linkSync,mkdirSync,mkdtempSync,realpathSync,renameSync,rmSync,symlinkSync,writeFileSync} from 'node:fs'
 import {syncBuiltinESMExports} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -491,7 +491,7 @@ test('Codex 后到的开始通知不能把命令审批切换到未核准回合',
 const onceOptions=[{kind:'allow_once',optionId:'once',name:'允许一次'},{kind:'reject_once',optionId:'deny',name:'拒绝'}]
 
 /** 仅回放 ACP 申请，记录客户端收到的决定，不启动工具。 */
-function acp(t:TestContext,engine:'Gemini'|'Antigravity',request:(index:number)=>{toolCall:object;options:typeof onceOptions;update?:object}) {
+function acp(t:TestContext,engine:'Gemini'|'Antigravity',request:(index:number)=>{toolCall:object;options:typeof onceOptions;updates?:object[]}) {
   const version=engine==='Antigravity'?'1.6.7':'1'
   const decisions:string[]=[]
   const probe=t.mock.method(cp,'spawn',()=>{
@@ -504,10 +504,10 @@ function acp(t:TestContext,engine:'Gemini'|'Antigravity',request:(index:number)=
       if(method==='initialize')return send({id,result:{protocolVersion:1,agentInfo:{version,name:engine==='Gemini'?'gemini-cli':'Antigravity ACP Server'}}})
       if(method==='session/new')return send({id,result:{sessionId,modes:{currentModeId:'plan'}}})
       if(method==='session/prompt') {
-        const {toolCall,options,update}=request(decisions.length)
+        const {toolCall,options,updates=[]}=request(decisions.length)
         send({id:'request',method:'session/request_permission',params:{sessionId,toolCall,options}})
         child.stdin.once('data',()=>{
-          if(update)send({method:'session/update',params:{sessionId,update}})
+          for(const update of updates)send({method:'session/update',params:{sessionId,update}})
           send({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'收到'}}}})
           send({id,result:{stopReason:'end_turn'}})
         })
@@ -557,13 +557,65 @@ for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯
 const agyInput={CommandLine:'node check.mjs',WaitMsBeforeAsync:500,toolSummary:'检查脚本'}
 const agyTool={toolCallId:'op',kind:'execute',title:'测试',args:agyInput,rawInput:agyInput}
 
+const failure="Command exited with code 1.\n\nThere were sandbox errors that may or may not be related to the failure.\n\n"+
+    "Command output:\nError: EPERM: operation not permitted, open 'count.txt'\r\n    at Object.writeFileSync (node:fs:3049:35)\r\n"
+const output=(text:string)=>[{type:'content',content:{type:'text',text}}]
+
+test('C09 Antigravity 文件许可只适用于申请时的目录和文件，缺失项、替换与链接逐次复验',async t=>{
+  const cwd=workspace(t),folder=join(cwd,'scripts'),target=join(folder,'marker.txt')
+  const {decisions,approve}=acp(t,'Antigravity',()=>({options:onceOptions,
+    toolCall:{toolCallId:'op',rawInput:{Path:target,Content:'ONE'}}}))
+  const titles:string[]=[]
+  async function attempt(change?:()=>void) {
+    await approve(runAt(cwd,async request=>{
+      titles.push(request.title)
+      assert.deepEqual(request.options,['拒绝','允许一次'])
+      change?.()
+      return '允许一次'
+    }))
+  }
+  await attempt()
+  await attempt(()=>writeFileSync(target,'same'))
+  await attempt()
+  const original=join(cwd,'original.txt')
+  await attempt(()=>{renameSync(target,original);writeFileSync(target,'same')})
+  await attempt(()=>{rmSync(target);symlinkSync(original,target)})
+  await attempt()
+  rmSync(target)
+  await attempt(()=>linkSync(original,target))
+  rmSync(target)
+  await attempt(()=>{renameSync(folder,join(cwd,'old'));mkdirSync(folder)})
+  await attempt(()=>{rmSync(folder,{recursive:true});symlinkSync(join(cwd,'old'),folder,'dir')})
+  assert.deepEqual(decisions,['once','deny','once','deny','deny','deny','deny','deny','deny'])
+  assert.equal(titles.length,8)
+  assert.ok(titles.every(title=>title.includes('文件工具')))
+})
+
+test('C09 Antigravity 同号获准命令的拒写内容与终态分包，乱序可识别，异号和未结束不混用',async t=>{
+  const cwd=workspace(t)
+  writeFileSync(join(cwd,'check.mjs'),'// local')
+  const frame={sessionUpdate:'tool_call_update',toolCallId:'op'}
+  const evidence={...frame,content:output(failure)},done={...frame,status:'completed'}
+  const packets=[[evidence,done],[done,evidence],[evidence,{...done,toolCallId:'other'}],[evidence]]
+  const {approve}=acp(t,'Antigravity',index=>({options:onceOptions,toolCall:agyTool,updates:packets[index]}))
+  const states:string[]=[]
+  for(const batch of packets) {
+    const run=runAt(cwd,async()=> '允许一次')
+    const steps:Parameters<AgentRun['step']>[0][]=[]
+    run.step=step=>steps.push(step)
+    await approve(run)
+    assert.equal(steps.length,batch.length)
+    assert.ok(!steps[0].commandWriteDenied)
+    const last=steps.at(-1)!
+    states.push(last.commandWriteDenied?last.state:'unmarked')
+  }
+  assert.deepEqual(states,['failed','failed','unmarked','unmarked'])
+})
+
 test('C09 Antigravity 1.6.7 仅同号获准命令的沙箱拒写回执标记写入失败，文件工具独立确认',async t=>{
   const cwd=workspace(t)
   writeFileSync(join(cwd,'check.mjs'),'// local')
-  const failure="Command exited with code 1.\n\nThere were sandbox errors that may or may not be related to the failure.\n\n"+
-    "Command output:\nError: EPERM: operation not permitted, open 'count.txt'\r\n    at Object.writeFileSync (node:fs:3049:35)\r\n"
   const file={toolCallId:'op',rawInput:{Path:join(cwd,'marker.txt'),Content:'ONE'}}
-  const output=(text:string)=>[{type:'content',content:{type:'text',text}}]
   const cases=[
     {content:output(failure)},
     {content:output(failure.replace('writeFileSync','readFileSync'))},
@@ -577,7 +629,7 @@ test('C09 Antigravity 1.6.7 仅同号获准命令的沙箱拒写回执标记写�
   const {decisions,approve}=acp(t,'Antigravity',index=>{
     const {content,file:isFile,toolCallId='op'}=cases[index]
     return {options:onceOptions,toolCall:isFile?file:agyTool,
-      update:{sessionUpdate:'tool_call_update',toolCallId,status:'completed',content}}
+      updates:[{sessionUpdate:'tool_call_update',toolCallId,status:'completed',content}]}
   })
   const titles:string[]=[],denied:boolean[]=[]
   for(const item of cases) {

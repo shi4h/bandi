@@ -1,6 +1,6 @@
 import {isAbsolute,relative} from 'node:path'
 import {z} from 'zod'
-import {permittedWorkspaceEdit} from '../checkoutFiles'
+import {permittedWorkspaceEdit,workspaceEditVersion} from '../checkoutFiles'
 import {commandScopeNote,commandVersion} from '../safeCommands'
 import {validCodexThread} from '../workbenchPlatform'
 import {historyText,type AgentPolicy,type Approval,type Step} from '../../shared/agent'
@@ -34,12 +34,17 @@ function editPaths(item:Payload) {
   return edits.safeParse(item.changes).data?.map(change=>change.path)
 }
 
+function editName(cwd:string,path:string) {
+  // 先拒绝点段再取相对路径，避免跨链接的上级路径被词法归一化。
+  if(path.split(/[/\\]/).includes('..'))return
+  const name=isAbsolute(path)?relative(cwd,path):path
+  if(!isAbsolute(name))return name
+}
+
 /** 按 cwd（已核实根目录 string）复验 path（客户端路径 string），返回是否属于可重复授权的工作区文件。 */
 function localEdit(cwd:string,path:string) {
-  // 先拒绝点段再取相对路径，避免跨链接的上级路径被词法归一化。
-  if(path.split(/[/\\]/).includes('..'))return false
-  const name=isAbsolute(path)?relative(cwd,path):path
-  return !isAbsolute(name)&&permittedWorkspaceEdit(cwd,name)
+  const name=editName(cwd,path)
+  return !!name&&permittedWorkspaceEdit(cwd,name)
 }
 
 /** 按客户端提供的 item（工具事件）和 done（是否结束）生成展示步骤。只记录命令、路径和限长输出。 */
@@ -398,7 +403,7 @@ async function acpTurn(run:AgentRun) {
   if(gemini&&!run.mcp)args.push('--allowed-mcp-server-names','none')
   let session='',answer='',listening=false,denied=false
   const antigravity=run.client.engine==='Antigravity'
-  const approvedCommands=new Set<string>()
+  const approvedCommands=new Map<string,{finished:boolean;writeDenied:boolean}>()
   // ACP 没有独立启动应答。只认本会话的非空内容、合法工具编号或同号终态。
   let observed=false
   function started() {
@@ -427,12 +432,20 @@ async function acpTurn(run:AgentRun) {
       const raw=record.safeParse(call.rawInput).data
       let title='允许本次操作？'
       if(antigravity&&execution)title='允许执行此命令？沙箱仍可能拒绝写入。'
-      if(antigravity&&execution===undefined&&raw&&typeof raw.Path==='string'&&typeof raw.Content==='string'&&
-        Object.keys(raw).length===2&&localEdit(run.cwd,raw.Path))title='允许文件工具写入此项目文件？'
-      if(detail.length<=50000&&(execution===undefined||check)&&
-        await run.ask({title,detail,options:['拒绝','允许一次']},undefined,check)==='允许一次'&&
-        listening&&run.valid()&&(!check||check.current())) {
-        if(antigravity&&check&&typeof toolId==='string'&&(p.toolCallId===undefined||p.toolCallId===toolId))approvedCommands.add(toolId)
+      const file=antigravity&&raw&&'Path' in raw&&'Content' in raw
+      let checkFiles:(()=>boolean)|undefined
+      if(file&&execution===undefined&&typeof raw.Path==='string'&&typeof raw.Content==='string'&&Object.keys(raw).length===2) {
+        title='允许文件工具写入此项目文件？'
+        const name=editName(run.cwd,raw.Path)
+        const initial=name&&workspaceEditVersion(run.cwd,name)
+        if(initial)checkFiles=()=>listening&&workspaceEditVersion(run.cwd,name)===initial
+      }
+      if(detail.length<=50000&&(execution===undefined||check)&&(!file||checkFiles)&&
+        await run.ask({title,detail,options:['拒绝','允许一次']},checkFiles,check)==='允许一次'&&
+        listening&&run.valid()&&(!check||check.current())&&(!checkFiles||checkFiles())) {
+        if(antigravity&&check&&typeof toolId==='string'&&(p.toolCallId===undefined||p.toolCallId===toolId)) {
+          approvedCommands.set(toolId,{finished:false,writeDenied:false})
+        }
         return {outcome:{outcome:'selected',optionId:allow.optionId}}
       }
     }
@@ -473,8 +486,13 @@ async function acpTurn(run:AgentRun) {
       const id=key.parse(update.toolCallId)
       started()
       const finished=status==='completed'||status==='failed'
-      const approved=finished&&approvedCommands.delete(id)
-      const refused=approved&&commandWriteDenied(update.content)
+      // 同号工具内容和终态可能乱序分包。仅在本次获准调用内汇合两项事实，不缓存原始输出。
+      const approved=approvedCommands.get(id)
+      if(approved) {
+        approved.finished||=finished
+        approved.writeDenied||=commandWriteDenied(update.content)
+      }
+      const refused=approved?.finished&&approved.writeDenied
       run.step({id,title:String(update.title??''),detail:update.content?JSON.stringify(update.content).slice(0,10000):'',
         ...(refused&&{commandWriteDenied:true}),state:refused||status==='failed'?'failed':finished?'done':'active'})
     }

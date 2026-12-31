@@ -162,7 +162,7 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
   const label=project?.duplicate?projectLabel(project):undefined
   const unresolved=job.state==='interrupted'||job.state==='paused'&&job.error===pendingOutcome
   const running=job.state==='running'||job.approvals.length>0
-  const writeDenied=job.state==='ended'&&job.steps.some(step=>step.source==='tool'&&step.commandWriteDenied)
+  const writeDenied=job.state==='ended'&&(job.commandWriteDenied===true||job.steps.some(step=>step.source==='tool'&&step.commandWriteDenied))
   const oldDelivery=job.state==='failed'&&!job.deliveryRequest&&!job.confirmedPlan?.delivery&&!!parseDeliveryRequest(job.question)
   const canReplay=!!job.replayable&&(!job.proposal||job.proposal.status==='drafting')
   const showPause=canReplay&&(running||job.state==='queued')
