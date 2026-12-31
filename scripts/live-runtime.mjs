@@ -1,9 +1,37 @@
 import {execFileSync} from 'node:child_process'
+import {createRequire} from 'node:module'
 import {lstatSync,mkdirSync,readFileSync,realpathSync,writeFileSync} from 'node:fs'
 import {homedir} from 'node:os'
 import {dirname,join,relative,resolve} from 'node:path'
 
 const mac=process.platform==='darwin'
+
+/** 只为显式开发入口选择 Windows 原生工作台。平台与架构由启动器读取，页面参数不能覆盖。 */
+export function windowsWorkbench(args,platform,arch) {
+  if(!args.includes('--native'))return false
+  if(platform!=='win32'||arch!=='x64'||args.length!==2||args[0]!=='--workbench'||args[1]!=='--native')
+    throw Error('UNSUPPORTED')
+  return true
+}
+
+/** Windows 原生工作台只传入系统、登录与安装根。版本探测另建空白登录区。 */
+export function windowsEnvironment(root,source) {
+  const env={TEMP:root,TMP:root,TMPDIR:root}
+  for(const key of ['SystemRoot','WINDIR','USERPROFILE','APPDATA','LOCALAPPDATA','PATH','NVM_HOME','NVM_SYMLINK','ProgramFiles']) {
+    if(source[key])env[key]=source[key]
+  }
+  for(const path of [root,env.LOCALAPPDATA]) {
+    if(!path||!/^[a-z]:\\[^:*?"<>|\x00-\x1f]+$/i.test(path)||path.slice(3).split('\\').some(part=>!part||/[. ]$/.test(part)))
+      throw Error('PROFILE')
+  }
+  return env
+}
+
+/** 核对本地 x64 程序实际报告的平台、架构和项目声明版本。 */
+export function checkElectron(output,platform) {
+  const version=createRequire(import.meta.url)('../package.json').devDependencies.electron
+  if(output.trim()!==platform+' x64 '+version)throw Error('ELECTRON')
+}
 
 /** 在 repo（string）用 env（进程环境对象）定位问答程序，node（string）为 Node 目录。返回位置 JSON 字符串，依赖缺失返回空串。 */
 export function runtime(repo=resolve('.'),env=process.env,node=dirname(process.execPath)) {
@@ -26,8 +54,17 @@ print(json.dumps(dict(home=str(Path.home()),python=sys.executable,cli=str(questi
   return ''
 }
 
-/** 仅显式 Intel 开发工作台使用。与旧库同层，供本机客户端从目录层级核实用户主目录。 */
-export function intelProfile() {
+/** 显式 x64 开发工作台使用同一标记。Windows 先核实本地父目录，拒绝目录联接后再建库。 */
+export function nativeProfile() {
+  if(process.platform==='win32') {
+    const base=process.env.LOCALAPPDATA
+    let current=base.slice(0,3)
+    for(const part of base.slice(3).split('\\')) {
+      current=join(current,part)
+      if(!lstatSync(current).isDirectory())throw Error('PROFILE')
+    }
+    if(relative(base,realpathSync.native(base)))throw Error('PROFILE')
+  }
   return checkedProfile('OnCue-Workbench-v1','oncue-workbench-1',['bandi-p2.sqlite','local-projects-v1.sqlite'],['personal-engine.json'])
 }
 

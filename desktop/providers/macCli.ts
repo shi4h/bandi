@@ -12,8 +12,11 @@ import type {LiveCodex} from './liveCodex'
 import type {ProviderInstances} from './registry'
 import type {QuestionDriver} from './questions'
 import {askCli,type Client} from './cliSession'
+import {discoverWindowsClients} from './windowsClients'
 
 declare const __RELAY_AVAILABLE__:boolean
+declare const __WINDOWS_WORKBENCH__:boolean
+const windows=typeof __WINDOWS_WORKBENCH__==='boolean'&&__WINDOWS_WORKBENCH__
 const commands={Codex:'codex',Antigravity:'agy',Gemini:'gemini'}
 
 /** 从 home（string，当前用户目录）读取 Gemini 已配置的本机网关，返回仅包含地址的环境变量。
@@ -72,6 +75,7 @@ function questions(client:Client):QuestionDriver {
     if(!selection||selection.profile.model!==model||selection.expiresAt<=Date.now()||selection.profile.permissionRevision!==String(permission)) {
       // 本机模式的工具、账号和模型由客户端配置。保留与中转实测报告不同的权限声明。
       const profile:Profile={engine,scopeId,clientVersion:client.version,profileRef:'cli-'+engine,model,
+        // 沿用本人 CLI 的历史契约，停止后的另题准入和模型显示也按这一修订核对。
         accountRef:'client-managed',policyRevision:'mac-cli-1',permissionRevision:String(permission),toolsRevision:'text-1',
         isolatedContext:false,nativeMemory:false,threadReadOnly:false,turnReadOnly:false,hostActionsDisabled:true,nativeApprovalEnforced:false}
       selection=new CliSelection(profile,client.current)
@@ -83,23 +87,26 @@ function questions(client:Client):QuestionDriver {
   }}
 }
 
-/** 仅在 Mac 手动工作台注入。保存默认引擎与分工，每次启动重新定位程序和注册问答端口。 */
+/** 手动工作台共用选择、分工、问答与项目入口。Windows 仅在本人选择后注册默认引擎。 */
 export class MacCli {
-  private choice:EngineChoice='Codex'
+  private choice:EngineChoice=windows?'':'Codex'
   private roles:RoleSettings={development:{engine:'',model:''},review:{engine:'',model:''}}
   private clients:Map<CliEngine,Client>
   private readonly preferences:string
   private readonly home:string
   private readonly scopeId:string
+  private readonly probes=new AbortController()
+  private detecting?:Promise<boolean>
+  private initialized=!windows
 
   /** records（Records）为本地库，providers（ProviderInstances）管理注册，relay（LiveCodex）为原中转，directory（string）为专用库目录。 */
-  constructor(private records:Records,private providers:ProviderInstances,private relay:LiveCodex,directory:string) {
+  constructor(private records:Records,private providers:ProviderInstances,private relay:LiveCodex|undefined,directory:string) {
     this.scopeId=records.identity().scopeId
-    // 开发启动器把 HOME 指向临时包，两个入口均从已经核实的专用目录定位同一用户。
-    this.home=resolve(directory,'../../..')
+    // Mac 从专用目录定位用户，Windows 从启动器限定的安装环境取得登录目录。
+    this.home=windows?process.env.USERPROFILE??'':resolve(directory,'../../..')
     records.projects=new LocalProjects(records.db,directory,this.home)
     this.preferences=join(directory,'personal-engine.json')
-    this.clients=discover(this.home)
+    this.clients=windows?new Map():discover(this.home)
     const info=lstatSync(this.preferences,{throwIfNoEntry:false})
     // 8 位成员各可补充 1200 字，兼容 JSON 转义及 UTF-8 多字节文本，同时保留偏好文件上限。
     if(info?.isFile()&&info.nlink===1&&info.size<=65536) {
@@ -118,7 +125,7 @@ export class MacCli {
           if(previous.success)this.roles=previous.data
         }
       } catch { /* 损坏配置只回到默认选项，启动时始终不发问题。 */ }
-    } else if(!info)this.choice=this.clients.keys().next().value??'Codex'
+    } else if(!info&&!windows)this.choice=this.clients.keys().next().value??'Codex'
     this.register()
     records.agents=new AgentManager(records,engine=>this.clients.get(engine))
   }
@@ -129,9 +136,10 @@ export class MacCli {
   private register() {
     const scopeId=this.scopeId
     for(const engine of cliEngines)this.providers.remove(scopeId,'cli-'+engine)
-    this.relay.selectRelay(!this.local)
+    this.relay?.selectRelay(!this.local)
     // 不可用的中转选择须由本人改选。重扫只更新候选，不能启用问答或后台领取。
-    this.records.personalDefault=this.choice==='relay'||!this.choice?undefined:this.choice
+    const selected=this.choice==='relay'||!this.choice?undefined:this.choice
+    this.records.personalDefault=windows&&selected&&!this.clients.get(selected)?.current()?undefined:selected
     this.records.personalRoles=this.records.personalDefault?this.roles:undefined
     if(!this.records.personalDefault)return
     for(const [engine,client] of this.clients) {
@@ -160,12 +168,36 @@ export class MacCli {
     return prompts?{...routes,prompts}:routes
   }
 
-  /** 处理 operation（ToolOperation，查询、检测、默认引擎、角色分工或补充提示），返回 ToolSettings。执行中拒绝切换，偏好原子保存。 */
-  settings(operation:ToolOperation):ToolSettings {
+  private working() {
+    return !!this.records.agents?.running||this.providers.list(this.scopeId).some(row=>row.busy)||this.relay?.status().state==='checking'
+  }
+
+  /** Windows 首次读取和手动重扫共用一批版本查询。等待期间若开始执行则保留原客户端。 */
+  private async refresh() {
+    const clients=await discoverWindowsClients(this.probes.signal)
+    if(this.probes.signal.aborted||this.working())return false
+    this.clients=clients
+    this.register()
+    this.initialized=true
+    return true
+  }
+
+  async closeDetection() {
+    this.probes.abort()
+    await this.detecting?.catch(()=>false)
+  }
+
+  /** 处理查询、检测、默认引擎、角色分工或补充提示。执行与探测期间拒绝切换，偏好原子保存。 */
+  async settings(operation:ToolOperation):Promise<ToolSettings> {
     const op=toolOperation.parse(operation)
-    if(op==='relay'&&!__RELAY_AVAILABLE__)throw Error('CLIENT')
-    const busy=!!this.records.agents?.running||this.providers.list(this.scopeId).some(row=>row.busy)||this.relay.status().state==='checking'
-    if(!busy&&op!=='list') {
+    if(this.probes.signal.aborted||op==='relay'&&!__RELAY_AVAILABLE__)throw Error('CLIENT')
+    const scan=windows&&(op==='list'||op==='scan')
+    if(scan&&!this.detecting&&(!this.initialized||op==='scan')&&!this.working())
+      this.detecting=this.refresh().finally(()=>{this.detecting=undefined})
+    const accepted=scan&&this.detecting?await this.detecting:true
+    if(this.probes.signal.aborted)throw Error('CLIENT')
+    const busy=!accepted||!!this.detecting||this.working()
+    if(!busy&&!scan&&op!=='list') {
       if(op==='scan')this.clients=discover(this.home)
       else {
         const choice=typeof op==='string'?op:this.choice

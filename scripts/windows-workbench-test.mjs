@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
+import {mkdirSync,mkdtempDisposableSync,readFileSync,realpathSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import * as build from './live-build.mjs'
+import {test} from 'node:test'
+import * as runtime from './live-runtime.mjs'
+
+test('live:workbench 仅显式 --native 选 Windows x64 原生入口，保留双仓手动和验收',()=>{
+  const args=['--workbench','--native']
+  assert.equal(runtime.windowsWorkbench(args,'win32','x64'),true)
+  for(const mode of [[],['--verify'],['--stop'],['--offline']])
+    assert.equal(runtime.windowsWorkbench(['--workbench',...mode],'win32','x64'),false)
+  assert.throws(()=>runtime.windowsWorkbench(args,'win32','arm64'),/UNSUPPORTED/)
+  assert.throws(()=>runtime.windowsWorkbench(args,'darwin','x64'),/UNSUPPORTED/)
+  for(const invalid of [[...args,'--verify'],['--native'],['--workbench','--stop','--native']]) {
+    const result=spawnSync(process.execPath,['scripts/live-codex.mjs',...invalid],{encoding:'utf8',env:{PATH:''}})
+    assert.equal(result.status,1)
+    assert.match(result.stderr,/Windows x64/)
+  }
+})
+
+// 仅在受限 Node 子进程把盘符映射到本例空目录。版本、项目握手、回执均走编译产物。
+function windowsHost() {
+  const assert=require('node:assert/strict'),fs=require('node:fs'),cp=require('node:child_process')
+  const {EventEmitter,once}=require('node:events'),{PassThrough}=require('node:stream')
+  const {join,win32,relative}=require('node:path')
+  const root=process.cwd(),home='C:/Users/Demo User',local=home+'/AppData/Local',app=home+'/AppData/Roaming'
+  const path=value=>win32.normalize(value)
+  const system=path('C:/Windows'),npm=path(app+'/npm'),node=path('C:/Program Files/nodejs')
+  const bin=path(home+'/.local/bin'),tmp=path('C:/Temp Folder')
+  const codex=path(bin+'/codex.exe'),host=path(node+'/node.exe'),script=path(npm+'/node_modules/@google/gemini-cli/bundle/gemini.js')
+  const physical=value=>join(root,...value.slice(3).split(win32.sep))
+  const virtual=value=>path('C:/'+relative(root,value))
+  for(const folder of [path(local),path(system+'/System32'),tmp,bin,node,win32.dirname(script)])
+    fs.mkdirSync(physical(folder),{recursive:true})
+  for(const file of [codex,host,script,path(bin+'/agy.cmd'),path('C:/Temp Folder/agy.exe')])fs.writeFileSync(physical(file),'fixture')
+  Object.assign(process.env,{USERPROFILE:path(home),APPDATA:path(app),LOCALAPPDATA:path(local),SystemRoot:system,
+    ProgramFiles:path('C:/Program Files'),PATH:[tmp,npm,node,bin,'//server/share'].join(';')})
+  const disk=name=>typeof name==='string'&&name.startsWith('C:')&&!name.toLowerCase().startsWith(root.toLowerCase())
+  const stat=fs.lstatSync,real=fs.realpathSync.native,mkdir=fs.mkdtempSync,remove=fs.rmSync
+  fs.lstatSync=(name,opts)=>stat(disk(name)?physical(name):name,opts)
+  fs.realpathSync.native=name=>disk(name)?virtual(real(physical(name))):real(name)
+  fs.mkdtempSync=name=>disk(name)?virtual(mkdir(physical(name))):mkdir(name)
+  fs.rmSync=(name,opts)=>remove(disk(name)?physical(name):name,opts)
+  require('node:os').tmpdir=()=>tmp
+  const calls=[]
+  const messages=[]
+  process.kill=()=>assert.fail('不允许按进程组发送信号')
+  let active,decision
+  cp.spawn=(file,args,options)=>{
+    calls.push({file,args,options})
+    const child=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough(),stdin:new PassThrough()})
+    if(args.includes('--acp')) {
+      active=child
+      Object.assign(child,{pid:4321,exitCode:null,signalCode:null})
+      child.stdin.on('close',()=>child.emit('close'))
+      const send=frame=>child.stdout.write(JSON.stringify({jsonrpc:'2.0',...frame})+String.fromCharCode(10))
+      let prompt
+      child.stdin.on('data',line=>{
+        const {id,method,params,result}=JSON.parse(String(line))
+        messages.push(method)
+        if(method==='initialize')send({id,result:{protocolVersion:1,agentInfo:{name:'gemini-cli',version:'0.66.0'}}})
+        if(method==='session/new')send({id,result:{sessionId:'session'}})
+        if(method==='session/prompt') {
+          prompt=id
+          send({method:'session/request_permission',id:'check',params:{sessionId:'session',
+            toolCall:{kind:'execute',rawInput:{command:'node check.mjs',cwd:options.cwd}},
+            options:[{name:'允许一次',kind:'allow_once',optionId:'yes'},{name:'拒绝',kind:'reject_once',optionId:'no'}]}})
+        }
+        if(id==='check')decision=result.outcome.optionId
+        if(method==='session/cancel'&&params.sessionId==='session')send({id:prompt,result:{stopReason:'cancelled'}})
+      })
+      return child
+    }
+    if(file===path(system+'/System32/taskkill.exe')) {
+      queueMicrotask(()=>child.emit('close',0))
+      return child
+    }
+    const version=file===codex?(active?'invalid':'codex-cli 0.180.0'):args.length===1?'v24.1.0':'0.66.0'
+    queueMicrotask(()=>{child.stdout.write(version);child.emit('close',0,null)})
+    return child
+  }
+  const port=process.parentPort=new EventEmitter()
+  port.postMessage=message=>{if(message.seq)port.emit('reply',message)}
+  require(process.argv[1])
+  async function request(cmd){
+    const reply=once(port,'reply')
+    port.emit('message',{data:{seq:1,cmd}})
+    return (await reply)[0].value
+  }
+  const tools=async choice=>(await request({op:'tools',choice})).tools
+  async function run(){
+    const first=await tools('list')
+    assert.deepEqual(first.versions,{Codex:'0.180.0',Gemini:'0.66.0'})
+    assert.equal(first.choice,'')
+    assert.equal(calls.length,3)
+    assert.deepEqual(calls.filter(c=>c.file===host).map(c=>c.args),[['--version'],[script,'--version']])
+    for(const {options:{cwd,env,shell,windowsHide}} of calls){
+      assert.equal(win32.dirname(cwd),tmp)
+      assert.equal(env.USERPROFILE,cwd)
+      assert.equal(env.HOME,cwd)
+      assert.equal(shell,false)
+      assert.equal(windowsHide,true)
+      assert.equal(fs.existsSync(physical(cwd)),false)
+    }
+    assert.equal((await tools('Gemini')).choice,'Gemini')
+    const cwd=join(root,'Project With Spaces')
+    fs.mkdirSync(cwd)
+    fs.writeFileSync(join(cwd,'check.mjs'),'console.log(1)')
+    const uuid=require('node:crypto').randomUUID
+    const {scopeId,chatId,revision}=(await request({op:'workspace.open',requestId:uuid()})).snapshot
+    const view={scopeId,chatId,revision,viewId:uuid()}
+    const act=(op,fields={})=>request({...view,op,requestId:uuid(),...fields})
+    await act('view.subscribe')
+    const project=(await act('project.add',{paths:[cwd]})).openChatId
+    assert.ok(project)
+    view.chatId=project
+    view.viewId=uuid()
+    const subscribed=await act('view.subscribe')
+    view.revision=subscribed.snapshot.revision
+    await act('draft.save',{body:'检查入口',engine:'Gemini'})
+    view.revision++
+    const agent=async command=>(await act('agent',{command})).agent
+    const start=await agent({kind:'start',project,role:'development',engine:'Gemini',permission:'ask',fresh:false,worktree:false,review:false,test:false})
+    assert.ok(start.accepted,start.error)
+    const job=start.target
+    async function until(check){
+      for(let i=0;i<100;i++) {
+        const row=(await agent({kind:'list'})).view.jobs.find(item=>item.id===job)
+        if(check(row))return row
+        await new Promise(resolve=>setTimeout(resolve,10))
+      }
+      assert.fail(JSON.stringify({messages,decision,calls:calls.map(c=>c.args),jobs:(await agent({kind:'list'})).view.jobs.map(j=>[j.state,j.phase,j.error])}))
+    }
+    const row=await until(row=>row.approvals.length)
+    assert.equal(decision,undefined)
+    assert.equal(calls[3].file,host)
+    assert.deepEqual(calls[3].args,[script,'--acp','--approval-mode','default','--extensions','none','--allowed-mcp-server-names','none'])
+    assert.equal(calls[3].options.cwd,cwd)
+    assert.equal(calls[3].options.detached,false)
+    assert.equal(calls[3].options.shell,false)
+    assert.equal(calls[3].options.windowsHide,true)
+    assert.equal((await tools('scan')).busy,true)
+    fs.writeFileSync(join(cwd,'check.mjs'),'console.log(2)')
+    await agent({kind:'answer',job,approval:row.approvals[0].id,value:'允许一次'})
+    await until(()=>decision==='no')
+    assert.ok((await agent({kind:'stop',job})).accepted)
+    await until(row=>row.state==='stopped')
+    assert.equal(messages.filter(m=>m==='session/cancel').length,1)
+    assert.equal(calls[4].file,path(system+'/System32/taskkill.exe'))
+    assert.deepEqual(calls[4].args,['/PID','4321','/T','/F'])
+    assert.equal(active.stdin.destroyed,true)
+    assert.equal((await tools('Codex')).choice,'Codex')
+    fs.writeFileSync(physical(script),'replacement')
+    fs.writeFileSync(physical(codex),'replacement')
+    assert.deepEqual((await tools('list')).versions,{})
+    assert.equal(await tools('Gemini'),undefined)
+    assert.equal((await tools('scan')).choice,'Codex')
+    fs.writeFileSync(physical(host),'replacement')
+    assert.deepEqual((await tools('list')).versions,{})
+    assert.ok((await agent({kind:'list'})).error)
+    assert.equal(await tools('Codex'),undefined)
+    assert.equal(calls.length,8)
+    await request({op:'shutdown'})
+    console.log('checked')
+  }
+  run()
+}
+
+test('工作台核验受信安装和带空格的脚本，审批时重检改动，按原会话停止并回收本次进程',async t=>{
+  const area=mkdtempDisposableSync(join(realpathSync.native(tmpdir()),'OnCue Windows '))
+  t.after(()=>area.remove())
+  const root=area.path,profile=join(root,'OnCue-Workbench-v1')
+  mkdirSync(profile)
+  await build.windowsWorkbenchBundle(root,profile)
+  const result=spawnSync(process.execPath,['--permission','--allow-fs-read='+root,'--allow-fs-write='+root,
+    '-e','('+windowsHost.toString()+')()',join(root,'service.cjs'),profile],
+    {cwd:root,env:{HOME:root,PATH:root,TMPDIR:root},encoding:'utf8',timeout:10000})
+  assert.equal(result.status,0,result.stderr)
+  assert.equal(result.stdout.trim(),'checked')
+})
+
+test('原生工作台仅转交安装目录，拒绝不匹配的 Electron 和远程、相对或重定向目录名',()=>{
+  const root='D:\\Temporary Files\\OnCue',local='C:\\Users\\Demo User\\AppData\\Local'
+  const env=runtime.windowsEnvironment(root,{LOCALAPPDATA:local,PATH:'C:\\Program Files\\nodejs',
+    NODE_OPTIONS:'x',BANDI_CODEX_RUNTIME:'x',OPENAI_API_KEY:'x',HTTP_PROXY:'x'})
+  assert.deepEqual(env,{TEMP:root,TMP:root,TMPDIR:root,LOCALAPPDATA:local,PATH:'C:\\Program Files\\nodejs'})
+  for(const path of ['\\\\server\\share','\\\\?\\C:\\Local','C:local','C:\\folder\\..\\Local','C:\\Local:stream'])
+    assert.throws(()=>runtime.windowsEnvironment(root,{LOCALAPPDATA:path}),/PROFILE/)
+  const version=JSON.parse(readFileSync('package.json','utf8')).devDependencies.electron
+  assert.doesNotThrow(()=>runtime.checkElectron('win32 x64 '+version+'\r\n','win32'))
+  for(const value of ['win32 arm64 '+version,'win32 x64 0.1.0','darwin x64 '+version])
+    assert.throws(()=>runtime.checkElectron(value,'win32'),/ELECTRON/)
+})
+
+test('Windows 开发包复用同一服务与引擎设置，空白库首次进入和重开均无中转或自动选择',async t=>{
+  const area=mkdtempDisposableSync(join(realpathSync.native(tmpdir()),'OnCue Test '))
+  t.after(()=>area.remove())
+  const root=area.path,profile=join(root,'OnCue-Workbench-v1')
+  mkdirSync(profile)
+  await build.windowsWorkbenchBundle(root,profile)
+  const service=join(root,'service.cjs')
+  assert.ok(!/BANDI_CODEX_RUNTIME|codex_selected|CDX-local-projection-http-01/.test(readFileSync(service,'utf8')))
+  const port=`
+    const {EventEmitter,once}=require('node:events')
+    const port=process.parentPort=new EventEmitter()
+    port.postMessage=message=>port.emit('reply',message)
+    require(process.argv[1])
+    async function request(cmd){
+      const reply=once(port,'reply')
+      port.emit('message',{data:{seq:1,cmd}})
+      return (await reply)[0].value
+    }
+    async function run(){
+      const results=[]
+      for(const choice of ['list','relay','scan'])results.push(await request({op:'tools',choice}))
+      await request({op:'shutdown'})
+      console.log(JSON.stringify(results))
+    }
+    run()
+  `
+  for(let i=0;i<2;i++) {
+    const result=spawnSync(process.execPath,['--permission','--allow-fs-read='+root,'--allow-fs-write='+root,
+      '-e',port,service,profile],{cwd:root,env:{HOME:root,PATH:root,TMPDIR:root},encoding:'utf8',timeout:10000})
+    assert.equal(result.status,0,result.stderr)
+    const [initial,relay,scan]=JSON.parse(result.stdout)
+    assert.equal(initial.tools.relayAvailable,false)
+    assert.equal(initial.tools.choice,'')
+    assert.deepEqual(initial.tools.versions,{})
+    assert.equal(relay.error,'OFFLINE')
+    assert.deepEqual(scan.tools,initial.tools)
+  }
+})
