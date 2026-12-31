@@ -76,7 +76,7 @@ export function ApprovalForm({job,cwd,approval,answer}:{job:string;cwd?:string;a
       return <button className={'btn'+(primary?' primary':'')} key={option} onClick={()=>answer(option)}>{option}</button>
     })}
       {approval.fileScope&&<small>点「始终允许」后，本{approval.fileScope==='task'?'任务':'回合'}当前目录内的普通文件修改将自动放行，可随时恢复逐次确认。</small>}
-      {approval.commandScope&&<small>点「始终允许测试命令」后，本{approval.commandScope==='task'?'任务':'回合'}内安全的本地测试、类型检查与构建命令将自动放行，可随时撤销。</small>}
+      {approval.commandScope&&<small>仅在本轮当前阶段和同一目录复用这条只读查询的许可，可随时撤销。</small>}
     </div>
     {approval.input&&<form className="row" onSubmit={event=>{event.preventDefault();if(value.trim())answer(value)}}>
       <input className="flex" value={value} aria-label="补充信息" onChange={event=>setValue(event.target.value)}/>
@@ -192,7 +192,7 @@ export function TaskRow({job,latest,fileGrant,commandGrant,names,file,answer,sto
         <button className="link center" aria-label="查看调用详情与对话记录" title="查看调用详情与对话记录" onClick={history}><History size={15}/></button>
         {fileGrant&&<button className="link" title="已允许当前目录内的普通文件新增和修改"
           onClick={()=>void perform({kind:'revokeFileGrant',task:job.taskId??job.id,approval:fileGrant})}>恢复逐次确认</button>}
-        {commandGrant&&<button className="link" title="已允许本任务内安全的本地测试与构建命令"
+        {commandGrant&&<button className="link" title="已允许本轮同目录的这条只读查询"
           onClick={()=>void perform({kind:'revokeCommandGrant',task:job.taskId??job.id,approval:commandGrant})}>恢复命令确认</button>}
         {running&&<button className="link row" onClick={stop}><Square/>停止</button>}
         {canReplay&&job.state==='paused'&&<button className="link" onClick={()=>control('resume')}>恢复执行</button>}
