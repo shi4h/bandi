@@ -13,14 +13,16 @@ import {setImmediate as tick} from 'node:timers/promises'
 import {NativeDelivery} from '../desktop/nativeDelivery'
 import {enableNativeQueue} from '../desktop/nativeQueue'
 import {NativeRuns} from '../desktop/nativeRuns'
+import {fingerprint} from '../desktop/queueRecords'
 import {collectAcp} from '../desktop/providers/acp'
 import type {MacCli} from '../desktop/providers/macCli'
 import {controls,open,publish,ref,reopen} from './nativeQueueFixture'
 
 type Engine='Antigravity'|'Codex'
+type Start='auto'|'manual'|'reject'
 
 /** 只替换客户端发现和进程。每次启动独占一对流，没有进程号，握手、请求号和回调仍由产品解析。 */
-function peer(engine:Engine,cwd:string,autoStart:boolean){
+function peer(engine:Engine,cwd:string,start:Start){
   const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()})
   child.stdin.on('close',()=>child.emit('close'))
   const codex=engine==='Codex'
@@ -29,13 +31,14 @@ function peer(engine:Engine,cwd:string,autoStart:boolean){
   child.stdin.on('data',chunk=>{
     const {method,id,params}=JSON.parse(String(chunk))
     const result=(value:object)=>send({id,result:value})
+    if(method==='initialize'&&start==='reject')return send({id,error:{code:-1}})
     if(method==='initialize')result(codex?{userAgent:'oncue/1.0'}:{agentInfo:{name:'Antigravity ACP Server',version:'1.0'}})
     if(method==='config/read')result({config:{}})
     if(method==='thread/start')result({modelProvider:'offline',thread:{id:'thread',ephemeral:params.ephemeral,modelProvider:'offline'},
       cwd,model:params.model,approvalPolicy:params.approvalPolicy,sandbox:{type:'readOnly',networkAccess:false}})
     if(method==='turn/start'){
       prompts.push(id)
-      if(autoStart)result({turn:{id:'turn'}})
+      if(start==='auto')result({turn:{id:'turn'}})
     }
     if(method==='session/new')result({sessionId:'offline'})
     if(method==='session/set_model')result({})
@@ -54,14 +57,14 @@ function peer(engine:Engine,cwd:string,autoStart:boolean){
   return {engine,child,prompts,stops,send,update,text,end}
 }
 
-function fixture(t:TestContext,autoStart=true){
+function fixture(t:TestContext,start:Start='auto'){
   const root=mkdtempSync(join(tmpdir(),'bandi-turn-'))
   const {db}=open(root),peers:ReturnType<typeof peer>[]=[]
   const file=(engine:string)=>join(root,engine+'.exe')
   t.mock.method(cp,'spawn',(path:string,_args:string[],options:cp.SpawnOptions)=>{
     const engine=path===file('Codex')?'Codex':'Antigravity'
     assert.equal(path,file(engine))
-    const port=peer(engine,String(options.cwd),autoStart)
+    const port=peer(engine,String(options.cwd),start)
     peers.push(port)
     return port.child
   })
@@ -103,19 +106,20 @@ function fixture(t:TestContext,autoStart=true){
     await tick()
     const port=peers[index]
     assert.equal(port?.engine,engine)
-    assert.equal(port.prompts.length,1)
+    assert.equal(port.prompts.length,start==='reject'?0:1)
     return {port,taskId,row}
   }
   return {db,root,close,begin,send,group,peers}
 }
 
 /** 从原尝试同时读投递、运行、占位和封存，避免仅凭页面文案判断是否结算。 */
-function attempt(db:DatabaseSync,taskId:string){
+function attempt(db:DatabaseSync,taskId:string,submitted=true){
   const rows=db.prepare(`SELECT a.id,a.state,a.startedAt,a.endedAt,c.state AS meter,n.state AS log,n.submitted_at,n.started_at,
     n.ended_at,n.receipt,n.answer,n.first_at,p.result FROM queue_attempts a JOIN queue_calls c ON a.id=c.attemptId
     JOIN native_run_log n ON a.id=n.attempt_id JOIN native_queue_claims p ON a.id=p.attemptId WHERE n.task_id=?`).all(taskId)
   assert.equal(rows.length,1)
-  assert.ok(rows[0].submitted_at)
+  if(submitted)assert.ok(rows[0].submitted_at)
+  else assert.equal(rows[0].submitted_at,null)
   return rows[0]
 }
 
@@ -222,7 +226,7 @@ function settled(db:DatabaseSync,taskId:string,state:'done'|'failed'|'stopped'){
 
 /** 一次写入多行，让真实 readline 连续处理应答和通知，中间没有事件循环让步。 */
 async function codexBlock(t:TestContext){
-  const {db,begin,send}=fixture(t,false)
+  const {db,begin,send}=fixture(t,'manual')
   const {port,taskId}=await begin('Codex')
   const ack={id:port.prompts[0],result:{turn:{id:'turn'}}}
   const started={method:'turn/started',params:{threadId:'thread',turn:{id:'turn'}}}
@@ -383,12 +387,157 @@ test('T12 双路 A1 失联、B1 同号完成一次，A2 等依赖，两次冷启
   for(let i=0;i<2;i++)await reopen(root,check)
 })
 
+function interruptSettlement(db:DatabaseSync){
+  // 只中断本连接的队列提交。终态、原件和封存均由 NativeRuns 从管道写入。
+  db.exec(`CREATE TEMP TRIGGER failed_settlement BEFORE UPDATE OF state ON queue_attempts
+    WHEN NEW.state IN ('done','failed','stopped','notStarted') BEGIN SELECT RAISE(ABORT,'INTERRUPTED'); END`)
+}
+
+/** 046511a 至 17c563a 的原格式。仅将本次真实日志按旧格式编码，保留所有原件、时间和归属。 */
+function legacyResult(db:DatabaseSync){
+  const proof=db.prepare('SELECT * FROM native_queue_claims').get()!
+  const log=db.prepare('SELECT * FROM native_run_log WHERE attempt_id=?').get(proof.attemptId)
+  assert.ok(log&&proof.result&&proof.finishedAt)
+  return fingerprint([proof.claim,proof.endReason,proof.finishedAt,log])
+}
+
+function reconciled(db:DatabaseSync){
+  return db.prepare("SELECT count(*) n FROM queue_events WHERE label='按原回执核对结束'").get()?.n
+}
+
+function oldFormat(db:DatabaseSync){
+  db.prepare('UPDATE native_queue_claims SET result=?').run(legacyResult(db))
+}
+
+function wrongVersion(db:DatabaseSync){
+  db.exec("UPDATE native_queue_claims SET result='v2:'||substr(result,4)")
+}
+
+const rejectedSeals:[name:string,change:(db:DatabaseSync)=>void,status?:string,coldFirst?:boolean][]=[
+  ['旧格式手动核对',oldFormat],
+  ['旧格式冷启',oldFormat,'completed',true],
+  ['旧格式失败',oldFormat,'failed'],
+  ['旧格式中断',oldFormat,'interrupted'],
+  ['旧摘要补前缀',db=>db.prepare('UPDATE native_queue_claims SET result=?').run('v1:'+legacyResult(db))],
+  ['错版',wrongVersion],
+  ['去掉版本',db=>db.exec('UPDATE native_queue_claims SET result=substr(result,4)')],
+  ['缺摘要',db=>db.exec('UPDATE native_queue_claims SET result=NULL')],
+  ['缺结束时间',db=>db.exec('UPDATE native_run_log SET ended_at=NULL')]
+]
+for(const [mode,change,status='completed',coldFirst] of rejectedSeals){
+  test('T12 已投递回执'+mode+'保留原号、用量和占位',async t=>{
+    const {db,root,close,begin,peers,send}=fixture(t)
+    const {port,taskId,row}=await begin('Codex')
+    interruptSettlement(db)
+    port.text()
+    if(status==='interrupted')send({kind:'act',action:'stop',...ref(row())})
+    port.end(status)
+    await tick()
+    db.exec('DROP TRIGGER failed_settlement')
+    const original=attempt(db,taskId)
+    assert.equal(original.state,'unknown')
+    assert.equal(original.meter,'started')
+    assert.equal(original.log,status==='interrupted'?'stopped':status==='completed'?'done':'failed')
+    assert.ok(original.result)
+    change(db)
+    const before=attempt(db,taskId)
+    function check(conn:DatabaseSync){
+      const {send,group}=controls(conn)
+      const row=group(taskId).rows[0]
+      assert.equal(row.status,'待核实')
+      const command={kind:'act' as const,action:'reconcile' as const,...ref(row)},requestId=randomUUID()
+      const result=send(command,requestId)
+      assert.match(result.notice??'',/仍保留占用，未重发/)
+      assert.equal(send(command,requestId).notice,result.notice)
+      assert.equal(result.view.occupied,1)
+      const {used,held}=group(taskId).budget
+      assert.deepEqual([used,held],[1,0])
+      assert.deepEqual(attempt(conn,taskId),before)
+      assert.equal(reconciled(conn),0)
+      assert.deepEqual(peers.map(p=>p.prompts.length),[1])
+    }
+    if(!coldFirst)check(db)
+    await close()
+    for(let i=0;i<2;i++)await reopen(root,check)
+  })
+}
+
+for(const mode of ['旧格式','当前格式','错版'])test('T12 '+mode+'未投递回执按原始预留核实，两次冷启零投递',async t=>{
+  const {db,root,close,begin,peers}=fixture(t,'reject')
+  interruptSettlement(db)
+  const {taskId}=await begin('Codex')
+  const read=(conn:DatabaseSync)=>attempt(conn,taskId,false)
+  const original=read(db)
+  assert.equal(original.state,'unknown')
+  assert.equal(original.log,'notStarted')
+  assert.equal(original.meter,'held')
+  assert.ok(original.result)
+  if(mode==='旧格式')oldFormat(db)
+  if(mode==='错版')wrongVersion(db)
+  const proof=read(db).result
+  await close()
+  for(let i=0;i<2;i++)await reopen(root,next=>{
+    const {send,group}=controls(next)
+    const row=read(next),{used,held}=group(taskId).budget
+    const unresolved=mode==='错版'
+    assert.equal(row.id,original.id)
+    assert.equal(row.result,proof)
+    assert.equal(row.state,unresolved?'unknown':'notStarted')
+    assert.equal(row.meter,unresolved?'held':'notStarted')
+    assert.equal(reconciled(next),unresolved?0:1)
+    assert.deepEqual([send({kind:'list'}).view.occupied,used,held],unresolved?[1,0,1]:[0,0,0])
+    assert.deepEqual(peers.map(p=>p.prompts.length),[0])
+  })
+})
+
+test('T12 已结算的旧格式回执连续冷启不改写、不再次补结',async t=>{
+  const {db,root,close,begin,peers}=fixture(t)
+  const {port,taskId}=await begin('Codex')
+  port.text()
+  port.end('completed')
+  await tick()
+  oldFormat(db)
+  const original=settled(db,taskId,'done')
+  await close()
+  for(let i=0;i<2;i++)await reopen(root,next=>{
+    assert.deepEqual(settled(next,taskId,'done'),original)
+    assert.equal(controls(next).send({kind:'list'}).view.occupied,0)
+    assert.equal(reconciled(next),0)
+    assert.deepEqual(peers.map(p=>p.prompts.length),[1])
+  })
+})
+
+test('T12 当前封存可手动核对一次，同号回查和两次重开不重复结算',async t=>{
+  const {db,root,close,begin,peers,send}=fixture(t)
+  const {port,taskId,row}=await begin('Codex')
+  interruptSettlement(db)
+  port.text()
+  port.end('completed')
+  await tick()
+  db.exec('DROP TRIGGER failed_settlement')
+  const original=attempt(db,taskId)
+  assert.equal(original.state,'unknown')
+  assert.match(String(original.result),/^v1:[0-9a-f]{64}$/)
+  const command={kind:'act' as const,action:'reconcile' as const,...ref(row())},requestId=randomUUID()
+  const result=send(command,requestId)
+  assert.match(result.notice??'',/已核实原回合完成/)
+  function check(conn:DatabaseSync){
+    const replay=controls(conn).send(command,requestId)
+    assert.equal(replay.notice,result.notice)
+    assert.equal(replay.view.occupied,0)
+    assert.equal(settled(conn,taskId,'done').id,original.id)
+    assert.equal(reconciled(conn),1)
+    assert.deepEqual(peers.map(p=>p.prompts.length),[1])
+  }
+  check(db)
+  await close()
+  for(let i=0;i<2;i++)await reopen(root,check)
+})
+
 test('T12 同号只读回执封存后结算中断，连续冷启只补结原尝试一次',async t=>{
   const {db,root,close,begin,peers}=fixture(t)
   const {port,taskId}=await begin('Antigravity')
-  // 只中断本连接的队列提交。终态、原件和封存均由 NativeRuns 从管道写入。
-  db.exec(`CREATE TEMP TRIGGER failed_settlement BEFORE UPDATE OF state ON queue_attempts
-    WHEN NEW.state='done' BEGIN SELECT RAISE(ABORT,'INTERRUPTED'); END`)
+  interruptSettlement(db)
   port.text()
   port.end('end_turn')
   await tick()
@@ -403,7 +552,7 @@ test('T12 同号只读回执封存后结算中断，连续冷启只补结原尝�
     assert.equal(after.id,original.id)
     assert.equal(after.result,original.result)
     assert.equal(controls(next).send({kind:'list'}).view.occupied,0)
-    assert.equal(next.prepare("SELECT count(*) n FROM queue_events WHERE label='按原回执核对结束'").get()?.n,1)
+    assert.equal(reconciled(next),1)
     assert.deepEqual(peers.map(port=>port.prompts.length),[1])
   })
 })

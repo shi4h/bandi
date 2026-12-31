@@ -17,6 +17,12 @@ type Log={
 }
 type Proof={claim:string,result:string,endReason:string|null,finishedAt:string,reservedAt:string,call:string}
 
+// v1 从按协议校验原始终态和正文的运行器开始。版本同时参与摘要，给旧摘要补前缀不能升级证据。
+const sealVersion='v1'
+function sealResult(claim:string,end:string|null,at:string,log:Log) {
+  return sealVersion+':'+fingerprint([sealVersion,claim,end,at,log])
+}
+
 /** 只核对无目录、无工具的原文字输入。真实回合的领取号和会话号必须同时匹配，不能按工作名称猜测。 */
 function claimFor(item:Item,ticket:Ticket,entry:Pick<NativeQueuePreview,'input'|'model'>) {
   return fingerprint([ticket.id,ticket.itemId,ticket.threadId,ticket.turnId,
@@ -42,14 +48,15 @@ function evidence(db:DatabaseSync,id:string) {
 /** 和运行器最后一次落日志同事务保存原终态摘要。若封存失败一并回滚，不能据残缺的答复释放名额。 */
 export function sealNativeLog(db:DatabaseSync,id:string,end?:string) {
   if(!db.isTransaction||!isNativeWorkStore(db))throw Error('SCOPE_DENIED')
-  const initial=db.prepare('SELECT claim FROM native_queue_claims WHERE attemptId=? AND result IS NULL').get(id)
-  if(!initial)return
+  const initial=db.prepare(`SELECT claim FROM native_queue_claims WHERE attemptId=?
+    AND result IS NULL AND finishedAt IS NULL AND endReason IS NULL`).get(id)
+  if(typeof initial?.claim!=='string')return
   const log=evidence(db,id)
   if(!log)return
   // 只保留协议定义的终态，未知或异常字符串不可用于重启核销，也不复制到其他记录。
-  if(end!==undefined&&!isTurnEnd(log.engine,end))return
+  if(log.state==='notStarted' ? end!==undefined : !isTurnEnd(log.engine,end))return
   const at=new Date().toISOString()
-  const result=fingerprint([initial.claim,end??null,at,log])
+  const result=sealResult(initial.claim,end??null,at,log)
   db.prepare(`UPDATE native_queue_claims SET endReason=?,result=?,finishedAt=?
     WHERE attemptId=? AND result IS NULL`).run(end??null,result,at,id)
 }
@@ -116,8 +123,11 @@ function reconcile(db:DatabaseSync,itemId:string) {
   const log=evidence(db,attemptId)
   // 同一原号仍须核对输入和归属。启动、回报和结算分表独立保存，缺任一原件均不能用别项数据补足。
   if(!log||log.item_id!==item.id||log.scope_id!==scope||log.task_id!==taskId||log.step!==step||
-    log.version!==source.version||log.engine!==source.engine||proof.claim!==claimFor(item,attempt,log)||
-    proof.result!==fingerprint([proof.claim,proof.endReason,proof.finishedAt,log]))return
+    log.version!==source.version||log.engine!==source.engine||proof.claim!==claimFor(item,attempt,log))return
+  // 旧版曾强转客户端终态，无法回溯原值。旧摘要只允许未投递记录继续核验，仍须逐项证实没有投递或消耗。
+  const {claim,endReason,finishedAt,result}=proof
+  const legacyUnsent=log.state==='notStarted'&&result===fingerprint([claim,endReason,finishedAt,log])
+  if(!legacyUnsent&&result!==sealResult(claim,endReason,finishedAt,log))return
   if(!supported(log,proof,attempt,source.engine))return
   checkSource(db,source,false)
   // 宿主预留与启动事件各有固定的原号；停止意图和普通完成冲突时只展示原记录，不自动提交成果。
