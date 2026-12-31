@@ -54,18 +54,28 @@ print(json.dumps(dict(home=str(Path.home()),python=sys.executable,cli=str(questi
   return ''
 }
 
-/** 显式 x64 开发工作台使用同一标记。Windows 先核实本地父目录，拒绝目录联接后再建库。 */
-export function nativeProfile() {
-  if(process.platform==='win32') {
-    const base=process.env.LOCALAPPDATA
-    let current=base.slice(0,3)
-    for(const part of base.slice(3).split('\\')) {
-      current=join(current,part)
-      if(!lstatSync(current).isDirectory())throw Error('PROFILE')
-    }
-    if(relative(base,realpathSync.native(base)))throw Error('PROFILE')
+/** Windows 在建库或创建临时目录前核实本地父目录，拒绝目录联接。 */
+export function checkWindowsDirectory(base) {
+  let current=base.slice(0,3)
+  for(const part of base.slice(3).split('\\')) {
+    current=join(current,part)
+    if(!lstatSync(current).isDirectory())throw Error('PROFILE')
   }
-  return checkedProfile('OnCue-Workbench-v1','oncue-workbench-1',['bandi-p2.sqlite','local-projects-v1.sqlite'],['personal-engine.json'])
+  if(relative(base,realpathSync.native(base)))throw Error('PROFILE')
+}
+
+const workbenchFiles=['OnCue-Workbench-v1','oncue-workbench-1',['bandi-p2.sqlite','local-projects-v1.sqlite'],['personal-engine.json']]
+
+/** 显式 x64 开发工作台使用同一标记。 */
+export function nativeProfile() {
+  if(process.platform==='win32')checkWindowsDirectory(process.env.LOCALAPPDATA)
+  return checkedProfile(...workbenchFiles)
+}
+
+/** 退出后只回查本批临时根，缺失时禁止建库或回退到日常目录。 */
+export function checkTrialProfile(trialRoot) {
+  if(!trialRoot)throw Error('PROFILE')
+  return checkedProfile(...workbenchFiles,trialRoot)
 }
 
 export function userProfile(workbench) {
@@ -74,12 +84,12 @@ export function userProfile(workbench) {
 }
 
 /** 首次创建标志，重开检查数据库和辅助文件，异常时拒绝启动。 */
-function checkedProfile(name,scope,databases,settings=[]) {
-  const base=mac?join(homedir(),'Library','Application Support'):process.env.LOCALAPPDATA
+function checkedProfile(name,scope,databases,settings=[],trialRoot) {
+  const base=trialRoot??(mac?join(homedir(),'Library','Application Support'):process.env.LOCALAPPDATA)
   if (mac&&relative(base,realpathSync.native(base))) throw Error('PROFILE')
   const profile=join(base,name)
   const marker=join(profile,'fiction.scope')
-  if (!lstatSync(profile,{throwIfNoEntry:false})) {
+  if (trialRoot===undefined&&!lstatSync(profile,{throwIfNoEntry:false})) {
     mkdirSync(profile,{mode:0o700})
     writeFileSync(marker,scope,{flag:'wx'})
   }
