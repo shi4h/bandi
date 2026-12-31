@@ -591,7 +591,10 @@ function agentFixture(t:TestContext,turn:(run:AgentRun)=>Promise<void>) {
   fs.mkdirSync(folder)
   const project=projects.add(scopeId,botId,folder)
   // 本组模拟客户端在中止后正常退出时回传原号核停。断线异常直接传播，成功竞态走协议夹具。
-  const manager=new AgentManager(records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),async run=>{
+  const generation=randomUUID()
+  const client=(engine:AgentRun['client']['engine'])=>({engine,file:join(dir,engine),version:'1.0',env:{},
+    selection:{instanceId:engine,generation},current:()=>true})
+  const manager=new AgentManager(records,client,async run=>{
     await turn(run)
     if(run.signal.aborted)throw Object.assign(Error('模拟客户端已核停'),{code:'TURN_STOPPED'})
   })
@@ -604,7 +607,7 @@ function agentFixture(t:TestContext,turn:(run:AgentRun)=>Promise<void>) {
     assert.ok(reply.accepted,reply.error)
     return reply.target!
   }
-  return {start,send,records,scopeId,project,manager,dir,projects}
+  return {start,send,records,scopeId,project,manager,dir,projects,client}
 }
 
 test('B03 队列不领取归属错配的回合，同号暂停在恢复后重放不得再次暂停',async t=>{
@@ -2315,7 +2318,7 @@ test('OnCue 手动压缩复用审核线程，旧库压缩索引恢复到最后�
   }
 })
 
-test('OnCue 同一任务重启后仍按线程最近占用压缩，压缩成功清除旧占用',async t=>{
+test('OnCue 同一绑定重建管理器后仍按线程最近占用压缩，压缩成功清除旧占用',async t=>{
   const calls:AgentRun[]=[]
   /** 模拟 run（AgentRun）首次调用报告占用，后续无新增报告，返回 Promise<void>。 */
   const turn=async(run:AgentRun)=>{
@@ -2324,11 +2327,11 @@ test('OnCue 同一任务重启后仍按线程最近占用压缩，压缩成功�
     if(calls.length===1)run.tokens(210000,120000)
     run.text('已分析')
   }
-  const {start,manager,records,project}=agentFixture(t,turn)
+  const {start,manager,records,project,client}=agentFixture(t,turn)
   start('分析页面')
   await t.waitFor(()=>assert.equal(manager.running,0))
   await manager.close()
-  const resumed=new AgentManager(records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),turn)
+  const resumed=new AgentManager(records,client,turn)
   try {
     for(const text of ['继续分析','补充分析']) {
       records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(text,records.locate().chatId)

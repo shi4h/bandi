@@ -423,6 +423,19 @@ for(const stream of ['stdin','stdout'] as const)test('B02 '+stream+' 直接关�
   assert.equal(error.reason,'close')
 })
 
+for(const engine of ['Antigravity','Codex'] as const)test('C07 '+engine+' 握手期间原绑定失效，恢复请求不得携带旧号',async t=>{
+  const port=fixture(t,engine,'wrongLoad')
+  port.run.session=engine==='Codex'?'thread':'offline'
+  const sent:string[]=[]
+  port.child.stdin.on('data',chunk=>{
+    const {method}=JSON.parse(String(chunk))
+    sent.push(method)
+    if(method===(engine==='Codex'?'config/read':'initialize'))port.run.valid=()=>false
+  })
+  await assert.rejects(projectTurn(port.run),{code:'CLI_START',reason:'protocol'})
+  assert.deepEqual(sent,engine==='Codex'?['initialize','initialized','config/read']:['initialize'])
+})
+
 test('B02 ACP 恢复原会话仅接收发题后的正文，历史回放和重复终态不重发',async t=>{
   const port=fixture(t,'Antigravity')
   port.run.session='offline'

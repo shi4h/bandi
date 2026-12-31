@@ -9,7 +9,10 @@ import type {CliEngine} from '../../shared/local'
 import type {textInput} from '../readonly'
 import {collectAcp,openPersonalAcp,type AcpConnection} from './acp'
 
-export type Client={engine:CliEngine;file:string;prefix?:readonly string[];version:string;env:NodeJS.ProcessEnv;current:()=>boolean}
+export type Client={
+  engine:CliEngine;file:string;prefix?:readonly string[];version:string;env:NodeJS.ProcessEnv;current:()=>boolean
+  selection?:{instanceId:string;generation:string}
+}
 const args={
   Codex:['app-server','--listen','stdio://','--disable','shell_tool','--disable','hooks','--disable','apps',
     '--disable','plugins','--disable','memories','--disable','multi_agent','--disable','multi_agent_v2'],

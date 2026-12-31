@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import cp,{type SpawnOptions} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
-import {mkdirSync,mkdtempSync,readFileSync,rmSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {syncBuiltinESMExports} from 'node:module'
 import {join} from 'node:path'
 import {test,type TestContext} from 'node:test'
 import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
 import {LocalProjects} from '../desktop/localProjects'
+import {MacCli} from '../desktop/providers/macCli'
+import {ProviderInstances} from '../desktop/providers/registry'
 import {Records} from '../desktop/records'
 import type {AgentCommand} from '../shared/agent'
 import type {Timing} from './workspaceMetrics'
@@ -60,7 +62,7 @@ test('C07 双项目冷启和原任务续接均独占进程，按同一次尝试�
 
 const spawn=cp.spawn
 type Waits={session:number;first:number}
-type Mode='normal'|'replace'|'drop'|'upgrade'|'rejectLoad'|'silent'|'instantLoad'
+type Mode='normal'|'replace'|'drop'|'upgrade'|'rejectLoad'|'silent'|'instantLoad'|'settings'
 function connect(options:SpawnOptions,args:string[],beforeSession:()=>void) {
   const child=spawn(process.execPath,[join(process.cwd(),'tests/agyPeer.cjs'),...args],{
     ...options,stdio:['pipe','pipe','ignore','ipc']})
@@ -85,7 +87,25 @@ function workbench(t:TestContext,waits:Waits={session:60,first:80},mode:Mode='no
   const dir=mkdtempSync(join(process.cwd(),'agy-offline-'))
   const paths=['north','south'].map(name=>join(dir,name))
   for(const path of paths)mkdirSync(path)
-  const file=join(dir,'offline.exe')
+  const settings=mode==='settings'
+  const bin=join(dir,'.local/bin')
+  const file=settings?join(bin,'agy'):join(dir,'offline.exe')
+  if(settings) {
+    // 探测只接触合成 HOME 的三个空文件，版本应答在进程边界返回。
+    mkdirSync(bin,{recursive:true})
+    for(const name of ['agy','codex','gemini'])writeFileSync(join(bin,name),'',{mode:0o700})
+    const versions=t.mock.method(cp,'spawnSync',(program:string,args:string[])=>{
+      assert.ok(program.startsWith(bin+'/'))
+      assert.deepEqual(args,['--version'])
+      return {status:0,stdout:'1.0.0'}
+    })
+    Object.assign(globalThis,{__RELAY_AVAILABLE__:false})
+    t.after(()=>{
+      versions.mock.restore()
+      syncBuiltinESMExports()
+      Reflect.deleteProperty(globalThis,'__RELAY_AVAILABLE__')
+    })
+  }
   const ports:ReturnType<typeof connect>[]=[]
   const events:Timing[]=[]
   let current=true
@@ -93,22 +113,34 @@ function workbench(t:TestContext,waits:Waits={session:60,first:80},mode:Mode='no
     assert.equal(program,file)
     assert.ok(paths.includes(String(options.cwd)))
     assert.deepEqual(args,['acp','--stdio','--disable-telemetry','--include-default-customizations=false','--sandbox','--process-per-session'])
-    const port=connect(options,args,()=>{if(mode==='replace')current=false})
+    const env=settings?fixtureEnv('1.0.0'):options.env
+    const port=connect({...options,env},args,()=>{if(mode==='replace')current=false})
     ports.push(port)
     return port.child
   })
   syncBuiltinESMExports()
   const engine='Antigravity'
   const projects:string[]=[]
+  function fixtureEnv(version:string) {
+    return {HOME:dir,PATH:'',TMPDIR:dir,ELECTRON_RUN_AS_NODE:'1',
+      AGY_FIXTURE_WAITS:JSON.stringify(waits),AGY_FIXTURE_MODE:mode,AGY_FIXTURE_VERSION:version}
+  }
   function open(version='1.0') {
-    const records=new Records(dir)
+    const profile=settings?join(dir,'Library','Application Support','fixture'):dir
+    mkdirSync(profile,{recursive:true})
+    const records=new Records(profile)
     records.personalDefault=engine
     const {scopeId,botId}=records.identity()
-    const local=records.projects=new LocalProjects(records.db,dir)
+    const tools=settings?new MacCli(records,new ProviderInstances(),undefined,profile):undefined
+    const local=records.projects??=new LocalProjects(records.db,profile)
     if(!projects.length)projects.push(...paths.map(path=>local.add(scopeId,botId,path)))
-    const env={HOME:dir,PATH:'',TMPDIR:dir,ELECTRON_RUN_AS_NODE:'1',
-      AGY_FIXTURE_WAITS:JSON.stringify(waits),AGY_FIXTURE_MODE:mode,AGY_FIXTURE_VERSION:version}
-    const manager=records.agents=new AgentManager(records,name=>name===engine?{engine,file,version,env,current:()=>current}:undefined)
+    const env=fixtureEnv(version)
+    let selection:{instanceId:string;generation:string}|undefined
+    function select(instanceId?:string) {
+      selection=instanceId?{instanceId,generation:randomUUID()}:undefined
+    }
+    select('cli-Antigravity')
+    const manager=records.agents??=new AgentManager(records,name=>name===engine?{engine,file,version,env,selection,current:()=>current}:undefined)
     manager.onTiming=event=>events.push(event)
     const channel=new Channel(records)
     const binding={scopeId,chatId:records.locate().chatId,viewId:randomUUID()}
@@ -119,7 +151,7 @@ function workbench(t:TestContext,waits:Waits={session:60,first:80},mode:Mode='no
       await manager.close()
       records.db.close()
     }
-    return {view,channel,close}
+    return {view,channel,close,select,tools}
   }
   let host=open()
   async function reopen(version?:string) {
@@ -173,7 +205,7 @@ function workbench(t:TestContext,waits:Waits={session:60,first:80},mode:Mode='no
     }
     assert.ok(batch.every(port=>port.closed))
   }
-  return {projects,ports,start,complete,list,send,stages,reopen}
+  return {projects,ports,start,complete,list,send,stages,reopen,select:(id?:string)=>host.select(id),get tools(){return host.tools!}}
 }
 
 test('C07 同目录新任务不续接，零注入等待保留本地进程开销',async t=>{
@@ -231,26 +263,23 @@ test('C07 关停只取消在途会话，回收子进程，排队项无提前预�
   assert.equal(w.list().held,0)
 })
 
-test('C07 同任务重开换版，客户端缺少恢复能力时不发题、不退回新会话',async t=>{
-  const w=workbench(t,{session:0,first:0},'upgrade')
+for(const mode of ['upgrade','normal'] as const)test('C07 同任务重开换版只建新会话，旧号不出站 · '+mode,async t=>{
+  const w=workbench(t,{session:0,first:0},mode)
   const [project]=w.projects
   const original=w.start(project)
   await w.complete([original],'session/new')
   await w.reopen('2.0')
   const job=w.start(project,original)
-  await t.waitFor(()=>assert.ok(w.ports[1]?.closed||w.ports[1]?.text))
-  assert.deepEqual(w.ports[1].methods,['initialize'])
-  assert.equal(w.list().jobs.find(row=>row.id===job)?.state,'failed')
-  assert.equal(w.stages(job).at(-1)?.stage,'settled')
-  assert.ok(w.stages(job).some(event=>event.stage==='initialized'))
+  await w.complete([job],'session/new')
+  assert.notEqual(w.ports[1].session,w.ports[0].session)
+  assert.ok(!w.ports[1].text.includes(w.ports[0].session))
 })
 
-test('C07 换版仍声明恢复能力，记录旧号加载尝试，客户端拒绝后不补发',async t=>{
+test('C07 原绑定加载被拒后不补发',async t=>{
   const w=workbench(t,{session:0,first:0},'rejectLoad')
   const [project]=w.projects
   const original=w.start(project)
   await w.complete([original],'session/new')
-  await w.reopen('2.0')
   const job=w.start(project,original)
   await t.waitFor(()=>assert.ok(w.ports[1]?.closed||w.ports[1]?.text))
   assert.deepEqual(w.ports[1].methods,['initialize','session/load'])
@@ -277,4 +306,70 @@ test('C07 乐观对照仅免去续接的会话等待，仍须等待本题首个�
   const original=w.start(project)
   await w.complete([original],'session/new')
   await w.complete([w.start(project,original)],'session/load',{session:0,first:80})
+})
+
+for(const change of ['同版重开','更换实例','重新选择','缺少选择凭据'] as const)
+  test('C07 同任务 '+change+' 后新建会话，旧号不出站',async t=>{
+    const w=workbench(t,{session:0,first:0})
+    const [project]=w.projects
+    const job=w.start(project)
+    await w.complete([job],'session/new')
+    if(change==='同版重开')await w.reopen()
+    if(change==='更换实例')w.select('other')
+    if(change==='重新选择')w.select('cli-Antigravity')
+    if(change==='缺少选择凭据')w.select(undefined)
+    await w.complete([w.start(project,job)],'session/new')
+    assert.notEqual(w.ports[1].session,w.ports[0].session)
+    if(change==='缺少选择凭据')await w.complete([w.start(project,job)],'session/new')
+    else {
+      await w.complete([w.start(project,job)],'session/load')
+      assert.equal(w.ports[2].session,w.ports[1].session)
+    }
+  })
+
+test('C07 工作台引擎设置只读列表保留绑定，重选与重扫各自撤销原会话',async t=>{
+  const w=workbench(t,{session:0,first:0},'settings')
+  const [project]=w.projects
+  assert.equal((await w.tools.settings('Antigravity')).choice,'Antigravity')
+  const job=w.start(project)
+  await w.complete([job],'session/new')
+  await w.tools.settings('list')
+  await w.complete([w.start(project,job)],'session/load')
+  assert.equal(w.ports[1].session,w.ports[0].session)
+  for(const choice of ['Antigravity','scan'] as const) {
+    assert.equal((await w.tools.settings(choice)).busy,false)
+    await w.complete([w.start(project,job)],'session/new')
+    assert.notEqual(w.ports.at(-1)!.session,w.ports.at(-2)!.session)
+  }
+})
+
+test('C07 同任务项目路由切换再切回也须新建会话',async t=>{
+  const w=workbench(t,{session:0,first:0})
+  const [project]=w.projects
+  const job=w.start(project)
+  await w.complete([job],'session/new')
+  const policy=w.send({kind:'list',project}).view!.policy!
+  const roles={lead:{engine:'Antigravity' as const,model:'other'}}
+  assert.ok(w.send({kind:'save',project,policy:{...policy,roles}}).accepted)
+  assert.ok(w.send({kind:'save',project,policy}).accepted)
+  await w.complete([w.start(project,job)],'session/new')
+  assert.notEqual(w.ports[1].session,w.ports[0].session)
+  await w.complete([w.start(project,job)],'session/load')
+  assert.equal(w.ports[2].session,w.ports[1].session)
+})
+
+test('C07 同任务握手期间重选项目路由，旧号不出站',async t=>{
+  const w=workbench(t,{session:0,first:0})
+  const [project]=w.projects
+  const job=w.start(project)
+  await w.complete([job],'session/new')
+  const policy=w.send({kind:'list',project}).view!.policy!
+  const next=w.start(project,job)
+  assert.equal(w.stages(next).at(-1)?.stage,'pipe')
+  const roles={lead:{engine:'Antigravity' as const,model:'other'}}
+  assert.ok(w.send({kind:'save',project,policy:{...policy,roles}}).accepted)
+  await t.waitFor(()=>assert.ok(w.ports[1]?.closed||w.ports[1]?.text))
+  assert.deepEqual(w.ports[1].methods,['initialize'])
+  assert.equal(w.list().jobs.find(row=>row.id===next)?.state,'failed')
+  assert.equal(w.list().held,0)
 })

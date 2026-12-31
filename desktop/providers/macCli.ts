@@ -126,7 +126,15 @@ export class MacCli {
       } catch { /* 损坏配置只回到默认选项，启动时始终不发问题。 */ }
     } else if(!info&&!windows)this.choice=this.clients.keys().next().value??'Codex'
     this.register()
-    records.agents=new AgentManager(records,engine=>this.clients.get(engine))
+    records.agents=new AgentManager(records,engine=>{
+      const client=this.clients.get(engine)
+      if(!client)return
+      // 只借用本机实例的选择代次。问答端口不参与项目授权，也不传递给项目适配器。
+      const selected=this.providers.resolve({scopeId:this.scopeId,engine},'question')
+      if(selected?.instanceId!=='cli-'+engine)return client
+      const {instanceId,generation,current}=selected
+      return {...client,selection:{instanceId,generation},current}
+    })
   }
 
   get local() {return this.choice!=='relay'}
