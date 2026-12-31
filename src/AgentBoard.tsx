@@ -530,15 +530,27 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     const result=await w.agent({kind:'reveal',project:targetProject,tree:job?.tree??tree?.tree,path:cleanPath||undefined,app})
     if(result.error)setError(result.error)
   }
-  /** 处理拖放文件或文件夹：项目内转为相对路径，项目外保留完整路径。 */
-  function handleDrop(event:React.DragEvent) {
+  const windows=!!window.bandi.tools&&!window.bandi.nativeWindowControls
+  const fileScope=JSON.stringify([d.chatId,selected,targetTree,worktree])
+  const currentScope=useRef(fileScope)
+  currentScope.current=fileScope
+  useLayoutEffect(()=>{if(windows)setAttachments([])},[windows,fileScope])
+  /** Windows 只把宿主核实过的项目相对路径写入草稿。先取完拖放数据，再等待核验。 */
+  async function handleDrop(event:React.DragEvent) {
     event.preventDefault()
     setDragging(false)
     if(locked)return
     const root=project?.project?.path
     const paths:string[]=[]
-    for(const item of Array.from(event.dataTransfer.files)) {
-      const raw=window.bandi.getFilePath?.(item)??''
+    const files=Array.from(event.dataTransfer.files,item=>window.bandi.getFilePath?.(item)??'')
+    for(const raw of files) {
+      if(windows) {
+        if(!raw||!selected||worktree)return setError('请选择已有项目或工作树，再拖入其中的文件。')
+        const result=await w.agent({kind:'referencePath',project:selected,tree:targetTree,path:raw})
+        if(!result.file)return setError(result.error??'无法引用该文件。')
+        paths.push(/\s/.test(result.file)?'"'+result.file+'"':result.file)
+        continue
+      }
       if(!raw)continue
       if(root&&raw.startsWith(root+'/'))paths.push(raw.slice(root.length+1))
       else paths.push(/\s/.test(raw)?`"${raw}"`:raw)
@@ -548,12 +560,13 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       if(text)paths.push(text)
     }
     if(!paths.length)return
+    if(windows&&(currentScope.current!==fileScope||current.current.draft?.body!==draft.body))return setError('项目或草稿已变化，请重新拖入。')
     const addition=paths.join(' ')
     const next=(draft.body?(draft.body.endsWith(' ')||draft.body.endsWith('\n')?draft.body:draft.body+' '):'')+addition+' '
     if(next.length<=64000)w.update({body:next})
     editor.current?.focus()
   }
-  /** 处理剪贴板粘贴截图：上传至宿主隔离目录并附带路径标签，方便多模态 CLI 直接读取。 */
+  /** Windows 先由本人选择当前检出内的新图片，Mac 沿用宿主隔离附件目录。 */
   function handlePaste(event:React.ClipboardEvent<HTMLTextAreaElement>) {
     if(locked)return
     const items=Array.from(event.clipboardData?.items??[])
@@ -562,6 +575,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     const blob=imageItem.getAsFile()
     if(!blob)return
     event.preventDefault()
+    if(windows&&(!selected||worktree))return setError('请选择已有项目或工作树，再粘贴截图。')
     const mime=imageItem.type as 'image/png'|'image/jpeg'|'image/webp'
     const reader=new FileReader()
     reader.onload=async()=>{
@@ -569,8 +583,10 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       const comma=dataUrl.indexOf(',')
       if(comma<0)return
       const data=dataUrl.slice(comma+1)
-      const result=await w.agent({kind:'attachImage',mime,data})
+      if(windows&&currentScope.current!==fileScope)return setError('项目已变化，请重新粘贴。')
+      const result=await w.agent({kind:'attachImage',mime,data,...(windows?{project:selected,tree:targetTree}:{})})
       if(result.error||!result.attachment){setError(result.error??'截图粘贴失败，请重试。');return}
+      if(windows&&currentScope.current!==fileScope)return setError('截图已保存，项目已变化，请重新引用。')
       const {path:savedPath,name}=result.attachment
       setAttachments(prev=>[...prev,{path:savedPath,name,preview:dataUrl}])
       const tag=`[截图附件: ${savedPath}]`

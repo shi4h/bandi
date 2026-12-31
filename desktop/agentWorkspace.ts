@@ -2,9 +2,11 @@ import {clip,redactGit} from './redaction'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {lstatSync} from 'node:fs'
-import {dirname,join} from 'node:path'
+import {dirname,join,win32} from 'node:path'
+import {permittedPath,resolveCheckoutItem} from './checkoutFiles'
 import {directory,entries,manifests} from './projectIndex'
-import {workbenchGit} from './workbenchGit'
+import {queryOptions,workbenchGit} from './workbenchGit'
+import {windowsWorkbench} from './workbenchPlatform'
 import type {Candidate} from '../shared/projectIndex'
 
 const execute=promisify(execFile)
@@ -12,6 +14,22 @@ const execute=promisify(execFile)
 export function checkedRoot(root:Candidate) {
   try {if(directory(root.path).identity===root.identity)return root.path}catch { /* 不回显系统路径。 */ }
   throw Error('项目目录已移动或被替换，请重新添加项目。')
+}
+
+/** Windows 拖放和截图共用当前检出。先按原段比对目录，再用已核实根逐层检查，绝对地址不进入草稿。 */
+export function projectReference(root:Candidate,path:string,extension?:string) {
+  const base=checkedRoot(root)
+  const prefix=base.replaceAll('/','\\')+'\\'
+  const value=path.replaceAll('/','\\')
+  const denied='请选择当前项目或工作树内的普通文件或目录，截图请另存为新图片。'
+  if(value.slice(0,prefix.length).toLowerCase()!==prefix.toLowerCase())throw Error(denied)
+  const name=value.slice(prefix.length).replaceAll('\\','/')
+  if(!permittedPath(base,name))throw Error(denied)
+  if(extension) {
+    if(win32.extname(name).toLowerCase()!==extension||lstatSync(join(base,name),{throwIfNoEntry:false}))throw Error(denied)
+  } else resolveCheckoutItem(base,name)
+  checkedRoot(root)
+  return name
 }
 
 /** 从 root（已授权项目）首层清单推断技术栈，返回标签列表，不执行项目脚本。 */
@@ -22,12 +40,13 @@ export function projectStack(root:Candidate):string[] {
 }
 
 /** 在 root（项目）调用受限参数 args（由宿主构造的 string[]）。返回 Git 标准输出，exact（boolean）为真时保留补丁尾部空白。 */
-export async function git(root:Candidate,args:string[],exact=false) {
+export async function git(root:Candidate&{main?:Candidate},args:string[],exact=false) {
   const cwd=checkedRoot(root)
   if(!lstatSync(join(cwd,'.git'),{throwIfNoEntry:false}))throw Error('需要选择 Git 仓库根目录。')
   const tool=workbenchGit()
+  const options=windowsWorkbench?queryOptions(cwd,args,root.main&&checkedRoot(root.main)):args
   const {stdout}=await execute(tool.file,['--no-optional-locks','-c','core.hooksPath='+tool.empty,
-    '-c','core.fsmonitor=false','-c','color.ui=false',...args],{cwd,windowsHide:true,timeout:15000,maxBuffer:1024*1024,
+    '-c','core.fsmonitor=false','-c','color.ui=false',...options],{cwd,windowsHide:true,timeout:15000,maxBuffer:1024*1024,
     env:{...tool.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:tool.empty,GIT_TERMINAL_PROMPT:'0',GIT_NO_LAZY_FETCH:'1',GIT_ALLOW_PROTOCOL:'',GIT_NO_REPLACE_OBJECTS:'1',LC_ALL:'C'}})
   tool.verify()
   checkedRoot(root)
@@ -71,6 +90,7 @@ export async function createWorktree(root:Candidate,id:string) {
   if(lstatSync(path,{throwIfNoEntry:false}))throw Error('独立工作目录已存在。')
   try {
     await git(root,['worktree','add','-b','oncue/'+suffix,'--',path,'HEAD'])
-    return directory(path)
+    const tree=directory(path)
+    return windowsWorkbench?{...tree,main:root}:tree
   } catch {throw Error('工作树创建未核实，请检查 Git 仓库、HEAD 和相邻目录。')}
 }

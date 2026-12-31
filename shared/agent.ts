@@ -67,7 +67,9 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('gitCommit'),project,taskId:job,preview:z.uuid(),tree:job.optional(),message:z.string().trim().min(1).max(300),push:z.boolean(),
     files:z.array(z.strictObject({repo:z.string().min(1).max(200),path:z.string().min(1).max(4096)})).min(1).max(200)}),
   z.strictObject({kind:z.literal('reveal'),project,tree:job.optional(),path:z.string().min(1).max(4096).optional(),app:z.enum(['finder','editor'])}),
-  z.strictObject({kind:z.literal('attachImage'),mime:z.enum(['image/png','image/jpeg','image/webp']),data:z.string().min(1).max(14_000_000)})
+  z.strictObject({kind:z.literal('referencePath'),project,tree:job.optional(),path:z.string().min(1).max(4096)}),
+  z.strictObject({kind:z.literal('attachImage'),project:project.optional(),tree:job.optional(),
+    mime:z.enum(['image/png','image/jpeg','image/webp']),data:z.string().min(1).max(14_000_000)})
 ])
 export type AgentCommand=z.infer<typeof agentCommand>
 export type AgentStart=Extract<AgentCommand,{kind:'start'}>
