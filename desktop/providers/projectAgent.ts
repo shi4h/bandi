@@ -16,7 +16,7 @@ type CommandApproval={current:()=>boolean}
 export type TurnStage='spawn'|'pipe'|'initialized'|'configured'|'session'|'model'|'submitted'|'started'|'ended'
 export type AgentRun={client:Client;cwd:string;model:string;permission:AgentPolicy['permission'];mcp:boolean;manager?:boolean;
   mark?:(stage:TurnStage)=>void;
-  prompt:string;session?:string;signal:AbortSignal;valid:()=>boolean;sessionReady:(id:string)=>void;
+  prompt:string;session?:string;signal:AbortSignal;valid:()=>boolean;canResume?:()=>boolean;sessionReady:(id:string)=>void;
   text:(s:string,history?:string)=>void;step:(step:Step)=>void;diff:(diff:string)=>void;tokens:(tokens:number,contextTokens?:number)=>void;
   ask:(approval:Omit<Approval,'id'|'fileScope'|'command'>,checkFiles?:()=>boolean,command?:CommandApproval)=>Promise<string>;steer?:(text:string)=>Promise<void>}
 
@@ -160,6 +160,11 @@ export function codexMessages(text:AgentRun['text']) {
   }
 }
 
+/** 初始化及配置读取可能跨越选择变更。在旧号离开宿主前复核本次绑定。 */
+function checkResume(run:AgentRun) {
+  if(run.session&&(!run.valid()||run.canResume?.()===false))throw channelError(false,'protocol')
+}
+
 /** 在任务的真实目录运行一次 Codex 回合。run（AgentRun）含会话、权限和宿主回调，返回 Promise<void>。
  * 复用持久线程，恢复失败时由用户决定是否新开，终止后等待子进程退出。 */
 async function codexTurn(run:AgentRun) {
@@ -298,6 +303,7 @@ async function codexTurn(run:AgentRun) {
     const approvalPolicy=run.permission==='read'?'never':'on-request'
     const params={cwd:run.cwd,approvalPolicy,approvalsReviewer:'user',model:run.model||undefined,config,
       sandbox:edit?'workspace-write':'read-only',developerInstructions:run.manager?managerNote:policyNote}
+    checkResume(run)
     const opened=run.session?await rpc.call('thread/resume',{...params,threadId:run.session}):
       await rpc.call('thread/start',{...params,ephemeral:false})
     const thread=record.parse(opened.thread),sandbox=record.parse(opened.sandbox)
@@ -464,6 +470,7 @@ async function acpTurn(run:AgentRun) {
     run.mark?.('initialized')
     const base={cwd:run.cwd,mcpServers:[]}
     if(run.session&&caps.loadSession!==true)throw channelError(false,'protocol')
+    checkResume(run)
     const opened=run.session?await rpc.call('session/load',{...base,sessionId:run.session}):await rpc.call('session/new',base)
     session=key.parse(run.session??opened.sessionId)
     run.mark?.('session')

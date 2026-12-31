@@ -35,9 +35,11 @@ function fixture(t:TestContext,reply?:(run:AgentRun)=>Promise<void>) {
   const [project,other]=ids
   const calls:AgentRun[]=[]
   let available=true
+  const generation=randomUUID()
   /** 重建已附加本机库的任务管理器，使用模拟客户端，返回 AgentManager。 */
   function open() {
-    return records.agents=new AgentManager(records,engine=>({engine,file:'',version:'',env:{},current:()=>available}),async run=>{
+    return records.agents=new AgentManager(records,engine=>({engine,file:join(dir,engine),version:'1.0',env:{},
+      selection:{instanceId:engine,generation},current:()=>available}),async run=>{
       calls.push(run)
       if(reply)return reply(run)
       if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
@@ -387,7 +389,7 @@ test('A01 比较两边最近的回报只按本轮勾选附上问题和回报',as
   assert.doesNotMatch(JSON.stringify(titles),/乙方|回执|"question":|"result":|"lastResult":/)
 })
 
-test('A01 同一总管的授权回合与普通续聊互相隔离，重开后只续接普通对话',async t=>{
+test('A01 同一总管的授权回合与普通续聊互相隔离，原绑定重建管理器后只续接普通对话',async t=>{
   const {submit,calls,idle,project,other,restart,records}=fixture(t,async run=>{
     run.sessionReady(run.session??'线程'+calls.length)
     run.text('已答复')

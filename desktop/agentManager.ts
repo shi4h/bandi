@@ -45,7 +45,7 @@ import {managerPlan,managerPrompt,projectReply,projectDispatch,projectRouting,ty
 
 type State=ReturnType<Records['locate']>
 type Role=keyof typeof agentRoles
-type Target={role:Role;client:Client;model:string}
+type Target={role:Role;client:Client;model:string;routeGeneration?:string}
 type JobWrite=StatementResultingChanges&{reservation?:()=>void}
 type Thread={id:string;contextTokens?:number}
 type Dispatch={plan:Job;assignment:Assignment;basis:ReturnType<typeof applyAuthorization>}
@@ -76,12 +76,16 @@ function pauseClock(job:Job) {
   job.runningSince=undefined
 }
 
-/** 由 job（回合）、target（实际客户端与角色）和 reference（可选参考项目编号）生成业务调用及手动压缩共用的线程键 string。 */
+/** 业务调用与压缩共用同一绑定。缺少宿主选择凭据时只允许新建，不读写可续接线程。 */
 function sessionSlot(job:Job,target:Target,reference?:string) {
+  const {client,model}=target
+  const {file,prefix,version,selection}=client
+  if(!file||!version||!selection?.instanceId||!selection.generation)return
+  const binding=fingerprint([file,prefix,version,selection.instanceId,selection.generation,target.routeGeneration])
   // 旧总管线程可能含跨项目快照，普通续聊从独立的空线程开始。
-  if(job.manager)return JSON.stringify(['manager','chat',target.client.engine,target.model])
+  if(job.manager)return JSON.stringify(['manager','chat',client.engine,model,binding])
   const kind=job.scheduled?'schedule':target.role==='review'?'review':'writer'
-  return JSON.stringify([target.client.engine,target.model,reference??'',job.tree??'',kind])
+  return JSON.stringify([client.engine,model,reference??'',job.tree??'',kind,binding])
 }
 
 /** 返回按 source（Job 的宿主来源）标注的 text（string 需求），旧回合只提供资料，不推断用户授权。 */
@@ -119,6 +123,8 @@ function reportResult(job:Job|undefined,limit:number) {
 /** 仅用于 Mac 个人工作台。聊天草稿和任务受理共用事务，模型进程、审批与原生会话都按项目和任务归属。 */
 export class AgentManager {
   private readonly active=new Map<string,Active>()
+  // 工作台重开时客户端选择代次已更新。运行中单独切换项目路由也要撤销旧槽，切回不恢复。
+  private readonly routeGenerations=new Map<string,string>()
   // 仅在本次工作台进程中有效。主会话按任务，独立项目页按回合，审批编号用来拒绝迟到的撤销。
   private readonly fileGrants=new Map<string,{project:string;tree?:string;identity:string;approval:string}>()
   private readonly timer:ReturnType<typeof setInterval>
@@ -688,7 +694,7 @@ export class AgentManager {
     const selected=engine||route?.engine||this.records.personalDefault
     const client=selected&&this.client(selected)
     if(!client||!client.current())throw Error('请在设置中检查'+agentRoles[role]+'使用的 '+selected+' 客户端。')
-    return {role,client,model:route?.engine===selected?route.model:''}
+    return {role,client,model:route?.engine===selected?route.model:'',routeGeneration:project?this.routeGenerations.get(project):undefined}
   }
 
   /** 根据 cmd（AgentStart，项目设置）、role（Role，执行角色）及 choice（可选 TurnChoice，用户点名）预检并返回验证客户端。 */
@@ -925,6 +931,7 @@ export class AgentManager {
         const previous=before.permission
         this.db.prepare('INSERT OR REPLACE INTO local_projects.options(project,settings,due) VALUES(?,?,?)')
           .run(cmd.project,JSON.stringify(cmd.policy),period?Date.now()+period:0)
+        if(JSON.stringify(before.roles)!==JSON.stringify(cmd.policy.roles))this.routeGenerations.set(cmd.project,randomUUID())
         if(previous!==cmd.policy.permission)this.clearFileGrants(cmd.project)
         const tightened=previous==='edit'&&cmd.policy.permission!=='edit'||previous==='ask'&&cmd.policy.permission==='read'||
           before.mcp&&!cmd.policy.mcp||cmd.policy.fixes<before.fixes||!before.test&&cmd.policy.test||!before.review&&cmd.policy.review
@@ -1837,7 +1844,8 @@ export class AgentManager {
   }
 
   /** 按 item（Active 任务）和 slot（string 角色槽）查找可续接的 Thread，旧库未知占用留空。 */
-  private thread(item:Active,slot:string):Thread|undefined {
+  private thread(item:Active,slot:string|undefined):Thread|undefined {
+    if(!slot)return
     // 总管摘要和参考选段只在本轮恢复线程，重复勾选也从空线程开始。
     const temporary=item.managerTurn??item.reference
     if(temporary)return temporary.threads.get(slot)
@@ -1901,6 +1909,7 @@ export class AgentManager {
     const run:AgentRun={client,cwd:checkedRoot(root),model,permission,signal:stop.signal,prompt:sent,manager:job.manager,
       mark:this.onTiming?stage=>this.timing(owner.job,stage,phaseId):undefined,
       mcp:policy.mcp&&!job.scheduled&&permission!=='read',session:session?.id,
+      canResume:()=>target.routeGeneration===this.routeGenerations.get(job.project),
       valid:()=>current()&&client.current()&&checkedRoot(root)===job.cwd&&(!item.managerTurn||item.managerTurn.valid()),
       sessionReady:id=>{
         if(!current())return
@@ -2218,7 +2227,7 @@ export class AgentManager {
    * 沿用 policy（AgentPolicy）、mode（权限）、slot（string 线程键）、fresh（boolean 新会话）和 canAsk（boolean 允许提问），返回正文和问题的 Promise。
    * 仅上下文超限允许自动恢复，一次压缩后最多再开一个新会话，停止和其他错误直接传回。 */
   private async sessionPhase(item:Active,writer:Target,prompt:string,policy:AgentPolicy,mode:AgentPolicy['permission'],
-    slot:string,fresh:boolean,canAsk=false) {
+    slot:string|undefined,fresh:boolean,canAsk=false) {
     const before=this.thread(item,slot)
     const record=(text:string)=>this.updateContext(item,{evidence:[{kind:'command',verdict:'info',text}]})
     const enabled=policy.compact!==false&&prompt!=='/compact'&&!item.rebuilt
