@@ -1,12 +1,48 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {lstatSync,mkdirSync,mkdtempDisposableSync,readFileSync,realpathSync} from 'node:fs'
+import {lstatSync,mkdirSync,mkdtempDisposableSync,readFileSync,realpathSync,writeFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {dirname,join} from 'node:path'
+import {DatabaseSync} from 'node:sqlite'
 import * as build from './live-build.mjs'
 import {test} from 'node:test'
 import * as runtime from './live-runtime.mjs'
+import * as acceptance from './windows-workbench-check.mjs'
+
+test('C11 仅提供临时安装根，合成客户端只接受空白登录区的版本查询',t=>{
+  const trial=acceptance.workbenchTrial()
+  t.after(()=>trial.remove())
+  const {env}=trial,root=env.LOCALAPPDATA
+  for(const key of ['TEMP','TMP','TMPDIR','APPDATA','USERPROFILE','HOME','ProgramFiles'])assert.equal(env[key],root)
+  assert.equal(env.PATH,join(root,'nodejs'))
+  assert.deepEqual(Object.keys(env).filter(key=>env[key]!==root).sort(),['PATH','SystemRoot','WINDIR'])
+  const entry=join(env.PATH,'node_modules/@google/gemini-cli/bundle/gemini.js')
+  const cwd=join(root,'bandi-client-version-test')
+  mkdirSync(cwd)
+  const probe=arg=>spawnSync(process.execPath,[entry,arg],{cwd,encoding:'utf8',
+    env:{SystemRoot:env.SystemRoot,PATH:root,USERPROFILE:cwd,HOME:cwd,TEMP:cwd,CI:'1'}})
+  assert.equal(probe('--version').stdout.trim(),'0.0.0-c11')
+  assert.equal(probe('--acp').status,1)
+  assert.equal(readFileSync(join(root,'probes'),'utf8'),'version\nrejected\n')
+})
+
+test('C11 实窗入口拒绝指定库和非 Windows x64 环境',()=>{
+  const run=args=>spawnSync(process.execPath,['scripts/windows-workbench-check.mjs',...args],{encoding:'utf8',env:{PATH:''}})
+  const custom=run(['--profile','existing'])
+  assert.equal(custom.status,1)
+  assert.match(custom.stderr,/不接受参数/)
+  if(process.platform!=='win32'||process.arch!=='x64') {
+    const unsupported=run([])
+    assert.equal(unsupported.status,1)
+    assert.match(unsupported.stderr,/Windows x64/)
+  }
+})
+
+test('C11 拒绝能在 PATH 中插入其他安装根的临时路径',()=>{
+  assert.throws(()=>acceptance.checkParent('C:\\Temp;Other'),/PROFILE/)
+  assert.throws(()=>acceptance.checkParent('//server/share'),/PROFILE/)
+})
 
 test('live:workbench 仅显式 --native 选 Windows x64 原生入口，保留双仓手动和验收',()=>{
   const args=['--workbench','--native']
@@ -453,7 +489,41 @@ test('原生工作台仅转交安装目录，拒绝不匹配的 Electron 和远�
 test('Windows 开发包复用同一服务与引擎设置，空白库首次进入和重开均无中转或自动选择',async t=>{
   const area=mkdtempDisposableSync(join(realpathSync.native(tmpdir()),'OnCue Test '))
   t.after(()=>area.remove())
-  const root=area.path,profile=join(root,'OnCue-Workbench-v1')
+  await emptyWorkbench(area.path)
+})
+
+test('C11 仅正常退出、重复探测、主动选择且无调用记录才通过',async t=>{
+  const trial=acceptance.workbenchTrial()
+  t.after(()=>trial.remove())
+  const root=trial.env.LOCALAPPDATA,profile=join(root,'OnCue-Workbench-v1')
+  const exit={status:0,signal:null}
+  assert.throws(()=>trial.check(exit))
+  assert.equal(lstatSync(profile,{throwIfNoEntry:false}),undefined)
+  for(const result of [{status:1,signal:null},{status:null,signal:'SIGTERM'},{...exit,error:Error()}])
+    assert.throws(()=>trial.check(result),/EXIT/)
+  await emptyWorkbench(root)
+  const probes=join(root,'probes'),settings=join(profile,'personal-engine.json')
+  writeFileSync(probes,'version\nversion\n')
+  assert.throws(()=>trial.check(exit))
+  writeFileSync(join(profile,'fiction.scope'),'oncue-workbench-1')
+  assert.throws(()=>trial.check(exit),/CHOICE/)
+  writeFileSync(settings,JSON.stringify({choice:'relay'}))
+  assert.throws(()=>trial.check(exit),/CHOICE/)
+  writeFileSync(settings,JSON.stringify({choice:'Gemini'}))
+  for(const log of ['version\n','version\nversion\nrejected\n']) {
+    writeFileSync(probes,log)
+    assert.throws(()=>trial.check(exit),/PROBE/)
+  }
+  writeFileSync(probes,'version\nversion\n')
+  assert.equal(trial.check(exit),2)
+  const db=new DatabaseSync(join(profile,'local-projects-v1.sqlite'))
+  try {db.exec("INSERT INTO sessions(project,slot,session) VALUES('demo','test','sample')")}
+  finally {db.close()}
+  assert.throws(()=>trial.check(exit),/ACTIVITY/)
+})
+
+async function emptyWorkbench(root) {
+  const profile=join(root,'OnCue-Workbench-v1')
   mkdirSync(profile)
   await build.windowsWorkbenchBundle(root,profile)
   const service=join(root,'service.cjs')
@@ -487,4 +557,4 @@ test('Windows 开发包复用同一服务与引擎设置，空白库首次进入
     assert.equal(relay.error,'OFFLINE')
     assert.deepEqual(scan.tools,initial.tools)
   }
-})
+}
