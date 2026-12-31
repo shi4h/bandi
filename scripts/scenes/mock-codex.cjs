@@ -39,10 +39,12 @@ function nextRequest() {
     return
   }
   const id='file-'+decisions.length
-  const item={type:'fileChange',id,changes:request.changes,status:'inProgress'}
+  const item=request.method==='item/commandExecution/requestApproval'?
+    {type:'commandExecution',id,command:request.params.command,cwd:process.cwd()}:
+    {type:'fileChange',id,changes:request.changes,status:'inProgress'}
   send({method:'item/started',params:{...ids,item}})
   if(request.patch)send({method:'item/fileChange/patchUpdated',params:{...ids,itemId:id,changes:request.patch}})
-  send({method:request.method||'item/fileChange/requestApproval',id,params:{...ids,itemId:id,...request.params}})
+  send({method:request.method||'item/fileChange/requestApproval',id,params:{...ids,itemId:id,cwd:item.cwd,...request.params}})
 }
 
 createInterface({input:process.stdin}).on('line',line=>{

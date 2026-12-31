@@ -226,14 +226,16 @@ test('快捷交付 deliver 对上次中断的回合直接拦截并给出明确�
   assert.match(blocked.error??'',/中断或异常未正常结束/)
 })
 
-test('安全测试命令白名单仅放行项目内测试与构建命令，严格拦截危险操作与注入',t=>{
+test('命令复用只限工作区内固定只读查询，测试与构建逐次确认',t=>{
   const root=mkdtempSync(join(tmpdir(),'safe-cmd-'))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   const ws=join(root,'workspace')
   mkdirSync(join(ws,'aztagent','.git'),{recursive:true})
   mkdirSync(join(ws,'aztagent','src'),{recursive:true})
 
-  for(const ok of [
+  const query='git branch --show-current'
+  assert.equal(isSafeLocalTestCommand(query,ws,join(ws,'aztagent')),true)
+  for(const bad of [
     'npm test',
     'pnpm test',
     'pnpm run typecheck',
@@ -241,12 +243,7 @@ test('安全测试命令白名单仅放行项目内测试与构建命令，严�
     'cd aztagent && pnpm test',
     "/bin/zsh -lc 'cd aztagent && node --test src/meal.test.ts'",
     'NODE_ENV=test vitest run',
-    'git status'
-  ]) {
-    assert.equal(isSafeLocalTestCommand(ok,ws,join(ws,'aztagent')),true,'应放行: '+ok)
-  }
-
-  for(const bad of [
+    'git status',
     'echo ok',
     'rm -rf aztagent',
     'git commit -m test',
@@ -263,7 +260,7 @@ test('安全测试命令白名单仅放行项目内测试与构建命令，严�
     assert.equal(isSafeLocalTestCommand(bad,ws),false,'应拦截: '+bad)
   }
   // 工作区外执行目录必须拦截
-  assert.equal(isSafeLocalTestCommand('npm test',ws,root),false)
+  assert.equal(isSafeLocalTestCommand(query,ws,root),false)
 })
 
 function gitSync(cwd:string,args:string[]) {

@@ -107,7 +107,7 @@ export class AgentManager {
   private readonly active=new Map<string,Active>()
   // 仅在本次工作台进程中有效。主会话按任务，独立项目页按回合，审批编号用来拒绝迟到的撤销。
   private readonly fileGrants=new Map<string,{project:string;tree?:string;identity:string;approval:string}>()
-  private readonly commandGrants=new Map<string,{project:string;tree?:string;identity:string;approval:string}>()
+  private readonly commandGrants=new Map<string,{phase:string;project:string;tree?:string;identity:string;approval:string;version:string}>()
   private readonly timer:ReturnType<typeof setInterval>
   private readonly scope:string
   private readonly db:Records['db']
@@ -1756,12 +1756,11 @@ export class AgentManager {
             return item.run===run&&run.valid()&&checkFiles()&&this.options(job.project).policy.permission!=='read'
           } catch {return false}
         }
-        /** 在申请和确认两个时点复验当前命令是否属于安全白名单本地测试/构建命令，返回 boolean。 */
-        const canRememberCommand=()=>{
-          if(!checkCommand||request.input||permission==='read'||client.engine!=='Codex'||job.manager||item.delivering||
-            role==='lead')return false
+        /** 逐次同意和复用都要在答复时复验同一阶段、执行目录和脚本版本。 */
+        const commandCurrent=()=>{
+          if(!checkCommand||request.input||permission==='read')return false
           try {
-            return item.run===run&&run.valid()&&checkCommand()&&this.options(job.project).policy.permission!=='read'
+            return item.run===run&&run.valid()&&this.options(job.project).policy.permission!=='read'&&checkCommand.current()
           } catch {return false}
         }
         const eligible=canRemember()
@@ -1771,10 +1770,12 @@ export class AgentManager {
           item.dirty=true
           return resolve('允许一次')
         }
-        const eligibleCmd=!eligible&&canRememberCommand()
+        const eligibleCmd=!eligible&&checkCommand?.reuseKey&&client.engine==='Codex'&&!job.manager&&!item.delivering&&
+          role!=='lead'&&commandCurrent()?checkCommand.reuseKey:undefined
         const cmdGrant=this.commandGrants.get(task)
-        if(eligibleCmd&&cmdGrant?.project===job.project&&cmdGrant.tree===job.tree&&cmdGrant.identity===root.identity) {
-          appendStep(job,{id:randomUUID(),source:'approval',title:'本地测试/构建命令 · 按已授权范围自动允许',state:'done'})
+        if(eligibleCmd&&cmdGrant?.phase===phaseId&&cmdGrant.version===eligibleCmd&&cmdGrant.project===job.project&&
+          cmdGrant.tree===job.tree&&cmdGrant.identity===root.identity) {
+          appendStep(job,{id:randomUUID(),source:'approval',title:'同目录只读查询 · 按本轮许可自动允许',state:'done'})
           item.dirty=true
           return resolve('允许一次')
         }
@@ -1783,7 +1784,7 @@ export class AgentManager {
         pauseClock(parent)
         parent.approvals.push({...request,id,options,
           fileScope:eligible?(job.taskId?'task':'turn'):undefined,
-          commandScope:eligibleCmd?(job.taskId?'task':'turn'):undefined,
+          commandScope:eligibleCmd?'turn':undefined,
           detail:display(request.detail,50000)})
         this.notify?.({job:job.id,phase:'待确认'})
         this.emitChange()
@@ -1792,10 +1793,11 @@ export class AgentManager {
           const rememberFile=eligible&&answer===allowTaskFiles
           const rememberCmd=eligibleCmd&&answer===allowTaskCommands
           // 审批等待期间可能替换补丁、命令、目录或客户端。核验失败保留逐次确认模式。
-          const expired=(rememberFile&&!canRemember())||(rememberCmd&&!canRememberCommand())
+          const expired=(rememberFile&&!canRemember())||
+            (!!checkCommand&&(rememberCmd||answer==='允许一次')&&!commandCurrent())
           if(expired)answer='拒绝'
           else if(rememberFile)this.fileGrants.set(task,{project:job.project,tree:job.tree,identity:root.identity,approval:id})
-          else if(rememberCmd)this.commandGrants.set(task,{project:job.project,tree:job.tree,identity:root.identity,approval:id})
+          else if(rememberCmd)this.commandGrants.set(task,{phase:phaseId,version:eligibleCmd,project:job.project,tree:job.tree,identity:root.identity,approval:id})
           owner.answers.delete(id)
           item.answers.delete(id)
           parent.approvals=parent.approvals.filter(a=>a.id!==id)
@@ -1856,6 +1858,8 @@ export class AgentManager {
       job.activity=undefined
       this.db.prepare('UPDATE local_projects.agent_traces SET body=? WHERE job=? AND id=?').run(JSON.stringify(trace),job.id,phaseId)
       item.run=undefined
+      const grantKey=job.taskId??job.id
+      if(this.commandGrants.get(grantKey)?.phase===phaseId)this.commandGrants.delete(grantKey)
       for(const reply of item.answers.values())reply('拒绝')
       for(const step of job.steps)if(step.state==='active')step.state='pending'
       item.dirty=true

@@ -70,7 +70,7 @@ export type Step={id:string;title:string;detail?:string;state:'active'|'done'|'f
 // 宿主生成的验证步骤使用独立编号前缀。客户端工具步骤始终以宿主的阶段 UUID 开头。
 export const verificationStepPrefix='verification:'
 export const allowTaskFiles='始终允许'
-export const allowTaskCommands='始终允许测试命令'
+export const allowTaskCommands='本轮始终允许此查询'
 export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';commandScope?:'task'|'turn'}
 export type Assignment={delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;
   id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
