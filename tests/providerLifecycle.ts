@@ -159,15 +159,22 @@ test('B 集成 · 归属判断仅在失联后展示原记录，重开核停不�
   const response=w.route()
   const port=await w.submitted(1)
   const before=w.list().jobs.map(row=>row.id)
+  assert.equal(w.impact().running,1)
+  assert.equal(w.impact().unknown,0)
   port.end('unexpected')
   assert.match((await response).error!,/待核实/)
+  assert.equal(w.impact().running,0)
+  assert.equal(w.impact().unknown,1)
   await w.reopen()
   const pending=w.list().jobs.at(-1)!
   assert.ok(pending.manager&&pending.stopReview)
   assert.equal(pending.state,'interrupted')
+  assert.equal(w.send({kind:'trace',job:pending.id}).traces![0].closeReason,'protocol')
+  assert.equal(w.impact().unknown,1)
   assert.match((await w.route()).error!,/待核实/)
   assert.ok(w.send({kind:'confirmStopped',project:pending.project,job:pending.id,attempt:pending.attempt!,review:pending.stopReview.digest}).accepted)
   assert.equal(w.list().running,0)
+  assert.equal(w.impact().unknown,0)
   assert.equal(w.peers.length,2)
   assert.deepEqual(before,[job])
 })
@@ -194,29 +201,44 @@ test('B 集成 · 旧核对快照不能确认新差异，原执行的退出记�
 for(const engine of ['Codex','Antigravity'] as const) {
   const stopped=engine==='Codex'?'interrupted':'cancelled'
   const completed=engine==='Codex'?'completed':'end_turn'
-  for(const reason of ['timeout','close'])test('B 集成 · '+engine+' 超时保占 · '+reason,async t=>{
+  for(const scenario of ['响应超时','成功后进程未关闭','断管后进程未关闭'])test('B 集成 · '+engine+' 超时保占 · '+scenario,async t=>{
     const w=workbench(t,engine)
     t.mock.timers.enable({apis:['setTimeout']})
     const job=w.submit().requestId
     const port=await w.submitted()
-    if(reason==='close') {
+    const missingClose=scenario!=='响应超时'
+    if(missingClose) {
+      // 分开触发流关闭和进程 close，验证 dispose 的四秒期限。
       port.child.stdin.removeAllListeners('close')
-      port.text()
-      port.end(completed)
+      if(scenario==='成功后进程未关闭') {
+        port.text()
+        port.end(completed)
+      } else port.child.stdout.end()
       await tick()
+      assert.ok(port.child.stdin.destroyed)
+      assert.equal(w.row(job).state,'running')
     }
-    t.mock.timers.tick(reason==='close'?4001:600001)
+    t.mock.timers.tick(missingClose?4001:600001)
     await tick()
     t.mock.timers.reset()
     await w.wait(job,'interrupted')
     assert.equal(w.list().running,1)
     assert.equal(w.row(job).finished,undefined)
     assert.ok(w.send({kind:'control',job,action:'retry'}).error)
-    if(reason==='close') {
+    if(missingClose) {
+      port.child.emit('close')
+      await w.reopen()
       const pending=w.row(job)
+      const trace=w.send({kind:'trace',job}).traces![0]
+      assert.equal(trace.closedAt,undefined)
+      assert.equal(trace.closeReason,undefined)
       assert.equal(pending.stopReview,undefined)
       assert.ok(w.send({kind:'confirmStopped',project:w.project,job,attempt:pending.attempt!,review:'0'.repeat(64)}).error)
+      assert.ok(w.send({kind:'control',job,action:'retry'}).error)
       assert.equal(w.list().running,1)
+      assert.deepEqual(w.list().busy,[w.project])
+      assert.equal(w.impact().running,0)
+      assert.equal(w.impact().unknown,1)
     } else {
       const trace=w.send({kind:'trace',job}).traces![0]
       assert.equal(trace.closeReason,'timeout')
@@ -233,6 +255,9 @@ for(const engine of ['Codex','Antigravity'] as const) {
     port.send({id:port.prompts[0],error:{code:-1}})
     await w.wait(job,'interrupted')
     assert.equal(w.list().running,1)
+    const trace=w.send({kind:'trace',job}).traces![0]
+    assert.equal(trace.closeReason,'rejected')
+    assert.equal(w.row(job).stopReview?.calls[0].id,trace.id)
     assert.ok(w.send({kind:'control',job,action:'retry'}).error)
     assert.equal(w.peers.length,1)
   })
@@ -244,7 +269,10 @@ for(const engine of ['Codex','Antigravity'] as const) {
     port.end(stopped,true)
     await w.wait(job,'interrupted')
     assert.equal(w.list().running,1)
-    assert.equal(w.send({kind:'trace',job}).traces![0].finished,undefined)
+    const trace=w.send({kind:'trace',job}).traces![0]
+    assert.equal(trace.finished,undefined)
+    assert.equal(trace.closeReason,'stop')
+    assert.equal(w.row(job).stopReview?.calls[0].id,trace.id)
     assert.equal(w.peers.length,1)
   })
   test('B 集成 · '+engine+' 停止后断管，重开和重放仍保占',async t=>{
@@ -276,7 +304,10 @@ for(const engine of ['Codex','Antigravity'] as const) {
     }
     const review=w.row(job).stopReview
     assert.ok(review)
-    assert.deepEqual(review.calls.map(call=>call.id),w.send({kind:'trace',job}).traces!.map(trace=>trace.id))
+    const traces=w.send({kind:'trace',job}).traces!
+    assert.equal(traces[0].closeReason,'pipe')
+    assert.ok(traces[0].closedAt)
+    assert.deepEqual(review.calls,traces.map(({id,stage,closedAt})=>({id,stage,closedAt})))
     const confirm={kind:'confirmStopped',project:w.project,job,attempt,review:review.digest} as const
     assert.ok(w.send({...confirm,project:randomUUID()}).error)
     assert.ok(w.send({...confirm,attempt:randomUUID()}).error)
@@ -319,6 +350,26 @@ for(const engine of ['Codex','Antigravity'] as const) {
     await w.wait(job,'failed')
     assert.equal(w.list().running,0)
     assert.ok(w.send({kind:'trace',job}).traces![0].failed)
+  })
+  test('B 集成 · '+engine+' 已收到成功回执，等待进程关闭时晚到的停止不能覆盖成功',async t=>{
+    const w=workbench(t,engine)
+    const job=w.submit().requestId
+    const port=await w.submitted()
+    port.child.stdin.removeAllListeners('close')
+    port.text()
+    port.end(completed)
+    await tick()
+    assert.ok(port.child.stdin.destroyed)
+    assert.equal(w.impact().running,1)
+    assert.ok(w.send({kind:'stop',job}).accepted)
+    port.child.emit('close')
+    await w.wait(job,'ended')
+    assert.deepEqual(port.stops,[])
+    assert.ok(w.send({kind:'stop',job}).error)
+    assert.ok(w.send({kind:'control',job,action:'retry'}).error)
+    assert.equal(w.row(job).state,'ended')
+    assert.equal(w.list().running,0)
+    assert.equal(w.peers.length,1)
   })
   test('B 集成 · '+engine+' 停止与成功回执相遇不能开放重试',async t=>{
     const w=workbench(t,engine)
