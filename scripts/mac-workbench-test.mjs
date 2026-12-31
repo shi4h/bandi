@@ -7,10 +7,11 @@ import {DatabaseSync} from 'node:sqlite'
 import {test} from 'node:test'
 
 const intel={skip:process.platform!=='darwin'||process.arch!=='x64'}
+const electronVersion=JSON.parse(readFileSync('package.json','utf8')).devDependencies.electron
 
-// 在临时 HOME 运行 live:workbench 的正式启动脚本和打包逻辑。只替换 Electron 安装件，
-// 用参数回执代替开窗，不执行打出的应用或任何客户端。
-function fixture(t,version='darwin x64 45.8.2') {
+// 在临时 HOME 运行 live:workbench 的正式启动脚本和打包逻辑。Electron 替身记录参数并保留
+// 本次服务包，供受限 Node 进程核对引擎设置。
+function fixture(t,version='darwin x64 '+electronVersion) {
   const area=mkdtempDisposableSync(join(realpathSync.native(tmpdir()),'oncue-intel-'))
   t.after(()=>area.remove())
   const root=area.path
@@ -29,17 +30,18 @@ function fixture(t,version='darwin x64 45.8.2') {
   symlinkSync(resolve('node_modules/esbuild'),join(root,'node_modules/esbuild'))
   writeFileSync(join(installed,'index.js'),"module.exports=require('node:path').join(__dirname,'dist',"+JSON.stringify(binary)+")")
   writeFileSync(join(installed,'path.txt'),binary)
+  writeFileSync(file+'.version',version)
   writeFileSync(file,`#!/bin/sh
 if [ "$ELECTRON_RUN_AS_NODE" = 1 ]; then
-  echo '${version}'
-  exit 0
+  exec /bin/cat "$0.version"
 fi
+/bin/cp "$2/service.cjs" "$0.service.cjs" || exit 1
 echo "$1" > "$0.launched"
 `,{mode:0o700})
   const env={HOME:root,CFFIXED_USER_HOME:root,TMPDIR:root,PATH:root}
   const launch=(...args)=>spawnSync(process.execPath,['scripts/live-codex.mjs',...args],
     {cwd:root,env,encoding:'utf8',timeout:30000})
-  return {support,profile:join(support,'OnCue-Workbench-v1'),launch,receipt:file+'.launched',installed,file}
+  return {root,support,profile:join(support,'OnCue-Workbench-v1'),launch,receipt:file+'.launched',installed,file}
 }
 
 test('Intel Mac 仅允许显式开发工作台，拒绝问答、验收与额外参数',intel,t=>{
@@ -55,7 +57,7 @@ test('Intel Mac 仅允许显式开发工作台，拒绝问答、验收与额外�
   assert.ok(existsSync(receipt))
 })
 
-for(const version of ['darwin arm64 45.8.2','darwin x64 45.8.1']) {
+for(const version of ['darwin arm64 '+electronVersion,'darwin x64 '+electronVersion+'-mismatch']) {
   test('Intel Mac 在建库前拒绝不匹配的 Electron '+version,intel,t=>{
     const {launch,receipt,profile}=fixture(t,version)
     const result=launch('--workbench')
@@ -106,6 +108,64 @@ test('工作台首次使用独立空库，重开保留同一用户目录、主�
     const db=new DatabaseSync(join(profile,name),{readOnly:true})
     try {assert.equal(db.prepare('SELECT draft FROM sample').get().draft,'虚构草稿')}finally {db.close()}
   }
+})
+
+// 在 Node 权限边界内接入本轮构建的服务。仅允许读写测试目录，子进程及网络均关闭。
+function settings({file,profile,root},operations) {
+  const port=`
+    const {EventEmitter,once}=require('node:events')
+    const port=process.parentPort=new EventEmitter()
+    port.postMessage=message=>port.emit('reply',message)
+    require(process.argv[1])
+    async function run() {
+      const replies=[]
+      for(const choice of JSON.parse(process.argv[3])) {
+        const reply=once(port,'reply')
+        port.emit('message',{data:{seq:replies.length+1,cmd:{op:'tools',choice}}})
+        const [message]=await reply
+        replies.push(message.value)
+      }
+      console.log(JSON.stringify(replies))
+      port.emit('message',{data:{seq:0,cmd:{op:'shutdown'}}})
+    }
+    run()
+  `
+  const result=spawnSync(process.execPath,['--permission','--allow-fs-read='+root,'--allow-fs-write='+root,
+    '-e',port,file+'.service.cjs',profile,JSON.stringify(operations)],
+    {cwd:root,env:{HOME:root,PATH:root,TMPDIR:root},encoding:'utf8',timeout:10000})
+  assert.equal(result.status,0,result.stderr)
+  return JSON.parse(result.stdout)
+}
+
+test('Intel 工作台引擎设置拒绝切换到中转，重新检测仍返回本机选项',intel,t=>{
+  const app=fixture(t)
+  const result=app.launch('--workbench')
+  assert.equal(result.status,0,result.stderr)
+  const [initial,change,scan]=settings(app,['list','relay','scan'])
+  assert.equal(initial.tools.choice,'Codex')
+  assert.equal(change.error,'OFFLINE')
+  assert.equal(initial.tools.relayAvailable,false)
+  assert.equal(scan.tools.relayAvailable,false)
+  assert.equal(scan.tools.choice,'Codex')
+  assert.ok(!existsSync(join(app.profile,'personal-engine.json')))
+})
+
+test('Intel 工作台重开忽略旧中转偏好，保留模型分工，保存时使用本机引擎',intel,t=>{
+  const app=fixture(t)
+  assert.equal(app.launch('--workbench').status,0)
+  const preferences=join(app.profile,'personal-engine.json')
+  const roles={development:{engine:'Codex',model:'demo'},review:{engine:'',model:''}}
+  for(const saved of ['relay',{choice:'relay',roles}]) {
+    writeFileSync(preferences,JSON.stringify(saved))
+    const [initial]=settings(app,['list'])
+    assert.equal(initial.tools.choice,'Codex')
+    if(typeof saved==='object')assert.deepEqual(initial.tools.roles,roles)
+    assert.deepEqual(JSON.parse(readFileSync(preferences,'utf8')),saved)
+  }
+  const [updated]=settings(app,[{kind:'rolePrompt',role:'review',prompt:'核对结果'}])
+  assert.equal(updated.tools.choice,'Codex')
+  assert.deepEqual(JSON.parse(readFileSync(preferences,'utf8')),
+    {choice:'Codex',roles:{...roles,prompts:{review:'核对结果'}}})
 })
 
 test('重开拒绝目录替换、错误标记和主库、旁库、辅助文件及偏好的软硬链接',intel,t=>{

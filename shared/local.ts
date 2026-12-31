@@ -28,7 +28,7 @@ export type RoleSettings=z.infer<typeof roleSettings>
 const savePrompt=z.strictObject({kind:z.literal('rolePrompt'),role:roleKey,prompt:rolePromptText})
 export const toolOperation=z.union([z.enum(['list','scan','relay',...cliEngines]),roleSettings,savePrompt])
 export type ToolOperation=z.infer<typeof toolOperation>
-export type ToolSettings={choice:EngineChoice;versions:Partial<Record<CliEngine,string>>;busy:boolean;roles:RoleSettings}
+export type ToolSettings={choice:EngineChoice;versions:Partial<Record<CliEngine,string>>;busy:boolean;roles:RoleSettings;relayAvailable:boolean}
 export type DraftChoice=''|CliEngine|typeof workRoles[number]
 
 /** 按草稿 choice（DraftChoice）和默认引擎 fallback（string）解析本次目标。roles（可选 RoleSettings）来自本机设置。

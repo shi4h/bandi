@@ -234,6 +234,9 @@ Apple 芯片 Mac 在仓库根目录运行 `npm run pack:mac`，双击末行路�
 - 源码对照：复用 `base@b14f9ab` 的 `scripts/live-runtime.mjs` 原生架构、Electron 版本和库文件身份检查。沿用上文 One 实例隔离与 [ADR 0012](adr/0012-个人可信电脑与引擎准入.md) 的客户端准入。Intel 仅开放 `npm run live:workbench`，沿用 OnCue 本机引擎和队列，跳过限 ARM64 的 Python 中转定位。新建 `~/Library/Application Support/OnCue-Workbench-v1`，标记为 `oncue-workbench-1`，主库、项目旁库和引擎偏好均在此目录持久化。
 - 本机 Intel x64、Node 26.15.1。临时 HOME 和 Electron 替身下 `node --test scripts/mac-workbench-test.mjs` 6/6，通过显式入口、额外参数拒绝、错架构、错版、缺件、合成 SQLite 重开及链接拒绝核对。`tsc --noEmit` 通过。临时副本离线构建并运行 `npm run live:workbench`，替身核对四项构建产物和用户目录参数，退出 0。实窗重启、真实 Codex 问答另验。
 
+- 引擎设置复审：启动器将中转可用性传给服务，沿用 `ToolSettings` 供界面读取。Intel 临时库下调用服务的设置入口，核对拒绝切换、重扫、旧偏好重开和分工保存，启动专项合计 8/8。设置面板首次静态渲染、模拟 arm64 路由的中转选择与重开、类型检查通过。
+- [ADR 0012](adr/0012-个人可信电脑与引擎准入.md) 范围复核（源码）：无项目的纯文本总管会话用工作台专属目录和可续接线程，Codex 关闭原生记忆与 shell，校验线程只读并在回合请求只读、禁用沙箱网络。资料问答另走 `CliSelection` 和临时线程。本次复审未发起真实请求，项目执行、其他引擎和系统级隔离均未测。
+
 ## 六个重点场景的证据
 
 | 场景 | 复用的检查 | 本轮新增操作和实际观察 | 交给 Windows 补验 |

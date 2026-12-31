@@ -13,6 +13,7 @@ import type {ProviderInstances} from './registry'
 import type {QuestionDriver} from './questions'
 import {askCli,type Client} from './cliSession'
 
+declare const __RELAY_AVAILABLE__:boolean
 const commands={Codex:'codex',Antigravity:'agy',Gemini:'gemini'}
 
 /** 从 home（string，当前用户目录）读取 Gemini 已配置的本机网关，返回仅包含地址的环境变量。
@@ -106,7 +107,8 @@ export class MacCli {
         const saved=JSON.parse(readFileSync(this.preferences,'utf8'))
         // 旧版只存引擎字符串，首次主动保存时再写入带分工的结构。
         const choice=typeof saved==='string'?saved:saved.choice
-        if(choice==='relay'||cliEngines.includes(choice))this.choice=choice
+        if(choice==='relay'&&!__RELAY_AVAILABLE__)this.choice=this.clients.keys().next().value??'Codex'
+        else if(choice==='relay'||cliEngines.includes(choice))this.choice=choice
         const roles=roleSettings.safeParse(saved.roles)
         if(roles.success)this.roles=roles.data
         else if(saved.roles&&typeof saved.roles==='object'&&!Array.isArray(saved.roles)) {
@@ -160,6 +162,7 @@ export class MacCli {
   /** 处理 operation（ToolOperation，查询、检测、默认引擎、角色分工或补充提示），返回 ToolSettings。执行中拒绝切换，偏好原子保存。 */
   settings(operation:ToolOperation):ToolSettings {
     const op=toolOperation.parse(operation)
+    if(op==='relay'&&!__RELAY_AVAILABLE__)throw Error('CLIENT')
     const busy=!!this.records.agents?.running||this.providers.list(this.scopeId).some(row=>row.busy)||this.relay.status().state==='checking'
     if(!busy&&op!=='list') {
       if(op==='scan')this.clients=discover(this.home)
@@ -183,7 +186,7 @@ export class MacCli {
     for(const [engine,client] of this.clients) {
       try {if(client.current())versions[engine]=client.version} catch { /* 安装发生变化，等待重新检测。 */ }
     }
-    return {choice:this.choice,versions,busy,roles:structuredClone(this.roles)}
+    return {choice:this.choice,versions,busy,roles:structuredClone(this.roles),relayAvailable:__RELAY_AVAILABLE__}
   }
 }
 

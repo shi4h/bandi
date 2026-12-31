@@ -4,7 +4,7 @@ import {build} from 'esbuild'
 import {execFileSync} from 'node:child_process'
 
 /** 在 folder（string）构建应用，返回 Promise<void>。workbench（boolean）启用组织，profile（string）省略时由应用绑定。verify（boolean）固定原中转验收入口。 */
-export async function application(folder,profile,workbench,verify=false) {
+export async function application(folder,profile,workbench,verify=false,relayAvailable=true) {
   const packaged=profile===undefined
   if(packaged&&(!workbench||process.platform!=='darwin'))throw Error('PROFILE')
   mkdirSync(folder)
@@ -30,6 +30,9 @@ export async function application(folder,profile,workbench,verify=false) {
   await build({...options,entryPoints:['desktop/main.ts'],inject})
   // 服务以外的构建不导入驱动和进程启动逻辑，One 的许可随服务打包保留。
   const service=[...inject,'scripts/workbench-setup.ts']
-  if(tools)service.push('desktop/providers/macCli.ts')
+  if(tools) {
+    define.__RELAY_AVAILABLE__=String(relayAvailable)
+    service.push('desktop/providers/macCli.ts')
+  }
   await build({...options,entryPoints:['desktop/service.ts'],inject:service})
 }

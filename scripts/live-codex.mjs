@@ -85,9 +85,10 @@ async function launch(args) {
     const folder=join(root,'app')
     const profile=verify?join(root,'profile'):intelWorkbench?intelProfile():userProfile(workbench)
     if (verify) mkdirSync(profile)
-    await application(folder,profile,workbench,verify)
     // Intel 使用工作台本机客户端，旧中转定位器只支持 Apple 芯片的 npm 安装布局。
-    if(!intelWorkbench)env.BANDI_CODEX_RUNTIME=runtime()
+    const relayAvailable=!intelWorkbench
+    await application(folder,profile,workbench,verify,relayAvailable)
+    if(relayAvailable)env.BANDI_CODEX_RUNTIME=runtime()
     if (verify) return await measure({root,folder,profile,workbench,env:{...env,BANDI_CODEX_MEASURE:'1'}},mode)
     if (workbench) console.log('OnCue 工作台已启动。项目智能体使用本机客户端的登录与模型配置，可能计费。')
     else console.log('仅限虚构资料。点击“验证第三方 Codex”会外发四题，可能计费。')

@@ -232,10 +232,12 @@ export function useEngineSettings(w:Workspace) {
       </div>
     })}</div>
     <p>检测只查询版本。首次使用前，请在终端登录相应客户端。按 Enter 或点击发送时，客户端会按自身配置访问模型，可能计费。</p>
-    <div className="spread engineHead"><b>第三方 Codex 中转</b>
-      {tools?.choice==='relay'?<b className="engineDefault">已选择</b>:
-        <button className="link" disabled={disabled} onClick={()=>void change('relay')}>切换到中转</button>}</div>
-    <p>此模式需手动验证四道题。切换模式只保存选项。</p>
+    {tools?.relayAvailable&&<>
+      <div className="spread engineHead"><b>第三方 Codex 中转</b>
+        {tools.choice==='relay'?<b className="engineDefault">已选择</b>:
+          <button className="link" disabled={disabled} onClick={()=>void change('relay')}>切换到中转</button>}</div>
+      <p>此模式需手动验证四道题。切换模式只保存选项。</p>
+    </>}
     </>}
     {error&&<p role="alert" className="warm">{error}</p>}
     <div className="engineDone row">
