@@ -1937,6 +1937,7 @@ export class AgentManager {
         // 客户端只能提供工具内容，编号和来源始终由宿主确定。
         const update:Step={id,source:'tool',state:step.state,title:display(historyText(step.title||row?.title||'工具调用'),1200),
           detail:display(historyText(step.detail||row?.detail||''),8000)}
+        if(step.commandWriteDenied&&client.engine==='Antigravity'&&permission!=='read')update.commandWriteDenied=true
         activity.updated=Date.now()
         activity.writing=false
         activity.action=update.title.slice(0,240)

@@ -162,6 +162,7 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
   const label=project?.duplicate?projectLabel(project):undefined
   const unresolved=job.state==='interrupted'||job.state==='paused'&&job.error===pendingOutcome
   const running=job.state==='running'||job.approvals.length>0
+  const writeDenied=job.state==='ended'&&job.steps.some(step=>step.source==='tool'&&step.commandWriteDenied)
   const oldDelivery=job.state==='failed'&&!job.deliveryRequest&&!job.confirmedPlan?.delivery&&!!parseDeliveryRequest(job.question)
   const canReplay=!!job.replayable&&(!job.proposal||job.proposal.status==='drafting')
   const showPause=canReplay&&(running||job.state==='queued')
@@ -219,7 +220,8 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
         </details>)}
       </section>}
       {!running&&job.state!=='queued'&&job.audit&&!(job.audit.state==='unknown'&&(!job.deliveryRequest||deliveryStopped(job)))&&<DeliveryFacts job={job}/>}
-      {!unresolved&&(job.confirmedPlan||job.repair)&&job.finished?<TaskReport job={job} file={file} resume={resume}
+      {writeDenied&&<p className="warm" role="alert">回合结束，但 Antigravity 命令写入被拒。请检查产物。需要编辑文件时，可另行明确申请项目内文件工具。</p>}
+      {!unresolved&&(job.confirmedPlan||job.repair)&&job.finished?<TaskReport job={job} file={file} resume={resume} writeDenied={writeDenied}
         inspectDiff={job.diff?inspectDiff:undefined} commit={commit} finish={finish}
         retry={latest&&job.replayable?()=>perform({kind:'control',job:job.id,action:'retry'}):undefined}/>:
         job.output&&!job.proposal?.body&&<MessageBody text={job.output} file={job.manager?undefined:file}/>}
