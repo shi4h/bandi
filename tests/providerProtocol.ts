@@ -440,7 +440,11 @@ for(const engine of ['Antigravity','Codex'] as const)test('C07 '+engine+' 握手
 async function acpSettings(t:TestContext,changeAt:'session/load'|'session/set_mode'|'new',
   {configOption=false,gemini=true}={}) {
   const port=fixture(t,'Antigravity')
-  if(gemini)port.run.client.engine='Gemini'
+  if(gemini) {
+    port.run.client.engine='Gemini'
+    port.run.client.file=join(port.run.cwd,'node.exe')
+    port.run.client.prefix=[join(port.run.cwd,'gemini.js')]
+  }
   port.run.permission='read'
   port.run.model='audit-2'
   if(changeAt!=='new')port.run.session='offline'
