@@ -321,6 +321,40 @@ test('A01 总管仅按本轮勾选顺序汇报，未选项目和越界分工均�
   assert.equal(row(result.target).assignments,undefined)
 })
 
+test('A01 比较两边最近的回报只按本轮勾选附上问题和回报',async t=>{
+  const {submit,idle,calls,project,other}=fixture(t,async run=>{
+    if(run.manager)return run.text('已答复')
+    run.text(run.cwd.endsWith('ayt')?'甲方回执':'乙方回执')
+  })
+  for(const [id,title] of [[project,'甲方入口'],[other,'乙方入口']]) {
+    const result=await submit(title,{project:id,plan:undefined,infer:false,permission:'read'})
+    assert.ok(result.accepted,result.error)
+    await idle()
+  }
+  const compare=async (ids:string[],results:boolean,body='比较两边最近的回报')=>{
+    const projects=ids.map(project=>({project,revision:0}))
+    const result=await submit(body,{project:'manager',infer:false,managerScope:{projects,results}})
+    assert.ok(result.accepted,result.error)
+    await idle()
+    const snapshot=calls.at(-1)!.prompt.match(/当前本地项目及最近任务：(.+)/)
+    assert.ok(snapshot)
+    return JSON.parse(snapshot[1])
+  }
+  const both=await compare([project,other],true)
+  assert.equal(both.length,2)
+  for(const [index,side] of ['甲方','乙方'].entries()) {
+    assert.equal(both[index].question,'用户要求：'+side+'入口')
+    assert.ok(both[index].result.includes(side+'回执'))
+    assert.ok(both[index].tasks[0].lastResult.includes(side+'回执'))
+  }
+  const one=await compare([other],true)
+  assert.deepEqual(one,[{...both[1],project:1}])
+  const titles=await compare([project],false,'汇报进度和最近的回报')
+  assert.equal(titles[0].count,1)
+  assert.equal(titles[0].tasks[0].title,'甲方入口')
+  assert.doesNotMatch(JSON.stringify(titles),/乙方|回执|"question":|"result":|"lastResult":/)
+})
+
 test('A01 同一总管的授权回合与普通续聊互相隔离，重开后只续接普通对话',async t=>{
   const {submit,calls,idle,project,other,restart,records}=fixture(t,async run=>{
     run.sessionReady(run.session??'线程'+calls.length)

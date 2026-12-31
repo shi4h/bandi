@@ -2179,8 +2179,9 @@ export class AgentManager {
             } catch {return false}
           }}
         }
-        const projects=cmd.managerScope?this.summary(state,chats,cmd.managerScope.results):[]
-        const prompt=managerPrompt(projects,redactSecrets(task))
+        const includeResults=cmd.managerScope?.results??false
+        const projects=cmd.managerScope?this.summary(state,chats,includeResults):[]
+        const prompt=managerPrompt(projects,redactSecrets(task),includeResults)
         const slot=sessionSlot(job,writer)
         const answer=await this.sessionPhase(item,writer,prompt,policy,'read',slot,cmd.fresh)
         if(cmd.managerScope)this.managerProjects(current(),cmd.managerScope)

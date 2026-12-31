@@ -252,7 +252,8 @@ test('OnCue 总管分工仅接受在册项目和任务正文，越界、重复�
   assert.match(prompt,/"closed":true/)
   assert.ok(!prompt.includes('"task":9'))
   assert.ok(!managerPrompt(projects,'你好').includes('最近回报'))
-  assert.ok(managerPrompt(projects,'总结任务').includes('最近回报'))
+  assert.ok(!managerPrompt(projects,'总结任务').includes('最近回报'))
+  assert.ok(managerPrompt(projects,'总结任务',true).includes('最近回报'))
   const first={project:1,request:'查看入口'},second={project:2,request:'核对文档'}
   const reply=(tasks:unknown[])=>'按项目执行\n```oncue\n'+JSON.stringify({tasks})+'\n```'
   const plan=managerPlan(reply([second,first]),projects)
@@ -1261,7 +1262,7 @@ test('OnCue 主会话受理时写入上下文，分工与验证共享同一任�
   assert.deepEqual(readContext(records.db,scopeId,id)?.evidence.slice(0,3).map(row=>row.kind),['skip','test','review'])
 })
 
-test('OnCue 总管台账按项目对齐八项快照，仅汇报时附结果，剥离内部编号',()=>{
+test('OnCue 总管台账按项目对齐八项快照，仅勾选时附结果，剥离内部编号',()=>{
   const projects=['甲','乙'].map(name=>{
     const project=randomUUID()
     const progress=['登录','文档'].map(title=>({project,id:randomUUID(),title,tree:randomUUID(),latest:randomUUID(),
@@ -1285,7 +1286,8 @@ test('OnCue 总管台账按项目对齐八项快照，仅汇报时附结果，�
   const prompt=managerPrompt(ledger,'帮我看看')
   for(const key of ['"tasks"','"risk"','"goal"'])assert.ok(prompt.includes(key))
   assert.doesNotMatch(prompt,/最近回报|最近一问|"lastResult":/)
-  assert.match(managerPrompt(ledger,'汇报'),/lastResult.*最近回报.*最近一问/)
+  assert.doesNotMatch(managerPrompt(ledger,'汇报'),/最近回报|最近一问|"lastResult":/)
+  assert.match(managerPrompt(ledger,'比较两边最近的回报',true),/lastResult.*最近回报.*最近一问/)
   for(const detail of [true,false]) {
     const text=JSON.stringify(ledgerForPrompt(ledger,detail))
     assert.equal(text.includes('lastResult'),detail)
@@ -1597,7 +1599,7 @@ test('OnCue 旧版不可重放的引用回合保留历史，重启后从总管�
     assert.match(view.jobs.find(row=>row.id===id)!.output,/旧版选段回报/)
     const summary=view.summary!.find(row=>row.project===project)!
     assert.equal(summary.result,undefined)
-    assert.doesNotMatch(managerPrompt([summary],'汇报'),/旧版选段回报/)
+    assert.doesNotMatch(managerPrompt([summary],'汇报',true),/旧版选段回报/)
   } finally {await resumed.close()}
 })
 
