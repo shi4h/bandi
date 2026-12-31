@@ -11,6 +11,7 @@ import {checkedDependencies} from '../shared/ownerFlow'
 import {prepareDelivery} from '../desktop/deliveryPreparation'
 import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
+import {exitImpact} from '../desktop/exitImpact'
 import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
 import type {AgentRun} from '../desktop/providers/projectAgent'
@@ -1584,7 +1585,7 @@ test('V12 P08 只接受本轮编号，拒绝缺失、重复、自指、环、孤
 
 test('B02 并行子仓同时失联，重开保留两个占用，联测不启动',async t=>{
   let calls=0
-  const {submit,row,idle,send,dir,restart}=fixture(t,async run=>{
+  const {submit,row,idle,send,dir,restart,records}=fixture(t,async run=>{
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
     calls++
     await new Promise(resolve=>setTimeout(resolve,80))
@@ -1600,6 +1601,9 @@ test('B02 并行子仓同时失联，重开保留两个占用，联测不启动'
   assert.equal(send({kind:'list'}).view!.running,2)
   await restart()
   assert.equal(send({kind:'list'}).view!.running,2)
+  const impact=exitImpact(records)
+  assert.equal(impact.running,0)
+  assert.equal(impact.unknown,2)
   assert.equal(row().flow?.at(-1)?.status,'blocked')
   const check={kind:'confirmStopped',project:row().project,job:row().id,attempt:row().attempt!} as const
   assert.ok(send(check).accepted)

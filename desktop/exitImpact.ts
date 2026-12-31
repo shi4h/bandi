@@ -95,7 +95,7 @@ function queue(db:DatabaseSync,impact:ExitImpact) {
     count(*) FILTER (WHERE state='unknown') uncertain,count(*) FILTER (WHERE state IN ('failed','stopped')) failed
     FROM current`).get()!
   impact.reserved=Number(counts.reserved)
-  impact.running=Number(counts.running)
+  impact.running+=Number(counts.running)
   impact.stopping=Number(counts.stopping)
   // 等待名额和次数均属于原排队项，不因总览额外显示调度或追加次数入口而重复计数。
   impact.queued+=Number(counts.queued)
@@ -223,6 +223,11 @@ export function exitImpact(records:Records):ExitImpact {
     // 个人预览没有组织表。拒绝未登记类型，不能捕获缺表错误后用零掩盖无法确定的退出影响。
     if (appId!==0x42445031&&appId!==0x42445032&&!isApprovalStore(db)) throw Error('DATABASE_CONFLICT')
     personal(db,impact)
+    const agents=records.agents?.executionCounts
+    if(agents) {
+      impact.running+=agents.running
+      impact.unknown+=agents.unknown
+    }
     if (appId===0x42445031) return impact
     queue(db,impact)
     impact.unknown+=uncertainProjectCalls(db)

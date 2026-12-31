@@ -148,7 +148,6 @@ process.parentPort.on('message',async({data:{seq,cmd}})=>{
     const {requestId}=cmd
     try {
       const impact=service&&exitImpact(service.records)
-      if(impact)impact.running+=service?.records.agents?.running??0
       process.parentPort.postMessage({seq,value:{requestId,impact}})
     } catch {process.parentPort.postMessage({seq,value:{requestId,error:'OUTCOME_UNKNOWN'}})}
     return

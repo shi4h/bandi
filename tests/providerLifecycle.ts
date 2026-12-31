@@ -9,6 +9,8 @@ import {test,type TestContext} from 'node:test'
 import {setImmediate as tick} from 'node:timers/promises'
 import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
+import {exitImpact} from '../desktop/exitImpact'
+import {exitPrompt} from '../desktop/exitPrompt'
 import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
 import type {AgentCommand,AgentStart,Job} from '../shared/agent'
@@ -51,7 +53,7 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
       await manager.close()
       records.db.close()
     }
-    return {send,close,project,view,channel}
+    return {send,close,project,view,channel,records}
   }
   let host=open()
   t.after(async()=>{
@@ -83,8 +85,43 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
     return peers[index]
   }
   return {submit,submitted,reopen,send,list,row,wait,peers,project:host.project,
+    impact:()=>exitImpact(host.records),
     replay:(request:ReturnType<typeof submit>)=>host.channel.handle(request)}
 }
+
+test('B05 退出确认 · 断管保占只计待核实，与活动总管分列，重开仍须确认',async t=>{
+  const w=workbench(t,'Codex')
+  const edits={personal:0,organization:0,plan:0,document:0,queue:0,decision:0,reply:0,submitting:0}
+  const prompt=()=>exitPrompt({impact:w.impact(),edits,terminals:0,unsettled:false})
+  const job=w.submit().requestId
+  const port=await w.submitted()
+  port.child.stdout.end()
+  await w.wait(job,'interrupted')
+  for(let i=0;i<2;i++) {
+    if(i)await w.reopen()
+    const warning=prompt()
+    assert.ok(warning)
+    assert.match(warning.message,/还有 1 个任务回合/)
+    assert.match(warning.detail!,/运行中 0，停止中 0，待核实 1/)
+    assert.deepEqual(warning.buttons,['取消','仍然退出'])
+    assert.equal(warning.defaultId,0)
+    assert.equal(warning.cancelId,0)
+    assert.equal(w.list().running,1)
+    assert.deepEqual(w.list().busy,[w.project])
+  }
+  const lead=w.submit('manager').requestId
+  const active=await w.submitted(1)
+  const both=prompt()!
+  assert.match(both.message,/还有 2 个任务回合/)
+  assert.match(both.detail!,/运行中 1，停止中 0，待核实 1/)
+  active.text()
+  active.end('completed')
+  await w.wait(lead,'ended')
+  assert.match(prompt()!.detail!,/运行中 0，停止中 0，待核实 1/)
+  assert.ok(w.send({kind:'confirmStopped',job,project:w.project,attempt:w.row(job).attempt!}).accepted)
+  assert.equal(w.list().running,0)
+  assert.equal(prompt(),undefined)
+})
 
 test('B 集成 · 总管独立回合协议异常，重开后从主会话核实',async t=>{
   const w=workbench(t,'Codex')

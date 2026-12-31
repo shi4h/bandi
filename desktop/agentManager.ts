@@ -196,10 +196,16 @@ export class AgentManager {
     this.timer.unref()
   }
 
-  get running() {
+  /** 退出核对时区分在途和失联保留的名额，调度仍按两者之和限制并发。 */
+  get executionCounts() {
     const held=this.queue.unresolved().reduce((sum,row)=>sum+Number(row.slots),0)
     const active=[...this.active.values()].reduce((sum,item)=>sum+1+(item.childSlots??0),0)
-    return held+active+this.routes.size
+    return {running:active+this.routes.size,unknown:held}
+  }
+
+  get running() {
+    const {running,unknown}=this.executionCounts
+    return running+unknown
   }
 
   /** 用 state（当前主会话在册项目）检查 cmd（AgentStart）与 text（草稿正文 string）的归属。
