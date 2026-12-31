@@ -85,7 +85,7 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
     setBusy(true)
     setError('')
     try {
-      const target={project:task.project,taskId:task.id,tree:task.tree}
+      const target={project:task.project,taskId:task.id,tree:task.tree,preview:info.preview}
       const reply=repo?await agent({kind:'gitPush',...target,repo:repo.repo,branch:repo.branch,
         upstream:repo.upstream!,head:repo.pendingPush!.head}):await agent({kind:'gitCommit',...target,
         message:message.trim(),push,files:info.repos.flatMap(item=>item.files)
@@ -95,7 +95,7 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
         return
       }
       setDone(reply.gitCommit)
-      if(!repo||reply.gitCommit.results.every(row=>row.pushed))onCommitted()
+      if(reply.gitCommit.results.every(row=>!!row.commit&&!row.warning))onCommitted()
     } catch(cause) {
       setError(cause instanceof Error?cause.message:'提交失败，请重试。')
     } finally {setBusy(false);setPushingRepo('')}
@@ -120,13 +120,13 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
         <div className="spread">
           <b className="row">{row.warning?<AlertTriangle size={15}/>:<CheckCircle2 size={15}/>}
             {row.repo==='.'?projectName:row.repo} · {row.branch}</b>
-          <code>{row.commit}</code>
+          {row.commit&&<code title={row.commit}>{row.commit.slice(0,8)}</code>}
         </div>
-        <p>本地已提交 {row.files} 个文件{row.pushed?(row.rebased?'，已自动同步远端新提交并推送成功':'，已推送至远端'):''}。</p>
+        {row.commit&&<p>本地已提交 {row.files} 个文件{row.pushed?'，已推送至远端':''}。</p>}
         {row.warning&&<p className="warm">{row.warning}</p>}
       </section>)}
       <div className="engineDone row">
-        {done.results.some(row=>row.warning&&!row.pushed)&&<button type="button" className="btn" onClick={()=>void scan()}>查看待推送提交</button>}
+        {done.results.some(row=>row.warning&&!row.pushed)&&<button type="button" className="btn" onClick={()=>void scan()}>重新扫描待处理仓库</button>}
         <button type="button" className="btn primary" onClick={close}>完成</button>
       </div>
     </div>:<>
@@ -136,9 +136,15 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
           <small className="deliverBadge">本地直提 · 0 Token</small>
         </div>
         <p>{task.displayTitle??task.title}</p>
-        <small className="deliverHint">按当前内容提交勾选的整个文件，包含文件内的其他修改。{hasDraft&&'保留输入框草稿。'}</small>
+        <small className="deliverHint">按预览版本提交勾选的整个文件，包含文件内的其他修改。{hasDraft&&'保留输入框草稿。'}</small>
       </section>
 
+      {!!info?.receipts?.length&&<section className="deliverSummary" aria-label="本轮交付记录">
+        <b>本轮交付记录</b>
+        {info.receipts.map(row=><p key={row.repo} className={row.warning?'warm':''}>
+          {row.repo==='.'?projectName:row.repo} · {row.branch} {row.commit.slice(0,8)} · {row.warning||(row.pushed?'已推送':'已本地提交')}
+        </p>)}
+      </section>}
       {inspecting?<p className="deliverLoading" role="status">正在扫描本地 Git 改动与分支状态…</p>:
       !info?.repos.length?<p className="deliverLoading">当前工作区没有检测到未提交的 Git 改动。</p>:
       <div className="deliverRepos col">
@@ -149,10 +155,10 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
           const displayOthers=primary.length||repo.pendingPush?others:repo.files.filter(file=>file.scratch)
           return <section key={repo.repo} className="deliverRepoCard">
             <div className="spread deliverRepoHead">
-              <span className="row"><GitBranch size={13}/><b>{repo.repo==='.'?projectName:repo.repo}</b><code>{repo.branch}</code></span>
+              <span className="row"><GitBranch size={13}/><b>{repo.repo==='.'?projectName:repo.repo}</b><code>{repo.branch}{repo.upstream&&` → ${repo.upstream}`}</code></span>
               <small className={repo.conflicts?'warm':repo.behind?'':'deliverOk'}>
                 {repo.conflicts?`存在 ${repo.conflicts} 处未解决冲突`
-                  :repo.behind?`远端新增 ${repo.behind} 次提交（推送时自动同步）`
+                  :repo.behind?`远端新增 ${repo.behind} 次提交（请先核对）`
                   :'本地无未解决冲突'}
               </small>
             </div>
@@ -210,7 +216,7 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
         </button>
         <button type="button" role="radio" aria-checked={push} className={'deliverOption'+(push?' active':'')} disabled={busy} onClick={()=>setPush(true)}>
           <Upload size={16}/>
-          <div><b>提交并推送</b><small>远端有新提交且无冲突时自动同步推送</small></div>
+          <div><b>提交并推送</b><small>只快进一笔，缺少上游或远端变化时保留本地提交</small></div>
         </button>
       </div>
 

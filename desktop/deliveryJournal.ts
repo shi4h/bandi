@@ -1,5 +1,5 @@
 import type {DatabaseSync} from 'node:sqlite'
-import type {Job} from '../shared/agent'
+import type {GitCommitRepoResult,Job} from '../shared/agent'
 import {deliveryEvidence,type DeliveryAudit,type DeliveryEvidence} from '../shared/deliveryEvidence'
 import type {Candidate} from '../shared/projectIndex'
 import {reconcileDelivery} from './deliveryEvidence'
@@ -10,9 +10,31 @@ export class DeliveryJournal {
   constructor(private db:DatabaseSync,private scope:string) {
     db.exec(`CREATE TABLE IF NOT EXISTS local_projects.delivery_evidence(
       job TEXT PRIMARY KEY, identity TEXT NOT NULL, evidence TEXT, snapshot TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS local_projects.quick_receipts(
+        job TEXT NOT NULL,root TEXT NOT NULL,repo TEXT NOT NULL,identity TEXT NOT NULL,result TEXT NOT NULL,paths TEXT NOT NULL,
+        PRIMARY KEY(job,root,repo));
+      CREATE TRIGGER IF NOT EXISTS local_projects.delete_quick_receipts AFTER DELETE ON jobs BEGIN
+        DELETE FROM quick_receipts WHERE job=OLD.id;
+      END;
       CREATE TRIGGER IF NOT EXISTS local_projects.delete_delivery_evidence AFTER DELETE ON jobs BEGIN
         DELETE FROM delivery_evidence WHERE job=OLD.id;
       END;`)
+  }
+
+  /** 按已核验的任务回合和根目录保存各仓最新结果。路径留在宿主，只用于复核同一笔待推送提交。 */
+  quick(job:string,root:Candidate) {
+    const rows=this.db.prepare(`SELECT r.repo,r.identity,r.result,r.paths FROM local_projects.quick_receipts r
+      JOIN local_projects.jobs j ON j.id=r.job WHERE r.job=? AND r.root=? AND j.scope=? ORDER BY r.rowid`)
+      .all(job,root.identity,this.scope)
+    const receipts=new Map(rows.map(row=>[String(row.repo),{identity:String(row.identity),
+      result:JSON.parse(String(row.result)) as GitCommitRepoResult,paths:JSON.parse(String(row.paths)) as string[]}]))
+    const save=(identity:string,result:GitCommitRepoResult,paths:string[])=>{
+      this.db.prepare(`INSERT INTO local_projects.quick_receipts(job,root,repo,identity,result,paths) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(job,root,repo) DO UPDATE SET identity=excluded.identity,result=excluded.result,paths=excluded.paths`)
+        .run(job,root.identity,result.repo,identity,JSON.stringify(result),JSON.stringify(paths))
+      receipts.set(result.repo,{identity,result,paths})
+    }
+    return {receipts,save}
   }
 
   /** 用 job（任务回合）、root（已验证目录）、evidence（可选核验证据）、snapshot（原始脱敏补丁）记录一次变更边界。

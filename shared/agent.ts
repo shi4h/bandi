@@ -54,10 +54,10 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('revokeCommandGrant'),task:job,approval:z.uuid()}),
   z.strictObject({kind:z.literal('file'),project,tree:job.optional(),path:z.string().min(1).max(4096)}),
   z.strictObject({kind:z.literal('deliver'),project,taskId:job,latest:job,push:z.boolean(),branch:z.string().trim().max(128).optional()}),
-  z.strictObject({kind:z.literal('gitInspect'),project,taskId:job.optional(),tree:job.optional()}),
-  z.strictObject({kind:z.literal('gitPush'),project,taskId:job,tree:job.optional(),repo:z.string().min(1).max(200),
+  z.strictObject({kind:z.literal('gitInspect'),project,taskId:job,tree:job.optional()}),
+  z.strictObject({kind:z.literal('gitPush'),project,taskId:job,preview:z.uuid(),tree:job.optional(),repo:z.string().min(1).max(200),
     branch:z.string().min(1).max(1024),upstream:z.string().min(1).max(1024),head:z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)}),
-  z.strictObject({kind:z.literal('gitCommit'),project,taskId:job.optional(),tree:job.optional(),message:z.string().trim().min(1).max(300),push:z.boolean(),
+  z.strictObject({kind:z.literal('gitCommit'),project,taskId:job,preview:z.uuid(),tree:job.optional(),message:z.string().trim().min(1).max(300),push:z.boolean(),
     files:z.array(z.strictObject({repo:z.string().min(1).max(200),path:z.string().min(1).max(4096)})).min(1).max(200)}),
   z.strictObject({kind:z.literal('reveal'),project,tree:job.optional(),path:z.string().min(1).max(4096).optional(),app:z.enum(['finder','editor'])}),
   z.strictObject({kind:z.literal('attachImage'),mime:z.enum(['image/png','image/jpeg','image/webp']),data:z.string().min(1).max(14_000_000)})
@@ -117,8 +117,8 @@ export type AgentView={jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];
 export type GitFileChange={repo:string;path:string;status:'M'|'A'|'D'|'?'|'U';added?:number;removed?:number;fromTask:boolean;scratch:boolean;staged:boolean}
 export type GitRepoSummary={repo:string;branch:string;upstream?:string;ahead:number;behind:number;conflicts:number;files:GitFileChange[];
   pendingPush?:{head:string;paths:string[]}}
-export type GitInspectResult={repos:GitRepoSummary[];suggestedMessage?:string}
-export type GitCommitRepoResult={repo:string;branch:string;commit:string;files:number;pushed:boolean;rebased?:boolean;warning?:string}
+export type GitInspectResult={preview:string;receipts?:GitCommitRepoResult[];repos:GitRepoSummary[];suggestedMessage?:string}
+export type GitCommitRepoResult={repo:string;branch:string;commit:string;files:number;pushed:boolean;warning?:string}
 export type GitCommitResult={results:GitCommitRepoResult[]}
 export type AgentReply={advice?:ScheduleAdvice[];audit?:DeliveryAudit;memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}
 
