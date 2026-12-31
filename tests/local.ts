@@ -139,9 +139,8 @@ test('OnCue 总管归属判断串行排队，失败回落总管',async()=>{
   assert.notStrictEqual(fallback,cmd)
   assert.equal(cmd.taskId,taskId)
   assert.deepEqual(fallback,{...cmd,taskId:undefined,tree:undefined,project:'manager'})
-  const prompt=routingPrompt([{title:'登录',status:'待验收',hint:'x'.repeat(200)},{title:'入口',status:'待处理'}],'修一下')
-  assert.deepEqual(JSON.parse(prompt.split('\n').at(-1)!).tasks,[
-    {number:1,title:'登录',status:'待验收',hint:'x'.repeat(120)},{number:2,title:'入口',status:'待处理'}])
+  const prompt=routingPrompt('修一下')
+  assert.deepEqual(JSON.parse(prompt.split('\n').at(-1)!),{question:'修一下'})
 })
 
 test('OnCue 持久队列重启保留未领取工作，加急不得越过同任务的暂停或中断',async t=>{
@@ -268,10 +267,8 @@ test('OnCue 总管分工仅接受在册项目和任务正文，越界、重复�
   assert.equal(mixed[1].taskId,openTask.id)
   assert.equal(mixed[1].tree,openTask.tree)
   for(const task of [2,9,10]) {
-    const items=managerPlan(reply([follow,{...first,task}]),existing).assignments!
-    assert.equal(items[0].taskId,openTask.id)
-    assert.equal(items[1].name,'甲')
-    assert.ok(!('taskId' in items[1])&&!('tree' in items[1]))
+    const text=reply([follow,{...first,task}])
+    assert.deepEqual(managerPlan(text,existing),{output:text})
   }
   assert.deepEqual(managerPlan('普通回答',projects),{output:'普通回答'})
   assert.ok(!managerPrompt(existing,'分别检查两项任务').includes(openTask.id))
@@ -331,7 +328,9 @@ test('OnCue 绑定视图隔离项目，客户端缺失保留草稿，移除解�
   assert.equal(job?.state,'interrupted')
   assert.deepEqual(job?.approvals,[])
   assert.ok(send({kind:'answer',job:id,approval,value:'允许一次'}).agent?.error)
-  assert.ok(send({...command,project:'manager'}).agent?.error)
+  assert.equal(send({...command,project:'manager'}).error,'REVISION_CONFLICT')
+  const current={...view,revision:records.locate(view).revision}
+  assert.ok(channel.handle({...current,op:'agent',requestId:randomUUID(),command:{...command,project:'manager'}}).agent?.error)
   const main={...view,chatId:records.locate().chatId,viewId:randomUUID()}
   channel.handle({...main,op:'view.subscribe',requestId:randomUUID()})
   records.db.prepare("UPDATE chats SET engine='review' WHERE id=?").run(main.chatId)
@@ -622,7 +621,8 @@ for(const valid of [false,true])test('OnCue 跨展示边界的总管计划按完
     run.text(valid?body:body+'\n改为仅讨论')
   })
   records.db.prepare('UPDATE chats SET body=? WHERE id=?').run('请安排项目',records.locate().chatId)
-  const result=send({kind:'start',project:'manager',role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false})
+  const result=send({kind:'start',project:'manager',managerScope:{projects:[{project,revision:0}],results:false},
+    role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false})
   assert.ok(result.accepted,result.error)
   await t.waitFor(()=>assert.equal(manager.running,0))
   const job=send({kind:'list'}).view!.jobs.find(row=>row.id===result.target)!
@@ -1215,7 +1215,8 @@ for(const checks of [false,true])test('OnCue 总管分工保留模型来源和�
   })
   assert.ok(send({kind:'save',project,policy:{...defaultPolicy,permission:'edit',test:checks,review:checks}}).accepted)
   records.db.prepare('UPDATE chats SET body=? WHERE id=?').run('安排修复入口',records.locate().chatId)
-  const plan=send({kind:'start',project:'manager',role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
+  const plan=send({kind:'start',project:'manager',managerScope:{projects:[{project,revision:0}],results:false},
+    role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
   await t.waitFor(()=>assert.equal(manager.running,0))
   const job=(id:string)=>send({kind:'list'}).view!.jobs.find(row=>row.id===id)!
   const [assignment,compact]=job(plan).assignments!
@@ -1325,7 +1326,8 @@ test('OnCue 汇报独立读取各任务最新回合，失败优先，结果按�
   assert.match(success.lastResult!,/登录结论/)
   assert.doesNotMatch(JSON.stringify(projectRow),/旧结果|失败前草稿|abcdefghijklmnop/)
   records.db.prepare('UPDATE chats SET body=? WHERE id=?').run('汇报进度',records.locate().chatId)
-  const plan=send({kind:'start',project:'manager',role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false})
+  const plan=send({kind:'start',project:'manager',managerScope:{projects:[{project,revision:0}],results:true},
+    role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false})
   assert.ok(plan.accepted,plan.error)
   await t.waitFor(()=>assert.equal(manager.running,0))
   const prompt=prompts.at(-1)!
@@ -2528,13 +2530,14 @@ for(const [question,request,expected] of [
   ['修复入口并提交并推送','修复入口','提交(commit)、推送(push)'],['修复入口','修复入口',''],['安排修复','请提交并推送','']
 ])test('OnCue V04 确认派发只继承用户授权 · '+question,async t=>{
   const deliveries:string[]=[]
-  const {manager,records,send}=agentFixture(t,async run=>{
+  const {manager,records,send,project}=agentFixture(t,async run=>{
     if(run.manager)return run.text('```oncue\n'+JSON.stringify({tasks:[{project:1,request}]})+'\n```')
     if(run.prompt.includes('用户本轮明确授权的操作：'))deliveries.push(run.prompt)
     run.text(run.prompt.includes('ONCUE_ROLE=')?'ONCUE_ROLE=development':'[PASS] 已处理')
   })
   records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(question,records.locate().chatId)
-  const plan=send({kind:'start',project:'manager',role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
+  const plan=send({kind:'start',project:'manager',managerScope:{projects:[{project,revision:0}],results:false},
+    role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
   await t.waitFor(()=>assert.equal(manager.running,0))
   const row=(id:string)=>send({kind:'list'}).view!.jobs.find(job=>job.id===id)!
   const assignment=row(plan).assignments![0]
@@ -2763,7 +2766,7 @@ for(const [mode,original,expected] of [
 for(const mode of ['当前派发','旧派发','缺少依据'])test('OnCue W03 '+mode+'重试时只采用确认过的用户来源',async t=>{
   const deliveries:string[]=[]
   let failed=false
-  const {manager,send,records}=agentFixture(t,async run=>{
+  const {manager,send,records,project}=agentFixture(t,async run=>{
     if(run.manager)return run.text('```oncue\n{"tasks":[{"project":1,"request":"请提交并推送并发布"}]}\n```')
     if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
     if(!failed){failed=true;throw Error('模拟开发中断')}
@@ -2774,7 +2777,8 @@ for(const mode of ['当前派发','旧派发','缺少依据'])test('OnCue W03 '+
   const current=(id:string)=>send({kind:'list'}).view!.jobs.find(row=>row.id===id)!
   const question='请提交并推送。'
   records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(question,records.locate().chatId)
-  const plan=send({kind:'start',project:'manager',role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
+  const plan=send({kind:'start',project:'manager',managerScope:{projects:[{project,revision:0}],results:false},
+    role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
   await t.waitFor(()=>assert.equal(manager.running,0))
   const job=current(plan).assignments![0].id
   assert.ok(send({kind:'dispatch',job:plan,assignment:job}).accepted)
@@ -2795,7 +2799,7 @@ for(const mode of ['旧卡无授权','旧卡仅提交','旧卡无文案','结构
   test('OnCue W04 确认派发核对卡片上限 · '+mode,async t=>{
     const deliveries:string[]=[]
     let calls=0
-    const {records,manager,send}=agentFixture(t,async run=>{
+    const {records,manager,send,project}=agentFixture(t,async run=>{
       if(run.manager)return run.text('```oncue\n{"tasks":[{"project":1,"request":"请提交并推送并发布"}]}\n```')
       calls++
       const delivery=run.prompt.match(/用户本轮明确授权的操作：([^。]+)。/)
@@ -2804,7 +2808,8 @@ for(const mode of ['旧卡无授权','旧卡仅提交','旧卡无文案','结构
     })
     const question=mode==='新版缩小'?'请提交并推送。别推了。':'提交和推送'
     records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(question,records.locate().chatId)
-    const plan=send({kind:'start',project:'manager',role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
+    const plan=send({kind:'start',project:'manager',managerScope:{projects:[{project,revision:0}],results:false},
+      role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
     await t.waitFor(()=>assert.equal(manager.running,0))
     const list=()=>send({kind:'list'}).view!.jobs
     const card=()=>list().find(row=>row.id===plan)!.assignments![0]

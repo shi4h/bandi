@@ -157,6 +157,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const [pinned,pinDraft]=useState(false)
   // 每次手选都有独立身份，即使又选中同一个项目，旧回执也不能消费这次选择。
   const [reference,refer]=useState<{project:string}>()
+  const [managerScope,setManagerScope]=useState<AgentStart['managerScope']>()
   const [view,setView]=useState<AgentView>()
   const [error,setError]=useState('')
   const [config,setConfig]=useState(false)
@@ -211,7 +212,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const [filter,search]=useState('')
   const [older,setOlder]=useState<Job[]>([])
   const [before,setBefore]=useState<number>()
-  const [pending,queue]=useState<{body:string;target:string;task?:string;reference?:typeof reference}>()
+  const [pending,queue]=useState<{body:string;target:string;task?:string;reference?:typeof reference;managerScope?:typeof managerScope}>()
   const [stopping,setStopping]=useState('')
   const [drawer,showDrawer]=useState(false)
   const [sources,showSources]=useState(false)
@@ -256,6 +257,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const currentJob=jobs.find(job=>currentTask?.latest===job.id)
   const assignment=choice&&'error' in choice?choice:choice?{...continuing?.choice,...choice}:continuing?.choice
   const manager=!d.project&&!folder&&!selected
+  const staleScope=managerScope?.projects.some(({project,revision})=>
+    !projects.some(chat=>chat.chatId===project&&chat.revision===revision))
   const policy=!selected?defaultPolicy:view?.project===selected?view.policy:undefined
   const targetTree=folder||manager||creating&&!d.project?undefined:tree?.tree??continuing?.tree
   // 显式聚焦、全部记录和新建即使指向同一项目，也属于不同的本轮选择。权限和待发送草稿共用目标。
@@ -277,6 +280,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const working=newest.filter(job=>!job.manager&&(job.state==='running'||job.approvals.length))
   const notices=approvalNotices(working,merge)
   const [epoch,reload]=useState(0)
+  const waitingForManager=manager&&active?.managerScoped&&!overview
   const locked=!!w.error||w.switching||w.sending
   const steering=!!active&&(manager||!creating&&(!continuing||continuing.id===active.taskId))&&!overview
   // 先按手选或点名范围判断唯一性。最近项目和任务只能核对目标，不能替用户排除其他回合。
@@ -359,8 +363,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   // 在返回旧任务前丢弃上次的临时值。渲染和发送时也直接核对目标，避免等待 effect 的间隙串用。
   useLayoutEffect(()=>{setTurnPermission(undefined)},[target,continuing?.id])
   useLayoutEffect(()=>{refer(undefined);toggleTree(false)},[selected])
+  useLayoutEffect(()=>{setManagerScope(undefined)},[manager,d.chatId,board])
+  useLayoutEffect(()=>{
+    if(staleScope){setManagerScope(undefined);queue(undefined);setError('总管项目范围已变化，请重新勾选。')}
+  },[staleScope])
   // 在已有草稿上主动改选执行项目时，优先采用本次选择，直至发送或清空。
-  useLayoutEffect(()=>{if(!draft.body.trim()){pinDraft(false);setAttachments([])}},[draft.body])
+  useLayoutEffect(()=>{if(!draft.body.trim()){pinDraft(false);setAttachments([]);setManagerScope(undefined)}},[draft.body])
   useLayoutEffect(()=>{
     if(feed.current&&follow.current)feed.current.scrollTop=feed.current.scrollHeight
   },[view,summary,receipt])
@@ -427,7 +435,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       if(await perform({kind:'stop',job:stopTarget.id})&&current.current.draft?.body===draft.body)w.update({body:''})
       return
     }
-    if(w.busy||stoppingHere||(!policy&&!overview)){queue({body:draft.body,target,task:continuing?.id,reference});return}
+    if(w.busy||stoppingHere||(!policy&&!overview)){queue({body:draft.body,target,task:continuing?.id,reference,managerScope});return}
     if(quickCommitPrompt&&currentTask) {
       if(pickCommitTask)return setError('有多个任务或工作树，请点选要提交的任务。')
       setError('')
@@ -436,6 +444,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     }
     follow.current=true
     if(overview) {
+      setManagerScope(undefined)
       setSummary(draft.body)
       w.update({body:''})
       setError('')
@@ -450,6 +459,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     // 主会话补充与草稿消费一同写库，切换任务或退出窗口后仍能按原任务继续。
     // 全部记录中即便只有一个运行回合，其他任务也可能保留授权。候选资格由宿主查完整队列。
     const unfocused=!d.project&&!focus&&!creating&&!manager&&!folder&&applyAuthorization(draft.body,true).event.kind!=='none'
+    if(waitingForManager)return setError('本轮已提供项目摘要，请等总管回复后再发送。')
     if(steering&&(d.project||!active.taskId)&&!unfocused&&!autoDelivery) {
       // 旧版回合没有任务编号，追加回执也不带最近项目，显式保留追加成功的目标。
       if(await perform({kind:'steer',job:active.id})&&!d.project&&selected!==picked) {
@@ -462,6 +472,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     // 可见列表只决定是否建议推断文字归属。即便只显示一个回合，宿主也会按 unfocused 核对所有撤销候选。
     const checkOthers=unfocused&&(!active?.taskId||tasks.some(task=>task.project===selected&&!task.closed&&task.id!==active.taskId))
     const command:AgentStart={kind:'start',role,project:path?'draft':manager?'manager':selected,engine,worktree:!manager&&worktree,
+      managerScope:manager?managerScope:undefined,
       unfocused:unfocused||undefined,plan:!d.project&&(!fastMode||!!delivery)||undefined,manual:!d.project&&pinned||undefined,
       tree:autoDelivery?tree?.tree:targetTree,taskId:manager||path||autoDelivery?undefined:continuing?.id,
       expected:focus&&!creating&&!manager&&!folder?focused?.latest:undefined,
@@ -474,6 +485,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       if(creating||path||manager||switchingProject)setFocus(undefined)
       // 只有受理成功才消费本次提交的权限和参考项目，失败时保留供重试。
       refer(value=>value===reference?undefined:value)
+      setManagerScope(value=>value===managerScope?undefined:value)
       setTurnPermission(value=>value===turnPermission?undefined:value)
       newSession(false)
       toggleTree(false)
@@ -489,12 +501,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   useEffect(()=>{
     if(!pending)return
     // 等待草稿、停止回执或权限加载时如用户切换了目录，保留正文并取消原发送意图。
-    if(pending.body!==draft.body||pending.target!==target||pending.reference!==reference||
+    if(staleScope||pending.managerScope!==managerScope||pending.body!==draft.body||pending.target!==target||pending.reference!==reference||
       pending.task&&pending.task!==continuing?.id)return queue(undefined)
     if(w.busy||stoppingHere||(!overview&&!policy&&!error))return
     queue(undefined)
     if(policy||overview)void submit()
-  },[pending,w.busy,stoppingHere,draft.body,target,continuing?.id,reference,policy,overview,error,view])
+  },[pending,w.busy,stoppingHere,draft.body,target,continuing?.id,reference,managerScope,staleScope,policy,overview,error,view])
   /** 在项目 id（UUID）内预览 path（相对路径）；job（可选任务）限定工作树，移除行号后交给服务复核目录。 */
   async function file(id:string,path:string,job?:Job) {
     const root=projects.find(p=>p.chatId===id)?.project
@@ -577,6 +589,10 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     editor.current?.focus()
   }
   const choices=projectChoices(projects)
+  const managerNames=managerScope?.projects.flatMap(({project})=>{
+    const choice=choices.get(project)
+    return choice?[projectLabel(choice)]:[]
+  }).join('、')
   const projectOptions=Array.from(choices,([id,entry])=><option value={id} key={id}
     aria-label={entry.duplicate?projectLabel(entry):undefined}>{projectLabel(entry)}</option>)
   /** 返回 id（项目编号）在重名时的完整标签，唯一项目沿用 fallback（原显示名）。 */
@@ -593,6 +609,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     showSources(false)
     showHistory(undefined)
     queue(undefined)
+    setManagerScope(undefined)
     setFocus(task?.id)
     pinDraft(!!task&&!!draft.body.trim())
     pick(task?.project??'')
@@ -836,8 +853,20 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           pinDraft(!!draft.body.trim())
         }}>
           <option value="">自动 · {header}</option><option value="manager">OnCue 总管</option>{projectOptions}</select></label>
-        <label>参考项目<select aria-label="参考项目" value={reference?.project??''}
-          onChange={e=>refer(e.target.value?{project:e.target.value}:undefined)}><option value="">无</option>{projectOptions}</select></label>
+        {manager?<>
+          <b>本次提供给总管模型</b>
+          <small>勾选项目后提供项目名、任务数、最近任务的标题、目标、状态、阶段、风险和待答数，供汇报或分工。</small>
+          {projects.map(({chatId,title,revision})=><label key={chatId}>
+            <input type="checkbox" disabled={steering||w.sending} checked={!!managerScope?.projects.some(row=>row.project===chatId)}
+              onChange={e=>{
+                const rows=managerScope?.projects??[]
+                const next=e.target.checked?[...rows,{project:chatId,revision}]:rows.filter(row=>row.project!==chatId)
+                setManagerScope(next.length?{projects:next,results:false}:undefined)
+              }}/>{localName(chatId,title)}</label>)}
+          <label><input type="checkbox" disabled={!managerScope||steering||w.sending} checked={!!managerScope?.results}
+            onChange={e=>managerScope&&setManagerScope({...managerScope,results:e.target.checked})}/>附上最近问题和回报</label>
+        </>:<label>参考项目<select aria-label="参考项目" value={reference?.project??''}
+          onChange={e=>refer(e.target.value?{project:e.target.value}:undefined)}><option value="">无</option>{projectOptions}</select></label>}
         {!manager&&<>
           <div className="spread">本轮权限{permissionButton}</div>
           {policy&&permission!==effective&&<small>项目限制为{permissions[effective]}</small>}
@@ -959,7 +988,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           </div>
         </details>}
         {folder?<p className="agentHint projectPath">{'error' in folder?folder.error:(project?'执行目录 · ':'发送后关联并在此目录执行 · ')+path}</p>:
-          manager&&mentions.length>1&&<p className="agentHint">涉及多个项目，总管将先提出分工。</p>}
+          manager&&!overview&&(managerScope?<p className="agentHint projectPath">本次向总管模型提供 {managerNames} 的任务摘要{managerScope.results?'及最近问题和回报':''}。</p>:
+            mentions.length>1&&<p className="agentHint">需要分工时，请在「本轮选项」勾选项目。</p>)}
         {worktree&&!manager&&<p className="agentHint">将在项目旁从 HEAD 创建独立工作树与 oncue 分支。</p>}
         {reference&&<p className="agentHint">参考项目的说明及相关代码片段将随本次需求提供给模型。</p>}
         {choice&&assignment&&<p className="agentHint" role="status">任务分工　{turnHint(assignment)}</p>}
@@ -1009,7 +1039,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             <button className="send" disabled={locked||!draft.body.trim()||!!pending} aria-label={steering?'追加要求':'发送'} onClick={()=>void submit()}><ArrowUp/></button>
           </div></div>
         </div>
-        <div className="center hint">{stoppingHere?'正在停止，结束后可发送下一条':steering?active.taskId&&!d.project?'执行中 · 补充要求会在本轮结束后发送':'执行中 · Codex 回合可追加要求':
+        <div className="center hint">{stoppingHere?'正在停止，结束后可发送下一条':waitingForManager?'本轮已提供项目摘要，请等总管回复后再发送':
+          steering?active.taskId&&!d.project?'执行中 · 补充要求会在本轮结束后发送':'执行中 · Codex 回合可追加要求':
           <>{!manager&&<><GitBranch/>{header}　·　</>}Enter 发送　Shift + Enter 换行</>}</div>
       </div>
     </main>

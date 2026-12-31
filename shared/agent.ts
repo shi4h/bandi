@@ -23,6 +23,12 @@ export const agentPolicy=z.strictObject({
 export type AgentPolicy=z.infer<typeof agentPolicy>
 export const defaultPolicy:AgentPolicy={permission:'ask',memory:'',review:true,test:true,fixes:1,interval:'off',schedule:'',skill:'',mcp:false,compact:true,parallel:true,handoff:true}
 const project=z.uuid(),job=z.uuid()
+// 本轮用户勾选的本地项目。按编号和原关联修订核对，执行目录、参考项目及上轮选择都不能代替。
+const managerScope=z.strictObject({
+  projects:z.array(z.strictObject({project,revision:z.int().nonnegative()})).min(1)
+    .refine(rows=>new Set(rows.map(row=>row.project)).size===rows.length),
+  results:z.boolean()
+})
 // 只接受四项可读建议。执行范围、角色、授权和版本均由宿主另行绑定。
 const advice=z.string().trim().min(1).max(1200)
 export const proposalBody=z.strictObject({goal:advice,logic:advice,scope:advice,acceptance:advice})
@@ -43,6 +49,7 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('proposal'),project,taskId:job,job,version:z.int().positive(),action:z.enum(['confirm','cancel'])}),
   z.strictObject({kind:z.literal('save'),project,policy:agentPolicy}),
   z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto',...dispatchRoles]),
+    managerScope:managerScope.optional(),
     reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),unfocused:z.literal(true).optional(),
     plan:z.literal(true).optional(),manual:z.literal(true).optional(),reopen:job.optional(),expected:job.optional(),deliveryFor:job.optional(),
     fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
@@ -72,7 +79,7 @@ export const verificationStepPrefix='verification:'
 export const allowTaskFiles='始终允许'
 export const allowTaskCommands='本轮始终允许此查询'
 export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';commandScope?:'task'|'turn'}
-export type Assignment={delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;
+export type Assignment={delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;projectRevision?:number;
   id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
 export type LedgerTask={index:number;id:string;title:string;status:string;closed:boolean;goal?:string;phase:string;
   pending?:number;risk?:'low'|'medium'|'high';openQuestions?:number;lastResult?:string}
@@ -100,7 +107,7 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   audit?:DeliveryAudit;advice?:ScheduleAdvice;lastFailure?:string;
   testProof?:{key:string;source:string;trace:string;report:string};
   deliveryIssue?:{reason:string;kind:'check'|'scope'|'revoked'};
-  manager?:boolean;sourceQuestion?:string;assignments?:Assignment[];source?:'user'|'assignment'|'schedule';
+  manager?:boolean;managerScoped?:boolean;sourceQuestion?:string;assignments?:Assignment[];source?:'user'|'assignment'|'schedule';
   engine:string;model:string;state:'queued'|'paused'|'cancelled'|'running'|'ended'|'failed'|'stopped'|'interrupted'|'attention';phase:string;
   priority?:boolean;finished?:number;replayable?:boolean;started?:boolean;resumed?:boolean;retryOf?:string;
   predecessor?:{id:string;state:Job['state'];confirmed:boolean};clarificationCount?:number;usedReference?:boolean;deliveryUnclear?:boolean;

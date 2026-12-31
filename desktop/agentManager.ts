@@ -29,7 +29,7 @@ import {afterAssessment,begin,canDeliver,planNext,recordCheck,verificationState,
 import {classifyRisk,filesFromDiff,verificationPlan} from '../shared/risk'
 import {applyAuthorization,authorizationRuleVersion,authorizationFrom,authorizations,deliveryConfirmation,exceedsConfirmation,parseDeliveryRequest,renderAuthorization,restrictionOnly,type Action,type AuthorizationEvent} from '../shared/authorization'
 import {applyLeadBrief,contextQuestion,contextEvidence,initialContext,mergeContext,parseQuestion,questionMarker,type RoleQuestion,type ContextPatch,type TaskContext} from '../shared/context'
-import {buildLedger,ledgerForPrompt,progressLimit} from './ledger'
+import {buildLedger,progressLimit} from './ledger'
 import {decodeContext,ensureContext,ensureContextTable,readContext,writeContext} from './contextStore'
 import {buildPhaseBase,renderRecent} from './contextPrompt'
 import {appendAuthorization,ensureAuthLedger,recheckAuthorization,refreshAuthorization,restrictJob} from './authLedger'
@@ -48,7 +48,7 @@ type Thread={id:string;contextTokens?:number}
 type Dispatch={plan:Job;assignment:Assignment;basis:ReturnType<typeof applyAuthorization>}
 type Active={job:Job;stop:AbortController;answers:Map<string,(answer:string)=>void>;run?:AgentRun;interrupt?:'paused'|'cancelled';
   task?:Promise<void>;dirty:boolean;reference?:{project:string;threads:Map<string,Thread>};packet?:TaskContext;
-  root:Candidate;
+  root:Candidate;managerTurn?:{threads:Map<string,Thread>;valid:()=>boolean};
   compacted?:boolean;rebuilt?:boolean;delivering?:boolean;parent?:Active;childSlots?:number}
 export {readOnly} from '../shared/roles'
 const intervalMs={off:0,hourly:3600000,daily:86400000}
@@ -65,7 +65,8 @@ function pauseClock(job:Job) {
 
 /** 由 job（回合）、target（实际客户端与角色）和 reference（可选参考项目编号）生成业务调用及手动压缩共用的线程键 string。 */
 function sessionSlot(job:Job,target:Target,reference?:string) {
-  if(job.manager)return JSON.stringify(['manager',target.client.engine,target.model])
+  // 旧总管线程可能含跨项目快照，普通续聊从独立的空线程开始。
+  if(job.manager)return JSON.stringify(['manager','chat',target.client.engine,target.model])
   const kind=job.scheduled?'schedule':target.role==='review'?'review':'writer'
   return JSON.stringify([target.client.engine,target.model,reference??'',job.tree??'',kind])
 }
@@ -187,6 +188,7 @@ export class AgentManager {
   /** 用 state（当前主会话在册项目）检查 cmd（AgentStart）与 text（草稿正文 string）的归属。
    * 手动指定目标优先，普通点名冲突必须回到输入区选择，避免把私有内容送给错误项目。 */
   private checkDestination(state:State,cmd:AgentStart,text:string) {
+    if(cmd.managerScope&&cmd.project!=='manager')throw Error('请在总管对话中重新选择本轮项目。')
     if(cmd.deliveryFor&&(!cmd.plan||state.project||cmd.fresh||cmd.worktree||cmd.reference||!parseDeliveryRequest(text)))
       throw Error('交付目标或要求已变化，请重新核对任务。')
     if(!cmd.plan||state.project)return
@@ -279,8 +281,6 @@ export class AgentManager {
    * 返回绑定后的 cmd（Promise<AgentStart>），服务关闭或需要澄清时抛错以保留草稿。 */
   private async inferRoute(cmd:AgentStart,tasks:AgentTask[],question:string):Promise<AgentStart> {
     if(this.closed)throw Error('服务已关闭，请重新发送。')
-    const ledger=this.ledger([{project:cmd.project,name:'',count:tasks.length,progress:tasks}],tasks)
-    const options=ledgerForPrompt(ledger,false)[0].tasks.map(({title,status,goal})=>({title:title??'',status,hint:goal?.slice(0,120)}))
     const controller=new AbortController()
     let reply=''
     // 排队耗时不占本轮的判断时限。关闭时同样中止，但不再创建新的总管请求。
@@ -289,7 +289,7 @@ export class AgentManager {
       const {client,model}=this.target('lead',undefined,cmd.project)
       const cwd=checkedRoot(this.records.projects!.managerRoot())
       const call=this.turn({client,model,cwd,manager:true,permission:'read',signal:controller.signal,mcp:false,
-        prompt:rolePrompt('lead',this.records.personalRoles?.prompts?.lead)+routingPrompt(options,redactSecrets(question)),valid:()=>!controller.signal.aborted&&!this.closed&&client.current(),
+        prompt:rolePrompt('lead',this.records.personalRoles?.prompts?.lead)+routingPrompt(redactSecrets(question)),valid:()=>!controller.signal.aborted&&!this.closed&&client.current(),
         text:value=>{reply=value},ask:async()=>'拒绝',step:()=>{},tokens:()=>{},diff:()=>{},sessionReady:()=>{}})
       this.routes.set(controller,call)
       await call
@@ -452,12 +452,13 @@ export class AgentManager {
   }
 
   /** 按 projects（ProjectSummary[]）批读可见任务上下文，与 tasks（AgentTask[]）合并成脱敏台账。
-   * withResults（boolean）仅在汇总时读取每项任务的最新回合，归属判断跳过回报查询。 */
-  private ledger(projects:ProjectSummary[],tasks:AgentTask[],withResults=false) {
+   * withResults（boolean）仅在本地汇总或勾选回报时读取每项任务的最新回合。 */
+  private ledger(projects:ProjectSummary[],tasks:AgentTask[],withResults:boolean) {
     const ids=projects.flatMap(project=>project.progress?.map(task=>task.id)??[])
     const selected=JSON.stringify(ids)
-    const rows=this.db.prepare(`SELECT task,body FROM local_projects.task_context WHERE scope=?
-      AND task IN (SELECT value FROM json_each(?))`).all(this.scope,selected)
+    const rows=this.db.prepare(`SELECT c.task,c.body FROM local_projects.task_context c
+      JOIN local_projects.agent_tasks t ON t.scope=c.scope AND t.project=c.project AND t.id=c.task
+      WHERE c.scope=? AND c.task IN (SELECT value FROM json_each(?))`).all(this.scope,selected)
     const contexts=new Map<string,TaskContext>()
     for(const row of rows) {
       const packet=decodeContext(row.body)
@@ -480,25 +481,41 @@ export class AgentManager {
     return buildLedger(projects,tasks,contexts,results)
   }
 
-  /** 为主会话 state（已核权的聊天）列出每个本地项目的任务数、当前阶段及最近回报。
-   * 返回 ProjectSummary[]。不受界面分页限制，不向总管传递目录、补丁、命令输出或审批内容。 */
-  private summary(state:State):ProjectSummary[] {
+  /** 按当前身份、聊天修订和目录身份复核本轮选择及待派发卡片，旧卡缺修订时要求重选。 */
+  private managerProject(state:State,project:string,revision?:number) {
+    const chat=state.chats.find(row=>row.chatId===project)
+    if(!chat?.project||chat.revision!==revision)throw Error('总管项目范围已变化，请重新勾选。')
+    checkedRoot(chat.project)
+    return chat
+  }
+
+  /** 仅按本轮选择的顺序签发项目编号，模型返回的分工也只能引用这份快照。 */
+  private managerProjects(state:State,scope:AgentStart['managerScope']) {
+    return scope?.projects.map(({project,revision})=>this.managerProject(state,project,revision))??[]
+  }
+
+  /** 按 chats（已核权的项目范围）和 results（是否含问题与回报）组装主会话摘要。
+   * 本地汇总传入全部可见聊天，总管仅传入本轮勾选的项目。 */
+  private summary(state:State,chats:State['chats'],results:boolean):ProjectSummary[] {
     if(state.project)return []
-    const latest=this.db.prepare(`SELECT body FROM local_projects.jobs WHERE scope=? AND project=?
+    const latest=this.db.prepare(`SELECT id,body FROM local_projects.jobs WHERE scope=? AND project=?
       AND json_extract(body,'$.question') IS NOT '/compact' ORDER BY seq DESC LIMIT 1`)
-    const tasks=this.tasks().filter(task=>!task.consultation)
+    const selected=chats.filter(chat=>chat.project)
+    const allowed=new Set(selected.map(chat=>chat.chatId))
+    const tasks=this.tasks().filter(task=>allowed.has(task.project)&&!task.consultation)
     const active=[...this.active.values()].map(item=>item.job)
-    const projects=state.chats.filter(chat=>chat.project).map(chat=>{
+    const projects=selected.map(chat=>{
       const project=chat.chatId
       const running=active.filter(job=>job.project===project&&job.question!=='/compact')
       const row=latest.get(this.scope,project)
-      const last:Job|undefined=running[0]??(row&&JSON.parse(String(row.body)))
+      const stored:Job|undefined=row&&JSON.parse(String(row.body))
+      const last=running[0]??(stored?.project===project&&stored.id===row?.id?stored:undefined)
       const owned=tasks.filter(task=>task.project===project)
       const phase=running.length?running.map(job=>job.approvals.length?'待确认':job.phase).join('、'):owned[0]?.status??last?.phase
       return {project,name:chat.title,count:owned.length,phase,progress:owned.slice(0,progressLimit).map(({id,title,status,closed,tree})=>({id,title,status,closed,tree})),
-        question:last&&display(requestText(last.source,last.question),180),result:reportResult(last,280)}
+        question:results&&last?display(requestText(last.source,last.question),180):undefined,result:results?reportResult(last,280):undefined}
     })
-    return this.ledger(projects,tasks,true)
+    return this.ledger(projects,tasks,results)
   }
 
   /** 查询 state（当前聊天）和 cmd（列表条件）的最近任务。活动任务用内存快照，旧审批永不复活。 */
@@ -574,7 +591,7 @@ export class AgentManager {
       pendingApprovals:running.reduce((total,item)=>total+(item.job.manager?0:item.answers.size),0),
       handoffs:project?this.handoffs(project):undefined,
       pendingMemory:state.project||cmd.before?undefined:this.memory.pending(),
-      running:this.running-this.routes.size,busy:running.map(item=>item.job.project),stack,summary:cmd.summary?this.summary(state):undefined,
+      running:this.running-this.routes.size,busy:running.map(item=>item.job.project),stack,summary:cmd.summary?this.summary(state,state.chats,true):undefined,
       ...(project?this.options(project):{}),older,
       total:usage.total+running.length,tokens:running.reduce((sum,item)=>sum+item.job.tokens,usage.tokens)}
   }
@@ -900,6 +917,7 @@ export class AgentManager {
   /** 向已核权的 item（Active）追加 state（State）中的草稿，requestId（string）标记步骤。
    * 返回 AgentReply。先提交撤销和草稿消费，再尝试通知客户端，拒收不能恢复权限。 */
   private steer(state:State,item:Active,requestId:string):AgentReply {
+    if(item.managerTurn)throw Error('本轮已提供项目摘要，请等总管回复后再发送。')
     const steer=item.run?.steer
     const restriction=applyAuthorization(redactSecrets(state.draft.body),true).event.kind!=='none'
     if(item.job.plan&&(!restriction||!restrictionOnly(state.draft.body))) {
@@ -994,7 +1012,7 @@ export class AgentManager {
     if(!plan?.manager||plan.state!=='ended'||!assignment)throw Error('这项分工已失效。')
     if(assignment.started)return {accepted:true,target:assignment.id,project:assignment.project}
     const project=assignment.project
-    this.root(state,project)
+    this.managerProject(state,project,assignment.projectRevision)
     const basis=applyAuthorization(plan.source==='user'?plan.sourceQuestion??'':'')
     const confirmation=deliveryConfirmation(basis.authorization)
     if(exceedsConfirmation(confirmation.deliveryActions,assignment)) {
@@ -1147,6 +1165,7 @@ export class AgentManager {
     if(manager) {
       if(state.project||!this.records.projects||cmd.worktree||cmd.tree||cmd.reference||scheduled||dispatch)
         throw Error('总管对话只能在主会话发起。')
+      this.managerProjects(state,cmd.managerScope)
       if(folderRequest(question))throw Error('请核对执行目录后重新发送。')
       managerRoot=this.records.projects.managerRoot()
       cmd={...cmd,project:state.chatId,permission:'read',test:false,review:false}
@@ -1316,6 +1335,7 @@ export class AgentManager {
       cwd:root.path,tree:cmd.tree,treeIdentity:cmd.tree?root.identity:undefined,scheduled:!!scheduled,riskFiles:[],verification:begin(policy.fixes)}
     if(dispatch?.plan.source==='user')job.sourceQuestion=dispatch.plan.sourceQuestion
     if(cmd.plan&&(planning||manager))job.plan=true
+    if(manager&&cmd.managerScope&&!compact)job.managerScoped=true
     if(planPermission)job.planPermission=planPermission
     if(proposal)job.proposal=proposal
     if(coordination)job.coordination=coordination
@@ -1601,8 +1621,9 @@ export class AgentManager {
 
   /** 按 item（Active 任务）和 slot（string 角色槽）查找可续接的 Thread，旧库未知占用留空。 */
   private thread(item:Active,slot:string):Thread|undefined {
-    // 即使再次选择同一参考项目，也只能使用新一轮的选段和线程。
-    if(item.reference)return item.reference.threads.get(slot)
+    // 总管摘要和参考选段只在本轮恢复线程，重复勾选也从空线程开始。
+    const temporary=item.managerTurn??item.reference
+    if(temporary)return temporary.threads.get(slot)
     const {job}=item
     const key=job.taskId?JSON.stringify([job.taskId,slot]):slot
     const row=this.db.prepare('SELECT session,contextTokens FROM local_projects.sessions WHERE project=? AND slot=?').get(job.project,key)
@@ -1611,8 +1632,9 @@ export class AgentManager {
 
   /** 为 item（Active 任务）的 slot（string 角色槽）一起保存 thread（Thread 已核实线程和最近占用）。 */
   private saveThread(item:Active,slot:string,thread:Thread) {
-    if(item.reference) {
-      item.reference.threads.set(slot,thread)
+    const temporary=item.managerTurn??item.reference
+    if(temporary) {
+      temporary.threads.set(slot,thread)
       return
     }
     const {job}=item
@@ -1658,7 +1680,7 @@ export class AgentManager {
     const sent=prompt==='/compact'?prompt:rolePrompt(role,this.records.personalRoles?.prompts?.[role])+redactSecrets(prompt)
     const run:AgentRun={client,cwd:checkedRoot(root),model,permission,signal:stop.signal,prompt:sent,manager:job.manager,
       mcp:policy.mcp&&!job.scheduled&&permission!=='read',session:session?.id,
-      valid:()=>!stop.signal.aborted&&!this.closed&&client.current()&&checkedRoot(root)===job.cwd,
+      valid:()=>!stop.signal.aborted&&!this.closed&&client.current()&&checkedRoot(root)===job.cwd&&(!item.managerTurn||item.managerTurn.valid()),
       sessionReady:id=>{
         if(slot&&session?.id!==id) {
           session={id}
@@ -1814,7 +1836,7 @@ export class AgentManager {
       created:activity.since,prompt:''}
     /** 处理 value（阶段输入或输出字符串），先遮盖后限长，返回本机可展示文本。 */
     const visibleText=(value:string)=>{
-      if(job.usedReference||item.reference)return '本阶段含临时参考资料，未留存正文。'
+      if(job.usedReference||item.reference||item.managerTurn)return '本阶段含临时参考资料，未留存正文。'
       const safe=historyText(redactGit(value))
       if(safe.length>16000)trace.truncated=true
       return safe.slice(0,16000)
@@ -2145,15 +2167,29 @@ export class AgentManager {
         return
       }
       if(job.manager) {
-        const projects=this.summary(this.records.locate({scopeId:this.scope,chatId:job.origin}))
+        const current=()=>this.records.locate({scopeId:this.scope,chatId:job.origin})
+        const state=current()
+        const chats=this.managerProjects(state,cmd.managerScope)
+        if(cmd.managerScope) {
+          // 客户端就绪与超窗恢复可能等待，发送前重新验证关联。
+          item.managerTurn={threads:new Map(),valid:()=>{
+            try {
+              this.managerProjects(current(),cmd.managerScope)
+              return true
+            } catch {return false}
+          }}
+        }
+        const projects=cmd.managerScope?this.summary(state,chats,cmd.managerScope.results):[]
         const prompt=managerPrompt(projects,redactSecrets(task))
         const slot=sessionSlot(job,writer)
         const answer=await this.sessionPhase(item,writer,prompt,policy,'read',slot,cmd.fresh)
+        if(cmd.managerScope)this.managerProjects(current(),cmd.managerScope)
         const plan=managerPlan(answer.text,projects,job.source==='user'?redactSecrets(task):undefined)
         job.sourceQuestion=plan.sourceQuestion
         job.output=display((answer.history??'')+plan.output)
         job.replies=undefined // 总管整理后的整份正文替代流式方案，旧偏移已失效。
-        job.assignments=plan.assignments?.map(row=>({...row,request:display(row.request,3000)}))
+        job.assignments=plan.assignments?.map(row=>({...row,request:display(row.request,3000),
+          projectRevision:chats.find(chat=>chat.chatId===row.project)?.revision}))
         return
       }
       if(cmd.worktree) {

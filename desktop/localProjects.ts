@@ -76,8 +76,12 @@ export class LocalProjects {
   /** 解除 address（Address，项目会话）的路径关联。保留目录身份摘要和会话，运行中的问题需先结束。 */
   remove(address:Address) {
     const {scopeId,chatId}=address
-    const result=this.db.prepare(`UPDATE local_projects.folders SET path=NULL WHERE scope=? AND chat=? AND path IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM attempts WHERE scope=? AND chat=? AND state='running')`).run(scopeId,chatId,scopeId,chatId)
-    if(!result.changes)throw Error('OUTCOME_UNKNOWN')
+    atomic(this.db,()=>{
+      const result=this.db.prepare(`UPDATE local_projects.folders SET path=NULL WHERE scope=? AND chat=? AND path IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM attempts WHERE scope=? AND chat=? AND state='running')`).run(scopeId,chatId,scopeId,chatId)
+      if(!result.changes)throw Error('OUTCOME_UNKNOWN')
+      // 重新关联同一目录会复用聊天编号，旧总管选择和待派发卡片必须失效。
+      this.db.prepare('UPDATE chats SET revision=revision+1 WHERE scope=? AND id=?').run(scopeId,chatId)
+    })
   }
 }

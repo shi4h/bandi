@@ -10,8 +10,8 @@ import '../../src/workspace.css'
 const scene=new URLSearchParams(location.search).get('scene')
 const chats=[
   {chatId:'home',title:'主会话'},
-  {chatId:'proj',title:'server',project:{path:'/demo/server'}},
-  {chatId:'ref',title:scene==='unique'?'client':'server',project:{path:'/other repo · sample/server'}}
+  {chatId:'proj',revision:3,title:'server',project:{path:'/demo/server'}},
+  {chatId:'ref',revision:7,title:scene==='unique'?'client':'server',project:{path:'/other repo · sample/server'}}
 ]
 const tasks=['登录入口','文档整理'].map((title,i)=>({
   title,id:'task'+i,project:i===1&&['dispatch','unique'].includes(scene)?'ref':'proj',
