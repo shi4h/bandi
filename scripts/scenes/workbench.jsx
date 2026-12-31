@@ -255,14 +255,16 @@ function Workbench() {
     }
     if(command.kind==='gitInspect') {
       window.lastGitScan=command
-      if(scene==='pendingPush')return {gitInspect:{repos:[{repo:'agent',branch:'dev',upstream:'origin/dev',
+      if(scene==='pendingPush')return {gitInspect:{preview:'scan1',receipts:[
+        {repo:'first',branch:'dev',commit:'c'.repeat(40),files:1,pushed:true},
+        {repo:'second',branch:'dev',commit:'',files:1,pushed:false,warning:'提交失败，请检查钩子。'}],repos:[{repo:'agent',branch:'dev',upstream:'origin/dev',
         ahead:1,behind:0,conflicts:0,files:[],pendingPush:{head:'a'.repeat(40),paths:['src/app.ts']}}]}}
       const otherRepos=scene==='snapshotConflict'?Array.from({length:4},(_,index)=>{
         const repo='module-'+index
         const files=Array.from({length:5},(_,i)=>({repo,path:'local-'+i+'.json',status:'M',fromTask:false,scratch:false,staged:false}))
         return {repo,branch:'dev',ahead:0,behind:0,conflicts:0,files}
       }):[]
-      return {gitInspect:{suggestedMessage:'更新登录入口',repos:[{
+      return {gitInspect:{preview:'scan1',suggestedMessage:'更新登录入口',repos:[{
         repo:'aztagent',branch:'dev',ahead:0,behind:1,conflicts:scene==='gitConflict'?1:0,
         files:[
           {repo:'aztagent',path:'src/login.ts',status:'M',added:12,removed:3,fromTask:scene!=='unknownFiles',scratch:false,staged:false},
@@ -277,7 +279,7 @@ function Workbench() {
     }
     if(command.kind==='gitCommit') {
       window.commands.push(command)
-      return {accepted:true,gitCommit:{results:[{repo:'aztagent',branch:'dev',commit:'abc1234',files:command.files.length,pushed:command.push,rebased:command.push}]}}
+      return {accepted:true,gitCommit:{results:[{repo:'aztagent',branch:'dev',commit:'abc1234',files:command.files.length,pushed:command.push}]}}
     }
     if(command.kind==='audit') {
       // 核验和读取调用详情均为独立查询，草稿消费与写入命令另行留痕。

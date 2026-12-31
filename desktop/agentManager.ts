@@ -35,7 +35,7 @@ import {buildPhaseBase,renderRecent} from './contextPrompt'
 import {appendAuthorization,ensureAuthLedger,recheckAuthorization,refreshAuthorization,restrictJob} from './authLedger'
 import {AgentQueue,retryableStates,type RunSpec} from './agentQueue'
 import {queryJobPage} from './agentHistory'
-import {executeQuickCommit,inspectTaskGit,pushExistingCommit} from './quickCommit'
+import {executeQuickCommit,inspectTaskGit,pushExistingCommit,type GitPreview} from './quickCommit'
 import {readCheckoutTextSync,resolveCheckoutItem} from './checkoutFiles'
 import {projectContext} from './projectContext'
 import {atomic} from './queueRecords'
@@ -621,6 +621,17 @@ export class AgentManager {
     return {audit}
   }
 
+  private readonly deliveries=new Map<Candidate,Promise<unknown>>()
+  private gitPreview?:GitPreview&{task:string}
+
+  private deliveryTask(cmd:Extract<AgentCommand,{kind:'gitInspect'|'gitCommit'|'gitPush'}>) {
+    const row=this.db.prepare(`SELECT t.closed,j.id,j.running,t.state FROM local_projects.agent_tasks t
+      JOIN local_projects.jobs j ON j.seq=t.latest AND j.scope=t.scope AND j.project=t.project
+      WHERE t.scope=? AND t.project=? AND t.id=? AND t.tree=?`).get(this.scope,cmd.project,cmd.taskId,cmd.tree??'')
+    if(!row||row.running||this.queue.pending(cmd.project,cmd.taskId))throw Error('任务或工作树已变化，请重新扫描。')
+    return {job:String(row.id),version:digest(JSON.stringify([cmd.project,cmd.taskId,cmd.tree,row.id,row.closed,row.state]))}
+  }
+
   /** 按 cmd（gitInspect 或 gitPush 意图）的项目、工作树与任务，从本机历史返回任务路径集合与建议说明。 */
   private gitTask(cmd:Extract<AgentCommand,{kind:'gitInspect'|'gitPush'}>) {
     const taskFiles=new Set<string>()
@@ -648,9 +659,20 @@ export class AgentManager {
     if(this.closed||!this.records.personalDefault)throw Error('工作台服务未就绪。')
     const root=this.checkout(state,cmd.project,cmd.tree)
     checkedRoot(root)
+    const {job,version}=this.deliveryTask(cmd)
     const {taskFiles,suggestedMessage}=this.gitTask(cmd)
-    const gitInspect=await inspectTaskGit(root,taskFiles,suggestedMessage)
-    return {gitInspect}
+    const verify=()=>{
+      if(this.closed||this.deliveryTask(cmd).version!==version)throw Error('任务已有新进展，请重新扫描。')
+      const now=this.records.locate({scopeId:this.scope,chatId:state.chatId})
+      if(this.checkout(now,cmd.project,cmd.tree).identity!==root.identity)throw Error('项目已更换，请重新扫描。')
+    }
+    const {info,preview}=await inspectTaskGit(root,taskFiles,{
+      main:cmd.tree?this.root(state,cmd.project):undefined,home:this.records.projects?.home,
+      journal:this.journal.quick(job,root),verify
+    },suggestedMessage)
+    verify()
+    this.gitPreview={...preview,task:version}
+    return {gitInspect:info}
   }
 
   /** 按 state（当前 State）绑定仓库，cmd（gitCommit 或 gitPush 意图）选择提交文件或仅推送已有提交。
@@ -660,12 +682,18 @@ export class AgentManager {
     const root=this.checkout(state,cmd.project,cmd.tree)
     checkedRoot(root)
     if(this.occupied(root,cmd.project))throw Error('当前项目正在执行任务，请等待结束后再提交代码。')
-    const home=this.records.projects?.home
-    const gitCommit=cmd.kind==='gitPush'
-      ?await pushExistingCommit(root,cmd,this.gitTask(cmd).taskFiles,home)
-      :await executeQuickCommit(root,{message:cmd.message,push:cmd.push,files:cmd.files},home)
-    this.emitChange()
-    return {accepted:true,gitCommit}
+    const preview=this.gitPreview
+    if(!preview||preview.id!==cmd.preview||preview.task!==this.deliveryTask(cmd).version)throw Error('任务或工作树已变化，请重新扫描。')
+    const operation=cmd.kind==='gitPush'
+      ?pushExistingCommit(root,cmd,this.gitTask(cmd).taskFiles,preview)
+      :executeQuickCommit(root,cmd,preview)
+    this.deliveries.set(root,operation)
+    try {
+      return {accepted:true,gitCommit:await operation}
+    } finally {
+      this.deliveries.delete(root)
+      this.emitChange()
+    }
   }
 
   /** 执行 cmd（已校验的 AgentCommand），state（当前聊天）、requestId（请求 UUID）均来自已绑定视图。versions 是宿主预收紧的任务版本映射。
@@ -1364,8 +1392,10 @@ export class AgentManager {
 
   /** 返回 root（Candidate）或 project（项目 UUID）是否正被执行或引用。 */
   private occupied(root:Candidate,project:string) {
-    return [...this.active.values()].some(item=>item.root.identity===root.identity||item.reference?.project===project||
-      item.root.path.startsWith(root.path+sep)||root.path.startsWith(item.root.path+sep))
+    const overlaps=(other:Candidate)=>other.identity===root.identity||other.path===root.path||
+      other.path.startsWith(root.path+sep)||root.path.startsWith(other.path+sep)
+    return [...this.deliveries.keys()].some(overlaps)||
+      [...this.active.values()].some(item=>overlaps(item.root)||item.reference?.project===project)
   }
 
   /** 启动已落库的 job（Job）。root（Candidate）、spec（RunSpec）、policy（AgentPolicy）、writer 和 checks（执行和验证 Target）
@@ -2688,6 +2718,6 @@ export class AgentManager {
     for(const controller of this.routes.keys())controller.abort()
     const work=[...this.active.values()]
     for(const item of work)this.stop(item)
-    await Promise.allSettled([...this.routes.values(),...work.map(item=>item.task)])
+    await Promise.allSettled([...this.deliveries.values(),...this.routes.values(),...work.map(item=>item.task)])
   }
 }

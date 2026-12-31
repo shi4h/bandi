@@ -1,10 +1,14 @@
 import {execFile} from 'node:child_process'
+import {randomUUID} from 'node:crypto'
 import {lstatSync} from 'node:fs'
 import {join} from 'node:path'
 import {promisify} from 'node:util'
 import type {Candidate} from '../shared/projectIndex'
 import type {AgentCommand,GitCommitRepoResult,GitCommitResult,GitFileChange,GitInspectResult,GitRepoSummary} from '../shared/agent'
 import {checkedRoot,git,gitProject} from './agentWorkspace'
+import {digest} from './checkoutGitScope'
+import type {DeliveryJournal} from './deliveryJournal'
+import {deliveryMetadata} from './deliveryPreparation'
 import {unsafePart} from './checkoutFiles'
 import {directory,entries,excludedName} from './projectIndex'
 import {redactSecrets} from './redaction'
@@ -23,7 +27,7 @@ function safeCommitPath(repoRoot:string,path:string):boolean {
     if(!info)return i===parts.length-1
     if(info.isSymbolicLink())return false
     if(i<parts.length-1&&!info.isDirectory())return false
-    if(i===parts.length-1&&!info.isFile()&&!info.isDirectory())return false
+    if(i===parts.length-1&&(!info.isFile()||info.nlink!==1n))return false
   }
   return true
 }
@@ -42,17 +46,18 @@ export function discoverGitRepos(root:Candidate):{repo:string;candidate:Candidat
   return found.sort((a,b)=>a.repo.localeCompare(b.repo))
 }
 
-/** 在 root（已核实的 Candidate）执行宿主生成的 args（string[]），timeout 为毫秒数，返回 Promise<void>。
+/** 在 root（已核实的 Candidate）执行宿主生成的 args（string[]），timeout 为毫秒数，返回 Git 标准输出。
  * 开发启动器使用临时 HOME。仅将宿主核实的 home（可选 string）交给 Git 自行加载用户身份与凭据。 */
-async function gitWrite(root:Candidate,home:string|undefined,args:string[],timeout=30000):Promise<void> {
+async function deliveryGit(root:Candidate,home:string|undefined,args:string[],timeout=30000) {
   const cwd=checkedRoot(root)
   if(!lstatSync(join(cwd,'.git'),{throwIfNoEntry:false}))throw Error('目标不是有效的 Git 仓库。')
-  await execute('/usr/bin/git',['--no-optional-locks','--literal-pathspecs','-c','color.ui=false','-c','user.useConfigOnly=true',...args],{
+  const {stdout}=await execute('/usr/bin/git',['--no-optional-locks','--literal-pathspecs','-c','color.ui=false','-c','user.useConfigOnly=true',...args],{
     cwd,timeout,maxBuffer:2*1024*1024,
     env:{HOME:home??process.env.HOME,PATH:'/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin',
       TMPDIR:process.env.TMPDIR,GIT_TERMINAL_PROMPT:'0',LC_ALL:'C'}
   })
   checkedRoot(root)
+  return stdout.trimEnd()
 }
 
 /** 从 candidate（Candidate）核对只有一笔本地领先的普通提交，返回完整提交号与文件清单。
@@ -66,9 +71,75 @@ async function pendingCommit(candidate:Candidate):Promise<GitRepoSummary['pendin
   if(paths.length)return {head,paths}
 }
 
+const stale='任务、仓库、分支、上游或文件已变化，请重新扫描后确认。'
+
+/** 复用交付核验的工作树和对象库身份。未产生首笔提交的分支以空 HEAD 单独标记。 */
+async function checkoutVersion(candidate:Candidate,main?:Candidate,home?:string) {
+  const {metadata,objects}=await deliveryMetadata(candidate,main)
+  const ref=await git(candidate,['symbolic-ref','HEAD']).catch(()=>'')
+  if(!ref.startsWith('refs/heads/'))throw Error('请先切换到本地分支，再重新扫描。')
+  const branch=ref.slice('refs/heads/'.length)
+  const refs=await git(candidate,['for-each-ref','--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)',ref])
+  const current=refs.split('\n').find(row=>row.startsWith(ref+'\0'))
+  const [,head='',tracking='',remote='',target='']=current?.split('\0')??[]
+  const upstreamHead=tracking?await git(candidate,['rev-parse','--verify',tracking]).catch(()=>''):''
+  const destination=remote?await deliveryGit(candidate,home,['remote','get-url','--push','--all','--',remote]).catch(()=>''):''
+  const identity=digest(JSON.stringify([candidate.identity,metadata.identity,objects.identity,ref,tracking,remote,target,destination]))
+  return {identity,branch,head,upstreamHead,remote,target,singleDestination:!!destination&&!/[\r\n]/.test(destination)}
+}
+
+type Checkout=Awaited<ReturnType<typeof checkoutVersion>>
+type FileVersion={stamp:string;object:string}
+type PreviewRepo={checkout:Checkout;versions:Map<string,FileVersion>}
+type DeliveryContext={home?:string;journal:ReturnType<DeliveryJournal['quick']>;main?:Candidate;verify:()=>void}
+export type GitPreview=DeliveryContext&{id:string;repos:Map<string,PreviewRepo>}
+
+/** 按原始字节核对内容，不运行过滤器。索引只绑定本次涉及的路径，其他暂存文件可独立变化。 */
+async function fileVersions(candidate:Candidate,paths:string[]) {
+  const root=checkedRoot(candidate)
+  const versions=new Map<string,FileVersion>()
+  for(let i=0;i<paths.length;i+=100) {
+    const batch=paths.slice(i,i+100)
+    const existing=batch.filter(path=>{
+      if(!safeCommitPath(root,path))throw Error(stale)
+      return lstatSync(join(root,path),{throwIfNoEntry:false})
+    })
+    const index=new Map<string,string>()
+    const raw=await git(candidate,['--literal-pathspecs','ls-files','--stage','-z','--',...batch],true)
+    for(const row of raw.split('\0')) {
+      const tab=row.indexOf('\t')
+      if(tab>0)index.set(row.slice(tab+1),row.slice(0,tab))
+    }
+    const hashes=existing.length?(await git(candidate,['hash-object','--no-filters','--',...existing])).split('\n'):[]
+    if(hashes.length!==existing.length)throw Error(stale)
+    const blobs=new Map(existing.map((path,n)=>[path,hashes[n]]))
+    for(const path of batch) {
+      const info=lstatSync(join(root,path),{bigint:true,throwIfNoEntry:false})
+      if(!!info!==blobs.has(path))throw Error(stale)
+      const object=info?((info.mode&0o111n)?'100755 ':'100644 ')+blobs.get(path):''
+      const stamp=digest([path,index.get(path),object,info?.dev,info?.ino,info?.mtimeNs,info?.ctimeNs].join('/'))
+      versions.set(path,{stamp,object})
+    }
+  }
+  return versions
+}
+
+async function verifyPreview(preview:GitPreview,repo:string,candidate:Candidate,paths:string[]) {
+  const saved=preview.repos.get(repo)
+  if(!saved||paths.some(path=>!saved.versions.has(path)))throw Error(stale)
+  const current=await checkoutVersion(candidate,preview.main,preview.home)
+  if(current.identity!==saved.checkout.identity||current.head!==saved.checkout.head||current.upstreamHead!==saved.checkout.upstreamHead)throw Error(stale)
+  if(paths.length) {
+    const versions=await fileVersions(candidate,paths)
+    if(paths.some(path=>versions.get(path)?.stamp!==saved.versions.get(path)?.stamp))throw Error(stale)
+  }
+  preview.verify()
+  return current
+}
+
 /** 读取 repo（仓库相对名 string）下 candidate（Candidate）的分支与改动，taskFiles（Set<string>）为任务文件。
  * 返回仓库摘要的 Promise，无改动且无本任务待推送记录时返回 undefined。 */
-async function inspectRepo(repo:string,candidate:Candidate,taskFiles:Set<string>):Promise<GitRepoSummary|undefined> {
+async function inspectRepo(repo:string,candidate:Candidate,taskFiles:Set<string>,preview:GitPreview,checkout:Checkout):Promise<GitRepoSummary|undefined> {
   const rootPath=checkedRoot(candidate)
   const rawStatus=await git(candidate,['status','--porcelain=v1','-z','--no-renames','-uall'],true)
   const entriesList=rawStatus.split('\0').filter(Boolean)
@@ -116,15 +187,30 @@ async function inspectRepo(repo:string,candidate:Candidate,taskFiles:Set<string>
   }
   // 推送失败后工作区可能已干净。只有当前任务涉及的提交才在该任务下提示。
   const pending=ahead===1&&!conflicts&&branch!=='HEAD'?await pendingCommit(candidate):undefined
-  const pendingPush=pending?.paths.every(path=>taskFiles.has(repo==='.'?path:repo+'/'+path))?pending:undefined
+  const receipt=preview.journal.receipts.get(repo)
+  // 本回合一旦有回执，必须吻合同一检出与完整提交号。旧记录才沿用原有任务文件核对。
+  const owned=receipt
+    ?receipt.identity===checkout.identity&&!receipt.result.pushed&&receipt.result.commit===pending?.head&&
+      pending.paths.length===receipt.paths.length&&pending.paths.every(path=>receipt.paths.includes(path))
+    :pending?.paths.every(path=>taskFiles.has(repo==='.'?path:repo+'/'+path))
+  const pendingPush=owned?pending:undefined
   if(!files.length&&!conflicts&&!pendingPush)return undefined
   return {repo,branch,upstream:upstream||undefined,ahead,behind,conflicts,files,pendingPush}
 }
 
 /** 快速扫描项目或工作区内所有含改动的 Git 仓库，结合 taskFiles 标注本次任务改动的业务文件。 */
-export async function inspectTaskGit(root:Candidate,taskFiles:Set<string>,suggestedMessage?:string):Promise<GitInspectResult> {
-  const repos=discoverGitRepos(root)
-  const summaries=(await Promise.all(repos.map(item=>inspectRepo(item.repo,item.candidate,taskFiles))))
+export async function inspectTaskGit(root:Candidate,taskFiles:Set<string>,context:DeliveryContext,suggestedMessage?:string)
+  :Promise<{info:GitInspectResult;preview:GitPreview}> {
+  const preview:GitPreview={id:randomUUID(),repos:new Map(),...context}
+  const summaries=(await Promise.all(discoverGitRepos(root).map(async({repo,candidate})=>{
+    const checkout=await checkoutVersion(candidate,context.main,context.home)
+    const summary=await inspectRepo(repo,candidate,taskFiles,preview,checkout)
+    if(!summary)return
+    if(summary.branch!==checkout.branch)throw Error(stale)
+    const versions=await fileVersions(candidate,summary.files.map(file=>file.path))
+    preview.repos.set(repo,{checkout,versions})
+    return summary
+  })))
     .filter((item):item is GitRepoSummary=>!!item)
   // 把包含本任务业务代码改动的仓库排在最前面
   summaries.sort((a,b)=>{
@@ -132,7 +218,8 @@ export async function inspectTaskGit(root:Candidate,taskFiles:Set<string>,sugges
     const bHas=b.pendingPush||b.files.some(f=>f.fromTask&&!f.scratch)?0:1
     return aHas-bHas||a.repo.localeCompare(b.repo)
   })
-  return {repos:summaries,suggestedMessage}
+  const receipts=[...context.journal.receipts.values()].map(entry=>entry.result)
+  return {info:{repos:summaries,suggestedMessage,preview:preview.id,receipts},preview}
 }
 
 /** 提取简洁脱敏的 Git 报错文案。 */
@@ -149,68 +236,55 @@ function cleanGitError(error:unknown):string {
   return redactSecrets(raw).replace(/\s+/g,' ').trim().slice(0,240)||'Git 操作失败'
 }
 
-/** 推送 candidate（Candidate）中已确认的提交，row（GitCommitRepoResult）记录分支和结果，home 为宿主用户目录。
- * expected（可选 string）仅供重试绑定完整提交号。返回 Promise<GitCommitRepoResult>，失败时保留本地回执。 */
-async function pushCommit(candidate:Candidate,row:GitCommitRepoResult,home?:string,expected?:string):Promise<GitCommitRepoResult> {
-  const branch=await git(candidate,['symbolic-ref','--short','HEAD']).catch(()=>'')
-  const head=await git(candidate,['rev-parse','HEAD'])
-  if(!branch||branch!==row.branch||(expected&&expected!==head))throw Error('分支或提交已变化，请重新扫描。')
-  const tracking=await git(candidate,['for-each-ref','--format=%(upstream:remotename)%00%(upstream:remoteref)','refs/heads/'+branch])
-  const [remote,ref]=tracking.split('\0')
-  if(expected&&(!remote||!ref))throw Error('跟踪分支已变化，请重新扫描。')
-  // 固定确认过的提交和目标分支，避免用户的 push.default 或附带标签设置扩大推送范围。
-  const args=remote&&ref?['push','--no-follow-tags','--',remote,head+':'+ref]:['push','--no-follow-tags','-u','origin',branch]
+/** 只允许以预览中的上游为唯一直接父提交。远端也必须仍指向该父提交，删除、回退和前移均停下。 */
+async function pushCommit(candidate:Candidate,row:GitCommitRepoResult,preview:GitPreview):Promise<GitCommitRepoResult> {
+  const saved=preview.repos.get(row.repo)!.checkout
+  const {remote,target,upstreamHead}=saved
+  if(!upstreamHead||!remote||!target.startsWith('refs/heads/'))
+    return {...row,warning:'缺少上游，已保留本地提交。请核对完整历史和目标后，在 Git 客户端设置上游并手动推送。'}
+  if(!saved.singleDestination)return {...row,warning:'无法确认唯一推送地址，请核对远端设置后重新扫描。'}
   try {
-    await gitWrite(candidate,home,args,45000)
+    const current=await checkoutVersion(candidate,preview.main,preview.home)
+    if(current.identity!==saved.identity||current.head!==row.commit||current.upstreamHead!==upstreamHead||
+      await git(candidate,['rev-list','-1','--parents',row.commit])!==row.commit+' '+upstreamHead)
+      return {...row,warning:'分支、上游或提交历史已变化，请核对后重新扫描。'}
+    preview.verify()
+    // 远端比较并交换只接受已核实的直接父提交，因而只能快进一笔。固定对象号并禁用附带发布。
+    await deliveryGit(candidate,preview.home,['push','--no-follow-tags','--recurse-submodules=no',
+      '--force-with-lease='+target+':'+upstreamHead,'--',remote,row.commit+':'+target],45000)
     return {...row,pushed:true}
   } catch(error) {
-    const message=cleanGitError(error)
-    // 只有非快进才同步。登录、作者邮箱和其他远端钩子拒绝不得触发变基。
-    if(!remote||!ref||!/non-fast-forward|fetch first|tip of your current branch is behind/i.test(message))
-      return {...row,warning:'推送失败：'+message}
-  }
-  try {
-    if(await git(candidate,['rev-parse','HEAD'])!==head||await git(candidate,['symbolic-ref','--short','HEAD'])!==branch)
-      return {...row,warning:'分支或提交已变化，请重新扫描。'}
-    await gitWrite(candidate,home,['pull','--rebase','--autostash','--',remote,ref],45000)
-    const synced=await git(candidate,['rev-parse','HEAD'])
-    row={...row,commit:await git(candidate,['rev-parse','--short','HEAD']),rebased:true}
-    await gitWrite(candidate,home,['push','--no-follow-tags','--',remote,synced+':'+ref],45000)
-    return {...row,pushed:true}
-  } catch(error) {
-    const message=cleanGitError(error)
-    if(!row.rebased&&/CONFLICT|could not apply|merge failed/i.test(message)) {
-      const restored=await gitWrite(candidate,home,['rebase','--abort']).then(()=>true,()=>false)
-      return {...row,warning:restored?'存在代码冲突，已中止变基，请在编辑器合并后再推送。':'存在代码冲突，请在编辑器核对变基状态。'}
-    }
-    return {...row,warning:'同步或推送失败：'+message}
+    return {...row,warning:'推送未核实，请核对远端和本地历史后重新扫描。'+cleanGitError(error)}
   }
 }
 
 /** 对 root（已授权 Candidate）复核 cmd（gitPush 意图）中的仓库、跟踪分支和提交号。
- * taskFiles（Set<string>）为宿主确认的任务路径，home（可选 string）是用户目录。返回 Promise<GitCommitResult>。 */
-export async function pushExistingCommit(root:Candidate,cmd:Extract<AgentCommand,{kind:'gitPush'}>,taskFiles:Set<string>,home?:string):Promise<GitCommitResult> {
+ * taskFiles（Set<string>）为宿主确认的任务路径，preview（GitPreview）由宿主保留。返回 Promise<GitCommitResult>。 */
+export async function pushExistingCommit(root:Candidate,cmd:Extract<AgentCommand,{kind:'gitPush'}>,taskFiles:Set<string>,preview:GitPreview):Promise<GitCommitResult> {
   const candidate=discoverGitRepos(root).find(item=>item.repo===cmd.repo)?.candidate
   if(!candidate)throw Error('仓库已变化，请重新扫描。')
-  const current=await inspectRepo(cmd.repo,candidate,taskFiles)
+  const checkout=await verifyPreview(preview,cmd.repo,candidate,[])
+  const current=await inspectRepo(cmd.repo,candidate,taskFiles,preview,checkout)
   if(current?.pendingPush?.head!==cmd.head||current.upstream!==cmd.upstream||current.branch!==cmd.branch)
     throw Error('待推送提交、上游或冲突状态已变化，请重新扫描。')
-  const row={repo:cmd.repo,branch:cmd.branch,commit:cmd.head.slice(0,8),files:current.pendingPush.paths.length,pushed:false}
-  return {results:[await pushCommit(candidate,row,home,cmd.head)]}
+  const row={repo:cmd.repo,branch:cmd.branch,commit:cmd.head,files:current.pendingPush.paths.length,pushed:false}
+  const result=await pushCommit(candidate,row,preview)
+  preview.journal.save(checkout.identity,result,current.pendingPush.paths)
+  return {results:[result]}
 }
 
-/** 对 root（Candidate）按 options（提交说明、推送开关和文件列表）逐仓提交，home（可选 string）为宿主用户目录。
+/** 对 root（Candidate）按 options（提交说明、推送开关和文件列表）逐仓提交，preview（GitPreview）为用户核对的版本。
  * 返回 Promise<GitCommitResult>，只将勾选文件加入本次提交。 */
 export async function executeQuickCommit(root:Candidate,options:{
   message:string;push:boolean;files:{repo:string;path:string}[]
-},home?:string):Promise<GitCommitResult> {
+},preview:GitPreview):Promise<GitCommitResult> {
   const repoMap=new Map(discoverGitRepos(root).map(item=>[item.repo,item.candidate]))
   const grouped=new Map<string,string[]>()
   for(const item of options.files) {
     const candidate=repoMap.get(item.repo)
-    if(!candidate)throw Error(`未找到仓库 ${item.repo}，请刷新后重试。`)
+    if(!candidate)throw Error(stale)
     const rootPath=checkedRoot(candidate)
-    if(!safeCommitPath(rootPath,item.path))throw Error(`文件路径不受支持：${item.path}`)
+    if(!safeCommitPath(rootPath,item.path))throw Error(stale)
     const list=grouped.get(item.repo)??[]
     if(!list.includes(item.path))list.push(item.path)
     grouped.set(item.repo,list)
@@ -225,35 +299,67 @@ export async function executeQuickCommit(root:Candidate,options:{
       throw Error('当前分支还有未推送的本地提交，请先核对已有提交，避免一起推送。')
   }
 
+  for(const [repo,paths] of grouped)await verifyPreview(preview,repo,repoMap.get(repo)!,paths)
   const results:GitCommitRepoResult[]=[]
   for(const [repo,paths] of grouped) {
     const candidate=repoMap.get(repo)!
-    const branch=await git(candidate,['symbolic-ref','--short','HEAD']).catch(()=>'HEAD')
-    // 1. 核对无未解决合并冲突，并区分未跟踪文件
-    const rawStatus=await git(candidate,['status','--porcelain=v1','-z','--no-renames','-uall'],true)
-    const untracked:string[]=[]
-    for(const row of rawStatus.split('\0').filter(Boolean)) {
-      if(row.length<4)continue
-      const x=row[0],y=row[1],p=row.slice(3)
-      if(x==='U'||y==='U'||(x==='A'&&y==='A')||(x==='D'&&y==='D')) {
-        throw Error(`仓库 ${repo==='.'?'当前仓库':repo} 存在未解决的合并冲突，请先在编辑器解决后再提交。`)
-      }
-      if(x==='?'&&y==='?'&&paths.includes(p))untracked.push(p)
-    }
-
-    // 2. 仅对未跟踪的选中文件执行 intent-to-add，再用 --only 精准提交选中文件（完全保留其他暂存区与工作区改动）
-    if(untracked.length)await gitWrite(candidate,home,['add','-N','--', ...untracked])
+    const saved=preview.repos.get(repo)!
+    const {checkout}=saved
+    let verified=false
+    const save=(row:GitCommitRepoResult)=>preview.journal.save(checkout.identity,row,verified?paths:[])
+    let row:GitCommitRepoResult={repo,branch:checkout.branch,commit:'',files:paths.length,pushed:false}
+    save({...row,warning:'提交结果待核实，请检查本地历史。'})
     try {
-      await gitWrite(candidate,home,['commit','--only','-m',options.message,'--', ...paths])
+      const commit=await commitSelected(candidate,repo,paths,options.message,preview)
+      row={...row,commit}
+      await verifyCommittedFiles(candidate,saved,paths,commit)
+      verified=true
     } catch(error) {
-      // 提交失败时撤回刚做的 intent-to-add，避免污染状态
-      if(untracked.length)await gitWrite(candidate,home,['reset','--', ...untracked]).catch(()=>void 0)
-      throw Error(`提交失败：${cleanGitError(error)}`)
+      row.warning='提交失败或结果待核实：'+cleanGitError(error)
     }
-
-    const commit=await git(candidate,['rev-parse','--short','HEAD'])
-    const row={repo,branch,commit,files:paths.length,pushed:false}
-    results.push(options.push?await pushCommit(candidate,row,home):row)
+    if(verified&&options.push) {
+      save({...row,warning:'已在本地提交，推送结果待核实。'})
+      row=await pushCommit(candidate,row,preview)
+    }
+    save(row)
+    results.push(row)
   }
   return {results}
+}
+
+/** 在本地提交和推送之间核实实际对象。钩子、过滤器或外部并发写入改变结果时，只留待核实回执。 */
+async function verifyCommittedFiles(candidate:Candidate,saved:PreviewRepo,paths:string[],commit:string) {
+  const parent=saved.checkout.head
+  const lineage=await git(candidate,['rev-list','-1','--parents',commit])
+  if(lineage!==(parent?commit+' '+parent:commit))throw Error(stale)
+  const raw=await git(candidate,['diff-tree','--root','-r','--no-commit-id','--no-abbrev','--no-renames','-z',commit,'--'],true)
+  const fields=raw.split('\0')
+  const remaining=new Set(paths)
+  for(let i=0;i<fields.length-1;i+=2) {
+    const [,mode,,blob]=fields[i].split(' ')
+    const path=fields[i+1]
+    const object=mode==='000000'?'':mode+' '+blob
+    if(!remaining.delete(path)||saved.versions.get(path)?.object!==object)throw Error(stale)
+  }
+  if(remaining.size)throw Error(stale)
+}
+
+/** 逐仓再核对，保留无关暂存项。仅撤销这次为新文件创建的 intent-to-add。 */
+async function commitSelected(candidate:Candidate,repo:string,paths:string[],message:string,preview:GitPreview) {
+  const status=await git(candidate,['status','--porcelain=v1','-z','--no-renames','-uall'],true)
+  const untracked:string[]=[]
+  for(const row of status.split('\0').filter(Boolean)) {
+    const code=row.slice(0,2)
+    if(code.includes('U')||code==='AA'||code==='DD')throw Error('存在未解决的合并冲突，请先在编辑器解决后再提交。')
+    if(code==='??'&&paths.includes(row.slice(3)))untracked.push(row.slice(3))
+  }
+  await verifyPreview(preview,repo,candidate,paths)
+  if(untracked.length)await deliveryGit(candidate,preview.home,['add','-N','--',...untracked])
+  try {
+    await deliveryGit(candidate,preview.home,['commit','--only','-m',message,'--',...paths])
+  } catch(error) {
+    if(untracked.length)await deliveryGit(candidate,preview.home,['reset','--',...untracked]).catch(()=>void 0)
+    throw error
+  }
+  return git(candidate,['rev-parse','HEAD'])
 }

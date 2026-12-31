@@ -1090,9 +1090,9 @@ test('已完成卡显示耗时，提交代码弹出 0 Token 勾选文件本地�
   await dialog.waitFor()
   // 默认只勾选本任务业务代码文件（src/login.ts），自动排除 .scratch/note.md 和无关配置
   await dialog.getByRole('button',{name:/提交并推送 \(1 个文件\)/}).click()
-  assert.deepEqual(await lastCommand(),{kind:'gitCommit',project:'proj',taskId:'task0',tree:undefined,
+  assert.deepEqual(await lastCommand(),{kind:'gitCommit',preview:'scan1',project:'proj',taskId:'task0',tree:undefined,
     message:'更新登录入口',push:true,files:[{repo:'aztagent',path:'src/login.ts'}]})
-  await dialog.getByText(/已自动同步远端新提交并推送成功/).waitFor()
+  await dialog.getByText(/已推送至远端/).waitFor()
   await dialog.getByRole('button',{name:'完成'}).click()
   assert.equal(await page.getByLabel('草稿').inputValue(),'稍后再写的需求草稿')
 
@@ -1159,9 +1159,11 @@ test('快捷提交 · 已提交但未推送时可核对文件并仅推送同一�
   await send('提交并推送代码')
   const dialog=page.getByRole('dialog',{name:'快捷交付确认'})
   await dialog.getByText('src/app.ts').waitFor()
+  assert.match(await dialog.innerText(),/first.*cccccccc.*已推送/)
+  assert.match(await dialog.innerText(),/second.*提交失败/)
   assert.equal(await lastCommand(),undefined)
   await dialog.getByRole('button',{name:'仅推送'}).click()
-  assert.deepEqual(await lastCommand(),{kind:'gitPush',project:'proj',taskId:'task0',tree:undefined,
+  assert.deepEqual(await lastCommand(),{kind:'gitPush',preview:'scan1',project:'proj',taskId:'task0',tree:undefined,
     repo:'agent',branch:'dev',upstream:'origin/dev',head:'a'.repeat(40)})
   await dialog.getByText(/已推送至远端/).waitFor()
 })
@@ -1201,7 +1203,7 @@ test('快捷提交 · 发送或回车先选文件，按原话区分本地和推�
   await dialog.waitFor()
   assert.equal(await lastCommand(),undefined)
   await dialog.getByRole('button',{name:'提交并推送 (1 个文件)'}).click()
-  assert.deepEqual(await lastCommand(),{kind:'gitCommit',project:'proj',taskId:'task0',tree:undefined,
+  assert.deepEqual(await lastCommand(),{kind:'gitCommit',preview:'scan1',project:'proj',taskId:'task0',tree:undefined,
     message:'更新登录入口',push:true,files:[{repo:'aztagent',path:'src/login.ts'}]})
   await button('完成').click()
   assert.equal(await draft.inputValue(),'')
