@@ -1,4 +1,5 @@
 import {copyFileSync,cpSync,mkdirSync,writeFileSync} from 'node:fs'
+import {createRequire} from 'node:module'
 import {join,resolve} from 'node:path'
 import {build} from 'esbuild'
 import {execFileSync} from 'node:child_process'
@@ -30,9 +31,15 @@ export async function application(folder,profile,workbench,verify=false,relayAva
   await build({...options,entryPoints:['desktop/main.ts'],inject})
   // 服务以外的构建不导入驱动和进程启动逻辑，One 的许可随服务打包保留。
   const service=[...inject,'scripts/workbench-setup.ts']
+  const plugins=[]
   if(tools) {
     define.__RELAY_AVAILABLE__=String(relayAvailable)
     service.push('desktop/providers/macCli.ts')
+    // 内嵌的 CommonJS 工厂虽按需执行，服务启动仍会读取整段源码。固定到随包副本，避免从项目解析依赖。
+    copyFileSync(createRequire(import.meta.url).resolve('typescript'),join(folder,'typescript.cjs'))
+    plugins.push({name:'local-typescript',setup(builder) {
+      builder.onResolve({filter:/^typescript$/},()=>({path:'./typescript.cjs',external:true}))
+    }})
   }
-  await build({...options,entryPoints:['desktop/service.ts'],inject:service})
+  await build({...options,entryPoints:['desktop/service.ts'],inject:service,plugins})
 }

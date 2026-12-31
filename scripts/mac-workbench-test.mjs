@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {copyFileSync,existsSync,linkSync,mkdirSync,mkdtempDisposableSync,readFileSync,realpathSync,symlinkSync,unlinkSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
+import {createRequire} from 'node:module'
 import {dirname,join,resolve} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {test} from 'node:test'
@@ -28,6 +29,7 @@ function fixture(t,version='darwin x64 '+electronVersion) {
   const file=join(installed,'dist',binary)
   mkdirSync(dirname(file),{recursive:true})
   symlinkSync(resolve('node_modules/esbuild'),join(root,'node_modules/esbuild'))
+  symlinkSync(resolve('node_modules/typescript'),join(root,'node_modules/typescript'))
   writeFileSync(join(installed,'index.js'),"module.exports=require('node:path').join(__dirname,'dist',"+JSON.stringify(binary)+")")
   writeFileSync(join(installed,'path.txt'),binary)
   writeFileSync(file+'.version',version)
@@ -36,6 +38,8 @@ if [ "$ELECTRON_RUN_AS_NODE" = 1 ]; then
   exec /bin/cat "$0.version"
 fi
 /bin/cp "$2/service.cjs" "$0.service.cjs" || exit 1
+/bin/cp "$2/main.cjs" "$0.main.cjs" || exit 1
+/bin/cp "$2/typescript.cjs" "$0.typescript.cjs" || exit 1
 echo "$1" > "$0.launched"
 `,{mode:0o700})
   const env={HOME:root,CFFIXED_USER_HOME:root,TMPDIR:root,PATH:root}
@@ -142,6 +146,18 @@ function settings({file,profile,root},operations) {
   assert.equal(result.status,0,result.stderr)
   return JSON.parse(result.stdout)
 }
+
+test('Intel 工作台启动包不内嵌命令解析器，按需提供与构建依赖一致的本地副本',intel,t=>{
+  const app=fixture(t)
+  const result=app.launch('--workbench')
+  assert.equal(result.status,0,result.stderr)
+  const parser=readFileSync(createRequire(import.meta.url).resolve('typescript'))
+  const service=readFileSync(app.file+'.service.cjs')
+  assert.ok(service.length+readFileSync(app.file+'.main.cjs').length<parser.length)
+  assert.ok(parser.equals(readFileSync(app.file+'.typescript.cjs')))
+  // 替身另存了解析器，服务旁没有原名副本。普通设置操作仍应正常启动。
+  assert.equal(settings(app,['list'])[0].tools.relayAvailable,false)
+})
 
 test('Intel 工作台引擎设置拒绝切换到中转，重新检测仍返回本机选项',intel,t=>{
   const app=fixture(t)
