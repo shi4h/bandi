@@ -20,8 +20,9 @@ const cores=cpus().length
 
 /** 仅接受已登记的独立合成项目，原通道的 cwd、参数、进程句柄和关停逻辑均由适配器持有。 */
 function connect(options:SpawnOptions,args:string[]) {
+  // Windows 客户端环境会滤掉 Electron 开关，仅在启动本测试替身时设置 Node 模式。
   const child=spawn(process.execPath,[join(__dirname,'workspacePeer.cjs'),...args],{
-    ...options,stdio:['pipe','pipe','ignore','ipc']})
+    ...options,env:{...options.env,ELECTRON_RUN_AS_NODE:'1'},stdio:['pipe','pipe','ignore','ipc']})
   const probe={child,spawned:NaN,ready:NaN,closed:false}
   child.once('spawn',()=>{probe.spawned=now()})
   child.once('message',message=>{
@@ -69,8 +70,9 @@ async function batch(count:number) {
   const records=new Records(dir)
   const {scopeId,botId}=records.identity()
   const projects=records.projects=new LocalProjects(records.db,dir)
-  const manager=records.agents=new AgentManager(records,engine=>({engine,file:'offline-peer',version:'1.0',
-    env:{ELECTRON_RUN_AS_NODE:'1',PATH:'',TMPDIR:dir,TMP:dir,TEMP:dir},current:()=>true}))
+  const fixture=join(dir,'offline-peer.exe')
+  const manager=records.agents=new AgentManager(records,engine=>({engine,file:fixture,version:'1.0',
+    env:{PATH:'',TMPDIR:dir,TMP:dir,TEMP:dir},current:()=>true}))
   const channel=new Channel(records)
   const binding={scopeId,chatId:records.locate().chatId,viewId:randomUUID()}
   const view=()=>({...binding,revision:records.locate().revision,requestId:randomUUID()})
@@ -79,7 +81,7 @@ async function batch(count:number) {
   const events:Timing[]=[]
   manager.onTiming=event=>events.push(event)
   cp.spawn=((file:string,args:string[],options:SpawnOptions)=>{
-    assert.equal(file,'offline-peer')
+    assert.equal(file,fixture)
     const request=paths.get(String(options.cwd))
     assert.ok(request&&!request.probe)
     assert.equal(args[0],request.engine==='Codex'?'app-server':'acp')

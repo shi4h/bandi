@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {lstatSync,mkdirSync,mkdtempDisposableSync,readFileSync,realpathSync} from 'node:fs'
+import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {dirname,join} from 'node:path'
 import * as build from './live-build.mjs'
@@ -110,7 +111,11 @@ function windowsHost() {
   }
   const port=process.parentPort=new EventEmitter()
   port.postMessage=message=>{if(message.seq)port.emit('reply',message)}
+  const parser=join(root,'typescript.cjs')
+  const missing=process.argv[4]==='missing'
+  if(missing)fs.unlinkSync(parser)
   require(process.argv[1])
+  assert.equal(require.cache[parser],undefined)
   async function request(cmd){
     const reply=once(port,'reply')
     port.emit('message',{data:{seq:1,cmd}})
@@ -132,9 +137,14 @@ function windowsHost() {
       assert.equal(fs.existsSync(physical(cwd)),false)
     }
     assert.equal((await tools('Gemini')).choice,'Gemini')
+    assert.equal(require.cache[parser],undefined)
     const cwd=join(root,'Project With Spaces')
     fs.mkdirSync(cwd)
     fs.writeFileSync(join(cwd,'check.mjs'),'console.log(1)')
+    // 项目自带的同名模块即使抛错也可能被核验逻辑捕获，单独检查是否执行过。
+    const local=join(cwd,'node_modules','typescript')
+    fs.mkdirSync(local,{recursive:true})
+    fs.writeFileSync(join(local,'index.js'),'process.env.PROJECT_PARSER_LOADED="1"')
     const uuid=require('node:crypto').randomUUID
     const {scopeId,chatId,revision,permission,skillRevision}=(await request({op:'workspace.open',requestId:uuid()})).snapshot
     const view={scopeId,chatId,revision,viewId:uuid()}
@@ -180,7 +190,18 @@ function windowsHost() {
       }
       assert.fail(JSON.stringify({messages,decision,calls:calls.map(c=>c.args),jobs:(await agent({kind:'list'})).view.jobs.map(j=>[j.state,j.phase,j.error])}))
     }
-    const row=await until(row=>row.approvals.length)
+    const row=await until(row=>row.approvals.length||decision!==undefined)
+    assert.equal(process.env.PROJECT_PARSER_LOADED,undefined)
+    if(missing) {
+      assert.equal(decision,'no')
+      assert.equal(row.approvals.length,0)
+      assert.ok((await agent({kind:'stop',job})).accepted)
+      await until(row=>row.state==='stopped')
+      await request({op:'shutdown'})
+      console.log('checked')
+      return
+    }
+    assert.ok(require.cache[parser]?.loaded)
     assert.equal(decision,undefined)
     assert.equal(calls[3].file,host)
     assert.deepEqual(calls[3].args,[script,'--acp','--approval-mode','default','--extensions','none','--allowed-mcp-server-names','none'])
@@ -258,21 +279,27 @@ function windowsHost() {
   run()
 }
 
-test('工作台核验受信安装和带空格的脚本，审批时重检改动，按原会话停止并回收本次进程',async t=>{
+async function checkWindowsHost(t,parserMode) {
   const area=mkdtempDisposableSync(join(realpathSync.native(process.cwd()),'OnCue Windows '))
   t.after(()=>area.remove())
   const root=area.path,profile=join(root,'OnCue-Workbench-v1')
   mkdirSync(profile)
   await build.windowsWorkbenchBundle(root,profile)
+  const parser=readFileSync(createRequire(import.meta.url).resolve('typescript'))
+  assert.ok(parser.equals(readFileSync(join(root,'typescript.cjs'))))
   // 仅传入临时目录物理祖先的元数据。受限子进程本身只可访问本例目录。
   const parents=[]
   for(let dir=dirname(root);dir!==dirname(dir);dir=dirname(dir))parents.push([dir,lstatSync(dir).isDirectory()])
   const result=spawnSync(process.execPath,['--permission','--allow-fs-read='+root,'--allow-fs-write='+root,
-    '-e','('+windowsHost.toString()+')()',join(root,'service.cjs'),profile,JSON.stringify(parents)],
+    '-e','('+windowsHost.toString()+')()',join(root,'service.cjs'),profile,JSON.stringify(parents),parserMode],
     {cwd:root,env:{HOME:root,PATH:root,TMPDIR:root},encoding:'utf8',timeout:10000})
   assert.equal(result.status,0,result.stderr)
   assert.equal(result.stdout.trim(),'checked')
-})
+}
+
+test('工作台核验受信安装和带空格的脚本，审批时重检改动，按原会话停止并回收本次进程',
+  t=>checkWindowsHost(t,'bundled'))
+test('工作台缺少随包解析器时拒绝脚本，不加载项目同名模块',t=>checkWindowsHost(t,'missing'))
 
 test('原生工作台仅转交安装目录，拒绝不匹配的 Electron 和远程、相对或重定向目录名',()=>{
   const root='D:\\Temporary Files\\OnCue',local='C:\\Users\\Demo User\\AppData\\Local'

@@ -26,7 +26,7 @@
     "smoke:dual":"node scripts/dual-smoke.mjs","preview:dual":"npm run build && node scripts/dual-smoke.mjs --preview",
     "smoke:project":"python -B -X utf8 -m scripts.project_trial","test:project":"python -B -X utf8 -m unittest scripts.test_project_codex scripts.test_project_relay scripts.test_project_agy scripts.test_project_native scripts.test_project_trial scripts.test_project_acp scripts.test_project_guest scripts.test_project_job scripts.test_project_gate scripts.test_project_delivery scripts.test_project_lifecycle scripts.test_project_agy_lifecycle scripts.test_project_evidence scripts.test_project_preflight scripts.test_project_live scripts.test_workbench_live",
     "verify:project":"python -B -X utf8 -m unittest scripts.test_project_evidence",
-    "smoke:win":"node scripts/win-smoke.mjs","smoke:win:input":"node scripts/win-dual-input.mjs","test:win":"node --test scripts/win-test.mjs scripts/win-msi-test.mjs",
+    "smoke:win":"node scripts/win-smoke.mjs","smoke:win:input":"node scripts/win-dual-input.mjs","test:win":"node --test scripts/win-test.mjs scripts/win-msi-test.mjs scripts/windows-workbench-test.mjs",
     "pack:msi":"npm run build && node scripts/win-msi.mjs","verify:msi":"node scripts/win-msi.mjs --verify",
     "test:msi":"node --test scripts/win-msi-test.mjs scripts/win-msi-verify-test.mjs && pwsh -NoProfile -NonInteractive -File scripts/win-msi-build-test.ps1",
     "pack:msi:trial":"npm run build && node scripts/win-msi.mjs --trial","verify:msi:trial":"node scripts/win-msi.mjs --trial --verify",

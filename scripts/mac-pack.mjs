@@ -57,6 +57,9 @@ async function pack(root) {
     const license=name==='highlight.js'?'LICENSE':'license'
     copyFileSync(join('node_modules',name,license),join(resources,'licenses',name+'.txt'))
   }
+  // 工作台服务随包携带 TypeScript 解析器，同步保留 Apache-2.0 许可和第三方声明。
+  for(const file of ['LICENSE.txt','ThirdPartyNoticeText.txt'])
+    copyFileSync(join('node_modules','typescript',file),join(resources,'licenses','typescript-'+file))
   await application(folder,undefined,true)
   await host(folder)
   execFileSync('/usr/bin/codesign',['--force','--deep','--sign','-',bundle])
