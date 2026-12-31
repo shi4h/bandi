@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {mkdirSync,mkdtempDisposableSync,readFileSync,realpathSync} from 'node:fs'
+import {lstatSync,mkdirSync,mkdtempDisposableSync,readFileSync,realpathSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {dirname,join} from 'node:path'
 import * as build from './live-build.mjs'
 import {test} from 'node:test'
 import * as runtime from './live-runtime.mjs'
@@ -38,9 +38,13 @@ function windowsHost() {
   for(const file of [codex,host,script,path(bin+'/agy.cmd'),path('C:/Temp Folder/agy.exe')])fs.writeFileSync(physical(file),'fixture')
   Object.assign(process.env,{USERPROFILE:path(home),APPDATA:path(app),LOCALAPPDATA:path(local),SystemRoot:system,
     ProgramFiles:path('C:/Program Files'),PATH:[tmp,npm,node,bin,'//server/share'].join(';')})
+  const parents=new Map(JSON.parse(process.argv[3]))
   const disk=name=>typeof name==='string'&&name.startsWith('C:')&&!name.toLowerCase().startsWith(root.toLowerCase())
   const stat=fs.lstatSync,real=fs.realpathSync.native,mkdir=fs.mkdtempSync,remove=fs.rmSync
-  fs.lstatSync=(name,opts)=>stat(disk(name)?physical(name):name,opts)
+  fs.lstatSync=(name,opts)=>{
+    if(parents.has(name))return {isDirectory:()=>parents.get(name),isSymbolicLink:()=>!parents.get(name)}
+    return stat(disk(name)?physical(name):name,opts)
+  }
   fs.realpathSync.native=name=>disk(name)?virtual(real(physical(name))):real(name)
   fs.mkdtempSync=name=>disk(name)?virtual(mkdir(physical(name))):mkdir(name)
   fs.rmSync=(name,opts)=>remove(disk(name)?physical(name):name,opts)
@@ -138,6 +142,17 @@ function windowsHost() {
     await act('view.subscribe')
     const agent=async command=>(await act('agent',{command})).agent
     const command={kind:'start',role:'development',engine:'Gemini',permission:'ask',fresh:false,worktree:false,review:false,test:false}
+    const alias=join(root,'Redirect'),target=join(alias,'Project')
+    let readBelow=false
+    const lstat=fs.lstatSync
+    fs.lstatSync=(name,opts)=>{
+      if(name===alias)return {isDirectory:()=>false,isSymbolicLink:()=>true}
+      if(name===target)readBelow=true
+      return lstat(name,opts)
+    }
+    assert.equal((await act('project.add',{paths:[target]})).openChatId,undefined)
+    assert.equal(readBelow,false,'父目录联接不能触发下级读取')
+    fs.lstatSync=lstat
     for(const body of ['请检查「'+path('D:/Project With Spaces')+'」','查看 //server/share','查看 file:///D:/Demo','请检查 ~/Demo']) {
       await act('draft.save',{body,engine:'Gemini'})
       view.revision++
@@ -244,13 +259,16 @@ function windowsHost() {
 }
 
 test('工作台核验受信安装和带空格的脚本，审批时重检改动，按原会话停止并回收本次进程',async t=>{
-  const area=mkdtempDisposableSync(join(realpathSync.native(tmpdir()),'OnCue Windows '))
+  const area=mkdtempDisposableSync(join(realpathSync.native(process.cwd()),'OnCue Windows '))
   t.after(()=>area.remove())
   const root=area.path,profile=join(root,'OnCue-Workbench-v1')
   mkdirSync(profile)
   await build.windowsWorkbenchBundle(root,profile)
+  // 仅传入临时目录物理祖先的元数据。受限子进程本身只可访问本例目录。
+  const parents=[]
+  for(let dir=dirname(root);dir!==dirname(dir);dir=dirname(dir))parents.push([dir,lstatSync(dir).isDirectory()])
   const result=spawnSync(process.execPath,['--permission','--allow-fs-read='+root,'--allow-fs-write='+root,
-    '-e','('+windowsHost.toString()+')()',join(root,'service.cjs'),profile],
+    '-e','('+windowsHost.toString()+')()',join(root,'service.cjs'),profile,JSON.stringify(parents)],
     {cwd:root,env:{HOME:root,PATH:root,TMPDIR:root},encoding:'utf8',timeout:10000})
   assert.equal(result.status,0,result.stderr)
   assert.equal(result.stdout.trim(),'checked')
