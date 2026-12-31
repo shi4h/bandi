@@ -1,6 +1,7 @@
 import {build} from 'esbuild'
 import {execFileSync,spawnSync} from 'node:child_process'
 import {realpathSync} from 'node:fs'
+import {join,resolve} from 'node:path'
 import electron from 'electron'
 import {localGitTool} from './file-tools.mjs'
 import {windowsWorkbench} from './live-build.mjs'
@@ -51,22 +52,32 @@ const reviewOnly=reviewReport||process.argv.includes('--review')
 const dualOnly=dualReport||process.argv.includes('--dual')
 const recoveryOnly=recoveryReport||process.argv.includes('--recovery')
 // 研发复核用全新的双仓任务。个人文档的同名验收测试仍在原清单中，不能混入本批统计。
-const groups=[briefReport&&brief,fileOnly&&checkout,authOnly&&approval,reviewOnly&&reviews,dualOnly&&dual,recoveryOnly&&recovery].filter(Boolean)
+const t09=process.argv.includes('--t09')
+const delivery=['nativeDelivery','nativeReview','nativeReviewEvidence','nativeTurn.test','nativeDeliveryFlow.test']
+const groups=[briefReport&&brief,fileOnly&&checkout,authOnly&&approval,reviewOnly&&reviews,dualOnly&&dual,recoveryOnly&&recovery,t09&&delivery].filter(Boolean)
 if(groups.length>1)throw Error('请分开运行各专项，避免混合验证范围。')
 // Windows 命名管道专项只在本机全量回归运行，避免影响其他平台与既有专项证据计数。
 const windows=process.platform==='win32'?['windowsClients','cliProcess','agentWorkspaceGit','nativeCheckout','nativeQueue','nativeDelivery','nativeStringCheck','nativeReviewEvidence','nativeReview','nativeReply','nativeControl','nativeFileApproval','nativeApproval','nativePersonalMemory','agentIntent','winParallel.test','w20Roots','w20Delivery.test','w20DeliveryLocal.test',
   'w20DeliveryReading.test','w20DeliveryChoice.test','w20DeskDelivery.test','w20Transfer.test','w20ReceiveDesk.test','w20Platform.test','w20ChatIsolation.test','w20Document.test','w20Exit','w20ReadingPersonal.test','w20LoginForm.test',
   'w20QueueReason.test','w20Permit.test','w20PlanRuleReview.test']:[]
 const selected=groups[0]??[...suites,...brief,...checkout,...approval,...reviews,...dual,...recovery,...windows]
-// 仅 Mac 默认全量测试补齐合成仓工具。Python 只供依赖 Git 的 DUAL-01 虚构对端使用。
+// Mac 全量和 T09 共用验签。Python 只供依赖 Git 的 DUAL-01 虚构对端使用。
 let git=briefReport||authOnly||dualOnly||recoveryOnly?'':localGitTool()
 const toolEnv={}
-if(process.platform==='darwin'&&!groups.length){
+if(process.platform==='darwin'&&(!groups.length||t09)){
   git=macTestTool('git')
-  toolEnv.BANDI_TEST_PYTHON=git?macTestTool('python3'):''
+  if(!t09)toolEnv.BANDI_TEST_PYTHON=git?macTestTool('python3'):''
 }
-await build({entryPoints:selected.map(name=>'tests/'+name+'.ts'),platform:'node',target:'node24',
-  bundle:true,outdir:'dist/tests',outExtension:{'.js':'.cjs'}})
+if(t09&&!git)throw Error('T09 需要已核验的本机 Git。')
+// 只给合成仓专项绑定同一已验签程序。原生取证仍逐次校验程序身份、项目和每份差异。
+const macDeliveryGit={name:'mac-delivery-git',setup(ctx){
+  ctx.onLoad({filter:/file-tools[.]mjs$/},({path})=>{
+    if(path===resolve('scripts/file-tools.mjs'))return {contents:'export function localGitTool(){return '+JSON.stringify(git)+'}'}
+  })
+}}
+const tests={entryPoints:selected.map(name=>'tests/'+name+'.ts'),platform:'node',target:'node24',
+  bundle:true,outExtension:{'.js':'.cjs'}}
+if(!t09)await build({...tests,outdir:'dist/tests'})
 // 真实本机策略只能在独立构建中启用。仅全量包含该套离线实例测试，其他套件不可沿用它的能力标记。
 if(process.platform==='win32'&&!groups[0]){
   await build({entryPoints:['tests/nativeDocument.ts','tests/nativeRuns.ts','tests/nativeClientScan.ts'],platform:'node',target:'node24',bundle:true,
@@ -74,14 +85,16 @@ if(process.platform==='win32'&&!groups[0]){
   selected.push('nativeDocument','nativeRuns','nativeClientScan')
 }
 // 文件读取和进程探针会替换内置方法。以文件为单位隔离进程，最多四个并行，不共享库或模拟状态。
-const files=selected.map(name=>'dist/tests/'+name+'.cjs')
+const area=createTestDirectory('bandi-test-',{alwaysIsolate:t09})
+const files=selected.map(name=>t09?join(area.root,name+'.cjs'):'dist/tests/'+name+'.cjs')
 // 版本对照测试只在新建的合成目录内运行，不触碰本机真实客户端。工作线程使用原始模块向临时目录复制测试对象。
 if (selected.includes('dualProject')) files.push('scripts/test-dual-tools.mjs')
-const area=createTestDirectory('bandi-test-')
 let result
 try {
+  if(t09)await build({...tests,outdir:area.root,plugins:process.platform==='darwin'?[macDeliveryGit]:[]})
+  const base=t09?{HOME:area.root,USERPROFILE:area.root,SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR}:process.env
   result=spawnSync(electron,['--test','--test-concurrency=4','--test-reporter=spec',...files],{
-    env:{...process.env,...area?.env,...toolEnv,Path:'',PATH:'',BANDI_TEST_GIT:git,BANDI_TEST_NODE:process.execPath,ELECTRON_RUN_AS_NODE:'1'},
+    env:{...base,...area?.env,...toolEnv,Path:'',PATH:'',BANDI_TEST_GIT:git,BANDI_TEST_NODE:process.execPath,ELECTRON_RUN_AS_NODE:'1'},
     stdio:report?'pipe':'inherit',encoding:'utf8'
   })
   process.exitCode=result.status??1

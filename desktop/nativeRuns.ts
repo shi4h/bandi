@@ -10,6 +10,7 @@ import {ProviderInstances} from './providers/registry'
 import {projectTurn,type AgentRun} from './providers/projectAgent'
 import {checkSource} from './queueSource'
 import {assertNativeDeliverySource} from './nativeDeliverySource'
+import {filteredReason} from './nativeDeliveryVerdict'
 import {atomic,fingerprint,itemOf,type Item} from './queueRecords'
 import {sealNativeLog} from './nativeQueueRecovery'
 import type {NativeQueueRun,NativeQueueResult} from './nativeQueue'
@@ -87,13 +88,22 @@ export class NativeRuns {
         item.source.taskId!==item.taskId||item.source.step!==item.step)throw Error('SCOPE_DENIED')
       checkSource(this.db,item.source,false)
       // 本步可能收到了原版退回意见。原交付任职失权后，也不能借运行详情或迟到审批取出这份文字。
-      assertNativeDeliverySource(this.db,item.source)
+      const edition=assertNativeDeliverySource(this.db,item.source)
       const live=this.active.get(item.id)
       let notice:string|undefined
       // 每次回答都要再次核对原件和实际尝试。迟到的答案只告知拒收，不会转交给下一步。
       if(cmd.op==='answer')notice=live?.decision.answer(cmd)?'已记录本次决定，等待实际回报。':'原核对已失效或已处理，未重复操作。'
       const pending=live?.decision.check()
-      return {requestId,notice,runs:runHistory(this.db,item.id,live?.log.data),pending}
+      const runs=runHistory(this.db,item.id,live?.log.data)
+      if(edition?.review&&!edition.decidedAt){
+        // 已过滤的旧记录可能仍含过期的重试指引。只改对应尝试的展示，不动封存回执。
+        const attempts=new Map([edition.review,...edition.previousReviews??[]].map(review=>[review.attemptId,review]))
+        for(const trace of runs){
+          const review=attempts.get(trace.attemptId)
+          if(review)trace.detail=filteredReason(review)??trace.detail
+        }
+      }
+      return {requestId,notice,runs,pending}
     }catch{return {requestId,error:'任务、来源或任职已变化，请回原项目查看最新分工。'}}
   }
 

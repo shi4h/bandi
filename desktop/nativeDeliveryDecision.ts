@@ -3,7 +3,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import type {DeliveryDecision,DeliveryTarget,DeliveryView,NativeDeliveryCommand} from '../shared/nativeDelivery'
 import {deliveryRoot} from './nativeDeliveryIntent'
 import {deliveryPlan,visibleDeliveries} from './nativeDeliveryAccess'
-import {reviewPassed} from './nativeDeliveryVerdict'
+import {blockedReview,reviewPassed} from './nativeDeliveryVerdict'
 import {latestDelivery,saveDelivery,type Edition} from './nativeDeliveryRecords'
 import {safeText} from './nativeReviewEvidence'
 import {collectDelivery,deliveryResults,type Results} from './nativeDeliveryParts'
@@ -35,7 +35,7 @@ function proved(edition:Edition,results:Results) {
   // 不能凭客户端返回了任意一条答复就认定审核通过，必须是原收件人、原尝试、原文和本人批准的材料。
   if(!edition.reviewRequired)return true
   const review=view.review
-  return !!review?.finishedAt&&!!review.materials&&review.decision==='approved'&&
+  return !!review?.finishedAt&&!!review.materials&&review.decision==='approved'&&!review.filtered&&!review.failure&&
     reviewPassed(review.text)&&results.parts.some(row=>
       row.step===edition.reviewer&&row.attemptId===review.attemptId&&row.answer===review.text)
 }
@@ -74,7 +74,16 @@ export function deliverySnapshot(db:DatabaseSync,target:DeliveryTarget,session:s
         editions[editions.length-1]=edition.view
         changed=true
       }
-    } else if(canUndo(db,edition))available.push('prepareUndo')
+    } else {
+      if(canUndo(db,edition))available.push('prepareUndo')
+      // 旧版可能在过滤后补核甚至提交。仅更正未决版的展示和操作，原封存及已作出的决定保持原样。
+      reason=blockedReview(edition.view)
+      if(reason){
+        const current=editions.at(-1)!
+        current.reason=reason
+        if(stage!=='rejected')current.stage='unknown'
+      }
+    }
   }
   // 只有任务完整完成后才能整理或提交。缺少回执保持可回看原片段，不允许从已有的单步总结推断其余步骤。
   if(!reason&&(!edition||stage==='ready'||stage==='pending')) {

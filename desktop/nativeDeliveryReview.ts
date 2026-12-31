@@ -6,19 +6,20 @@ import {deliveryAttempt,deliveryPreview,deliveryTarget,type DeliveryRun} from '.
 import {deliveryCurrent} from './nativeDeliverySource'
 import {latestDelivery,saveDelivery,type Edition} from './nativeDeliveryRecords'
 import {liveApproval} from './nativeDeliveryWrite'
-import {reviewPassed} from './nativeDeliveryVerdict'
+import {blockedReview,filteredVerdict,privateFailure,reviewPassed} from './nativeDeliveryVerdict'
 
 const now=()=>new Date().toISOString()
+const retryHint='请在原队列核对失败记录。重试须重新授权，可能再次计费。'
 
 /** 原许可只对当次请求有效。开始新决定前收好旧记录，同版补复核不覆盖第一次交接的失败依据。 */
 function keepPriorReview(view:Edition['view']) {
   const prior=view.review
   if(!prior)return
-  if(prior.text)throw Error('REVISION_CONFLICT')
+  if(prior.text||blockedReview(view))throw Error('REVISION_CONFLICT')
   // 日志按尝试保留已核对材料。只复制必要字段，避免重复进入下一次交接提示或被当作本次结论。
-  const {attemptId,reviewer,decision,at,finishedAt}=prior
+  const {attemptId,reviewer,decision,at,finishedAt,filtered}=prior
   const failure=prior.failure??view.reason??'上次未取得可签收的复核结论。'
-  view.previousReviews=[...view.previousReviews??[],{attemptId,reviewer,decision,at,finishedAt,failure}]
+  view.previousReviews=[...view.previousReviews??[],{attemptId,reviewer,decision,at,finishedAt,failure,filtered}]
 }
 
 /** 回报缺失时区分客户端明确给出的停止原因和班底未能核准的结果，绝不把原生错误文本或部分正文转成交付。 */
@@ -28,7 +29,7 @@ function explainFailure(terminal:string,error:unknown) {
   if(terminal==='refusal')return '独立复核客户端拒绝完成本次请求。'
   if(terminal==='cancelled'||terminal==='interrupted')return '独立复核已中断，未取得完整结论。'
   // 出现路径或凭据时仅报告类别；不能为保留回执而把敏感原文写入任务或交付页。
-  if(error instanceof Error&&error.message==='REVIEW_PRIVATE')return '独立复核答复含疑似路径或敏感字段，未签收正文。'
+  if(error instanceof Error&&error.message==='REVIEW_PRIVATE')return privateFailure
   return terminal==='end_turn'?'独立复核回合已结束，正文或同版材料未能核实。':'独立复核未返回可签收的完整结果。'
 }
 
@@ -83,7 +84,11 @@ export async function reviewDelivery(db:DatabaseSync,input:DeliveryRun,send=askC
     // 达到输出上限也可能已有首段 [PASS]，只有同号自然结束才允许核对完整答复。
     if(terminal!=='end_turn')throw Error('INCOMPLETE_REVIEW')
     if(!view.review||!deliveryCurrent(root,edition))throw Error('SOURCE_CHANGED')
-    safeText(answer)
+    // 同号自然结束且原件核实后才分类。过滤失败时不把原文写入交付或运行日志。
+    try {safeText(answer)} catch(error) {
+      if(error instanceof Error&&error.message==='REVIEW_PRIVATE')view.review.filtered=filteredVerdict(answer)
+      throw error
+    }
     view.review.text=answer
     view.review.finishedAt=now()
     // 需要严格的独立结论和非空依据。拒绝或材料不足也保留原回执，不能把客户端正常退出当成复核通过。
@@ -106,7 +111,7 @@ export async function reviewDelivery(db:DatabaseSync,input:DeliveryRun,send=askC
     }
     // 丢失终态只保留待核实，原件漂移必须回原分工。可补核时也要求重新确认额度、发送和交接。
     view.reason=unknown?'复核结果待核实，不会重新投递。':view.stage==='stale'?'复核原件已变化，请重新确认分工。':
-      sent?failure+'请在原队列核对失败记录。重试须重新授权，可能再次计费。':
+      sent?blockedReview(view)??failure+retryHint:
       '未能核实复核交接条件，未投递。请检查原件和登录状态，重新核对。'
     saveDelivery(db,edition,seal)
     throw Error(unknown?'OUTCOME_UNKNOWN':view.reason)

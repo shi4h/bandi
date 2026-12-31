@@ -77,7 +77,7 @@ function Changes({row}:{row:DeliveryEdition}) {
       {review?<>
         <p>{review.decision==='approved'?'已许可交接':review.decision==='expired'?'交接许可失效':'拒绝交接'} · <ReviewTime at={review.at}/></p>
         {review.materials&&<details><summary>交接材料全文</summary><pre>{review.materials}</pre></details>}
-        {review.text?<pre>{review.text}</pre>:<p className="warm">没有本次复核结论。</p>}
+        {review.text?<pre>{review.text}</pre>:!review.failure&&<p className="warm">没有本次复核结论。</p>}
       </>:<p className="warm">{row.reviewRequired?'尚未完成本次独立复核。':'本版分工未安排独立复核。'}</p>}
     </section>
   </>

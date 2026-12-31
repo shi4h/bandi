@@ -9,6 +9,7 @@ import {directory,scanDirectory} from './projectIndex'
 import {latestDelivery,type Edition} from './nativeDeliveryRecords'
 import {assertVisibleDelivery,deliveryPlan,outstandingIssues} from './nativeDeliveryAccess'
 import {safeText} from './nativeReviewEvidence'
+import {blockedReview} from './nativeDeliveryVerdict'
 
 /** 旧入口从不补建新表，也不能凭一张同名任务卡取得真实回执。读投影不会启动 Git 或访问磁盘。 */
 function enabled(db:DatabaseSync) {
@@ -29,6 +30,7 @@ export function assertNativeDeliverySource(db:DatabaseSync,source:QueueSource) {
   }
   if(edition.target.version!==source.version)throw Error('SCOPE_DENIED')
   if(edition.developer===source.step||edition.reviewer===source.step)assertVisibleDelivery(db,edition)
+  if(edition.reviewer===source.step)return edition.view
 }
 
 /** 只给用户重新拟定原任务分工时回看本版退回要求。调用方仍须核对项目访问权，禁止把历史意见自动加入其他任务。 */
@@ -50,7 +52,7 @@ export function nativeDeliveryStatus(db:DatabaseSync,scopeId:string,taskId:strin
     const saved=latestDelivery(db,scopeId,taskId)?.edition
     if(!saved||saved.target.version!==version)return
     const {stage}=saved.view
-    if(stage==='ready'||stage==='pending')return 'pending' as const
+    if(stage==='ready'||stage==='pending')return blockedReview(saved.view)?'stale' as const:'pending' as const
     if(stage==='returned'||stage==='accepted'||stage==='stale')return stage
     if(stage==='undone'||stage==='unknown')return 'stale' as const
   } catch {return 'stale' as const}
@@ -102,6 +104,7 @@ export function deliveryCurrent(root:Candidate,edition:Edition) {
 /** 允许原尝试继续，或用户在原队列明确发起一次新核对。核对失败和明确否决的语义不同，不能重投刷过否决。 */
 export function checkPriorReview(db:DatabaseSync,edition:Edition) {
   const {target,reviewer,view:{review}}=edition
+  if(review?.text||blockedReview(edition.view))throw Error('REVISION_CONFLICT')
   if(!review)return
   const row=db.prepare(`SELECT a.state,a.endedAt,a.startedAt,n.submitted_at,n.state AS logged,q.attemptId,
       n.started_at,n.ended_at,n.answer,n.engine,c.state AS meter
@@ -115,11 +118,22 @@ export function checkPriorReview(db:DatabaseSync,edition:Edition) {
     (row.state==='claimed'||row.state==='running'))return
   // 0.2.0 的只读复核若有明确失败终态却未签收正文，旧逻辑永远要求从开发重来。
   // 必须同时有原尝试、投递、受理、终态和结清额度。任何已签收结论（包括否决）均不可通过本路径重审。
-  if(edition.view.stage==='rejected'&&review.decision==='approved'&&review.materials&&!review.text&&
+  if(edition.view.stage==='rejected'&&review.decision==='approved'&&review.materials&&
     row?.state==='failed'&&row.logged==='failed'&&row.engine==='Antigravity'&&row.meter==='ended'&&row.answer===''&&
     row.submitted_at&&row.started_at&&row.startedAt&&row.ended_at&&row.endedAt)return
   if(row?.state!=='notStarted'||row.logged!=='notStarted'||!row.endedAt||row.startedAt||row.submitted_at)
     throw Error('OUTCOME_UNKNOWN')
+}
+
+/** 队列按钮与提交前重查只读同一份复核封存。普通步骤、追问、未进入交接的尝试沿用队列规则。 */
+export function canRetryReview(db:DatabaseSync,source:QueueSource) {
+  if(!source.taskId||source.follow||source.engine!=='Antigravity'||!source.paths.length)return true
+  try {
+    if(!enabled(db))return true
+    const edition=latestDelivery(db,source.scope,source.taskId)?.edition
+    if(edition?.target.version===source.version&&edition.reviewer===source.step)checkPriorReview(db,edition)
+    return true
+  } catch {return false}
 }
 
 /** 追加来源验证只对原开发步骤及其同版直接下游有效。调用方仍须先按普通队列核实任职、目录授权及原版快照。 */

@@ -44,7 +44,8 @@ function peer(engine:Engine,cwd:string,start:Start,options:Options){
     }
     if(method==='initialize'&&start==='reject')return send({id,error:{code:-1}})
     if(method==='initialize'){
-      const reply=()=>result(codex?{userAgent:'oncue/1.0'}:{agentInfo:{name:'Antigravity ACP Server',version:'1.0'}})
+      const reply=()=>result(codex?{userAgent:'oncue/1.0'}:{protocolVersion:1,agentCapabilities:{},
+        agentInfo:{name:'Antigravity ACP Server',version:'1.0'}})
       if(options.holdInitialize)return options.holdInitialize(reply)
       reply()
     }
@@ -74,9 +75,9 @@ function peer(engine:Engine,cwd:string,start:Start,options:Options){
   return {engine,child,prompts,stops,send,update,text,end,observer}
 }
 
-export function fixture(t:TestContext,start:Start='auto',settings:Options={}){
-  const root=mkdtempSync(join(tmpdir(),'bandi-turn-'))
-  const {db}=open(root),peers:ReturnType<typeof peer>[]=[]
+/** T09 在现有合成库完成写入及测试后接入同一管道，仅允许两种虚构客户端。 */
+export function attachTurns(t:TestContext,db:DatabaseSync,root:string,start:Start='auto',settings:Options={}){
+  const peers:ReturnType<typeof peer>[]=[]
   const file=(engine:string)=>join(root,engine+'.exe')
   t.mock.method(cp,'spawn',(path:string,_args:string[],options:cp.SpawnOptions)=>{
     const engine=path===file('Codex')?'Codex':'Antigravity'
@@ -100,7 +101,6 @@ export function fixture(t:TestContext,start:Start='auto',settings:Options={}){
   const notify=()=>{}
   const runs=new NativeRuns(db,{tools:{workspace} as MacCli,delivery:new NativeDelivery(db,notify),notify})
   const queue=enableNativeQueue(db,{bind:item=>runs.bind(item),preview:item=>runs.preview(item),run:ctx=>runs.run(ctx),notify})
-  const {send,group,prepare}=controls(db)
   async function close(){
     if(!db.isOpen)return
     for(const port of peers)port.child.stdout.end()
@@ -108,6 +108,13 @@ export function fixture(t:TestContext,start:Start='auto',settings:Options={}){
     runs.close()
     db.close()
   }
+  return {runs,peers,close,...controls(db)}
+}
+
+export function fixture(t:TestContext,start:Start='auto',settings:Options={}){
+  const root=mkdtempSync(join(tmpdir(),'bandi-turn-'))
+  const {db}=open(root)
+  const {send,group,prepare,peers,close}=attachTurns(t,db,root,start,settings)
   t.after(async()=>{
     try{await close()}finally{
       t.mock.restoreAll()

@@ -5,6 +5,7 @@ import {meterBlock,meterView} from './queueMeter'
 import {descendants} from './queueImpact'
 import {isApprovalStore,isNativeWorkStore,isReviewStore} from './records'
 import {nativeQueuePorts} from './nativeQueueBridge'
+import {canRetryReview} from './nativeDeliverySource'
 import {binding} from './reviewRecords'
 import {readingPorts} from './queueReadingBridge'
 
@@ -166,8 +167,7 @@ export function options(db:DatabaseSync,item:Item) {
   if (!released&&(state==='paused'||state==='queued')) actions.push('withdraw')
   if (!locked&&state==='queued') actions.push('pause')
   if (['paused','failed','stopped'].includes(state)&&!locked&&!item.approvalId&&!before(db,item)&&!needsParent(db,item)) {
-    if (state==='paused') actions.push('resume')
-    if (state==='failed'||state==='stopped') actions.push('retry')
+    if (!native||canRetryReview(db,item.source)) actions.push(state==='paused'?'resume':'retry')
   }
   return {actions,signals,canFollow:!!step&&!locked&&state==='running'}
 }
@@ -191,6 +191,8 @@ export function describe(db:DatabaseSync,item:Item,reading?:QueueReading) {
   if (item.state!=='queued') return {status:labels[item.state],reason:item.reason}
   // 本步仍须本人确认时，不消耗名额、目录或调用次数。不能把能核对的待派发步骤误标成已经排队。
   if (isNativeWorkStore(db)&&!item.armed){
+    // 升级前可能已点过重试。旧排队行仍有原尝试号，不能继续提示用户核对投递。
+    if(item.attemptId&&!canRetryReview(db,item.source))return {status:'待核实',reason:'本版不能补核，请查看原交付记录。'}
     const waiting=stepBarrier(db,item,reading)
     if(waiting)return {status:waits[waiting][0],reason:waits[waiting][1]}
     // 初次确认允许一并明确新增额度。额度已耗尽时必须先单独追加，不能仍提示可直接投递。

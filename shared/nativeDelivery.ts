@@ -34,6 +34,7 @@ export type DeliveryTest={
 export type DeliveryReview={
   attemptId:string;reviewer:string;decision:'approved'|'refused'|'expired';at:string
   text?:string;finishedAt?:string;materials?:string;failure?:string
+  filtered?:'denied'|'other'
 }
 export type DeliveryEdition={
   id:string;version:number;number:number;stage:DeliveryStage;owner:string;writer:string;createdAt:string
