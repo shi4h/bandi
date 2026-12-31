@@ -336,6 +336,30 @@ async function codexTurn(run:AgentRun) {
   }
 }
 
+/** 原始命令与目录必须逐字段一致。undefined 表示普通工具，null 表示无法核实的执行申请。 */
+function acpCommand(call:Payload,engine:Client['engine'],root:string) {
+  const raw=record.safeParse(call.rawInput).data
+  const args=record.safeParse(call.args).data
+  const values=(keys:string[])=>[raw,args,call].flatMap(source=>
+    source?keys.filter(key=>Object.hasOwn(source,key)).map(key=>source[key]):[])
+  const commands=values(['command','CommandLine','commandLine'])
+  if(call.kind!=='execute'&&!commands.length) {
+    const hasInput=raw&&Object.keys(raw).some(key=>key!=='toolSummary'&&key!=='WaitMsBeforeAsync')
+    const hasLocations=Array.isArray(call.locations)&&call.locations.length>0
+    if(engine==='Antigravity'&&(!call.kind||call.kind==='other')&&!hasInput&&!hasLocations)return null
+    return undefined
+  }
+  if(!raw||call.args!==undefined&&!args)return null
+  // Antigravity 1.6.7 同时发送 args 和 rawInput。标题和 toolSummary 不能补齐缺失的命令。
+  const paired=engine==='Antigravity'&&raw.CommandLine===args?.CommandLine
+  const command=raw.command??(paired?raw.CommandLine:undefined)
+  if(typeof command!=='string'||!command.trim()||commands.some(value=>value!==command))return null
+  const dirs=values(['cwd','directory','Cwd','Directory','WorkingDirectory','workingDirectory'])
+  const cwd=dirs.length?dirs[0]:root
+  if(typeof cwd!=='string'||!cwd.trim()||dirs.some(value=>value!==cwd))return null
+  return {command,cwd}
+}
+
 /** 在 run（AgentRun，项目任务）中使用 Gemini 或 Antigravity 原生 ACP。返回 Promise<void>。
  * 客户端自带文件与终端工具，宿主只接受逐次权限请求，禁止将允许一次扩大为永久授权。 */
 async function acpTurn(run:AgentRun) {
@@ -347,23 +371,21 @@ async function acpTurn(run:AgentRun) {
   async function permission(p:Payload) {
     const options=z.array(z.object({kind:key,optionId:key,name:z.string()})).parse(p.options)
     // 返回值只有 optionId，重复编号无法保证客户端选择的是单次许可。
-    if(new Set(options.map(option=>option.optionId)).size!==options.length||options.filter(o=>o.kind==='allow_once').length>1) {
+    if(new Set(options.map(option=>option.optionId)).size!==options.length||
+      options.filter(o=>o.kind==='allow_once').length>1||options.filter(o=>o.kind==='reject_once').length>1) {
       denied=true
       return {outcome:{outcome:'cancelled'}}
     }
     const allow=options.find(o=>o.kind==='allow_once')
     const call=record.parse(p.toolCall)
     if(!read&&allow&&run.valid()) {
-      const input=record.safeParse(call.rawInput).data
-      const command=input?.command
-      const note=typeof command==='string'?commandScopeNote(command):''
-      const detail=[command,note,call.title,JSON.stringify(call.rawInput??call.locations??{})].filter(Boolean).join('\n')
-      const execution=call.kind==='execute'||command!==undefined
-      const cwd=input?.cwd??input?.directory??run.cwd
-      const version=()=>typeof command==='string'&&command.trim()&&typeof cwd==='string'?commandVersion(command,run.cwd,cwd):undefined
+      const execution=acpCommand(call,run.client.engine,run.cwd)
+      const note=execution?commandScopeNote(execution.command):''
+      const detail=[execution?.command,note,execution?.cwd,call.title,JSON.stringify(call.rawInput??call.locations??{})].filter(Boolean).join('\n')
+      const version=()=>execution?commandVersion(execution.command,run.cwd,execution.cwd):undefined
       const before=version()
       const check=before?{current:()=>listening&&version()===before}:undefined
-      if(detail.length<=50000&&(!execution||check)&&
+      if(detail.length<=50000&&(execution===undefined||check)&&
         await run.ask({title:'允许本次操作？',detail,options:['拒绝','允许一次']},undefined,check)==='允许一次'&&
         listening&&run.valid()&&(!check||check.current()))
         return {outcome:{outcome:'selected',optionId:allow.optionId}}

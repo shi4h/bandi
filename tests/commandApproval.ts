@@ -488,8 +488,12 @@ test('Codex 后到的开始通知不能把命令审批切换到未核准回合',
   assert.deepEqual(decisions,['decline'])
 })
 
-for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯一单次选项，入口变动、歧义和只读均不放行',async t=>{
-  const cwd=workspace(t),decisions:string[]=[]
+const onceOptions=[{kind:'allow_once',optionId:'once',name:'允许一次'},{kind:'reject_once',optionId:'deny',name:'拒绝'}]
+
+/** 仅回放 ACP 申请，记录客户端收到的决定，不启动工具。 */
+function acp(t:TestContext,engine:'Gemini'|'Antigravity',request:(index:number)=>{toolCall:object;options:typeof onceOptions}) {
+  const version=engine==='Antigravity'?'1.6.7':'1'
+  const decisions:string[]=[]
   const probe=t.mock.method(cp,'spawn',()=>{
     const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()})
     child.stdin.once('close',()=>child.emit('close'))
@@ -497,13 +501,10 @@ for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯
     function send(frame:object) {child.stdout.write(JSON.stringify({jsonrpc:'2.0',...frame})+'\n')}
     child.stdin.on('data',line=>{
       const {method,id,result}=JSON.parse(line.toString())
-      if(method==='initialize')return send({id,result:{protocolVersion:1,agentInfo:{version:'1',name:engine==='Gemini'?'gemini-cli':'Antigravity ACP Server'}}})
+      if(method==='initialize')return send({id,result:{protocolVersion:1,agentInfo:{version,name:engine==='Gemini'?'gemini-cli':'Antigravity ACP Server'}}})
       if(method==='session/new')return send({id,result:{sessionId,modes:{currentModeId:'plan'}}})
       if(method==='session/prompt') {
-        const options=[{kind:'allow_once',optionId:'once',name:'允许一次'},{kind:'reject_once',optionId:'deny',name:'拒绝'},
-          {kind:'allow_always',optionId:decisions.length===2?'once':'always',name:'总是允许'}]
-        const rawInput=decisions.length===4?{cwd}:{command:'npm test',cwd}
-        const toolCall={toolCallId:'op',kind:'execute',title:'测试',rawInput}
+        const {toolCall,options}=request(decisions.length)
         send({id:'request',method:'session/request_permission',params:{sessionId,toolCall,options}})
         child.stdin.once('data',()=>{
           send({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'收到'}}}})
@@ -518,6 +519,21 @@ for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯
   })
   syncBuiltinESMExports()
   t.after(()=>{probe.mock.restore();syncBuiltinESMExports()})
+  async function approve(run:AgentRun) {
+    run.client.engine=engine
+    run.client.version=version
+    await projectTurn(run)
+  }
+  return {decisions,approve}
+}
+
+for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯一单次选项，入口变动、歧义和只读均不放行',async t=>{
+  const cwd=workspace(t)
+  const {decisions,approve}=acp(t,engine,index=>{
+    const options=[...onceOptions,{kind:'allow_always',optionId:index===2?'once':'always',name:'总是允许'}]
+    const rawInput=index===4?{cwd}:{command:'npm test',cwd}
+    return {options,toolCall:{toolCallId:'op',kind:'execute',title:'测试',rawInput}}
+  })
   let asks=0
   for(const permission of ['ask','ask','ask','read','ask'] as const) {
     const run=runAt(cwd,async(prompt,_files,check)=>{
@@ -527,9 +543,121 @@ for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯
       return '允许一次'
     })
     run.permission=permission
-    run.client.engine=engine
-    await projectTurn(run)
+    await approve(run)
   }
   assert.deepEqual(decisions,['deny','once','cancelled','deny','deny'])
   assert.equal(asks,2)
+})
+
+const agyInput={CommandLine:'node check.mjs',WaitMsBeforeAsync:500,toolSummary:'检查脚本'}
+const agyTool={toolCallId:'op',kind:'execute',title:'测试',args:agyInput,rawInput:agyInput}
+
+test('Antigravity 1.6.7 两处 CommandLine 一致时逐次审批，等待期间脚本变化使原许可失效',async t=>{
+  const cwd=workspace(t),script=join(cwd,'check.mjs')
+  writeFileSync(script,'// version A')
+  const {decisions,approve}=acp(t,'Antigravity',()=>({options:onceOptions,toolCall:agyTool}))
+  let asks=0
+  for(const permission of ['ask','ask','ask','read'] as const) {
+    const run=runAt(cwd,async(prompt,_files,check)=>{
+      assert.match(prompt.detail,/^node check\.mjs\n.*静态依赖.*锁文件.*运行时/)
+      assert.deepEqual(prompt.options,['拒绝','允许一次'])
+      assert.ok(check?.current())
+      if(++asks===1)writeFileSync(script,'// version B')
+      return asks===3?'拒绝':'允许一次'
+    })
+    run.permission=permission
+    await approve(run)
+  }
+  assert.equal(asks,3)
+  assert.deepEqual(decisions,['deny','once','deny','deny'])
+})
+
+test('Antigravity 1.6.7 仅标题、命令冲突、非字符串或无效目录均不询问',async t=>{
+  const cwd=workspace(t)
+  writeFileSync(join(cwd,'check.mjs'),'// local')
+  const legacy={command:'npm test',cwd}
+  const requests=[
+    {title:'node check.mjs',args:undefined,rawInput:undefined},
+    {args:undefined}, {rawInput:undefined},
+    {args:{CommandLine:'npm test'}}, {args:{CommandLine:['node check.mjs']}},
+    {rawInput:{...agyInput,command:'npm test'}}, {args:{...agyInput,command:null}},
+    {rawInput:{...agyInput,CommandLine:12,command:'npm test'}},
+    {args:{command:'node check.mjs'},rawInput:legacy},
+    {args:{...agyInput,cwd:'..'}}, {args:{...agyInput,directory:'missing'}},
+    {args:{...agyInput,cwd:null}}, {rawInput:{...agyInput,directory:false}},
+    {args:{...agyInput,directory:'scripts'},rawInput:{...agyInput,cwd}},
+    {args:{},rawInput:{...legacy,directory:'scripts'}},
+    {args:{...agyInput,cwd:'scripts'},rawInput:{...agyInput,cwd}},
+    {args:{...agyInput,directory:['scripts']},rawInput:{...agyInput,cwd}},
+    {args:{...agyInput,Cwd:'..'}}, {rawInput:{...agyInput,WorkingDirectory:'..'}},
+    {args:{...agyInput,cwd:'missing'},rawInput:{...agyInput,directory:'missing'}},
+    {args:{...agyInput,cwd:''}}, {rawInput:{...agyInput,cwd:null}},
+    {args:{...agyInput,directory:'check.mjs'}},
+    {args:{...agyInput,directory:join(cwd,'..')}},
+    {command:'npm test'}, {cwd:'..'},
+    {kind:'other',args:{CommandLine:42}},
+    {kind:'execute',args:{CommandLine:'node missing.mjs'},rawInput:{CommandLine:'node missing.mjs'}}
+  ]
+  const {decisions,approve}=acp(t,'Antigravity',index=>({options:onceOptions,toolCall:{...agyTool,...requests[index]}}))
+  const asked:number[]=[]
+  for(const [index] of requests.entries()) {
+    await approve(runAt(cwd,async()=>{asked.push(index);return '允许一次'}))
+  }
+  assert.deepEqual(asked,[])
+  assert.deepEqual(decisions,requests.map(()=>'deny'))
+})
+
+test('Antigravity 1.6.7 歧义许可、无单次许可和仅标题不触发审批',async t=>{
+  const cwd=workspace(t)
+  writeFileSync(join(cwd,'check.mjs'),'// local')
+  const [allow,reject]=onceOptions
+  const requests=[
+    {toolCall:agyTool,options:[allow,reject,{...allow,optionId:'second'}]},
+    {toolCall:agyTool,options:[allow,reject,{...reject,optionId:'second'}]},
+    {toolCall:agyTool,options:[allow,reject,{...allow,kind:'allow_always'}]},
+    {toolCall:agyTool,options:[{...allow,kind:'allow_always'},reject]},
+    {toolCall:{toolCallId:'op',title:'node check.mjs'},options:onceOptions},
+    {toolCall:{toolCallId:'op',kind:'other',title:'node check.mjs',locations:[]},options:onceOptions}
+  ]
+  const {decisions,approve}=acp(t,'Antigravity',index=>requests[index])
+  let asks=0
+  for(let i=0;i<requests.length;i++) {
+    await approve(runAt(cwd,async()=>{asks++;return '允许一次'}))
+  }
+  assert.equal(asks,0)
+  assert.deepEqual(decisions,['cancelled','cancelled','cancelled','deny','deny','deny'])
+})
+
+test('ACP 仅 Antigravity 识别双份 CommandLine，普通工具保留单次审批',async t=>{
+  const cwd=workspace(t)
+  writeFileSync(join(cwd,'check.mjs'),'// local')
+  const requests=[agyTool,{toolCallId:'op',kind:'edit',title:'修改',rawInput:{path:'check.mjs'}}]
+  const {decisions,approve}=acp(t,'Gemini',index=>({toolCall:requests[index],options:onceOptions}))
+  let asks=0
+  for(let i=0;i<requests.length;i++) {
+    await approve(runAt(cwd,async(_prompt,_files,check)=>{
+      assert.equal(check,undefined)
+      asks++
+      return '允许一次'
+    }))
+  }
+  assert.equal(asks,1)
+  assert.deepEqual(decisions,['deny','once'])
+})
+
+test('Antigravity 1.6.7 多处相同目录只核对该目录的入口，普通工具保留单次审批',async t=>{
+  const cwd=workspace(t),directory=join(cwd,'scripts')
+  writeFileSync(join(directory,'check.mjs'),'// local')
+  const requests=[{...agyTool,args:{...agyInput,directory},rawInput:{...agyInput,cwd:directory,command:'node check.mjs'}},
+    {toolCallId:'op',kind:'other',title:'查看',rawInput:{path:'check.mjs'}}]
+  const {decisions,approve}=acp(t,'Antigravity',index=>({toolCall:requests[index],options:onceOptions}))
+  const checks:boolean[]=[]
+  for(let i=0;i<requests.length;i++) {
+    await approve(runAt(cwd,async(_prompt,_files,check)=>{
+      checks.push(!!check?.current())
+      return '允许一次'
+    }))
+  }
+  assert.deepEqual(checks,[true,false])
+  assert.deepEqual(decisions,['once','once'])
 })
