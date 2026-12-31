@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
-import {mkdirSync,mkdtempSync,readdirSync,rmSync,writeFileSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,readdirSync,renameSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {DatabaseSync} from 'node:sqlite'
 import {join} from 'node:path'
@@ -282,16 +282,194 @@ test('用户撤销优先于客户端预检，重启不恢复已撤销的交付�
   assert.equal(row(plan.id).proposal?.status,'pending')
 })
 
+test('A01 总管默认只收本轮原话，项目进度留在本地，模型猜测编号不能派发',async t=>{
+  const {submit,row,send,idle,calls}=fixture(t,async run=>{
+    if(run.manager)return run.text('```oncue\n{"tasks":[{"project":1,"request":"核对入口"}]}\n```')
+    run.text('本地私有回报')
+  })
+  await submit('新任务：私有任务标题',{plan:undefined,infer:false,permission:'read'})
+  await idle()
+  const local=send({kind:'list',summary:true}).view!.summary!
+  assert.match(JSON.stringify(local),/私有任务标题/)
+  assert.match(JSON.stringify(local),/本地私有回报/)
+  const result=await submit('总管，汇报进度',{project:'manager'})
+  assert.ok(result.accepted,result.error)
+  await idle()
+  const call=calls.at(-1)!
+  assert.match(call.prompt,/总管，汇报进度/)
+  assert.doesNotMatch(call.prompt,/ayt|bandi|私有任务标题|本地私有回报/)
+  assert.equal(row(result.target).assignments,undefined)
+})
+
+test('A01 总管仅按本轮勾选顺序汇报，未选项目和越界分工均排除',async t=>{
+  const {submit,idle,calls,project,other,row,send}=fixture(t,async run=>{
+    if(run.manager)return run.text('```oncue\n{"tasks":[{"project":2,"request":"核对入口"}]}\n```')
+    run.text(run.cwd.endsWith('ayt')?'甲的结果':'乙的结果')
+  })
+  for(const [id,title] of [[project,'甲的标题'],[other,'乙的标题']]) {
+    await submit(title,{project:id,plan:undefined,infer:false,permission:'read'})
+    await idle()
+  }
+  const result=await submit('汇报进度',{project:'manager',managerScope:{projects:[{project,revision:0}],results:true}})
+  assert.ok(result.accepted,result.error)
+  await idle()
+  const prompt=calls.at(-1)!.prompt
+  assert.match(prompt,/ayt.*甲的标题.*甲的结果/)
+  assert.doesNotMatch(prompt,/bandi|乙的标题|乙的结果/)
+  const trace=send({kind:'trace',job:result.target!}).traces![0]
+  assert.doesNotMatch(trace.prompt,/甲的标题|甲的结果/)
+  assert.equal(row(result.target).assignments,undefined)
+})
+
+test('A01 同一总管的授权回合与普通续聊互相隔离，重开后只续接普通对话',async t=>{
+  const {submit,calls,idle,project,other,restart,records}=fixture(t,async run=>{
+    run.sessionReady(run.session??'线程'+calls.length)
+    run.text('已答复')
+  })
+  const home=records.locate().chatId
+  records.db.prepare('INSERT INTO local_projects.sessions(project,slot,session) VALUES(?,?,?)')
+    .run(home,JSON.stringify(['manager','Codex','']),'旧跨项目线程')
+  for(const selected of [undefined,project,project,other,undefined]) {
+    const managerScope=selected?{projects:[{project:selected,revision:0}],results:false}:undefined
+    const result=await submit('总管，继续汇报',{project:'manager',managerScope})
+    assert.ok(result.accepted,result.error)
+    await idle()
+    if(selected===other)await restart()
+  }
+  assert.deepEqual(calls.map(call=>call.session),[undefined,undefined,undefined,undefined,'线程1'])
+  assert.equal(records.db.prepare('SELECT count(*) n FROM local_projects.sessions WHERE project=?').get(home)?.n,2)
+  assert.doesNotMatch(calls.at(-1)!.prompt,/ayt|bandi/)
+})
+
+test('A01 移除后重加同一目录，旧选择和未派发的卡片均失效',async t=>{
+  const {submit,row,send,calls,idle,records,dir,project}=fixture(t,async run=>{
+    run.text('```oncue\n{"tasks":[{"project":1,"request":"核对入口"}]}\n```')
+  })
+  const {scopeId,botId}=records.identity()
+  const managerScope={projects:[{project,revision:0}],results:false}
+  const result=await submit('总管，请分工',{project:'manager',managerScope})
+  await idle()
+  const assignment=row(result.target).assignments![0].id
+  records.projects!.remove({scopeId,chatId:project})
+  assert.ok((await submit('总管，汇报',{project:'manager',managerScope})).error)
+  assert.equal(records.projects!.add(scopeId,botId,join(dir,'ayt')),project)
+  assert.ok((await submit('总管，汇报',{project:'manager',managerScope})).error)
+  assert.ok(send({kind:'dispatch',job:result.target!,assignment}).error)
+  assert.equal(calls.length,1)
+})
+
+test('A01 执行项目不授权总管，归属判断和回落均只接收本条原话',async t=>{
+  const {submit,idle,calls,project}=fixture(t,async run=>{
+    if(run.manager)return run.text('{"target":-1}')
+    run.text('内部回报')
+  })
+  await submit('新任务：内部标题',{plan:undefined,infer:false,permission:'read'})
+  await idle()
+  const result=await submit('请看看下一步',{project,manual:true})
+  assert.ok(result.accepted,result.error)
+  await idle()
+  const manager=calls.filter(call=>call.manager)
+  assert.equal(manager.length,2)
+  for(const run of manager) {
+    assert.match(run.prompt,/请看看下一步/)
+    assert.doesNotMatch(run.prompt,/内部标题|内部回报|ayt|bandi/)
+  }
+  const before=calls.length
+  assert.ok((await submit('再看看',{project,managerScope:{projects:[{project,revision:0}],results:true}})).error)
+  assert.equal(calls.length,before)
+})
+
+test('A01 未勾选回报时排除结果，越界任务编号不能降级为新派发',async t=>{
+  const {submit,idle,calls,project,row}=fixture(t,async run=>{
+    if(run.manager)return run.text('```oncue\n{"tasks":[{"project":1,"task":2,"request":"继续检查"}]}\n```')
+    run.text('内部回报')
+  })
+  await submit('新任务：待核对标题',{plan:undefined,infer:false,permission:'read'})
+  await idle()
+  const result=await submit('总管，汇报进度',{project:'manager',managerScope:{projects:[{project,revision:0}],results:false}})
+  await idle()
+  assert.match(calls.at(-1)!.prompt,/待核对标题/)
+  assert.doesNotMatch(calls.at(-1)!.prompt,/内部回报|"question":|"result":|"lastResult":/)
+  assert.equal(row(result.target).assignments,undefined)
+})
+
+test('A01 总管授权中的临时线程拒绝追加，项目撤销后拒收迟到分工',async t=>{
+  let release=()=>{}
+  const hold=new Promise<void>(resolve=>{release=resolve})
+  let steered=false
+  const {submit,send,row,records,calls,project,idle}=fixture(t,async run=>{
+    run.steer=async()=>{steered=true}
+    await hold
+    run.text('```oncue\n{"tasks":[{"project":1,"request":"核对入口"}]}\n```')
+  })
+  const result=await submit('总管，请分工',{project:'manager',plan:undefined,managerScope:{projects:[{project,revision:0}],results:false}})
+  try {
+    assert.ok(result.accepted,result.error)
+    await t.waitFor(()=>assert.equal(calls.length,1))
+    assert.ok(calls[0].valid())
+    records.db.prepare('UPDATE chats SET body=?,revision=revision+1 WHERE id=?').run('补充一句',records.locate().chatId)
+    assert.ok(send({kind:'steer',job:result.target!}).error)
+    assert.equal(steered,false)
+    records.projects!.remove({scopeId:records.identity().scopeId,chatId:project})
+    assert.equal(calls[0].valid(),false)
+  } finally {release()}
+  await idle()
+  assert.equal(row(result.target).assignments,undefined)
+})
+
+test('A01 拒绝伪造和混入失效的项目，排除归属不匹配的旧任务上下文及回报',async t=>{
+  const {submit,idle,calls,project,other,records}=fixture(t,async run=>run.text('回报来自别的项目'))
+  const selected={project,revision:0}
+  for(const invalid of [randomUUID(),records.locate().chatId]) {
+    const result=await submit('总管，汇报',{project:'manager',infer:false,
+      managerScope:{projects:[selected,{project:invalid,revision:0}],results:true}})
+    assert.ok(result.error)
+  }
+  assert.equal(calls.length,0)
+  const task=await submit('新任务：查阅入口',{plan:undefined,infer:false,permission:'read'})
+  await idle()
+  records.db.prepare(`UPDATE local_projects.task_context SET project=?,body=json_set(body,'$.goal','无关目标') WHERE task=?`)
+    .run(other,task.target!)
+  records.db.prepare(`UPDATE local_projects.jobs SET body=json_set(body,'$.project',?) WHERE id=?`).run(other,task.target!)
+  const result=await submit('总管，汇报',{project:'manager',infer:false,managerScope:{projects:[selected],results:true}})
+  assert.ok(result.accepted,result.error)
+  await idle()
+  assert.doesNotMatch(calls.at(-1)!.prompt,/无关目标|回报来自别的项目/)
+})
+
+test('A01 目录被替换或旧卡缺少范围修订时禁止派发，范围校验失败保留草稿',async t=>{
+  const {submit,idle,row,calls,project,dir,records,send}=fixture(t,async run=>{
+    run.text('```oncue\n{"tasks":[{"project":1,"request":"核对入口"}]}\n```')
+  })
+  const managerScope={projects:[{project,revision:0}],results:false}
+  const result=await submit('总管，请分工',{project:'manager',managerScope,infer:false})
+  await idle()
+  const command={kind:'dispatch',job:result.target!,assignment:row(result.target).assignments![0].id} as const
+  const folder=join(dir,'ayt'),moved=join(dir,'旧目录')
+  renameSync(folder,moved)
+  mkdirSync(folder)
+  assert.ok(send(command).error)
+  assert.ok((await submit('总管，核对进度',{project:'manager',managerScope,infer:false})).error)
+  assert.equal(records.locate().draft.body,'总管，核对进度')
+  rmSync(folder,{recursive:true})
+  renameSync(moved,folder)
+  records.db.prepare(`UPDATE local_projects.jobs SET body=json_remove(body,'$.assignments[0].projectRevision') WHERE id=?`).run(command.job)
+  assert.ok(send(command).error)
+  assert.equal(calls.length,1)
+})
+
 test('跨项目总管分工来自同一条用户消息，分别确认后才允许在对应目录执行',async t=>{
   const {submit,row,send,idle,calls,project,other}=fixture(t,async run=>{
     if(run.manager)return run.text('分别检查两项工作。\n```oncue\n{"tasks":[{"project":1,"request":"新增登录页并推送"},{"project":2,"request":"新增验证码"}]}\n```')
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
     run.text('[PASS] 修改已核对')
   })
-  const result=await submit('请为 ayt 和 bandi 分别新增登录功能',{project:'manager'})
+  const result=await submit('请为 ayt 和 bandi 分别新增登录功能',{project:'manager',
+    managerScope:{projects:[{project,revision:0},{project:other,revision:0}],results:false}})
   await idle()
   const lead=row(result.target)
   assert.equal(lead.assignments?.length,2)
+  assert.deepEqual(lead.assignments?.map(item=>item.project),[project,other])
   const analyses=lead.assignments!.map(task=>send({kind:'dispatch',job:lead.id,assignment:task.id}))
   await idle()
   for(const receipt of analyses)assert.ok(receipt.accepted,receipt.error)
@@ -407,11 +585,11 @@ test('多项登录方案需选择具体任务，确认恢复时拒绝被替换�
 })
 
 test('跨项目分工保留用户只读上限，即使模型建议开发也只能咨询',async t=>{
-  const {submit,row,send,idle,calls}=fixture(t,async run=>{
+  const {submit,row,send,idle,calls,project}=fixture(t,async run=>{
     if(run.manager)return run.text('```oncue\n{"tasks":[{"project":1,"request":"开发登录并推送"}]}\n```')
     run.text('只读检查入口')
   })
-  const lead=await submit('分别新增登录',{project:'manager',permission:'read'})
+  const lead=await submit('分别新增登录',{project:'manager',permission:'read',managerScope:{projects:[{project,revision:0}],results:false}})
   await idle()
   const id=row(lead.target).assignments![0].id
   const result=send({kind:'dispatch',job:lead.target!,assignment:id})
