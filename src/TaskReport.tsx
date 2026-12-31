@@ -46,7 +46,7 @@ export function DeliveryFacts({job}:{job:Job}) {
 
 /** 将 job（方案执行或直接修复回合）汇总到主会话。file（相对路径回调）复用当前工作树预览。
  * retry（可选异步回调）仅在最新未结束任务中重新预检，resume（无参回调）聚焦原任务。返回回报卡。 */
-export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish}:{job:Job;file:(path:string)=>void;retry?:()=>Promise<boolean>;resume:()=>void;inspectDiff?:()=>void;commit?:()=>void;finish?:()=>Promise<void>|void}) {
+export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish,writeDenied}:{job:Job;file:(path:string)=>void;retry?:()=>Promise<boolean>;resume:()=>void;inspectDiff?:()=>void;commit?:()=>void;finish?:()=>Promise<void>|void;writeDenied?:boolean}) {
   const [busy,setBusy]=useState(false)
   const body=job.confirmedPlan?.body
   const check=job.verification
@@ -83,7 +83,7 @@ export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish}:{jo
       <details><summary>完整预检记录</summary><MessageBody text={job.output} file={file}/></details>
     </section>
   }
-  const passed=check?.verified&&check.checks.test==='pass'&&check.checks.review==='pass'
+  const passed=!writeDenied&&check?.verified&&check.checks.test==='pass'&&check.checks.review==='pass'
   const status=job.state==='ended'?passed?'验证通过 · 待验收':'执行结束 · 待核验':'执行未完成 · 需要核实'
   return <section className="detailCard taskReport" aria-label="任务回报">
     <div className="spread"><b>{status}</b>{check?.assessment&&<small>风险{risk[check.risk]} · 返修 {check.attempt} 次</small>}</div>

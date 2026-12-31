@@ -13,9 +13,9 @@ import {renderToStaticMarkup} from 'react-dom/server'
 import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
 import type {AgentRun} from '../desktop/providers/projectAgent'
-import type {AgentCommand,AgentStart} from '../shared/agent'
+import {defaultPolicy,type AgentCommand,type AgentStart} from '../shared/agent'
 import {parseDiffFiles} from '../src/DiffViewer'
-import {ApprovalForm,summarizeApproval} from '../src/TaskRow'
+import {ApprovalForm,summarizeApproval,TaskRow} from '../src/TaskRow'
 
 const tinyPng=Buffer.from([
   0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,
@@ -229,6 +229,33 @@ test('快捷交付 deliver 对上次中断的回合直接拦截并给出明确�
   const blocked=send({kind:'deliver',project,taskId:task.id,latest:task.latest,push:true})
   assert.equal(blocked.accepted,undefined)
   assert.match(blocked.error??'',/中断或异常未正常结束/)
+})
+
+test('C09 回合结束后展示命令拒写，重开仍提示核对产物，正文不能触发提示',async t=>{
+  const {startDraft,waitIdle,reopen,send,project}=setup(t,async run=>{
+    run.step({id:'tool',title:'node check.mjs',state:'failed',commandWriteDenied:true})
+    run.text('EPERM')
+  })
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,test:false,review:false,fixes:0}}).accepted)
+  const started=await startDraft('@Antigravity 开发，请检查脚本',{permission:'ask',plan:undefined})
+  assert.ok(started.accepted,started.error)
+  await waitIdle()
+  await reopen()
+  const job=(await waitIdle()).jobs.find(row=>row.id===started.target)!
+  assert.equal(job.engine,'Antigravity')
+  assert.equal(job.state,'ended')
+  const noop=()=>{}
+  const render=()=>renderToStaticMarkup(createElement(TaskRow,{job,latest:true,names:new Map(),file:noop,answer:noop,
+    dispatch:noop,control:noop,history:noop,perform:async()=>false,manage:noop,openSource:noop,stop:noop,retry:noop,resume:noop}))
+  assert.match(render(),/回合结束.*命令写入被拒.*检查产物.*另行.*项目内文件工具/)
+  job.repair=true
+  assert.ok(job.verification)
+  job.verification.verified=true
+  job.verification.checks={test:'pass',review:'pass'}
+  assert.doesNotMatch(render(),/验证通过 · 待验收/)
+  job.steps=[]
+  assert.doesNotMatch(render(),/命令写入被拒/)
+  assert.match(render(),/验证通过 · 待验收/)
 })
 
 test('命令审批提示每次确认，分支查询只展示单次选项',()=>{

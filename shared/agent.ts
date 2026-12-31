@@ -75,7 +75,7 @@ export type AgentCommand=z.infer<typeof agentCommand>
 export type AgentStart=Extract<AgentCommand,{kind:'start'}>
 type Engine=typeof cliEngines[number]
 export type TurnChoice={role:AgentStart['role'];engine?:Engine;review?:Engine;test?:Engine}
-export type Step={id:string;title:string;detail?:string;state:'active'|'done'|'failed'|'pending';source?:'tool'|'approval'|'answer'|'host'}
+export type Step={id:string;title:string;detail?:string;state:'active'|'done'|'failed'|'pending';source?:'tool'|'approval'|'answer'|'host';commandWriteDenied?:boolean}
 // 宿主生成的验证步骤使用独立编号前缀。客户端工具步骤始终以宿主的阶段 UUID 开头。
 export const verificationStepPrefix='verification:'
 export const allowTaskFiles='始终允许'

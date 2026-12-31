@@ -491,7 +491,7 @@ test('Codex 后到的开始通知不能把命令审批切换到未核准回合',
 const onceOptions=[{kind:'allow_once',optionId:'once',name:'允许一次'},{kind:'reject_once',optionId:'deny',name:'拒绝'}]
 
 /** 仅回放 ACP 申请，记录客户端收到的决定，不启动工具。 */
-function acp(t:TestContext,engine:'Gemini'|'Antigravity',request:(index:number)=>{toolCall:object;options:typeof onceOptions}) {
+function acp(t:TestContext,engine:'Gemini'|'Antigravity',request:(index:number)=>{toolCall:object;options:typeof onceOptions;update?:object}) {
   const version=engine==='Antigravity'?'1.6.7':'1'
   const decisions:string[]=[]
   const probe=t.mock.method(cp,'spawn',()=>{
@@ -504,9 +504,10 @@ function acp(t:TestContext,engine:'Gemini'|'Antigravity',request:(index:number)=
       if(method==='initialize')return send({id,result:{protocolVersion:1,agentInfo:{version,name:engine==='Gemini'?'gemini-cli':'Antigravity ACP Server'}}})
       if(method==='session/new')return send({id,result:{sessionId,modes:{currentModeId:'plan'}}})
       if(method==='session/prompt') {
-        const {toolCall,options}=request(decisions.length)
+        const {toolCall,options,update}=request(decisions.length)
         send({id:'request',method:'session/request_permission',params:{sessionId,toolCall,options}})
         child.stdin.once('data',()=>{
+          if(update)send({method:'session/update',params:{sessionId,update}})
           send({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'收到'}}}})
           send({id,result:{stopReason:'end_turn'}})
         })
@@ -555,6 +556,45 @@ for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯
 
 const agyInput={CommandLine:'node check.mjs',WaitMsBeforeAsync:500,toolSummary:'检查脚本'}
 const agyTool={toolCallId:'op',kind:'execute',title:'测试',args:agyInput,rawInput:agyInput}
+
+test('C09 Antigravity 1.6.7 仅同号获准命令的沙箱拒写回执标记写入失败，文件工具独立确认',async t=>{
+  const cwd=workspace(t)
+  writeFileSync(join(cwd,'check.mjs'),'// local')
+  const failure="Command exited with code 1.\n\nThere were sandbox errors that may or may not be related to the failure.\n\n"+
+    "Command output:\nError: EPERM: operation not permitted, open 'count.txt'\r\n    at Object.writeFileSync (node:fs:3049:35)\r\n"
+  const file={toolCallId:'op',rawInput:{Path:join(cwd,'marker.txt'),Content:'ONE'}}
+  const output=(text:string)=>[{type:'content',content:{type:'text',text}}]
+  const cases=[
+    {content:output(failure)},
+    {content:output(failure.replace('writeFileSync','readFileSync'))},
+    {content:output(failure.replace('code 1','code 0'))},
+    {content:output(failure.replace('sandbox errors','errors'))},
+    {content:output(failure),toolCallId:'other'},
+    {content:output(failure),deny:true},
+    {content:[{type:'diff',path:'marker.txt',newText:failure}],file:true},
+    {content:output(failure),file:true}
+  ]
+  const {decisions,approve}=acp(t,'Antigravity',index=>{
+    const {content,file:isFile,toolCallId='op'}=cases[index]
+    return {options:onceOptions,toolCall:isFile?file:agyTool,
+      update:{sessionUpdate:'tool_call_update',toolCallId,status:'completed',content}}
+  })
+  const titles:string[]=[],denied:boolean[]=[]
+  for(const item of cases) {
+    const run=runAt(cwd,async(approval,_,command)=>{
+      titles.push(approval.title)
+      assert.equal(!!command,!item.file)
+      assert.deepEqual(approval.options,['拒绝','允许一次'])
+      return item.deny?'拒绝':'允许一次'
+    })
+    run.step=step=>denied.push(!!step.commandWriteDenied)
+    await approve(run)
+  }
+  assert.deepEqual(decisions,['once','once','once','once','once','deny','once','once'])
+  assert.deepEqual(denied,[true,false,false,false,false,false,false,false])
+  assert.match(titles[0],/命令.*沙箱/)
+  assert.match(titles[6],/文件工具.*写入/)
+})
 
 for(const engine of ['Antigravity','Gemini'] as const)test(engine+' 混合命令字段不能绕过双份 CommandLine 核对',async t=>{
   const cwd=workspace(t),standard={command:'node check.mjs'},mixed={...standard,...agyInput}

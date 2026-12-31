@@ -378,6 +378,17 @@ function acpCommand(call:Payload,engine:Client['engine'],root:string) {
   return {command,cwd}
 }
 
+/** Antigravity 1.6.7 的 completed 只表示工具返回。沙箱提示也可能伴随读失败，须同时看到写调用栈。 */
+function commandWriteDenied(content:unknown) {
+  return Array.isArray(content)&&content.some(part=>{
+    if(part?.type!=='content'||part.content?.type!=='text')return false
+    const text=part.content.text
+    if(typeof text!=='string'||!/^Command exited with code [1-9]\d*\.\r?\n\r?\nThere were sandbox errors\b/.test(text))return false
+    const output=text.split(/\r?\nCommand output:\r?\n/,2)[1]
+    return !!output&&/^Error: EPERM: operation not permitted, open .+\r?\n(?: +at .+\r?\n)* +at (?:Object\.)?(?:write|append)FileSync \(node:fs:/m.test(output)
+  })
+}
+
 /** 在 run（AgentRun，项目任务）中使用 Gemini 或 Antigravity 原生 ACP。返回 Promise<void>。
  * 客户端自带文件与终端工具，宿主只接受逐次权限请求，禁止将允许一次扩大为永久授权。 */
 async function acpTurn(run:AgentRun) {
@@ -386,6 +397,8 @@ async function acpTurn(run:AgentRun) {
     ['acp','--stdio','--disable-telemetry','--include-default-customizations=false','--sandbox','--process-per-session']
   if(gemini&&!run.mcp)args.push('--allowed-mcp-server-names','none')
   let session='',answer='',listening=false,denied=false
+  const antigravity=run.client.engine==='Antigravity'
+  const approvedCommands=new Set<string>()
   // ACP 没有独立启动应答。只认本会话的非空内容、合法工具编号或同号终态。
   let observed=false
   function started() {
@@ -402,6 +415,8 @@ async function acpTurn(run:AgentRun) {
     }
     const allow=options.find(o=>o.kind==='allow_once')
     const call=record.parse(p.toolCall)
+    const toolId=call.toolCallId??p.toolCallId
+    if(typeof toolId==='string')approvedCommands.delete(toolId)
     if(!read&&allow&&run.valid()) {
       const execution=acpCommand(call,run.client.engine,run.cwd)
       const note=execution?commandScopeNote(execution.command):''
@@ -409,10 +424,17 @@ async function acpTurn(run:AgentRun) {
       const version=()=>execution?commandVersion(execution.command,run.cwd,execution.cwd):undefined
       const before=version()
       const check=before?{current:()=>listening&&version()===before}:undefined
+      const raw=record.safeParse(call.rawInput).data
+      let title='允许本次操作？'
+      if(antigravity&&execution)title='允许执行此命令？沙箱仍可能拒绝写入。'
+      if(antigravity&&execution===undefined&&raw&&typeof raw.Path==='string'&&typeof raw.Content==='string'&&
+        Object.keys(raw).length===2&&localEdit(run.cwd,raw.Path))title='允许文件工具写入此项目文件？'
       if(detail.length<=50000&&(execution===undefined||check)&&
-        await run.ask({title:'允许本次操作？',detail,options:['拒绝','允许一次']},undefined,check)==='允许一次'&&
-        listening&&run.valid()&&(!check||check.current()))
+        await run.ask({title,detail,options:['拒绝','允许一次']},undefined,check)==='允许一次'&&
+        listening&&run.valid()&&(!check||check.current())) {
+        if(antigravity&&check&&typeof toolId==='string'&&(p.toolCallId===undefined||p.toolCallId===toolId))approvedCommands.add(toolId)
         return {outcome:{outcome:'selected',optionId:allow.optionId}}
+      }
     }
     // 只拒绝当前工具。部分客户端收到 cancelled 会直接终止整个回合。
     denied=true
@@ -450,8 +472,11 @@ async function acpTurn(run:AgentRun) {
       const status=update.status
       const id=key.parse(update.toolCallId)
       started()
+      const finished=status==='completed'||status==='failed'
+      const approved=finished&&approvedCommands.delete(id)
+      const refused=approved&&commandWriteDenied(update.content)
       run.step({id,title:String(update.title??''),detail:update.content?JSON.stringify(update.content).slice(0,10000):'',
-        state:status==='completed'?'done':status==='failed'?'failed':'active'})
+        ...(refused&&{commandWriteDenied:true}),state:refused||status==='failed'?'failed':finished?'done':'active'})
     }
   })
   run.mark?.('pipe')
