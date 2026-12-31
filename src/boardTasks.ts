@@ -53,6 +53,11 @@ export function taskElapsed(task:AgentTask,now=Date.now()) {
   return duration?(running?'已运行 ':'耗时 ')+duration:''
 }
 
+/** 只有无需先处理问题的待验收任务，才能从操作角标移出、单独或批量完成。 */
+export function readyForAcceptance(task:AgentTask) {
+  return task.status==='待验收'&&!task.closed&&!task.active&&!task.pending&&!task.consultation&&!task.verificationHint
+}
+
 /** 合并 tasks（AgentTask[]，完整索引）与 jobs（Job[]，可见回合）。返回任务行、需决定的任务和按回合去重的请求。
  * 只用同项目、同任务的当前回合补充旧索引，不能把已翻页或前一轮的负责人套到新一轮上。 */
 export function boardTasks(tasks:AgentTask[],jobs:Job[]) {

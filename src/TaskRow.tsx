@@ -1,8 +1,9 @@
 import {useEffect,useId,useRef,useState} from 'react'
 import {Check,Ellipsis,History,Square} from 'lucide-react'
 import {parseDeliveryRequest} from '../shared/authorization'
+import {allowTaskTools,taskToolNotice} from '../shared/permissions'
 import {policyPending} from '../shared/policy'
-import {agentRoles,type AgentCommand,type Approval,type Job} from '../shared/agent'
+import {agentRoles,verificationFailures,type AgentCommand,type Approval,type Job} from '../shared/agent'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {CodeBlock,MessageBody} from './MessageBody'
 import {formatElapsed,stageOwner} from './boardTasks'
@@ -52,11 +53,27 @@ export function summarizeApproval(approval:Approval,cwd?:string):{summary?:strin
   return {summary:text}
 }
 
+/** 主会话和待办共用同一组决定。扩大到整个任务必须主动展开，不能成为默认动作。 */
+export function ApprovalChoices({approval,answer,busy}:{approval:Approval;answer:(value:string)=>void;busy?:boolean}) {
+  const canTrust=approval.toolScope==='task'&&!approval.input&&approval.options.includes(allowTaskTools)
+  const options=canTrust?approval.options.filter(option=>option!==allowTaskTools):approval.options
+  const always=options.some(option=>option.includes('始终'))
+  return <>{options.map(option=>{
+    const primary=always?option.includes('始终'):(option.includes('允许')||option==='继续')
+    return <button className={'btn'+(primary?' primary':'')} key={option} disabled={busy} onClick={()=>answer(option)}>{option}</button>
+  })}
+    {canTrust&&<details className="taskTrust">
+      <summary>本任务始终允许…</summary>
+      <p>{taskToolNotice}</p>
+      <button className="btn" disabled={busy} onClick={()=>answer(allowTaskTools)}>确认授权本任务</button>
+    </details>}
+  </>
+}
+
 /** 为 job（string 回合编号）的 approval（Approval 当前请求）渲染表单。answer 将用户选择交回宿主核验。 */
 export function ApprovalForm({job,cwd,approval,answer}:{job:string;cwd?:string;approval:Approval;answer:(value:string)=>void}) {
   const [value,setValue]=useState('')
   const parsed=summarizeApproval(approval,cwd)
-  const hasAlways=approval.options.some(option=>option.includes('始终'))
   return <div id={'approval-'+job+'-'+approval.id} className="permissionBox">
     <div className="spread permissionHead">
       <b>{approval.title}</b>
@@ -71,10 +88,7 @@ export function ApprovalForm({job,cwd,approval,answer}:{job:string;cwd?:string;a
       <summary>{parsed.files?'查看具体代码改动':'查看详细说明'}</summary>
       <pre>{parsed.extra}</pre>
     </details>}
-    <div className="row">{approval.options.map(option=>{
-      const primary=hasAlways?option.includes('始终'):(option.includes('允许')||option==='继续')
-      return <button className={'btn'+(primary?' primary':'')} key={option} onClick={()=>answer(option)}>{option}</button>
-    })}
+    <div className="row"><ApprovalChoices approval={approval} answer={answer}/>
       {approval.fileScope&&<small>点「始终允许」后，本{approval.fileScope==='task'?'任务':'回合'}当前目录内的普通文件修改将自动放行，可随时恢复逐次确认。</small>}
       {approval.commandScope&&<small>点「始终允许测试命令」后，本{approval.commandScope==='task'?'任务':'回合'}内安全的本地测试、类型检查与构建命令将自动放行，可随时撤销。</small>}
     </div>
@@ -136,7 +150,7 @@ export function RunActivity({job}:{job:Job}) {
 }
 
 type TaskRowProps={
-  job:Job;latest:boolean;fileGrant?:string;commandGrant?:string;names:ReturnType<typeof projectChoices>
+  job:Job;latest:boolean;fileGrant?:string;commandGrant?:string;toolGrant?:string;names:ReturnType<typeof projectChoices>
   file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;control:(action:JobControl)=>void;history:()=>void
   perform:(command:AgentCommand)=>Promise<boolean>;manage:(project:string,job?:string)=>void;openSource:(project:string,task:string)=>void
   stop:()=>void;retry:()=>void;resume:()=>void;inspectDiff?:()=>void;commit?:()=>void;finish?:()=>Promise<void>|void
@@ -155,18 +169,21 @@ function confirmedLabel(job:Job) {
 }
 
 /** 展示 job（Job），采用三层降噪：精简抬头、核心结论/决策卡、折叠技术明细。 */
-export function TaskRow({job,latest,fileGrant,commandGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish}:TaskRowProps) {
+export function TaskRow({job,latest,fileGrant,commandGrant,toolGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish}:TaskRowProps) {
   const menuId=useId()
   const menuRef=useRef<HTMLDivElement>(null)
   const project=names.get(job.project)
   const label=project?.duplicate?projectLabel(project):undefined
   const running=job.state==='running'||job.approvals.length>0
+  const checks=job.verification?.checks
+  const {failed}=verificationFailures(job.role,job.output,checks)
+  const reviewReport=!running&&job.role===agentRoles.review&&job.output&&!job.proposal
   const oldDelivery=job.state==='failed'&&!job.deliveryRequest&&!job.confirmedPlan?.delivery&&!!parseDeliveryRequest(job.question)
   const canReplay=!!job.replayable&&(!job.proposal||job.proposal.status==='drafting')
   const showPause=canReplay&&(running||job.state==='queued')
   const showRaise=canReplay&&job.state==='queued'
   const showCancel=canReplay&&['paused','queued'].includes(job.state)
-  const showRetry=canReplay&&!running&&!oldDelivery&&!deliveryStopped(job)&&(!job.confirmedPlan?.delivery||latest&&!job.deliveryRequest)&&
+  const showRetry=canReplay&&!running&&!(failed&&job.state==='attention')&&!oldDelivery&&!deliveryStopped(job)&&(!job.confirmedPlan?.delivery||latest&&!job.deliveryRequest)&&
     ['attention','failed','interrupted','stopped','cancelled'].includes(job.state)
   const hasSecondary=showPause||showRaise||(showCancel&&job.phase!==policyPending)
   // 已确认的纯交付占位卡不含执行正文和步骤，收敛成极简一行避免占据整屏对话空间。
@@ -188,10 +205,12 @@ export function TaskRow({job,latest,fileGrant,commandGrant,names,file,answer,sto
     <div className="row agent"><RoleAvatar role={stageOwner(job).role} size={running?40:32} working={running&&!job.approvals.length}/><div className="flex">
       <div className="row agentMeta"><b>OnCue</b>{!job.manager&&<span>{label??job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
         {job.scheduled&&<small>定时检查</small>}{job.tree&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
-        <span className={'pill '+job.state}>{job.approvals.length||job.proposal?.status==='pending'?'待确认':job.phase===policyPending?policyPending:jobStates[job.state]}</span>
+        <span className={'pill '+job.state}>{job.approvals.length||job.proposal?.status==='pending'?'待确认':job.phase===policyPending?policyPending:failed&&['ended','attention'].includes(job.state)?'待返修':jobStates[job.state]}</span>
         <button className="link center" aria-label="查看调用详情与对话记录" title="查看调用详情与对话记录" onClick={history}><History size={15}/></button>
         {fileGrant&&<button className="link" title="已允许当前目录内的普通文件新增和修改"
           onClick={()=>void perform({kind:'revokeFileGrant',task:job.taskId??job.id,approval:fileGrant})}>恢复逐次确认</button>}
+        {toolGrant&&<button className="link warm" title={taskToolNotice}
+          onClick={()=>void perform({kind:'revokeCommandGrant',task:job.taskId??job.id,approval:toolGrant})}>撤销本任务工具授权</button>}
         {commandGrant&&<button className="link" title="已允许本任务内安全的本地测试与构建命令"
           onClick={()=>void perform({kind:'revokeCommandGrant',task:job.taskId??job.id,approval:commandGrant})}>恢复命令确认</button>}
         {running&&<button className="link row" onClick={stop}><Square/>停止</button>}
@@ -220,8 +239,15 @@ export function TaskRow({job,latest,fileGrant,commandGrant,names,file,answer,sto
       {(job.confirmedPlan||job.repair)&&job.finished?<TaskReport job={job} file={file} resume={resume}
         inspectDiff={job.diff?inspectDiff:undefined} commit={commit} finish={finish}
         retry={latest&&job.replayable?()=>perform({kind:'control',job:job.id,action:'retry'}):undefined}/>:
-        job.output&&!job.proposal?.body&&<MessageBody text={job.output} file={job.manager?undefined:file}/>}
-      {running&&!job.approvals.length&&<RunActivity job={job}/>}
+        reviewReport?<section className="detailCard taskReport" aria-label="审核结论">
+          <b>{failed?'审核未通过':checks?.review==='pass'?'审核通过':'审核待核实'}</b>
+          <p>{job.output.replace(/^\s*\[(?:PASS|FAIL|UNKNOWN)\]\s*/,'').slice(0,260)}{job.output.length>270?'…':''}</p>
+          <details><summary>查看完整审核报告</summary><MessageBody text={job.output} file={file}/></details>
+        </section>:job.output&&!job.proposal?.body&&<MessageBody text={job.output} file={job.manager?undefined:file}/>}
+      {running&&!job.approvals.length&&<>
+        {job.verification?.repairing&&<small>正在自动返修 · 第 {job.verification.attempt} / {job.verification.maxFixes} 次</small>}
+        <RunActivity job={job}/>
+      </>}
       {job.assignments?.map(task=>{
         const target=names.get(task.project)
         const action=task.started?'已派发':'派发任务'

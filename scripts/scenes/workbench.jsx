@@ -187,6 +187,19 @@ if(scene==='compact') {
   last.source='assignment'
   jobs.push({...last,id:'compact',source:undefined,question:'/compact',output:'压缩回执'})
 }
+if(scene==='toolApproval') {
+  first.state='running'
+  first.approvals=[{id:'tool',title:'允许执行此命令？',detail:'node -e 测试夹具',toolScope:'task',options:['拒绝','允许一次','本任务始终允许工具']}]
+  last.approvals=[{id:'question',title:'需要补充信息',detail:'请选择目标',input:true,options:['继续']}]
+}
+if(scene==='failedReview'||scene==='acceptOnly') {
+  const failed=scene==='failedReview'
+  Object.assign(first,{role:'代码审核',state:failed?'attention':'ended',finished:1236,replayable:true,
+    output:failed?'[FAIL] 缺少登录回归断言。'+'请补充检查。'.repeat(80)+'报告末尾':'[PASS] 已核对',
+    verification:{assessment:true,verified:!failed,files:[],reasons:[],checks:{test:'off',review:failed?'fail':'pass'}}})
+  Object.assign(tasks[0],{role:first.role,latest:first.id,status:failed?'待返修':'待验收',added:2,removed:1,
+    verificationHint:failed?'审核未通过':undefined})
+}
 if(scene==='fileApproval') {
   first.state='running'
   first.approvals=[{id:'edit',title:'允许修改文件？',detail:'修改登录入口',fileScope:'task',options:['拒绝','允许一次','始终允许']}]
@@ -292,12 +305,18 @@ function Workbench() {
     if(command.kind==='list')return {view:{
       older:scene==='reconfirm'||scene==='history'?10:undefined,
       pendingMemory:scene==='unique'?{ref:2}:undefined,
-      fileGrants:window.fileGrants,
+      fileGrants:window.fileGrants,toolGrants:window.toolGrants,
       project:command.project,tasks:projectPage?undefined:tasks,conversations,jobs:jobs.filter(job=>!command.taskId||job.taskId===command.taskId),
-      busy:[],policy:{...defaultPolicy,permission:'edit',handoff:false},handoffs:['摘要甲','摘要乙'],
+      busy:[],policy:window.policies?.[command.project]??{...defaultPolicy,permission:'edit',handoff:false},handoffs:['摘要甲','摘要乙'],
       pendingApprovals:scene==='notice'?3:undefined
     }}
     window.commands.push(command)
+    if(command.kind==='save')window.policies={...window.policies,[command.project]:command.policy}
+    if(scene==='toolApproval'&&command.kind==='answer'&&command.approval==='tool') {
+      first.approvals=[]
+      if(command.value==='本任务始终允许工具')window.toolGrants={[first.id]:command.approval}
+    }
+    if(command.kind==='revokeCommandGrant')window.toolGrants={}
     if(scene==='fileApproval'&&command.kind==='answer'&&command.approval==='edit') {
       first.approvals=[]
       if(command.value==='始终允许')window.fileGrants={[first.id]:command.approval}

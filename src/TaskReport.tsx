@@ -84,7 +84,8 @@ export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish}:{jo
     </section>
   }
   const passed=check?.verified&&check.checks.test==='pass'&&check.checks.review==='pass'
-  const status=job.state==='ended'?passed?'验证通过 · 待验收':'执行结束 · 待核验':'执行未完成 · 需要核实'
+  const status=job.state==='attention'&&check&&Object.values(check.checks).includes('fail')?'验证未通过 · 待返修':
+    job.state==='ended'?passed?'验证通过 · 待验收':'执行结束 · 待核验':'执行未完成 · 需要核实'
   return <section className="detailCard taskReport" aria-label="任务回报">
     <div className="spread"><b>{status}</b>{check?.assessment&&<small>风险{risk[check.risk]} · 返修 {check.attempt} 次</small>}</div>
     {job.error&&<div role="alert" className="warm">

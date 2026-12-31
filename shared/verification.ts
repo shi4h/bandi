@@ -11,7 +11,7 @@ export const verificationState=z.strictObject({
 })
 export type VerificationState=z.infer<typeof verificationState>
 type Checks={test:boolean;review:boolean}
-type Assessment=Parameters<typeof classifyRisk>[0]&Checks&{incompleteDiff?:boolean;primaryTest?:boolean}
+type Assessment=Parameters<typeof classifyRisk>[0]&Checks&{incompleteDiff?:boolean;primaryTest?:boolean;priorFailure?:boolean}
 
 /** 用 fixes（数值返修上限）创建状态。prior 为已核验的旧状态，retry 表示新回合，仅继承风险依据与已确定角色。 */
 export function begin(fixes:number,prior?:VerificationState,retry=false):VerificationState {
@@ -27,7 +27,7 @@ export function afterAssessment(state:VerificationState,input:Assessment):Verifi
   const files=all.filter(file=>file.length<=4096).slice(0,16)
   const incompleteDiff=state.incompleteDiff||!!input.incompleteDiff||all.some(file=>file.length>4096)
   let {risk,reasons}=classifyRisk({...input,files:all})
-  const failed=Object.values(state.checks).some(value=>value==='fail'||value==='unknown')
+  const failed=input.priorFailure||Object.values(state.checks).some(value=>value==='fail'||value==='unknown')
   if(risk==='low'&&(incompleteDiff||failed||state.attempt>0)) {
     risk='medium'
     reasons=[incompleteDiff?'差异不完整':'已有验证问题须复验']

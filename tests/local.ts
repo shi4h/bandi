@@ -1043,7 +1043,7 @@ for(const scenario of ['测试升级','测试失败','持续失败','未知结�
           run.diff(high)
           if(scenario==='审核失败')return run.text('[FAIL] 需要返修')
         }
-        if(scenario==='暂停恢复'&&reviews.length===1)await run.ask({title:'暂停',detail:'模拟确认',options:['拒绝']})
+        if(scenario==='暂停恢复'&&reviews.length===1)await run.ask({title:'暂停',detail:'模拟确认',options:['拒绝'],input:true})
       }
       run.text('[PASS] 通过')
     })
@@ -1952,7 +1952,7 @@ test('OnCue 旧会话表升级后保留原生线程，未知占用留空',async 
   } finally {await manager.close()}
 })
 
-for(const success of [true,false])test('OnCue 手动压缩保留待处理回合和重试资格 · '+(success?'成功':'失败'),async t=>{
+for(const success of [true,false])test('OnCue 手动压缩保留待核实回合和重试资格 · '+(success?'成功':'失败'),async t=>{
   const calls:AgentRun[]=[]
   let finish!:()=>void
   const {manager,records,start,send,scopeId}=agentFixture(t,async run=>{
@@ -1970,7 +1970,9 @@ for(const success of [true,false])test('OnCue 手动压缩保留待处理回合�
   await t.waitFor(()=>assert.equal(manager.running,0))
   const view=()=>send({kind:'list',summary:true}).view!
   const before=view(),packet=readContext(records.db,scopeId,task)
-  assert.equal(before.tasks![0].status,'待处理')
+  assert.equal(before.tasks![0].status,'待核实')
+  assert.equal(before.tasks![0].verificationHint,'测试待核实')
+  assert.equal(before.jobs.find(row=>row.id===task)?.state,'attention')
   const maintenance=start('/compact')
   await t.waitFor(()=>assert.ok(finish))
   assert.deepEqual(view().tasks,before.tasks)
@@ -2163,6 +2165,8 @@ for(const merge of [true,false])test('OnCue 提醒按回合与审批编号区分
 
 test('OnCue 聚焦任务时全局待处理数按请求计数，逐项答复只移除对应审批',async t=>{
   const {manager,send,start}=agentFixture(t,async run=>{
+    if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
+    if(!run.prompt.includes('本轮职责：主力开发'))return run.text('[PASS]')
     const results=await Promise.all(['甲','乙'].map(detail=>run.ask({title:'允许写入？',detail,options:['拒绝']})))
     run.text(results.join('、'))
   })
@@ -2230,13 +2234,14 @@ test('OnCue 按回合和阶段合并系统通知，锁屏不接受任务正文',
   assert.ok(!agentNotice.safeParse({phase:'任务正文'}).success)
   assert.ok(!agentNotice.safeParse({phase:'待确认',detail:'正文'}).success)
   assert.ok(agentNotice.safeParse({phase:'正在测试验证',job:randomUUID()}).success)
+  assert.ok(agentNotice.safeParse({phase:'待返修',job:randomUUID()}).success)
 })
 
 for(const paused of [false,true])test('OnCue V01 同任务撤销覆盖'+(paused?'暂停':'排队')+'并隔离重新授权',async t=>{
   let first=true
   const deliveries:string[]=[]
   const {start,send,manager}=agentFixture(t,async run=>{
-    if(first){first=false;await run.ask({title:'确认',detail:'等待',options:['拒绝']})}
+    if(first&&run.prompt.includes('本轮职责：主力开发')){first=false;await run.ask({title:'确认',detail:'等待',options:['拒绝']})}
     if(run.prompt.includes('用户本轮明确授权的操作：'))deliveries.push(run.prompt)
     run.text(run.prompt.includes('ONCUE_ROLE=')?'ONCUE_ROLE=development':'[PASS] 完成')
   })
@@ -2373,7 +2378,7 @@ for(const stage of ['开发','测试','审核','交付','重试','重启','再�
     if(stage==='重试'&&current==='开发'&&writers.length===1)throw Error('模拟执行失败')
     if(current===(['重启','再次暂停'].includes(stage)?'开发':stage)&&blocked<(stage==='再次暂停'?2:1)) {
       blocked++
-      await run.ask({title:'核对',detail:'模拟',options:['拒绝']})
+      await run.ask({title:'核对',detail:'模拟',options:['拒绝'],input:true})
     }
     run.text('[PASS] 已核对')
   }
@@ -2411,7 +2416,7 @@ for(const mode of ['恢复','取消重提','旧队列','排除项'])test('OnCue 
   const prompts:string[]=[],notices:string[]=[]
   const {manager,project,send,start,records,scopeId}=agentFixture(t,async run=>{
     prompts.push(run.prompt)
-    if(prompts.length===1){await run.ask({title:'等待',detail:'暂停',options:['拒绝']});return run.text('完成')}
+    if(prompts.length===1){await run.ask({title:'等待',detail:'暂停',options:['已核对'],input:true});return run.text('完成')}
     run.text(run.prompt.includes('ONCUE_ROLE=')?'ONCUE_ROLE=development':'[PASS] 核对')
   })
   manager.notify=notice=>notices.push(notice.phase)
@@ -2428,7 +2433,7 @@ for(const mode of ['恢复','取消重提','旧队列','排除项'])test('OnCue 
     records.db.prepare("UPDATE local_projects.jobs SET body=json_remove(body,'$.policySnapshot') WHERE id=?").run(b)
   }
   save(mode==='排除项'?{...initial,memory:'记忆',skill:'资料',schedule:'检查',interval:'daily'}:{...initial,test:false,review:true})
-  assert.ok(send({kind:'answer',job,approval:row(job).approvals[0].id,value:'拒绝'}).accepted)
+  assert.ok(send({kind:'answer',job,approval:row(job).approvals[0].id,value:'已核对'}).accepted)
   await t.waitFor(()=>assert.ok(['paused','ended','attention'].includes(row(b).state)),{timeout:5000})
   if(mode==='排除项'||mode==='旧队列')return assert.equal(row(b).state,'ended')
   assert.equal(row(b).state,'paused')
@@ -3216,7 +3221,7 @@ for(const mode of ['零额度','未知','已耗尽','尚有额度','二次失败
         if(tests<=failures)return run.text(mode==='未知'?'[UNKNOWN] 环境缺失':'[FAIL] 入口断言失败')
       } else if(run.prompt.includes('你仅负责审核')) {
         reviews++
-        if(mode!=='正常对照'&&reviews===pauseAt)await run.ask({title:'复核',detail:'等待审批',options:['拒绝']})
+        if(mode!=='正常对照'&&reviews===pauseAt)await run.ask({title:'复核',detail:'等待审批',options:['拒绝'],input:true})
       } else if(run.prompt.includes('用户本轮明确授权的操作：'))deliveries.push(run.prompt)
       else writers.push(run.prompt)
       run.text('[PASS] 核对完成')

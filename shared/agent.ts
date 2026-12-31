@@ -6,17 +6,25 @@ import {memoryCommand,type MemoryView,type MemoryUse} from './projectMemory'
 import type {VerificationState} from './verification'
 import type {Action,Authorization,DeliveryRequest,Quotes} from './authorization'
 import {z} from 'zod'
+import {agentPermission} from './permissions'
 
 export const cliEngines=['Codex','Antigravity','Gemini'] as const
-export const permissions={read:'分析',ask:'开发 · 按需确认',edit:'自主 · 工作区可写'}
+export {permissions} from './permissions'
 export const agentRoles={lead:'总管',owner:'项目负责人',analysis:'需求分析',development:'主力开发',architect:'架构设计',release:'发布核查',review:'代码审核',test:'测试验证',docs:'文档整理'}
+/** 只用旧版独立审核的首行失败标记阻止误验收，历史正文不能证明通过或授予权限。 */
+export function verificationFailures(role:string,output:string,checks?:VerificationState['checks']) {
+  const legacy=role===agentRoles.review&&(!checks?.review||checks.review==='off')&&/^\s*\[FAIL\](?:\s|$)/.test(output)
+  const review=checks?.review==='fail'||legacy,test=checks?.test==='fail'
+  return {review,test,failed:review||test}
+}
+
 export const dispatchRoles=['analysis','development','architect','release','review','test','docs'] as const
 export const modelRoute=z.strictObject({engine:z.enum(['',...cliEngines]),
   model:z.string().trim().max(100).regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]*)*)?$/)})
   .refine(route=>!!route.engine||!route.model)
 export const agentPolicy=z.strictObject({
   roles:z.partialRecord(z.enum(Object.keys(agentRoles) as (keyof typeof agentRoles)[]),modelRoute).optional(),
-  permission:z.enum(['read','ask','edit']),memory:z.string().max(6000),review:z.boolean(),test:z.boolean(),
+  permission:agentPermission,memory:z.string().max(6000),review:z.boolean(),test:z.boolean(),
   fixes:z.int().min(0).max(2),interval:z.enum(['off','hourly','daily']),schedule:z.string().trim().max(2000),
   skill:z.string().max(2000),mcp:z.boolean(),compact:z.boolean().optional(),parallel:z.boolean().optional(),handoff:z.boolean().optional()
 })
@@ -33,6 +41,7 @@ export const agentCommand=z.discriminatedUnion('kind',[
   memoryCommand,
   z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional(),
     history:z.literal(true).optional(),query:z.string().trim().max(120).optional(),status:z.enum(['all','failed','running','ended']).optional()}),
+  z.strictObject({kind:z.literal('repairFeedback'),project,taskId:job,latest:job}),
   z.strictObject({kind:z.literal('finish'),project,taskId:job,latest:job,closed:z.boolean()}),
   z.strictObject({kind:z.literal('control'),job,action:z.enum(['pause','resume','retry','cancel','raise','normal'])}),
   z.strictObject({kind:z.literal('forget'),project}),
@@ -41,7 +50,7 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('advice'),project,action:z.enum(['list','clear'])}),
   z.strictObject({kind:z.literal('dispatch'),job,assignment:z.uuid()}),
   z.strictObject({kind:z.literal('proposal'),project,taskId:job,job,version:z.int().positive(),action:z.enum(['confirm','cancel'])}),
-  z.strictObject({kind:z.literal('save'),project,policy:agentPolicy}),
+  z.strictObject({kind:z.literal('save'),project,policy:agentPolicy,confirmTrust:z.enum(['full','own']).optional()}),
   z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto',...dispatchRoles]),
     reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),unfocused:z.literal(true).optional(),
     plan:z.literal(true).optional(),manual:z.literal(true).optional(),reopen:job.optional(),expected:job.optional(),deliveryFor:job.optional(),
@@ -71,7 +80,7 @@ export type Step={id:string;title:string;detail?:string;state:'active'|'done'|'f
 export const verificationStepPrefix='verification:'
 export const allowTaskFiles='始终允许'
 export const allowTaskCommands='始终允许测试命令'
-export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';commandScope?:'task'|'turn'}
+export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';commandScope?:'task'|'turn';toolScope?:'task'}
 export type Assignment={delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;
   id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
 export type LedgerTask={index:number;id:string;title:string;status:string;closed:boolean;goal?:string;phase:string;
@@ -94,7 +103,7 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   activity?:{stage:string;since:number;updated?:number;action?:string;operations:number;writing?:boolean};
   consultation?:boolean;cardTitle?:string;flow?:FlowStep[];
   coordination?:{source:'rule'|'owner';role:typeof dispatchRoles[number]|'owner';reason:string};
-  plan?:boolean;planPermission?:AgentPolicy['permission'];proposal?:ProposalRecord;repair?:boolean;
+  plan?:boolean;planPermission?:AgentPolicy['permission'];proposal?:ProposalRecord;repair?:boolean;repairFrom?:string;
   confirmedPlan?:{job:string;version:number;body:ProposalBody;execution:string;delivery?:DeliveryRequest};
   memoryUse?:MemoryUse;added?:number;removed?:number;deliveryRequest?:{actions:string;offset:number};
   audit?:DeliveryAudit;advice?:ScheduleAdvice;lastFailure?:string;
@@ -112,7 +121,7 @@ export type AgentTask={id:string;project:string;title:string;consultation?:boole
   role?:string;engine?:string;added?:number;removed?:number;
   status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
 export type AgentView={jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
-  fileGrants?:Record<string,string>;commandGrants?:Record<string,string>;
+  fileGrants?:Record<string,string>;commandGrants?:Record<string,string>;toolGrants?:Record<string,string>;
   pendingMemory?:Record<string,number>;running?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
 export type GitFileChange={repo:string;path:string;status:'M'|'A'|'D'|'?'|'U';added?:number;removed?:number;fromTask:boolean;scratch:boolean;staged:boolean}
 export type GitRepoSummary={repo:string;branch:string;upstream?:string;ahead:number;behind:number;conflicts:number;files:GitFileChange[];

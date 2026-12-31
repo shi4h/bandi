@@ -39,12 +39,14 @@ function nextRequest() {
     return
   }
   const id='file-'+decisions.length
-  const item={type:'fileChange',id,changes:request.changes,status:'inProgress'}
-  send({method:'item/started',params:{...ids,item}})
+  const item={type:'fileChange',id,changes:request.changes,status:'inProgress',...request.item}
+  if(!request.missing)send({method:'item/started',params:{...ids,item}})
+  if(request.done)send({method:'item/completed',params:{...ids,item}})
   if(request.patch)send({method:'item/fileChange/patchUpdated',params:{...ids,itemId:id,changes:request.patch}})
   send({method:request.method||'item/fileChange/requestApproval',id,params:{...ids,itemId:id,...request.params}})
 }
 
+let opened
 createInterface({input:process.stdin}).on('line',line=>{
   const {id,method,params,result}=JSON.parse(line)
   if(method==='initialized')return
@@ -52,6 +54,23 @@ createInterface({input:process.stdin}).on('line',line=>{
     decisions.push(result.decision)
     nextRequest()
     return
+  }
+  if(process.env.POLICY_SCENE) {
+    if(method==='thread/start'||method==='thread/resume') {
+      opened=params
+      const type={'read-only':'readOnly','workspace-write':'workspaceWrite','danger-full-access':'dangerFullAccess'}[params.sandbox]??'readOnly'
+      send({id,result:{thread:{id:'thread'},cwd:process.cwd(),approvalPolicy:params.approvalPolicy??'on-request',
+        approvalsReviewer:process.env.POLICY_SCENE==='wrong'?'user':params.approvalsReviewer,sandbox:{type,networkAccess:false}}})
+      return
+    }
+    if(method==='turn/start') {
+      send({id,result:{turn:{id:'turn'}}})
+      const ids={threadId:'thread',turnId:'turn'}
+      send({method:'turn/started',params:{...ids,turn:{id:'turn'}}})
+      send({method:'item/completed',params:{...ids,item:{id:'reply',type:'agentMessage',phase:'final_answer',text:JSON.stringify([opened,params])}}})
+      send({method:'turn/completed',params:{...ids,turn:{id:'turn',status:'completed'}}})
+      return
+    }
   }
   const responses={
     initialize:{},'config/read':{config:{}},

@@ -182,7 +182,7 @@
 .cueNav .sideItem{font-size:12px;color:var(--ink-secondary);padding:5px 9px 5px 27px}
 .cueNav .sideItem[aria-pressed=true]{background:var(--pale);color:var(--accent-text)}
 .cueNav .statusDot:is([data-status="待验收"],[data-status="待核实"],[data-status="待确认方案"]){background:var(--amber)}
-.cueNav .statusDot:is([data-status="失败"],[data-status="已停止"],[data-status="已取消"]){background:var(--danger)}
+.cueNav .statusDot:is([data-status="失败"],[data-status="待返修"],[data-status="已停止"],[data-status="已取消"]){background:var(--danger)}
 .teamSummary,.teamMember{width:100%;border-radius:8px;padding:7px 9px;text-align:left}
 .teamSummary .row{gap:0}
 .teamSummary .roleAvatar+.roleAvatar{margin-left:-7px;filter:drop-shadow(1px 1px 1px var(--sidebar-bg))}

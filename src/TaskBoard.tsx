@@ -3,9 +3,9 @@ import {ArrowLeft,Check,CheckCheck,ChevronRight,CircleCheck,CircleDashed,Clock3,
 import type {AgentCommand,AgentTask,Approval,Job} from '../shared/agent'
 import {cliEngines,type ToolSettings} from '../shared/local'
 import {projectLabel,type projectChoices} from './CommandPalette'
-import {boardTasks,projectTone,taskElapsed,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
+import {boardTasks,projectTone,readyForAcceptance,taskElapsed,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
 import {deliveryStopped} from './TaskReport'
-import {summarizeApproval} from './TaskRow'
+import {ApprovalChoices,summarizeApproval} from './TaskRow'
 import {RoleAvatar} from './RoleAvatar'
 import type {ThemeMode} from './themeMode'
 import './taskBoard.css'
@@ -141,7 +141,7 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
     .filter(Boolean).join('并'):''
   const stopped=!!job&&deliveryStopped(job)&&!!job.replayable&&job.deliveryIssue?.kind!=='revoked'&&!job.deliveryUnclear&&
     !!(job.confirmedPlan?.delivery?.commit&&job.authorization?.commit||job.confirmedPlan?.delivery?.push&&job.authorization?.push)
-  const canFinish=!request&&entry.task.status==='待验收'&&!entry.task.closed&&!entry.task.active&&!entry.task.pending&&!entry.task.consultation
+  const canFinish=!request&&readyForAcceptance(entry.task)
   return <div className="pendingCard" data-column={column}>
     <button className="queueLine row" onClick={()=>request?locate(entry.job,entry.approval):open(entry.task)}>
       <span className="row"><Icon/>{status}</span><small>{name(record.project)}</small>
@@ -151,7 +151,6 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
     </button>
     {perform&&request&&(()=>{
       const parsed=summarizeApproval(entry.approval,entry.job.cwd)
-      const hasAlways=entry.approval.options.some(option=>option.includes('始终'))
       return <div className="pendingBody">
         {parsed.summary&&<p className="pendingDetail">{parsed.summary}</p>}
         {parsed.files&&<ul className="permissionFiles" aria-label="涉及修改的文件">
@@ -163,11 +162,8 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
           <pre>{parsed.extra}</pre>
         </details>}
         <div className="row pendingActions">
-          {entry.approval.options.map(option=>{
-            const primary=hasAlways?option.includes('始终'):(option.includes('允许')||option==='继续')
-            return <button key={option} className={'btn'+(primary?' primary':'')} disabled={busy}
-              onClick={()=>void run({kind:'answer',job:entry.job.id,approval:entry.approval.id,value:option})}>{option}</button>
-          })}
+          <ApprovalChoices approval={entry.approval} busy={busy}
+            answer={value=>void run({kind:'answer',job:entry.job.id,approval:entry.approval.id,value})}/>
         </div>
         {entry.approval.input&&<form className="row pendingInput" onSubmit={event=>{
           event.preventDefault()
@@ -198,6 +194,11 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
         <button className="btn primary" disabled={busy} onClick={()=>void run({kind:'control',job:job.id,action:'retry'})}>重新检查并继续提交</button>
         <button className="btn" disabled={busy} onClick={()=>open(entry.task)}>打开原任务</button>
       </div>
+    </div>}
+    {perform&&!request&&entry.task.status==='待返修'&&!entry.task.active&&!entry.task.pending&&<div className="pendingBody">
+      {entry.task.verificationHint&&<p className="pendingDetail">{entry.task.verificationHint}</p>}
+      <button className="btn primary" disabled={busy} onClick={()=>void run({kind:'repairFeedback',project:entry.task.project,
+        taskId:entry.task.id,latest:entry.task.latest})}>按意见返修</button>
     </div>}
     {perform&&canFinish&&<div className="pendingBody">
       <div className="row pendingActions">
@@ -276,7 +277,7 @@ export function TaskBoard(props:Props) {
     (!keyword||[name(task.project),task.id,task.title,task.displayTitle,task.deliveryStage,status,phase,member,engine].join(' ').toLowerCase().includes(keyword)))
   const waiting=requests.filter(({job,member,approval})=>(!project||job.project===project)&&
     (!keyword||[name(job.project),job.question,member,approval.title].join(' ').toLowerCase().includes(keyword)))
-  const reviewable=view==='pending'?visible.filter(entry=>entry.task.status==='待验收'&&!entry.task.closed&&!entry.task.active&&!entry.task.pending&&!entry.task.consultation):[]
+  const reviewable=view==='pending'?visible.filter(entry=>readyForAcceptance(entry.task)):[]
   const actionDecisions=view==='pending'?visible.filter(entry=>!reviewable.includes(entry)):visible
   const actionCount=waiting.length+actionDecisions.length
   const reviewCount=reviewable.length

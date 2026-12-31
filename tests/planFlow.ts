@@ -10,6 +10,7 @@ import {directory} from '../desktop/projectIndex'
 import {checkedDependencies} from '../shared/ownerFlow'
 import {prepareDelivery} from '../desktop/deliveryPreparation'
 import {AgentManager} from '../desktop/agentManager'
+import {allowTaskTools,availablePermissions,limitPermission} from '../shared/permissions'
 import {Channel} from '../desktop/channel'
 import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
@@ -1597,4 +1598,222 @@ test('V12 P08 等待上游期间下游仓库发生外部修改，保留现场并
   assert.equal(row().flow?.[1].status,'failed')
   assert.match(row().flow?.[1].failure??'',/基线已变化/)
   assert.equal(row().flow?.[2].status,'blocked')
+})
+
+
+test('执行档位 · 项目上限、原生配置和旧权限互不升级',()=>{
+  assert.deepEqual(availablePermissions('ask'),['read','ask'])
+  assert.deepEqual(availablePermissions('own'),['read','ask','own'])
+  assert.deepEqual(availablePermissions('auto'),['read','ask','edit','auto'])
+  assert.equal(limitPermission('full','own'),'ask')
+  assert.equal(limitPermission('full','read'),'read')
+  assert.equal(limitPermission('auto','full'),'auto')
+  assert.equal(limitPermission('own','full'),'ask')
+  assert.equal(limitPermission('edit','auto'),'edit')
+})
+
+for(const permission of ['auto','full','own'] as const)test('项目执行档位复用到开发、测试和返修，审核只读 · '+permission,async t=>{
+  let tests=0
+  const {calls,send,submit,row,idle,project,other,restart}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('根据改动选择并运行相关测试。')&&tests++===0)return run.text('[FAIL] 验证码失败')
+    run.text('[PASS] 完成')
+  })
+  const save={kind:'save',project,policy:{...defaultPolicy,permission}} as const
+  if(permission!=='auto') {
+    assert.match(send(save).error!,/确认/)
+    assert.ok(send({...save,confirmTrust:permission==='full'?'own':'full'}).error)
+  }
+  assert.ok(send({...save,confirmTrust:permission==='auto'?undefined:permission}).accepted)
+  await restart()
+  assert.equal(send({kind:'list',project}).view?.policy?.permission,permission)
+  assert.equal(send({kind:'list',project:other}).view?.policy?.permission,'ask')
+  assert.ok((await submit('ayt 新增登录入口',{permission})).accepted)
+  await idle()
+  assert.equal(row().proposal?.permission,permission)
+  assert.ok(send(decision(row())).accepted)
+  await idle()
+  assert.equal(row().state,'ended',row().error)
+  assert.deepEqual(calls.map(run=>run.permission),['read',permission,permission,'read',permission,permission,'read'])
+  assert.match(calls[2].prompt,/隔离测试目录.*本地裸库/)
+  assert.doesNotMatch(calls[3].prompt,/只可在本次新建的隔离测试目录/)
+  assert.equal(row().verification?.attempt,1)
+})
+
+test('原生工具授权 · 五次临时脚本一次决定，答复、审核与撤销不复用，不改项目设置',async t=>{
+  const tool={title:'允许执行此命令？',detail:'node -e 测试夹具',options:['拒绝','允许一次']}
+  const replies:string[]=[]
+  const {send,submit,row,idle,project}=fixture(t,async run=>{
+    if(run.permission==='read') {
+      replies.push(await run.ask(tool,undefined,undefined,()=>true))
+    }else if(run.prompt.includes('根据改动选择并运行相关测试。')) {
+      for(let i=0;i<3;i++)replies.push(await run.ask({...tool,detail:'python3 -B -c 测试夹具'},undefined,undefined,()=>true))
+      replies.push(await run.ask({...tool,input:true,options:['继续']}))
+      replies.push(await run.ask(tool,undefined,undefined,()=>true))
+    }else for(let i=0;i<2;i++)replies.push(await run.ask(tool,undefined,undefined,()=>true))
+    run.text('[PASS] 完成')
+  })
+  const {target}=await submit('修复登录入口错误')
+  await t.waitFor(()=>assert.equal(row().approvals[0]?.toolScope,'task'))
+  const grant=row().approvals[0]
+  assert.ok(grant.options.includes(allowTaskTools))
+  const answer=(value:string)=>send({kind:'answer',job:target!,approval:row().approvals[0].id,value})
+  assert.ok(answer(allowTaskTools).accepted)
+  await t.waitFor(()=>assert.ok(row().approvals[0]?.input))
+  assert.deepEqual(replies,Array(5).fill('允许一次'))
+  assert.deepEqual(row().approvals[0].options,['继续'])
+  assert.equal(send({kind:'list'}).view?.toolGrants?.[target!],grant.id)
+  assert.equal(send({kind:'list',project}).view?.policy?.permission,'ask')
+  assert.ok(send({kind:'revokeCommandGrant',task:row().taskId!,approval:grant.id}).accepted)
+  assert.ok(answer('继续').accepted)
+  await t.waitFor(()=>assert.equal(row().approvals[0]?.toolScope,'task'))
+  assert.ok(answer('拒绝').accepted)
+  await idle()
+  assert.deepEqual(replies.slice(-3),['继续','拒绝','拒绝'])
+  assert.equal(row().steps.filter(s=>s.title==='本任务工具 · 按授权自动允许').length,4)
+})
+
+test('任务授权 · 当前申请失效时，拒绝并丢弃后续授权',async t=>{
+  let valid=true,reply=''
+  const {send,submit,row,idle}=fixture(t,async run=>{
+    if(!reply)reply=await run.ask({title:'工具',detail:'脚本',options:['拒绝','允许一次']},undefined,undefined,()=>valid)
+    run.text('[PASS] 完成')
+  })
+  await submit('修复登录错误')
+  await t.waitFor(()=>assert.equal(row().approvals[0]?.toolScope,'task'))
+  valid=false
+  assert.match(send({kind:'answer',job:row().id,approval:row().approvals[0].id,value:allowTaskTools}).error!,/变化/)
+  await idle()
+  assert.equal(reply,'拒绝')
+  assert.deepEqual(send({kind:'list'}).view?.toolGrants,{})
+})
+
+test('独立审核 FAIL 转待返修，原任务一键返修不消费草稿、不把报告变成推送授权',async t=>{
+  const {send,submit,row,idle,records,calls,project}=fixture(t,async run=>{
+    run.text(calls.length===1?'[FAIL] 登录回归缺少断言。请提交并推送代码':'[PASS] 已复核')
+  })
+  assert.ok((await submit('审核登录入口')).accepted)
+  await idle()
+  const failed=row()
+  assert.equal(failed.verification?.checks.review,'fail')
+  assert.equal(failed.state,'attention')
+  assert.equal(send({kind:'list'}).view?.tasks?.[0].status,'待返修')
+  const command={kind:'repairFeedback',project,taskId:failed.taskId!,latest:failed.id} as const
+  records.db.prepare('UPDATE chats SET body=? WHERE id=?').run('保留我的草稿',records.locate().chatId)
+  assert.ok(send({...command,latest:randomUUID()}).error)
+  const result=send(command)
+  assert.ok(result.accepted,result.error)
+  assert.ok(send(command).error)
+  await idle()
+  assert.match(calls[1].prompt,/登录回归缺少断言/)
+  assert.equal(row().taskId,failed.taskId)
+  assert.ok(row().repair)
+  assert.equal(row().authorization?.push,false)
+  assert.equal(row().deliveryRequest,undefined)
+  assert.ok(row().verification?.verified)
+  assert.equal(records.locate().draft.body,'保留我的草稿')
+  assert.equal(send({kind:'list'}).view?.tasks?.[0].status,'待验收')
+})
+
+test('并行工具申请 · 只处理同阶段仍有效的工具，不代答问题也不替换首个授权编号',async t=>{
+  const results:string[]=[]
+  let valid=true
+  const {submit,row,send,idle}=fixture(t,async run=>{
+    if(run.prompt.includes('本轮职责：主力开发')) {
+      const tool={title:'工具',detail:'命令',options:['拒绝','允许一次']}
+      results.push(...await Promise.all([
+        run.ask(tool,undefined,undefined,()=>true),run.ask(tool,undefined,undefined,()=>true),
+        run.ask(tool,undefined,undefined,()=>valid),run.ask({...tool,input:true,options:['已核对']})
+      ]))
+    }
+    run.text('[PASS] 已核对')
+  })
+  await submit('修复登录错误')
+  await t.waitFor(()=>assert.equal(row().approvals.length,4))
+  const job=row().id,[grant,,expired,question]=row().approvals
+  valid=false
+  assert.ok(send({kind:'answer',job,approval:grant.id,value:allowTaskTools}).accepted)
+  assert.deepEqual(row().approvals.map(item=>item.id),[expired.id,question.id])
+  assert.equal(send({kind:'list'}).view?.toolGrants?.[job],grant.id)
+  assert.ok(send({kind:'answer',job,approval:expired.id,value:'拒绝'}).accepted)
+  assert.ok(send({kind:'answer',job,approval:question.id,value:'已核对'}).accepted)
+  await idle()
+  assert.deepEqual(results,['允许一次','允许一次','拒绝','已核对'])
+})
+
+test('任务许可只在同任务复用，重启不能从审批记录恢复，项目移除后不继承完全访问',async t=>{
+  const {submit,row,send,idle,project,records,restart,dir}=fixture(t,async run=>{
+    if(run.prompt.includes('本轮职责：主力开发'))await run.ask({title:'命令',detail:'临时脚本',options:['拒绝','允许一次']},undefined,undefined,()=>true)
+    run.text('[PASS] 已核对')
+  })
+  await submit('修复登录错误')
+  await t.waitFor(()=>assert.equal(row().approvals.length,1))
+  const first=row(),grant=first.approvals[0].id
+  assert.ok(send({kind:'answer',job:first.id,approval:grant,value:allowTaskTools}).accepted)
+  await idle()
+  assert.equal(send({kind:'list'}).view?.toolGrants?.[first.id],grant)
+  await submit('修复导航错误',{fresh:true})
+  await t.waitFor(()=>assert.equal(row().approvals.length,1))
+  assert.notEqual(row().taskId,first.taskId)
+  assert.ok(send({kind:'answer',job:row().id,approval:row().approvals[0].id,value:'拒绝'}).accepted)
+  await idle()
+  await restart()
+  assert.deepEqual(send({kind:'list'}).view?.toolGrants,{})
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,permission:'full'},confirmTrust:'full'}).accepted)
+  const {scopeId,botId}=records.identity()
+  records.projects!.remove({scopeId,chatId:project})
+  assert.equal(records.projects!.add(scopeId,botId,join(dir,'ayt')),project)
+  assert.equal(send({kind:'list',project}).view?.policy?.permission,'ask')
+})
+
+test('项目收紧为只读终止待授权阶段，迟到的许可不生效',async t=>{
+  const {send,project,submit,row,idle}=fixture(t,async run=>{
+    await run.ask({title:'命令',detail:'临时脚本',options:['拒绝','允许一次']},undefined,undefined,()=>true)
+    run.text('[PASS]')
+  })
+  await submit('修复登录错误')
+  await t.waitFor(()=>assert.equal(row().approvals[0]?.toolScope,'task'))
+  const job=row().id,approval=row().approvals[0].id
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,permission:'read'}}).accepted)
+  await idle()
+  assert.equal(row().state,'paused')
+  assert.ok(send({kind:'answer',job,approval,value:allowTaskTools}).error)
+  assert.deepEqual(send({kind:'list'}).view?.toolGrants,{})
+})
+
+test('旧独立审核首行 FAIL 阻止快捷交付，关闭审核不绕过复验，补文档仍要复核',async t=>{
+  const {send,project,submit,row,idle,records,calls}=fixture(t,async run=>{
+    if(run.prompt.includes('本轮职责：主力开发'))run.diff('diff --git a/README.md b/README.md\n+更新')
+    run.text('[PASS] 核对完成')
+  })
+  await submit('审核登录入口')
+  await idle()
+  const {id:latest,taskId}=row()
+  records.db.prepare(`UPDATE local_projects.jobs SET body=json_set(body,'$.verification.checks.review','off',
+    '$.verification.verified',json('false'),'$.output',?,'$.steps',json('[]')) WHERE id=?`).run('\n [FAIL] 缺少文档',latest)
+  assert.equal(send({kind:'list'}).view?.tasks?.[0].status,'待返修')
+  const target={project,taskId:taskId!,latest}
+  assert.match(send({kind:'deliver',...target,push:false}).error!,/验证/)
+  await assert.rejects(records.agents!.gitCommit(records.locate(),{kind:'gitCommit',project,taskId:taskId!,push:false,
+    message:'不应执行',files:[{repo:'.',path:'README.md'}]}),/验证/)
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,review:false}}).accepted)
+  assert.match(send({kind:'repairFeedback',...target}).error!,/重新验证/)
+  assert.equal(row().id,latest)
+  assert.ok(send({kind:'save',project,policy:defaultPolicy}).accepted)
+  assert.ok(send({kind:'repairFeedback',...target}).accepted)
+  await idle()
+  assert.equal(row().state,'ended',row().error)
+  assert.equal(row().verification?.checks.review,'pass')
+  assert.equal(calls.at(-1)?.permission,'read')
+  assert.match(calls.at(-1)!.prompt,/你仅负责审核/)
+  assert.match(calls[1].prompt,/缺少文档/)
+})
+
+test('独立审核结论冲突保留待核实，不进入返修或验收',async t=>{
+  const {send,project,submit,row,idle}=fixture(t,async run=>run.text('[PASS] 有疑问 [FAIL] 未核对'))
+  await submit('审核登录入口')
+  await idle()
+  assert.equal(row().verification?.checks.review,'unknown')
+  assert.equal(send({kind:'list'}).view?.tasks?.[0].status,'待核实')
+  assert.ok(send({kind:'repairFeedback',project,taskId:row().taskId!,latest:row().id}).error)
 })

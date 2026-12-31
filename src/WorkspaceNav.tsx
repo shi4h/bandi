@@ -4,7 +4,7 @@ import {ScheduleHints} from './SchedulingAdvice'
 import {agentRoles,turnHint,type AgentReply,type AgentPolicy,type AgentTask,type Job} from '../shared/agent'
 import {ownerRoute} from '../shared/policy'
 import type {ToolSettings} from '../shared/local'
-import {boardTasks,projectTone,stageOwner,type BoardTask,type BoardView} from './boardTasks'
+import {boardTasks,projectTone,readyForAcceptance,stageOwner,type BoardTask,type BoardView} from './boardTasks'
 import {RoleAvatar,roleLabel} from './RoleAvatar'
 import {projectChoices,projectLabel} from './CommandPalette'
 import type {Chat} from '../desktop/records'
@@ -370,7 +370,8 @@ function ProjectOwner({project,label,group,pending,source,busy}:{project:string;
   const waiting=group.filter(task=>task.status==='待确认'||pending.has(task.id))
   const running=group.filter(task=>task.active&&task.status!=='待确认')
   const task=group.find(item=>item.id===source.current)??waiting[0]??running[0]??group[0]
-  const status=waiting.length?waiting.length+' 待处理':running.length?running.length+' 执行中':'空闲'
+  const onlyAcceptance=waiting.length>0&&waiting.every(readyForAcceptance)
+  const status=waiting.length?waiting.length+(onlyAcceptance?' 待验收':' 待处理'):running.length?running.length+' 执行中':'空闲'
   const plan=task?.coordination
   const working=running.some(item=>item.role===agentRoles.owner)
   return <details className="projectOwner" onToggle={event=>{
@@ -378,7 +379,7 @@ function ProjectOwner({project,label,group,pending,source,busy}:{project:string;
   }}>
     <summary className="row" aria-label={label+' 项目负责人'}>
       <RoleAvatar role="owner" size={22} working={working}/><span className="flex">项目负责人</span>
-      <small className={waiting.length?'warm':''}>{status}</small><ChevronRight size={13}/>
+      <small className={waiting.length&&!onlyAcceptance?'warm':''}>{status}</small><ChevronRight size={13}/>
     </summary>
     <div className="ownerOverview">
       {task?<>
@@ -406,9 +407,10 @@ function WorkbenchNav(props:Menu&{source:SourceList}) {
   const primary=chats[0]
   const personal=scopes.find(scope=>scope.kind==='personal')
   const {rows,decisions,requests}=boardTasks(tasks,jobs)
+  // 负责人保留全部未结事项，角标只显示需要现在处理的审批、问题、方案和异常。
   const pendingTasks=new Set(decisions.map(row=>row.task.id))
   const scoped=project?rows.filter(row=>row.task.project===project):rows
-  const pending=decisions.filter(row=>!project||row.task.project===project).length+
+  const pending=decisions.filter(row=>!readyForAcceptance(row.task)&&(!project||row.task.project===project)).length+
     requests.filter(row=>!project||row.job.project===project).length
   const byProject=new Map<string,AgentTask[]>()
   for(const task of tasks) {
@@ -438,7 +440,7 @@ function WorkbenchNav(props:Menu&{source:SourceList}) {
       {shortcuts.map(([target,label,Icon])=><button key={target} className={'nav'+(activeView===target?' active':'')}
         aria-label={label} aria-current={activeView===target?'page':undefined} disabled={busy}
         onClick={()=>onView?.(target,target==='chat'?'':project)}>
-        <Icon/>{label}{target==='pending'&&<small className="pendingCount">{pending}</small>}
+        <Icon/>{label}{target==='pending'&&pending>0&&<small className="pendingCount">{pending}</small>}
       </button>)}
       <button className={'nav'+(source.historyOpen?' active':'')} aria-current={source.historyOpen?'page':undefined} disabled={busy} onClick={source.history}><History/>Bot 对话记录</button>
     </div>

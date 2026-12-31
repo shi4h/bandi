@@ -1,4 +1,5 @@
 import {applyAuthorization,parseDeliveryRequest} from '../shared/authorization'
+import {availablePermissions,limitPermission,permissionHelp} from '../shared/permissions'
 import {policyPending} from '../shared/policy'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {ArrowDown,ArrowUp,CheckCircle2,ChevronDown,ChevronRight,ClipboardList,ExternalLink,FileCode2,Folder,FolderOpen,GitBranch,Image as ImageIcon,ListChecks,PanelRightOpen,Plus,Search,Settings2,Square,X,Zap} from 'lucide-react'
@@ -58,7 +59,7 @@ const commitIntent=/^(?:那|请|帮我|麻烦|直接|就)?\s*(?:只|仅)?提交(
 
 /** 判断 task（AgentTask）能否选择工作区文件，返回 boolean。进行中和执行中断的任务先处理原回合。 */
 function readyForCommit(task:AgentTask) {
-  return !task.active&&!task.pending&&!task.proposal&&!['待核实','失败','已停止','已取消'].includes(task.status)
+  return !task.active&&!task.pending&&!task.proposal&&!task.verificationHint&&!['待返修','待核实','失败','已停止','已取消'].includes(task.status)
 }
 
 /** 根据 task（AgentTask）和 latest（可选 Job，任务最新回合）判断能否从卡片打开文件清单，返回 boolean。
@@ -107,7 +108,7 @@ function TaskList({tasks,names,current,open,expanded=false}:{tasks:AgentTask[];n
   const [status,setStatus]=useState('')
   const [limit,more]=useState(20)
   const [board,showBoard]=useState(false)
-  const groups=[['待执行','排队中','已暂停'],['执行中','待确认'],['需处理','待处理','失败','待核实','已停止','已取消'],['待验收'],['已完成']]
+  const groups=[['待执行','排队中','已暂停'],['执行中','待确认'],['需处理','待返修','待处理','失败','待核实','已停止','已取消'],['待验收'],['已完成']]
   const rows=tasks.filter(task=>(!project||task.project===project)&&(!status||task.status===status)&&
     [task.title,task.displayTitle].join(' ').toLowerCase().includes(filter.trim().toLowerCase()))
   /** 把 task（AgentTask）渲染成可打开的任务条目，在列表和看板中共用。 */
@@ -251,7 +252,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const subject=delivery?.subject
   const intended=subject?tasks.filter(task=>task.project===selected&&(!tree||tree.tree===task.tree)&&task.title.includes(subject)):[]
   const deliveryTask=autoDelivery&&subject?(intended.length===1?intended[0]:undefined):continuing??latestTask
-  const deliveryFor=delivery&&!creating&&!reference&&!deliveryTask?.active&&!deliveryTask?.pending&&!deliveryTask?.proposal&&
+  const deliveryFor=delivery&&!creating&&!reference&&!deliveryTask?.verificationHint&&!deliveryTask?.active&&!deliveryTask?.pending&&!deliveryTask?.proposal&&
     (!subject||deliveryTask?.title.includes(subject))?deliveryTask?.latest:undefined
   const currentJob=jobs.find(job=>currentTask?.latest===job.id)
   const assignment=choice&&'error' in choice?choice:choice?{...continuing?.choice,...choice}:continuing?.choice
@@ -281,9 +282,10 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const stoppingHere=steering&&active.id===stopping
   const resolved=d.project?resolveRole(draft.body,role):undefined
   const readRole=!!resolved&&roleSpecs[resolved].mode==='read'
-  const trustHint='只读仅回答分析；写入与命令在按需确认档需要你批准'
   const permission=manager||readRole?'read':chosen.permission??'ask'
-  const effective=policy?.permission==='read'||permission==='read'?'read':policy?.permission==='ask'?'ask':permission
+  const effective=limitPermission(policy?.permission??'ask',permission)
+  const allowed=availablePermissions(policy?.permission??'ask')
+  const trustHint=permissionHelp[effective]+' 切换本轮权限；要扩大范围，请修改项目设置。'
   const route=policy?.roles?.[resolved??'lead']??tools.roles[resolved??'lead']
   const agentName=engine||route?.engine||d.defaultEngine
   const inspectedProject=board==='chat'?selected:boardProject
@@ -365,7 +367,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     const arrived:TaskToast[]=[]
     for(const task of tasks) {
       const beforeStatus=prev.get(task.id)
-      if((beforeStatus==='执行中'||beforeStatus==='排队中')&&['待验收','待确认','失败','待处理','待核实'].includes(task.status)&&(board!=='chat'||focus!==task.id)) {
+      if((beforeStatus==='执行中'||beforeStatus==='排队中')&&['待验收','待确认','待返修','失败','待处理','待核实'].includes(task.status)&&(board!=='chat'||focus!==task.id)) {
         const p=choices.get(task.project)
         const projectName=p?projectLabel(p):'项目'
         const diff=task.added!==undefined||task.removed!==undefined?` (+${task.added??0} −${task.removed??0})`:''
@@ -785,15 +787,15 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       {!jobs.length&&<p className="explain">发送需求后在这里跟进执行进度。</p>}
       {!!view?.tokens&&<small>客户端报告用量 · {view.tokens.toLocaleString()} tokens</small>}
     </section>}</div></>
-  const permissionButton=<button className="trustPill" disabled={!policy||manager||readRole}
-    title={trustHint} aria-label={'本轮权限：'+permissions[permission]+'。'+trustHint}
-    onClick={()=>choosePermission(permission==='read'?'ask':permission==='ask'?'edit':'read')}>
-    {permissions[permission]}</button>
+  const permissionButton=<button className="trustPill" disabled={!policy||manager||readRole||allowed.length===1}
+    title={trustHint} aria-label={'本轮权限：'+permissions[effective]+'。'+trustHint}
+    onClick={()=>choosePermission(allowed[(allowed.indexOf(effective)+1)%allowed.length])}>
+    {permissions[effective]}</button>
   const treeOption=tree&&!folder?<button className="link" onClick={()=>setTree(undefined)}>工作树 {tree.tree?.slice(0,8)} ×</button>:
     <label title="基于 HEAD 在项目旁创建 oncue 分支和独立目录"><input type="checkbox" checked={worktree} onChange={e=>toggleTree(e.target.checked)}/>独立工作树</label>
   // 主会话复用自动归属和项目策略。只在用户打开顶栏项目标签后展示本轮手动覆盖项。
   const hasOptions=!d.project&&projects.length>0
-  const changedPermission=policy&&!manager&&permission!==policy.permission
+  const changedPermission=policy&&!manager&&(permission!==policy.permission||['own','full','auto'].includes(effective))
   const inspectedJob=newest.find(job=>job.question!=='/compact'&&(focus?job.taskId===focus:!selected||job.project===selected))
   const pendingProposalJob=!creating&&currentTask?newest.find(job=>job.taskId===currentTask.id&&job.proposal?.status==='pending'&&job.state==='attention'):undefined
   const quickConfirmProposal=!!pendingProposalJob&&confirmWords.test(draft.body.trim())
@@ -831,7 +833,9 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           onChange={e=>refer(e.target.value?{project:e.target.value}:undefined)}><option value="">无</option>{projectOptions}</select></label>
         {!manager&&<>
           <div className="spread">本轮权限{permissionButton}</div>
-          {policy&&permission!==effective&&<small>项目限制为{permissions[effective]}</small>}
+          {policy&&<small>{permissionHelp[effective]} {selected&&<button className="link" onClick={e=>{
+            e.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();setConfig(true)
+          }}>更改项目权限</button>}</small>}
           {treeOption}
           {selected&&<div className="row turnRevealRow">
             <button type="button" className="link row" onClick={()=>void reveal('editor')}><ExternalLink size={13}/>编辑器打开</button>
@@ -855,10 +859,10 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           {jobs.map(job=>{
             const task=tasks.find(row=>row.latest===job.id&&!row.closed&&!row.active&&!row.pending)
             const canCommit=!!task&&canSelectFiles(task,job)
-            const canFinish=!!task&&!task.consultation&&!task.proposal
+            const canFinish=!!task&&!task.consultation&&!task.proposal&&!task.verificationHint
             return <TaskRow key={job.id} names={choices} job={job}
               latest={!!task} file={path=>void file(job.project,path,job)}
-              perform={perform} manage={manage} openSource={openSource} fileGrant={view?.fileGrants?.[job.id]} commandGrant={view?.commandGrants?.[job.id]}
+              perform={perform} manage={manage} openSource={openSource} fileGrant={view?.fileGrants?.[job.id]} commandGrant={view?.commandGrants?.[job.id]} toolGrant={view?.toolGrants?.[job.id]}
               inspectDiff={job.diff?()=>{resume(job);openInspector('差异')}:undefined}
               commit={canCommit?()=>selectFiles(task,job):undefined}
               finish={canFinish?async()=>{
@@ -905,12 +909,15 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           {currentTask?<><i className="repoDot" style={{background:projectTone(currentTask.project)}}/><strong title={currentTask.title}>{currentTitle.length>24?currentTitle.slice(0,24)+'…':currentTitle}</strong><span className="taskStatusTag">{currentTask.consultation?'咨询':currentTask.status}</span>
             {!active&&canSelectFiles(currentTask,currentJob)&&
               <button className="link" title="选择要提交的文件，保留当前草稿" onClick={()=>selectFiles(currentTask,currentJob)}>提交代码</button>}
+            {currentTask.status==='待返修'&&!active&&!currentTask.pending&&<button className="btn primary"
+              title="由主力开发核实最新意见，修复后重新验证，不授予交付权限" onClick={()=>void perform({kind:'repairFeedback',
+                project:currentTask.project,taskId:currentTask.id,latest:currentTask.latest})}>按意见返修</button>}
             {!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
               if(await perform({kind:'finish',project:currentTask.project,taskId:currentTask.id,latest:currentTask.latest,closed:!currentTask.closed})) {
                 if(currentTask.closed)openTask(currentTask)
                 else openTask()
               }
-            }}>{currentTask.closed?'重新打开':'标记完成'}</button>}
+            }}>{currentTask.closed?'重新打开':currentTask.verificationHint?'仅归档':'标记完成'}</button>}
             <button className="link row" title="开启一项新任务" onClick={createTask}><Plus size={12}/>新任务</button></>:!manager&&<strong>新任务 · {header}</strong>}
           {fresh&&<button className="link" onClick={()=>newSession(false)}>取消新建</button>}
           <button type="button" className={'modeChip row'+(fastMode?' fast':'')} aria-pressed={fastMode}
@@ -994,8 +1001,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             <select aria-label="执行引擎" value={engine} onChange={e=>setEngine(e.target.value as AgentStart['engine'])}>
               <option value="">默认 · {agentName}</option>{cliEngines.map(name=><option key={name} disabled={!tools.versions[name]}>{name}</option>)}</select>
             <select aria-label="本次权限" disabled={readRole}
-              value={readRole?'read':chosen.permission??'ask'} onChange={e=>choosePermission(e.target.value as AgentPolicy['permission'])}>
-              {Object.entries(permissions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></div>}
+              value={effective} onChange={e=>choosePermission(e.target.value as AgentPolicy['permission'])}>
+              {allowed.map(id=><option key={id} value={id}>{permissions[id]}</option>)}</select></div>}
           <div className="row">{steering&&<button className="btn" onClick={()=>void perform({kind:'stop',job:active.id})}><Square/>停止</button>}
             <button className="send" disabled={locked||!draft.body.trim()||!!pending} aria-label={steering?'追加要求':'发送'} onClick={()=>void submit()}><ArrowUp/></button>
           </div></div>
@@ -1032,11 +1039,11 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       }}
       close={()=>{setDeliverTarget(undefined);reload(n=>n+1)}}
       onFillDraft={()=>{openTask(deliverTarget.task);if(!draft.body.trim())fill('提交刚才修改的代码')}}/>}
-    {config&&policy&&<ProjectSettingsDialog tools={tools} merge={merge} setMerge={value=>{
+    {config&&policy&&<ProjectSettingsDialog key={selected} tools={tools} merge={merge} setMerge={value=>{
       changeMerge(value)
       try {localStorage.setItem(mergeKey,String(value))}catch { /* 只读环境仅在当前工作台生效。 */ }
-    }} theme={theme} toggleTheme={toggleTheme} policy={policy} openMemory={selected?()=>manage(selected):undefined} close={()=>setConfig(false)} save={async value=>{
-      if(await perform({kind:'save',project:selected,policy:value})){override({});setTurnPermission(undefined);setConfig(false)}
+    }} theme={theme} toggleTheme={toggleTheme} policy={policy} openMemory={selected?()=>manage(selected):undefined} close={()=>setConfig(false)} save={async (value,confirmTrust)=>{
+      if(await perform({kind:'save',project:selected,policy:value,confirmTrust})){override({});setTurnPermission(undefined);setConfig(false)}
     }}/>}
     {preview&&<dialog className="codePreview" ref={node=>{if(node&&!node.open)node.showModal()}} onCancel={()=>setPreview(undefined)}>
       <div className="spread"><b>{preview.path}</b><button aria-label="关闭文件" onClick={()=>setPreview(undefined)}><X/></button></div>

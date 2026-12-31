@@ -1,6 +1,7 @@
 import {useLayoutEffect,useRef,useState} from 'react'
 import {BookOpen,X} from 'lucide-react'
 import {agentPolicy,permissions,type AgentPolicy} from '../shared/agent'
+import {needsTrust,permissionHelp} from '../shared/permissions'
 import type {ToolSettings} from '../shared/local'
 import {RoleRoutes} from './EngineSettings'
 import type {ThemeMode} from './themeMode'
@@ -8,13 +9,15 @@ import type {ThemeMode} from './themeMode'
 type Tab='general'|'models'|'context'
 type Props={
   tools:ToolSettings;theme?:ThemeMode;toggleTheme?:()=>void;merge:boolean;setMerge:(value:boolean)=>void
-  policy:AgentPolicy;save:(value:AgentPolicy)=>void;close:()=>void;openMemory?:()=>void
+  policy:AgentPolicy;save:(value:AgentPolicy,confirmTrust?:'own'|'full')=>void;close:()=>void;openMemory?:()=>void
 }
 
 /** 统一项目设置面板：分「执行偏好」「模型分工」「上下文与定时」三个清晰页签，并支持直达「灵魂与记忆」。 */
 export function ProjectSettingsDialog({policy,tools,save,close,theme,toggleTheme,merge,setMerge,openMemory}:Props) {
   const [value,set]=useState(policy)
   const [tab,setTab]=useState<Tab>('general')
+  const [acknowledged,acknowledge]=useState(false)
+  const trust=value.permission!==policy.permission&&needsTrust(value.permission)?value.permission:undefined
   const valid=agentPolicy.safeParse(value).success
   const dialog=useRef<HTMLDialogElement>(null)
   useLayoutEffect(()=>{dialog.current?.showModal()},[])
@@ -31,9 +34,12 @@ export function ProjectSettingsDialog({policy,tools,save,close,theme,toggleTheme
       <button type="button" role="tab" aria-selected={tab==='context'} aria-pressed={tab==='context'} onClick={()=>setTab('context')}>上下文与定时</button>
     </div>
     {tab==='general'&&<>
-      <label>默认权限<select value={value.permission} onChange={e=>set({...value,permission:e.target.value as AgentPolicy['permission']})}>
+      <label>默认权限<select value={value.permission} onChange={e=>{acknowledge(false);set({...value,permission:e.target.value as AgentPolicy['permission']})}}>
         {Object.entries(permissions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
-      <p>Codex 开发模式在写入或提升权限前请求确认。自主模式允许工作区写入。其他客户端使用各自的沙箱与许可机制。</p>
+      <p className={trust?'warm':''}>{permissionHelp[value.permission]}</p>
+      <p>记住本项目的选择，开发、测试和返修共用。总管、分析和审核保持只读。</p>
+      {trust&&<label className="warm"><input type="checkbox" checked={acknowledged} onChange={e=>acknowledge(e.target.checked)}/>
+        我信任此项目和客户端，了解班底无法拦截智能体直接执行的 Git 操作。</label>}
       <div className="row"><label><input type="checkbox" checked={value.test} onChange={e=>set({...value,test:e.target.checked})}/>开发后测试</label>
         <label><input type="checkbox" checked={value.review} onChange={e=>set({...value,review:e.target.checked})}/>独立审核</label></div>
       <label><input type="checkbox" checked={!!value.parallel} onChange={e=>set({...value,parallel:e.target.checked})}/>同目录忙时从 HEAD 创建独立工作树和分支并行开发</label>
@@ -65,6 +71,6 @@ export function ProjectSettingsDialog({policy,tools,save,close,theme,toggleTheme
     </>}
     {!valid&&<p role="alert" className="warm">请核对模型 ID 和项目设置。</p>}
     <div className="engineDone row"><button className="btn" onClick={close}>取消</button>
-      <button className="btn primary" disabled={!valid||value.interval!=='off'&&!value.schedule.trim()} onClick={()=>save(value)}>保存项目设置</button></div>
+      <button className="btn primary" disabled={!valid||!!trust&&!acknowledged||value.interval!=='off'&&!value.schedule.trim()} onClick={()=>save(value,acknowledged?trust:undefined)}>保存项目设置</button></div>
   </dialog>
 }
