@@ -44,13 +44,18 @@ test('分支查询、脚本、扩参和组合命令不能自动取得许可',asy
 type Request={command:string;cwd:string;[key:string]:unknown}
 
 /** 用内存管道回送审批决定，申请中的命令只作字符串，绝不交给 shell。 */
-function codex(t:TestContext,requests:Request[]) {
+function codex(t:TestContext,requests:Request[],batched=false) {
   const decisions:string[]=[]
   const probe=t.mock.method(cp,'spawn',()=>{
     const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()})
     child.stdin.once('close',()=>child.emit('close'))
     const ids={threadId:'thread',turnId:'turn'}
-    function send(frame:object) {child.stdout.write(JSON.stringify(frame)+'\n')}
+    let batch=''
+    function send(frame:object) {
+      const line=JSON.stringify(frame)+'\n'
+      if(batch)batch+=line
+      else child.stdout.write(line)
+    }
     function next() {
       const request=requests.shift()
       if(!request) {
@@ -78,6 +83,14 @@ function codex(t:TestContext,requests:Request[]) {
         'thread/resume':{thread:{id:'thread'},cwd:params.cwd,approvalPolicy:params.approvalPolicy,sandbox:{type:'readOnly'}},
         'turn/start':{turn:{id:'turn'}}}
       assert.ok(responses[method],method)
+      if(batched&&method==='turn/start') {
+        batch=JSON.stringify({id,result:responses[method]})+'\n'
+        next()
+        const frames=batch
+        batch=''
+        child.stdout.write(frames)
+        return
+      }
       send({id,result:responses[method]})
       if(method==='turn/start')setImmediate(next)
     })
@@ -94,6 +107,18 @@ function runAt(cwd:string,ask:AgentRun['ask']):AgentRun {
     sessionReady:()=>{},step:()=>{},text:()=>{},diff:()=>{},tokens:()=>{}}
 }
 
+for(const batched of [true,false])test('Codex 启动应答和首条命令'+(batched?'合批':'分开')+'发送仍逐次确认',async t=>{
+  const cwd=workspace(t),query={cwd,command:'git branch --show-current'}
+  const decisions=codex(t,[query,query],batched)
+  let asked=0
+  await projectTurn(runAt(cwd,async request=>{
+    assert.deepEqual(request.options,['拒绝','允许一次'])
+    return ++asked===1?'允许一次':'拒绝'
+  }))
+  assert.deepEqual(decisions,['accept','decline'])
+  assert.equal(asked,2)
+})
+
 test('Codex 单次同意只对申请时的清单和直接脚本有效，变化后重新申请',async t=>{
   const cwd=workspace(t)
   const decisions=codex(t,Array.from({length:3},()=>({cwd,command:'npm test'})))
@@ -105,6 +130,30 @@ test('Codex 单次同意只对申请时的清单和直接脚本有效，变化�
     return '允许一次'
   }))
   assert.deepEqual(decisions,['decline','decline','accept'])
+})
+
+test('同仓形构建的内建模块和包静态导入可逐次批准，锁文件变化使旧确认失效',async t=>{
+  const cwd=workspace(t)
+  const scripts={build:'tsc --noEmit && vite build && node scripts/build.mjs'}
+  writeFileSync(join(cwd,'package.json'),JSON.stringify({scripts,devDependencies:{esbuild:'1',vite:'1'}}))
+  writeFileSync(join(cwd,'pnpm-lock.yaml'),'lockfileVersion: 9\n')
+  writeFileSync(join(cwd,'tsconfig.json'),'{}')
+  writeFileSync(join(cwd,'vite.config.mts'),"import { defineConfig } from 'vite'\nexport default defineConfig({base:'./'})")
+  writeFileSync(join(cwd,'scripts/build.mjs'),[
+    "import { join } from 'node:path'", "import { build } from 'esbuild'",
+    "await build({entryPoints:[join('src','demo.ts')],write:false})"
+  ].join('\n'))
+  const decisions=codex(t,Array.from({length:3},()=>({cwd,command:'pnpm build'})))
+  let asked=0
+  let detail=''
+  await projectTurn(runAt(cwd,async request=>{
+    detail=request.detail
+    if(++asked===2)writeFileSync(join(cwd,'pnpm-lock.yaml'),'lockfileVersion: 9\n# revised\n')
+    return '允许一次'
+  }))
+  assert.deepEqual(decisions,['accept','decline','accept'])
+  assert.equal(asked,3)
+  assert.match(detail,/^pnpm build\n.*静态依赖.*锁文件.*运行时/)
 })
 
 test('构建串末段脚本在审批期间被替换，旧同意拒绝，新申请可确认',async t=>{
@@ -174,7 +223,40 @@ test('脚本路径、解释器或执行目录不能确定时拒绝，普通查�
   assert.equal(asked.length,3)
 })
 
-test('入口继续加载其他脚本时不能仅以入口版本申请执行',async t=>{
+test('本地静态导入和转出逐层绑定，等待期间换件失效，循环引用可重新确认',async t=>{
+  const cwd=workspace(t)
+  writeFileSync(join(cwd,'scripts/test.mjs'),"import './next.mjs'\nimport { value } from './index.mjs'")
+  writeFileSync(join(cwd,'scripts/next.mjs'),"import './test.mjs'")
+  writeFileSync(join(cwd,'scripts/index.mjs'),"export { value } from '../value.mjs'")
+  writeFileSync(join(cwd,'value.mjs'),'export const value=1')
+  const decisions=codex(t,Array.from({length:4},()=>({cwd,command:'npm test'})))
+  let asked=0
+  await projectTurn(runAt(cwd,async()=>{
+    if(++asked===2)writeFileSync(join(cwd,'value.mjs'),'export const value=2')
+    if(asked===3)writeFileSync(join(cwd,'scripts/next.mjs'),'// changed')
+    return '允许一次'
+  }))
+  assert.deepEqual(decisions,['accept','decline','decline','accept'])
+  assert.equal(asked,4)
+})
+
+test('缺失、越界、动态依赖和别名加载器拒绝，明确的内建导入保留',async t=>{
+  const cwd=workspace(t)
+  const entries=["import './missing.mjs'","import '../../outside.mjs'","import '../node_modules/demo.mjs'",
+    "import './dynamic.mjs'", "import {createRequire as load} from 'node:module'; load(import.meta.url)('./next.mjs')",
+    "import * as fs from 'node:fs'; console.log('ready')"]
+  writeFileSync(join(cwd,'scripts/dynamic.mjs'),'await import(process.env.ENTRY)')
+  const requests=entries.map((source,i)=>{
+    const path='scripts/entry'+i+'.mjs'
+    writeFileSync(join(cwd,path),source)
+    return {cwd,command:'node '+path}
+  })
+  const decisions=codex(t,requests)
+  await projectTurn(runAt(cwd,async()=> '允许一次'))
+  assert.deepEqual(decisions,['decline','decline','decline','decline','decline','accept'])
+})
+
+test('静态副作用导入逐次确认，动态加载和间接求值拒绝',async t=>{
   const cwd=workspace(t)
   writeFileSync(join(cwd,'scripts/next.mjs'),'// 合成依赖')
   writeFileSync(join(cwd,'scripts/test.mjs'),"import './next.mjs'")
@@ -185,7 +267,7 @@ test('入口继续加载其他脚本时不能仅以入口版本申请执行',asy
   const commands=['npm test','node scripts/loader.mjs','node scripts/loader.cjs','node scripts/indirect.cjs','node scripts/report.mjs']
   const decisions=codex(t,commands.map(command=>({cwd,command})))
   await projectTurn(runAt(cwd,async()=> '允许一次'))
-  assert.deepEqual(decisions,['decline','decline','decline','decline','accept'])
+  assert.deepEqual(decisions,['accept','decline','decline','decline','accept'])
 })
 
 test('查询参数引入外部程序、文件输出或写分支时不能沿用普通查询的核验范围',async t=>{
@@ -339,7 +421,8 @@ for(const engine of ['Gemini','Antigravity'] as const)test(engine+' 只返回唯
   t.after(()=>{probe.mock.restore();syncBuiltinESMExports()})
   let asks=0
   for(const permission of ['ask','ask','ask','read','ask'] as const) {
-    const run=runAt(cwd,async(_prompt,_files,check)=>{
+    const run=runAt(cwd,async(prompt,_files,check)=>{
+      assert.match(prompt.detail,/^npm test\n.*静态依赖.*锁文件.*运行时/)
       assert.ok(check?.current())
       if(++asks===1)writeFileSync(join(cwd,'scripts/test.mjs'),'// version B')
       return '允许一次'

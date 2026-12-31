@@ -2,7 +2,7 @@ import {realpathSync} from 'node:fs'
 import {isAbsolute,relative} from 'node:path'
 import {z} from 'zod'
 import {permittedWorkspaceEdit} from '../checkoutFiles'
-import {commandVersion} from '../safeCommands'
+import {commandScopeNote,commandVersion} from '../safeCommands'
 import {historyText,type AgentPolicy,type Approval,type Step} from '../../shared/agent'
 import type {Client} from './cliSession'
 import {agentRpc,ContextFullError,type Payload} from './agentRpc'
@@ -94,7 +94,8 @@ async function codexApproval(run:AgentRun,method:string,p:Payload,tools:Map<stri
   const itemId=typeof p.itemId==='string'?p.itemId:''
   const tool=tools.get(itemId)
   const file=tool?.step
-  const detail=[p.cwd,p.reason,p.command,p.grantRoot,file?.title,file?.detail,
+  const note=command&&typeof p.command==='string'?commandScopeNote(p.command):''
+  const detail=[p.command,note,p.cwd,p.reason,p.grantRoot,file?.title,file?.detail,
     p.additionalPermissions&&JSON.stringify(p.additionalPermissions),p.networkApprovalContext&&JSON.stringify(p.networkApprovalContext)]
     .filter(Boolean).join('\n')
   // 目录级长期许可不属于“允许一次”，关键信息缺失时拒绝本次请求。
@@ -263,13 +264,14 @@ async function codexTurn(run:AgentRun) {
     if(run.prompt.trim()==='/compact') {
       await rpc.call('thread/compact/start',{threadId:session})
     } else {
-      const result=await rpc.call('turn/start',{threadId:session,input:input(run.prompt),approvalPolicy,approvalsReviewer:'user',
+      await rpc.call('turn/start',{threadId:session,input:input(run.prompt),approvalPolicy,approvalsReviewer:'user',
         sandboxPolicy:edit?{type:'workspaceWrite',writableRoots:[run.cwd],networkAccess:false}:
-          {type:'readOnly',networkAccess:false}})
-      const id=key.parse(record.parse(result.turn).id)
-      if(turn&&turn!==id)throw Error('Codex 回合不匹配。')
-      turn=id
-      started=true
+          {type:'readOnly',networkAccess:false}},result=>{
+        const id=key.parse(record.parse(result.turn).id)
+        if(turn&&turn!==id)throw Error('Codex 回合不匹配。')
+        turn=id
+        started=true
+      })
       clearTimeout(setup)
       run.steer=async text=>{
         if(!run.valid()||!started)throw Error('回合已结束')
@@ -310,9 +312,10 @@ async function acpTurn(run:AgentRun) {
       const allow=options.find(o=>o.kind==='allow_once')
       const call=record.parse(p.toolCall)
       if(!read&&allow&&run.valid()) {
-        const detail=String(call.title??'')+'\n'+JSON.stringify(call.rawInput??call.locations??{})
         const input=record.safeParse(call.rawInput).data
         const command=input?.command
+        const note=typeof command==='string'?commandScopeNote(command):''
+        const detail=[command,note,call.title,JSON.stringify(call.rawInput??call.locations??{})].filter(Boolean).join('\n')
         const execution=call.kind==='execute'||command!==undefined
         const cwd=input?.cwd??input?.directory??run.cwd
         const version=()=>typeof command==='string'&&command.trim()&&typeof cwd==='string'?commandVersion(command,run.cwd,cwd):undefined
