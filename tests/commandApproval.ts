@@ -102,7 +102,7 @@ function codex(t:TestContext,requests:Request[],batched=false) {
 }
 
 function runAt(cwd:string,ask:AgentRun['ask']):AgentRun {
-  return {cwd,ask,client:{engine:'Codex',file:'fixture',env:{},version:'1',current:()=>true},model:'',
+  return {cwd,ask,client:{engine:'Codex',file:join(cwd,'fixture.exe'),env:{},version:'1',current:()=>true},model:'',
     permission:'ask',prompt:'核对',signal:AbortSignal.timeout(3000),mcp:false,valid:()=>true,
     sessionReady:()=>{},step:()=>{},text:()=>{},diff:()=>{},tokens:()=>{}}
 }
@@ -388,7 +388,7 @@ test('同回合同目录重复查询也要逐次审批，旧答复不能确认�
   const project=records.projects.add(scopeId,botId,cwd)
   const requests:Request[]=[]
   const decisions=codex(t,requests)
-  const manager=new AgentManager(records,engine=>({engine,file:'fixture',env:{},version:'1',current:()=>true}),async run=>{
+  const manager=new AgentManager(records,engine=>({engine,file:join(cwd,'fixture.exe'),env:{},version:'1',current:()=>true}),async run=>{
     if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
     if(run.prompt.includes('本轮职责：主力开发'))return projectTurn(run)
     run.text('[PASS] 核对完成')
@@ -521,6 +521,10 @@ function acp(t:TestContext,engine:'Gemini'|'Antigravity',request:(index:number)=
   t.after(()=>{probe.mock.restore();syncBuiltinESMExports()})
   async function approve(run:AgentRun) {
     run.client.engine=engine
+    if(engine==='Gemini') {
+      run.client.file=join(run.cwd,'node.exe')
+      run.client.prefix=[join(run.cwd,'gemini.js')]
+    }
     run.client.version=version
     await projectTurn(run)
   }

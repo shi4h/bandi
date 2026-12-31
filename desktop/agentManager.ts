@@ -3,7 +3,7 @@ import {executionPolicySnapshot,ownerRoute,policyDifferences,policyPending} from
 import {ProjectMemory} from './projectMemory'
 import {randomUUID} from 'node:crypto'
 import {writeFileSync} from 'node:fs'
-import {join,sep} from 'node:path'
+import {join} from 'node:path'
 import {digest} from './checkoutGitScope'
 import {flowCandidates,flowPrompt,flowProposal,stepRoot,workspaceVersion} from './ownerFlow'
 import {flowBinding,type FlowStep} from '../shared/ownerFlow'
@@ -22,6 +22,7 @@ import {recoveryFor,sessionSeed,shouldCompact} from './contextBudget'
 import {ContextFullError,projectTurn,type AgentRun,type TurnStage} from './providers/projectAgent'
 import {checkedRoot,createWorktree,git,gitChangedFiles,gitProject,gitSummary,projectStack} from './agentWorkspace'
 import {SchedulingAdvice} from './schedulingAdvice'
+import {checkProjectInput,overlapsDirectory} from './workbenchPlatform'
 import {DeliveryJournal,mergeDeliveryEvidence} from './deliveryJournal'
 import {captureDeliveryBaseline,collectDeliveryEvidence,candidateDeliveryEvidence,remainingDeliveryDiff} from './deliveryEvidence'
 import {deliveryVerdict,prepareDelivery,type CandidatePatch} from './deliveryPreparation'
@@ -214,6 +215,7 @@ export class AgentManager {
   /** 用 state（当前主会话在册项目）检查 cmd（AgentStart）与 text（草稿正文 string）的归属。
    * 手动指定目标优先，普通点名冲突必须回到输入区选择，避免把私有内容送给错误项目。 */
   private checkDestination(state:State,cmd:AgentStart,text:string) {
+    checkProjectInput(text,cmd.project)
     if(cmd.managerScope&&cmd.project!=='manager')throw Error('请在总管对话中重新选择本轮项目。')
     if(cmd.deliveryFor&&(!cmd.plan||state.project||cmd.fresh||cmd.worktree||cmd.reference||!parseDeliveryRequest(text)))
       throw Error('交付目标或要求已变化，请重新核对任务。')
@@ -1032,6 +1034,7 @@ export class AgentManager {
   /** 向已核权的 item（Active）追加 state（State）中的草稿，requestId（string）标记步骤。
    * 返回 AgentReply。先提交撤销和草稿消费，再尝试通知客户端，拒收不能恢复权限。 */
   private steer(state:State,item:Active,requestId:string):AgentReply {
+    checkProjectInput(state.draft.body)
     if(item.managerTurn)throw Error('本轮已提供项目摘要，请等总管回复后再发送。')
     const steer=item.run?.steer
     const restriction=applyAuthorization(redactSecrets(state.draft.body),true).event.kind!=='none'
@@ -1270,6 +1273,7 @@ export class AgentManager {
   private start(state:State,cmd:AgentStart,id:string,scheduled?:string,dispatch?:Dispatch,versions?:Map<string,number>,directText?:string):AgentReply {
     const requestFingerprint=scheduled||dispatch||directText?undefined:fingerprint([state.chatId,state.revision,state.draft.body,cmd])
     const question=scheduled??dispatch?.assignment.request??directText??state.draft.body.trim()
+    checkProjectInput(question,cmd.project)
     if(dispatch&&question==='/compact')throw Error('请由用户直接发送会话压缩指令。')
     if(!question||state.pending)throw Error('请填写需求并等待当前问答结束。')
     // 页面只提交“使用草稿”意图，服务从当前修订重新提取目录，禁止通过 IPC 夹带工作路径。
@@ -1534,14 +1538,13 @@ export class AgentManager {
     return this.queue.unresolved().some(row=>{
       if(taskId&&row.task===taskId)return true
       if(!row.cwd||typeof row.cwd!=='string')return row.project===project
-      return row.cwd===root.path||row.cwd.startsWith(root.path+sep)||root.path.startsWith(row.cwd+sep)
+      return overlapsDirectory(row.cwd,root.path)
     })
   }
 
   /** 返回 root（Candidate）或 project（项目 UUID）是否正被执行或引用。 */
   private occupied(root:Candidate,project:string) {
-    const overlaps=(other:Candidate)=>other.identity===root.identity||other.path===root.path||
-      other.path.startsWith(root.path+sep)||root.path.startsWith(other.path+sep)
+    const overlaps=(other:Candidate)=>other.identity===root.identity||overlapsDirectory(other.path,root.path)
     return this.unresolved(root,project)||[...this.deliveries.keys()].some(overlaps)||
       [...this.active.values()].some(item=>overlaps(item.root)||item.reference?.project===project)
   }

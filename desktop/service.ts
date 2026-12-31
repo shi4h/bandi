@@ -1,6 +1,7 @@
 import {ProviderInstances} from './providers/registry'
 import type {LiveCodex} from './providers/liveCodex'
 import type {MacCli} from './providers/macCli'
+import {windowsWorkbench} from './workbenchPlatform'
 import {ProjectTracking} from './providers/projectTracking'
 import {questionProvider} from './providers/questions'
 import {Channel} from './channel'
@@ -108,8 +109,8 @@ function start() {
     } else auth?.changed('')
     // 仅宿主可登记该范围的问答实例。选中它不授予任务执行器或任何项目端口。
     const harness=personal?__QUESTION_SETUP__(providers,records.identity().scopeId):undefined
-    const codex=live||workbench?new __LIVE_SETUP__(records,providers):undefined
-    const tools=workbench==='questions'&&typeof __LOCAL_CLI__==='function'&&codex?
+    const codex=!windowsWorkbench&&(live||workbench)?new __LIVE_SETUP__(records,providers):undefined
+    const tools=workbench==='questions'&&typeof __LOCAL_CLI__==='function'&&(windowsWorkbench||codex)?
       new __LOCAL_CLI__(records,providers,codex,process.argv[2]):undefined
     if(records.agents) {
       records.agents.notify=agentEvent=>process.parentPort.postMessage({agentEvent})
@@ -132,14 +133,14 @@ process.parentPort.on('message',async({data:{seq,cmd}})=>{
   }
   if(cmd.op==='tools') {
     try {
-      const tools=service?.tools?.settings(cmd.choice)
+      const tools=await service?.tools?.settings(cmd.choice)
       process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,tools}})
     } catch {process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,error:'OFFLINE'}})}
     return
   }
   // 指定宿主只接收主进程的动作枚举。长耗时验证留在后台，状态回查绝不外发。
-  if (service?.codex&&(cmd.op==='codex.status'||cmd.op==='codex.verify')) {
-    const codex=service.tools?.local?{state:'blocked'}:service.codex.status(cmd.op==='codex.verify')
+  if (service&&(service.codex||service.tools)&&(cmd.op==='codex.status'||cmd.op==='codex.verify')) {
+    const codex=service.tools?.local?{state:'blocked'}:service.codex?.status(cmd.op==='codex.verify')
     process.parentPort.postMessage({seq,value:{requestId:cmd.requestId,codex}})
     return
   }
@@ -158,6 +159,7 @@ process.parentPort.on('message',async({data:{seq,cmd}})=>{
     service?.reviews?.close()
     service?.auth?.close()
     service?.channel.close()
+    await service?.tools?.closeDetection()
     await service?.records.agents?.close()
     service?.providers.close()
     service?.records.db.close()

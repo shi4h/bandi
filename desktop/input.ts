@@ -3,6 +3,7 @@ import type {CliEngine} from '../shared/local'
 import type {Address,Records} from './records'
 import {resolveSelection} from './sources'
 import {projectContext} from './projectContext'
+import {containsWindowsPath} from './workbenchPlatform'
 
 type Target=Address & Partial<{revision:number; permission:number; skillRevision:number}>
 type State=ReturnType<Records['locate']>
@@ -27,6 +28,7 @@ export function prepareInput(records:Records,address:Target) {
   if (!address?.scopeId || !address.chatId) throw Error('SCOPE_DENIED')
   const state=records.locate(address)
   const engine=validate(state,address)
+  if(containsWindowsPath(state.draft.body))throw Error('PROJECT_PATH')
   if(state.project&&!records.personalDefault)throw Error('PROJECT_LOCAL_ONLY')
   const sources=records.sources.saved(state).map(resolveSelection)
   const project=state.project?projectContext(state.project,state.draft.body):undefined

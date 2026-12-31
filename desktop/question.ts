@@ -6,6 +6,7 @@ import type {Records} from './records'
 import {assessQuestion,questionEngine,CliSelection,type Profile} from './admission'
 import {textInput} from './readonly'
 import {prepareInput} from './input'
+import {pathNotice} from './workbenchPlatform'
 
 type Check=Extract<Action,{op:'chat.check'}>
 type Input=ReturnType<typeof prepareInput>
@@ -16,6 +17,7 @@ export type Provider=(input:Input)=>Route|undefined
 type Destination={id:string;recipient:string;model:string;version:string;expiresAt:number;notice:string;cli?:boolean}
 type Confirmation={id:string;digest:string}
 const feedback:Record<string,string>={
+  PROJECT_PATH:pathNotice,
   PROJECT_CHANGED:'项目目录不可读或已被替换，请检查文件夹并重新添加。草稿已保留。',
   PROJECT_EMPTY:'尚未找到可读的项目说明或源码。可以添加文件后重试，或在问题中写出源码相对路径。',
   PROJECT_FILE:'指定文件无法读取。请核对项目内相对路径，并选择不超过 1 MiB 的非空 UTF-8 源码文件。',

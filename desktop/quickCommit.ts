@@ -6,6 +6,7 @@ import {promisify} from 'node:util'
 import type {Candidate} from '../shared/projectIndex'
 import type {AgentCommand,GitCommitRepoResult,GitCommitResult,GitFileChange,GitInspectResult,GitRepoSummary} from '../shared/agent'
 import {checkedRoot,git,gitProject} from './agentWorkspace'
+import {workbenchGit} from './workbenchGit'
 import {digest} from './checkoutGitScope'
 import type {DeliveryJournal} from './deliveryJournal'
 import {deliveryMetadata} from './deliveryPreparation'
@@ -51,11 +52,12 @@ export function discoverGitRepos(root:Candidate):{repo:string;candidate:Candidat
 async function deliveryGit(root:Candidate,home:string|undefined,args:string[],timeout=30000) {
   const cwd=checkedRoot(root)
   if(!lstatSync(join(cwd,'.git'),{throwIfNoEntry:false}))throw Error('目标不是有效的 Git 仓库。')
-  const {stdout}=await execute('/usr/bin/git',['--no-optional-locks','--literal-pathspecs','-c','color.ui=false','-c','user.useConfigOnly=true',...args],{
-    cwd,timeout,maxBuffer:2*1024*1024,
-    env:{HOME:home??process.env.HOME,PATH:'/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin',
-      TMPDIR:process.env.TMPDIR,GIT_TERMINAL_PROMPT:'0',LC_ALL:'C'}
+  const tool=workbenchGit(true,home)
+  const {stdout}=await execute(tool.file,['--no-optional-locks','--literal-pathspecs','-c','color.ui=false','-c','user.useConfigOnly=true',...args],{
+    cwd,windowsHide:true,timeout,maxBuffer:2*1024*1024,
+    env:{...tool.env,GIT_TERMINAL_PROMPT:'0',LC_ALL:'C'}
   })
+  tool.verify()
   checkedRoot(root)
   return stdout.trimEnd()
 }

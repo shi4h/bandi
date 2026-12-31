@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto'
 import {lstatSync,opendirSync,realpathSync,type Dirent} from 'node:fs'
 import {basename,isAbsolute,join,parse,relative,resolve,sep} from 'node:path'
 import type {Candidate,DirectoryIndex,IndexedModule} from '../shared/projectIndex'
+import {windowsWorkbench} from './workbenchPlatform'
 
 // 识别依据限定为清单名称，不能解析项目脚本、读取凭据、运行 Git 或跟随工作树的外部指针。
 export const manifests:ReadonlyMap<string,string>=new Map([
@@ -26,6 +27,16 @@ function digest(data:unknown){
 export function directory(path:string):Candidate{
   if(!isAbsolute(path)||resolve(path)===parse(path).root||
     (process.platform==='win32'&&!/^[a-z]:[\\/][^:]+$/i.test(path)))throw Error('SOURCE_CHANGED')
+  if(windowsWorkbench) {
+    // 按原生工作台选框边界，自上而下检查，遇到联接时不读取下级。重开和执行前也须复验。
+    let current=parse(path).root
+    for(const part of path.slice(current.length).split(sep).slice(0,-1)) {
+      if(!part||part==='.'||part==='..')throw Error('SOURCE_CHANGED')
+      current=join(current,part)
+      const parent=lstatSync(current)
+      if(!parent.isDirectory()||parent.isSymbolicLink())throw Error('SOURCE_CHANGED')
+    }
+  }
   const info=lstatSync(path,{bigint:true})
   // 目录改名后按原名称重建时对象身份不同。普通子项编辑不改变根身份，留给模块级版本判断。
   if(!info.isDirectory()||relative(path,realpathSync.native(path))!=='')throw Error('SOURCE_CHANGED')

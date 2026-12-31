@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import cp from 'node:child_process'
 import {syncBuiltinESMExports} from 'node:module'
+import {join} from 'node:path'
 import {test,type TestContext} from 'node:test'
 import {setImmediate as tick} from 'node:timers/promises'
 import {peer,type Engine,type Start} from './providerPeer'
@@ -13,7 +14,7 @@ function fixture(t:TestContext,engine:Engine='Codex',start:Start='auto') {
   t.after(()=>{probe.mock.restore();syncBuiltinESMExports()})
   const texts:string[]=[],tokens:number[]=[]
   const controller=new AbortController()
-  const run:AgentRun={client:{engine,file:'fixture',version:'1.0',env:{},current:()=>true},cwd,
+  const run:AgentRun={client:{engine,file:join(cwd,'fixture.exe'),version:'1.0',env:{},current:()=>true},cwd,
     model:'',permission:'ask',prompt:'离线核对',mcp:false,signal:controller.signal,valid:()=>!controller.signal.aborted,
     ask:async()=> '拒绝',sessionReady:()=>{},step:()=>{},diff:()=>{},text:value=>texts.push(value),tokens:value=>tokens.push(value)}
   return {...port,run,texts,tokens,controller}

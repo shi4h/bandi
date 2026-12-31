@@ -2,6 +2,7 @@ import {isAbsolute,relative} from 'node:path'
 import {z} from 'zod'
 import {permittedWorkspaceEdit} from '../checkoutFiles'
 import {commandScopeNote,commandVersion} from '../safeCommands'
+import {validCodexThread} from '../workbenchPlatform'
 import {historyText,type AgentPolicy,type Approval,type Step} from '../../shared/agent'
 import type {Client} from './cliSession'
 import {agentRpc,channelError,ContextFullError,type Payload} from './agentRpc'
@@ -305,7 +306,7 @@ async function codexTurn(run:AgentRun) {
     // run.cwd 已由工作台规范化，不访问客户端回包指定的其他目录。
     if((run.session&&session!==run.session)||thread.ephemeral!==undefined&&thread.ephemeral!==false||opened.cwd!==run.cwd||
       opened.approvalPolicy!==approvalPolicy||sandbox.type!==(edit?'workspaceWrite':'readOnly')||
-      sandbox.networkAccess!==undefined&&sandbox.networkAccess!==false||
+      !validCodexThread(opened.modelProvider,thread.modelProvider,sandbox.networkAccess)||
       (run.model&&opened.model!==run.model)||!run.valid())throw channelError(false,'protocol')
     run.mark?.('session')
     run.sessionReady(session)
