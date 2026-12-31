@@ -5,6 +5,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import {nativeRunCommand,type NativeRunAnswer} from '../shared/nativeRun'
 import type {NativeDelivery} from './nativeDelivery'
 import type {MacCli} from './providers/macCli'
+import {isTurnEnd} from './providers/nativeControl'
 import {ProviderInstances} from './providers/registry'
 import {projectTurn,type AgentRun} from './providers/projectAgent'
 import {checkSource} from './queueSource'
@@ -117,6 +118,7 @@ export class NativeRuns {
       },
       ended:state=>{
         if(this.stopped||live.ended)return
+        if(!log.data.startedAt||!isTurnEnd(ctx.item.source.engine,state))throw Error('OUTCOME_UNKNOWN')
         live.ended=state
         log.data.endedAt=new Date().toISOString()
         log.save()

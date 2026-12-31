@@ -7,6 +7,7 @@ import type {CliEngine} from '../../shared/local'
 import type {textInput} from '../readonly'
 import {collectAcp,openPersonalAcp,type AcpConnection} from './acp'
 import {startCli} from './cliProcess'
+import {isTurnEnd} from './nativeControl'
 import type {TurnEvents} from './projectAgent'
 
 export type Client={engine:CliEngine;file:string;prefix?:string[];version:string;env:NodeJS.ProcessEnv;current:()=>boolean}
@@ -102,7 +103,7 @@ async function codexAnswer(pipe:AcpConnection,threadId:string,prompt:string,prev
     }
     if(method==='turn/completed') {
       const turn=z.object({id:z.literal(turnId),status:z.string()}).parse(params.turn)
-      if(params.threadId!==threadId)throw Error('OUTCOME_UNKNOWN')
+      if(params.threadId!==threadId||!isTurnEnd('Codex',turn.status))throw Error('OUTCOME_UNKNOWN')
       pipe.ended?.(turn.status)
       if(turn.status!=='completed')throw Error('MODEL_FAILED')
       if(messageId)throw Error('OUTCOME_UNKNOWN')

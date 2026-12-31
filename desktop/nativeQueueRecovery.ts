@@ -8,6 +8,7 @@ import {frozen} from './queueState'
 import {isNativeWorkStore} from './records'
 import {assertTarget} from './nativeQueueGate'
 import {nativeQueueChanges} from './nativeQueueChanges'
+import {isTurnEnd} from './providers/nativeControl'
 
 type Log={
   state:'done'|'stopped'|'failed'|'notStarted',input:string,model:string,answer:string,
@@ -46,7 +47,7 @@ export function sealNativeLog(db:DatabaseSync,id:string,end?:string) {
   const log=evidence(db,id)
   if(!log)return
   // 只保留协议定义的终态，未知或异常字符串不可用于重启核销，也不复制到其他记录。
-  if(end!==undefined&&!/^(completed|end_turn|failed|interrupted|cancelled|max_tokens|max_turn_requests|refusal)$/.test(end))return
+  if(end!==undefined&&!isTurnEnd(log.engine,end))return
   const at=new Date().toISOString()
   const result=fingerprint([initial.claim,end??null,at,log])
   db.prepare(`UPDATE native_queue_claims SET endReason=?,result=?,finishedAt=?

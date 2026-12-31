@@ -1,7 +1,7 @@
 import {realpathSync} from 'node:fs'
 import {z} from 'zod'
 import type {AgentPolicy,Approval,Step,StopReceipt} from '../../shared/agent'
-import {codexActive,stopResult} from './nativeControl'
+import {codexActive,isTurnEnd,stopResult} from './nativeControl'
 import {NativeApproval} from './nativeApproval'
 import {sameClientProvider,type Client} from './cliSession'
 import {agentRpc,type Payload} from './agentRpc'
@@ -90,12 +90,12 @@ async function codexTurn(run:AgentRun) {
   const tools=new Map<string,Step>()
   // Windows 按本次临时线程建立文件预览与独立审批，普通只读模式也不能凭客户端请求提升权限。
   const decisions=process.platform==='win32'?new NativeApproval(run):undefined
-  let finish!:(status:string)=>void
-  const completed=new Promise<string>(resolve=>{finish=resolve})
+  let finish!:(status:unknown)=>void
+  const completed=new Promise<unknown>(resolve=>{finish=resolve})
   const args=['app-server','--listen','stdio://','--disable','hooks','--disable','apps','--disable','plugins','--disable','memories']
   if(run.manager||run.patchOnly||run.textOnly)args.push('--disable','shell_tool','--disable','multi_agent','--disable','multi_agent_v2')
   const rpc=agentRpc(run.client,args,run.cwd,async(method,p,request)=>{
-    if(!session||p.threadId!==session||(p.turnId&&turn&&p.turnId!==turn))return
+    if(!session||p.threadId!==session||(p.turnId!==undefined&&turn&&p.turnId!==turn))return
     // 禁用工具后仍收到命令申请时拒绝本次操作。项目修改许可不能充当通用命令或联网许可。
     if(request&&run.patchOnly&&method==='item/commandExecution/requestApproval')return {decision:'decline'}
     if(request&&decisions&&(method==='item/fileChange/requestApproval'||method==='item/commandExecution/requestApproval'))
@@ -109,12 +109,13 @@ async function codexTurn(run:AgentRun) {
     }
     if(method==='turn/completed') {
       const ended=record.parse(p.turn)
+      if(!turn||ended.id!==turn)return
       // 原始错误可能包含请求头或服务器地址，仅按协议错误类型给出可操作的说明。
       const code=record.safeParse(ended.error).data?.codexErrorInfo
       if(code==='usageLimitExceeded')failureReason='Codex 额度已用完，请检查账户额度。'
       if(code==='unauthorized')failureReason='Codex 登录失效，请在本机客户端重新登录。'
       if(code==='contextWindowExceeded')failureReason='Codex 上下文已满，请发送 /compact 或选择新会话。'
-      if(ended.id===turn)finish(String(ended.status))
+      finish(ended.status)
     }
     // 文字步骤即使只收到工具结果也要拒收。本轮没有授权工具，不能把它作为合规文字提交。
     if(run.textOnly&&method==='item/started'&&toolStep(record.parse(p.item),false))throw Error('TOOL_DENIED')
@@ -245,6 +246,7 @@ async function codexTurn(run:AgentRun) {
     }
     if(!started)setup.refresh()
     const status=await Promise.race([completed,rpc.failure])
+    if(!isTurnEnd('Codex',status))throw Error('OUTCOME_UNKNOWN')
     run.ended?.(status)
     // turn/interrupt 本身的成功只说明收到请求，必须等同一回合的终态才能确认中断。
     if(run.signal.aborted)run.receipt?.({end:stopResult('Codex',status)})
@@ -273,8 +275,6 @@ async function acpTurn(run:AgentRun) {
   let session='',answer='',listening=false,denied=false
   const rpc=agentRpc(run.client,args,run.cwd,async(method,p,request)=>{
     if(!listening||p.sessionId!==session)return
-    // ACP 没有独立的开始应答，首个属于本次会话的更新才可作为已启动证据。只有终态时在下方确认。
-    if(method==='session/update')started()
     if(request&&method==='session/request_permission') {
       const options=z.array(z.object({kind:key,optionId:key,name:z.string()})).parse(p.options)
       const allow=options.find(o=>o.kind==='allow_once')
@@ -290,20 +290,27 @@ async function acpTurn(run:AgentRun) {
       if(reject&&run.valid())return {outcome:{outcome:'selected',optionId:reject.optionId}}
       return {outcome:{outcome:'cancelled'}}
     }
-    if(method!=='session/update')return
+    if(method!=='session/update'||request)return
     const update=record.parse(p.update)
-    if(update.sessionUpdate==='agent_message_chunk') {
+    // ACP 没有独立启动应答。空更新和会话元数据不能证明执行，只有回合内容、工具或下方的合法终态可以。
+    if(update.sessionUpdate==='agent_message_chunk'||update.sessionUpdate==='agent_thought_chunk') {
       const content=record.parse(update.content)
       if(content.type==='text') {
-        answer+=String(content.text)
+        if(typeof content.text!=='string')throw Error('OUTCOME_UNKNOWN')
+        if(!content.text)return
+        started()
+        if(update.sessionUpdate==='agent_thought_chunk')return
+        answer+=content.text
         if(answer.length>256000)throw Error()
         run.text(answer)
       }
     }
     if(update.sessionUpdate==='tool_call'||update.sessionUpdate==='tool_call_update') {
+      const id=key.parse(update.toolCallId)
+      started()
       if(run.textOnly)throw Error('TOOL_DENIED')
       const status=update.status
-      run.step({id:key.parse(update.toolCallId),title:String(update.title??''),detail:update.content?JSON.stringify(update.content).slice(0,10000):'',
+      run.step({id,title:String(update.title??''),detail:update.content?JSON.stringify(update.content).slice(0,10000):'',
         state:status==='completed'?'done':status==='failed'?'failed':'active'})
     }
   })
@@ -348,8 +355,9 @@ async function acpTurn(run:AgentRun) {
     const result=await rpc.call('session/prompt',{sessionId:session,prompt:[{type:'text',text:note+'\n'+run.prompt}]})
     // 非本会话的终态不能签收或计费。session/cancel 是单向通知，只有原 prompt 的取消终态才算客户端确认。
     if('sessionId' in result&&result.sessionId!==session)throw Error('ACP 会话不匹配。')
+    if(!isTurnEnd(run.client.engine,result.stopReason))throw Error('OUTCOME_UNKNOWN')
     started()
-    run.ended?.(String(result.stopReason))
+    run.ended?.(result.stopReason)
     if(run.signal.aborted)run.receipt?.({end:stopResult('ACP',result.stopReason)})
     // usage_update.used 表示上下文占用，只有回合结果的 totalTokens 才能累计到任务用量。
     const tokens=record.safeParse(result.usage).data?.totalTokens

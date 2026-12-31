@@ -30,7 +30,7 @@ const suites=['local','input','admission','readonly','events','history','accept'
 // 同一项目快速重选也必须等旧访次退出，避免重复撤权。只加入全量回归，保持历史专项统计口径。
 suites.push('projectIndex','orgWork','organization','lead','leadTasks','projectLeave.test')
 suites.push('planRules','planWork','planService','planRequest','plan')
-suites.push('queueMeter','queueSource','queueResources','queueRace','queueFailure','queueEdges','queueRecovery')
+suites.push('queueMeter','queueSource','queueResources','queueRace','queueFailure','queueEdges','queueRecovery','nativeTurn.test')
 suites.push('inboxPersonal','inboxProjects','inboxService')
 const brief=['briefOrder','briefAccess','briefProjection','briefSampleTest','briefIsolation','briefService','briefStage']
 const checkout=['checkoutFiles','checkoutGit','manualTerminal','checkoutService','checkoutHost']

@@ -1,6 +1,7 @@
 import type {DatabaseSync} from 'node:sqlite'
 import type {Job} from '../shared/agent'
 import type {TurnEvents} from './providers/projectAgent'
+import {isTurnEnd} from './providers/nativeControl'
 import {isNativeWorkStore} from './records'
 import {atomic} from './queueRecords'
 import {meterBlock,reserveCall,settleCall,type MeterTarget} from './queueMeter'
@@ -97,9 +98,7 @@ export class NativeChatTurn {
         meter.startedAt=new Date().toISOString()
       },
       ended:status=>{
-        const known=this.job.engine==='Codex'?['completed','interrupted','failed']:
-          ['end_turn','cancelled','max_tokens','max_turn_requests','refusal']
-        if(this.phase!=='started'||!known.includes(status))throw Error('OUTCOME_UNKNOWN')
+        if(this.phase!=='started'||!isTurnEnd(this.job.engine,status))throw Error('OUTCOME_UNKNOWN')
         this.phase='ended'
         meter.endedAt=new Date().toISOString()
       }

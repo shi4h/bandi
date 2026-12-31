@@ -2,6 +2,7 @@ import {z} from 'zod'
 import {assess} from '../admission'
 import type {QuestionDriver} from './questions'
 import {parseSessionModeState} from './one/sessionConfig'
+import {isAcpEnd} from './nativeControl'
 
 // 连接器由本机宿主提供独立空目录和短期双向管道，负责进程隔离、逐帧限长、超时和关闭。
 // 既有受控驱动与 Mac 个人客户端共用连接契约，各自核对会话。连接器只允许宿主固定的命令。
@@ -145,7 +146,7 @@ export async function collectAcp(pipe:AcpConnection,sessionId:string,signal:Abor
       if(local) {
         // 终态通常只带请求号。若客户端额外声明会话归属，不能凭同号采信另一个会话的正文和用量。
         if('sessionId' in end&&end.sessionId!==sessionId)throw Error('OUTCOME_UNKNOWN')
-        if(typeof end.stopReason!=='string')throw Error('OUTCOME_UNKNOWN')
+        if(!isAcpEnd(end.stopReason))throw Error('OUTCOME_UNKNOWN')
         pipe.started?.()
         pipe.ended?.(end.stopReason)
         if(end.stopReason!=='end_turn')throw Error('MODEL_FAILED')
@@ -158,7 +159,7 @@ export async function collectAcp(pipe:AcpConnection,sessionId:string,signal:Abor
     if(local&&isLocalMetadata(frame,sessionId))continue
     const {params}=notification.parse(frame)
     if (params.sessionId!==sessionId) throw Error('OUTCOME_UNKNOWN')
-    if(local)pipe.started?.()
+    if(local&&params.update.content.text.length)pipe.started?.()
     if (params.update.sessionUpdate==='agent_thought_chunk') continue
     // ACP 允许不提供消息号，但一旦提供，后续必须保持同一口径。
     if (started&&message!==params.update.messageId) throw Error('OUTCOME_UNKNOWN')
