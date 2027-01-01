@@ -64,7 +64,7 @@ export function boardTasks(tasks:AgentTask[],jobs:Job[]) {
     const record=records.get(task.active??task.latest)
     const job=record?.project===task.project&&record.taskId===task.id?record:undefined
     const owner=job&&stageOwner(job)
-    const member=roleLabel(owner?.role||task.role||task.choice?.role)
+    const member=roleLabel(task.offer?.role||owner?.role||task.role||task.choice?.role)
     const engine=owner?.engine||task.engine||task.choice?.engine
     const column=task.closed?'已完成':boardColumn(task.status)
     // 只在对应回合实际运行时启用道具。分页外仍可依据宿主活动编号和正在执行的时间段判断。
