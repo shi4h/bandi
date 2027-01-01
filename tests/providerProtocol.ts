@@ -73,6 +73,44 @@ for(const result of [{sessionId:'other',stopReason:'end_turn'},{stopReason:'comp
     assert.deepEqual(port.tokens,[])
   })
 
+test('D04 Antigravity 只读仅允许内置读取，证据不足直接报告，禁用自主执行提示',async t=>{
+  const port=fixture(t,'Antigravity')
+  port.run.permission='read'
+  let prompt=''
+  port.child.stdin.on('data',chunk=>{
+    const frame=JSON.parse(String(chunk))
+    if(frame.method==='session/prompt')prompt=frame.params.prompt[0].text
+  })
+  const turn=projectTurn(port.run)
+  await tick()
+  port.text()
+  port.end('end_turn')
+  await turn
+  assert.doesNotMatch(prompt,/自主调查并执行|命令未获许可时/)
+  assert.match(prompt,/内置只读文件工具/)
+  assert.match(prompt,/禁止.*命令/)
+  assert.match(prompt,/证据不足.*UNKNOWN/)
+})
+
+test('D04 Antigravity 资料补审只接受无工具的书面回报',async t=>{
+  const port=fixture(t,'Antigravity')
+  port.run.permission='read'
+  port.run.evidenceOnly=true
+  let prompt=''
+  port.child.stdin.on('data',chunk=>{
+    const frame=JSON.parse(String(chunk))
+    if(frame.method==='session/prompt')prompt=frame.params.prompt[0].text
+  })
+  const turn=projectTurn(port.run)
+  await tick()
+  port.update({sessionUpdate:'tool_call',toolCallId:'read',status:'completed',title:'读取文件'})
+  port.text()
+  port.end('end_turn')
+  await assert.rejects(turn,{code:'TURN_FAILED'})
+  assert.match(prompt,/不调用工具/)
+  assert.doesNotMatch(prompt,/内置只读文件工具|自主调查/)
+})
+
 test('B01 ACP 只接收当前请求的首个终态，反向请求、外会话、过期和重复帧不增加正文或用量',async t=>{
   const port=fixture(t,'Antigravity')
   const turn=projectTurn(port.run)

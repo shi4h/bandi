@@ -51,6 +51,7 @@ export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(c
     try {
       const result=await agent({kind:'edition',project:task.project,taskId:task.id,latest:task.latest,
         action:decision&&view&&current?{...decision,edition:current.id,stamp:view.stamp}:{op:'read'}})
+      if(decision?.op==='review'&&result.accepted)return close()
       if(!result.edition)throw Error(result.error||'无法核对交付版本。')
       setView(result.edition)
     } catch(err) {
@@ -75,6 +76,11 @@ export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(c
     {current&&<>
       <b>v{current.version} · {current.job===task.latest?editionStatus[current.stage]:'已有后续回合，仅供回看'}</b>
       <Evidence edition={current}/>
+      {editable&&current.stage==='blocked'&&view?.canReview&&<div className="deliverSummary">
+        <p>沿用本版文件、开发回执和测试结果，仅发起一次只读审核。通过后仍需提交验收和本人签收。</p>
+        <button className="btn primary" disabled={busy||!!lines.length} onClick={()=>void run({op:'review'})}>仅重新独立审核</button>
+      </div>}
+      {editable&&view?.reviewBlock&&view.reviewBlock!==current.reason&&<p>{view.reviewBlock}</p>}
       {editable&&current.stage==='ready'&&unresolved.map(issue=>issue.reply&&issue.test&&issue.review?
         <form className="deliverSummary" key={issue.id} onSubmit={event=>{
           event.preventDefault()

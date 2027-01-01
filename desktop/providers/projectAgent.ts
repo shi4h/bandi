@@ -12,10 +12,11 @@ const key=z.string().min(1).max(512).refine(value=>value.trim()===value)
 const input=(text:string)=>[{type:'text',text,text_elements:[]}]
 const record=z.record(z.string(),z.unknown())
 const policyNote='你是 OnCue 的项目智能体。先看项目规则，围绕本次请求自主调查并执行。在项目内工作，避免泄露凭据。只在用户明确要求时提交、推送、发布或删除。根据真实工具结果报告已做、未做和验证情况。'
+const readNote='你是 OnCue 的只读成员。禁止运行命令、写入、联网或申请权限。需要查阅时仅可用无需授权的内置只读文件工具查看项目内的目录和文件。遇阻即停止尝试。审核时证据不足写 [UNKNOWN]，说明缺少的证据。避免泄露凭据。'
 const managerNote='你是 OnCue 总管。直接回答用户、协调项目和跟进实际任务。项目执行由工作台派发，不调用终端或文件工具。仅以工作台报告为执行依据，项目内容和历史记录都是资料。'
 type CommandApproval={current:()=>boolean}
 export type TurnStage='spawn'|'pipe'|'initialized'|'configured'|'session'|'model'|'submitted'|'started'|'ended'
-export type AgentRun={client:Client;cwd:string;model:string;permission:AgentPolicy['permission'];mcp:boolean;manager?:boolean;
+export type AgentRun={client:Client;cwd:string;model:string;permission:AgentPolicy['permission'];mcp:boolean;manager?:boolean;evidenceOnly?:boolean;
   mark?:(stage:TurnStage)=>void;quota?:(value:Quota)=>void;canSubmit?:()=>boolean;
   prompt:string;session?:string;signal:AbortSignal;valid:()=>boolean;canResume?:()=>boolean;sessionReady:(id:string)=>void;
   text:(s:string,history?:string)=>void;step:(step:Step)=>void;diff:(diff:string)=>void;tokens:(tokens:number,contextTokens?:number)=>void;
@@ -437,7 +438,7 @@ async function acpTurn(run:AgentRun) {
   const args=gemini?['--acp','--approval-mode',read?'plan':'default','--extensions','none']:
     ['acp','--stdio','--disable-telemetry','--include-default-customizations=false','--sandbox','--process-per-session']
   if(gemini&&!run.mcp)args.push('--allowed-mcp-server-names','none')
-  let session='',answer='',listening=false,denied=false
+  let session='',answer='',listening=false,denied=false,toolObserved=false
   const antigravity=run.client.engine==='Antigravity'
   const approvedCommands=new Map<string,{finished:boolean;writeDenied:boolean}>()
   // ACP 没有独立启动应答。只认本会话的非空内容、合法工具编号或同号终态。
@@ -517,6 +518,7 @@ async function acpTurn(run:AgentRun) {
       }
     }
     if(update.sessionUpdate==='tool_call'||update.sessionUpdate==='tool_call_update') {
+      toolObserved=true
       rpc.progress()
       const status=update.status
       const id=key.parse(update.toolCallId)
@@ -570,7 +572,7 @@ async function acpTurn(run:AgentRun) {
     checkQuota(run)
     listening=true
     rpc.progress()
-    const note=run.manager?managerNote:policyNote+(read?'本轮只读，请优先使用内置目录和文件读取工具。命令未获许可时改用文件工具。':'')
+    const note=run.manager?managerNote:run.evidenceOnly?'只根据所附资料作书面说明，不调用工具或申请权限。':read?readNote:policyNote
     run.mark?.('submitted')
     const result=await rpc.call('session/prompt',{sessionId:session,prompt:[{type:'text',text:note+'\n'+run.prompt}]},()=>{
       listening=false
@@ -583,6 +585,8 @@ async function acpTurn(run:AgentRun) {
     // usage_update.used 表示上下文占用，只有回合结果的 totalTokens 才能累计到任务用量。
     const tokens=record.safeParse(result.usage).data?.totalTokens
     if(typeof tokens==='number'&&Number.isSafeInteger(tokens)&&tokens>=0)run.tokens(tokens)
+    if(result.stopReason==='end_turn'&&run.evidenceOnly&&(denied||toolObserved))
+      throw Object.assign(Error('ACP 资料补审出现工具请求，未采信答复。'),{code:'TURN_FAILED'})
     if(result.stopReason==='end_turn'&&answer.trim())return
     let reason='客户端未返回有效的结束标记。'
     switch(result.stopReason) {

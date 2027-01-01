@@ -306,7 +306,7 @@ test('D02 D01 确认后按 E05 恢复名额，D05 只能在获准的联测树提
 })
 
 /** 双模块共用开发路由。只提供 Codex 开发、测试和 Antigravity 只读审核所需的合成回合。 */
-function deliveryProject(t:TestContext,split=false,extraFile=false,retry=false) {
+function deliveryProject(t:TestContext,split=false,extraFile=false,retry=false,reviewBlocked=false) {
   const codex={engine:'Codex' as const,model:''},agy={engine:'Antigravity' as const,model:''}
   const started=new Set<string>()
   return project(t,async run=>{
@@ -316,6 +316,10 @@ function deliveryProject(t:TestContext,split=false,extraFile=false,retry=false) 
       assert.equal(run.permission,'read')
       assert.equal(run.client.engine,'Antigravity')
       for(const name of ['web','api'])assert.match(readFileSync(join(cwd,name,'login.ts'),'utf8'),/登录/)
+      if(reviewBlocked) {
+        reviewBlocked=false
+        throw Object.assign(Error('审核未启动'),{code:'CLI_START'})
+      }
       return run.text('[PASS]\n已独立核对前后端代码与联测结果'+feedback)
     }
     if(prompt.includes('运行相关测试')) {
@@ -405,6 +409,32 @@ async function handoff(t:TestContext,split=false,retry:boolean|'原执行者复�
   }
   return {...host,verify,decide,edition,preview,target}
 }
+
+test('D04 同仓原版仅重审 · 复验主仓基线，保留两棵模块树与联测记录',async t=>{
+  const h=await deliveryProject(t,false,false,false,true)
+  await createTrees(t,h)
+  assert.ok((await permission(t,h,/整合/)).answer().accepted)
+  assert.ok((await permission(t,h,/执行登录联测/)).answer().accepted)
+  await h.idle()
+  const job=h.row(),calls=h.calls.length
+  const cmd={kind:'edition' as const,project:job.project,taskId:job.taskId!,latest:job.id}
+  const read=()=>h.send({...cmd,action:{op:'read'}}).edition!
+  const view=read(),original=view.editions[0]
+  assert.ok(view.canReview,view.reviewBlock)
+  const review=()=>h.send({...cmd,action:{op:'review',stamp:view.stamp,edition:original.id}})
+  git(h.root,'switch','-qc','other')
+  assert.ok(review().error)
+  assert.equal(h.calls.length,calls)
+  git(h.root,'switch','-q','-')
+  const reply=review()
+  assert.ok(reply.accepted,reply.error)
+  await h.idle()
+  const current=read().editions[0]
+  assert.equal(current.stage,'ready',current.reason)
+  assert.deepEqual(current.modules,original.modules)
+  assert.deepEqual(current.test,original.test)
+  assert.equal(h.calls.length,calls+1)
+})
 
 test('D02 D04 重开复用模块后审核者与原开发实例相同，换引擎且测试方独立仍禁止自批',async t=>{
   const h=await handoff(t,false,'原执行者复审')

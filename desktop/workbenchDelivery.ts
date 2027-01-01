@@ -74,7 +74,8 @@ function checkedNote(text:string) {
   return text
 }
 
-function independent(reviewer:CallTrace,executor:CallTrace) {
+type Reviewer=Pick<CallTrace,'engine'|'clientIdentity'>
+function independent(reviewer:Reviewer,executor:CallTrace) {
   const a=reviewer.clientIdentity,b=executor.clientIdentity
   return a&&b&&reviewer.engine!==executor.engine&&a.instance!==b.instance&&a.program!==b.program
 }
@@ -113,7 +114,7 @@ export class WorkbenchDelivery {
   }
 
   /** 仅在原执行终态的事务内封存。同一任务沿用版号顺序，重开只读已保存的证据。 */
-  prepare(job:Job,root:Candidate,evidence?:DeliveryEvidence,before?:string,main?:Candidate,revision?:Revision) {
+  prepare(job:Job,root:Candidate,evidence?:DeliveryEvidence,before?:string,main?:Candidate,revision?:Revision,original?:WorkbenchEdition) {
     const {taskId,attempt,confirmedPlan:plan}=job
     if(!taskId||!attempt||!plan||plan.delivery)return
     // 空目录内未使用工具也没有改动的纯文字答复仍可归档。
@@ -124,7 +125,7 @@ export class WorkbenchDelivery {
       if(row?.finished&&text&&!row.failed&&!row.stopped&&!row.truncated)
         return {trace:row.id,at:row.finished,engine:row.engine,model:row.model,text}
     }
-    const files=evidence?.repositories.flatMap(({repository,identity,branch,head,files})=>files.map(file=>({
+    const files=original?.files??evidence?.repositories.flatMap(({repository,identity,branch,head,files})=>files.map(file=>({
       repository,identity,branch,head,path:file.path,before:file.before.slice(7),headBefore:file.headBefore?.slice(7),after:file.after.slice(7)})))??[]
     const retained=this.retained(job,root,main,revision)
     const authors=traces.filter(row=>row.role===job.role&&row.stage!=='执行交付')
@@ -136,7 +137,7 @@ export class WorkbenchDelivery {
     })
     const author=authors.at(-1)
     const tester=traces.filter(row=>row.role===agentRoles.test).at(-1)
-    const reviewer=traces.filter(row=>row.role===agentRoles.review).at(-1)
+    const reviewer=traces.filter(row=>row.role===agentRoles.review&&row.stage!=='资料补审').at(-1)
     const execution=report(author),test=report(tester),review=report(reviewer)
     const commands=job.steps.filter(step=>tester&&step.source==='tool'&&step.id.startsWith(tester.id)&&testCommand.test(step.title))
     const receipt=commands.find(step=>step.state==='done'&&step.exitCode===0&&step.commandStamp&&step.commandStamp===testStamp(step.title,job.cwd))
@@ -153,30 +154,35 @@ export class WorkbenchDelivery {
         return matching.some(file=>!file)||matching.every((file,index)=>file?.after===old.files[index].after)
       })
     const checks=job.verification?.checks
-    const reason=!stable||!files.length?'缺少可核实的实际改动。':
+    const blocked=!stable||!files.length?'缺少可核实的实际改动。':
       denied||previouslyDenied?'本版已被否决或未覆盖退回文件，请按意见修改后重新验证。':
       !author||!execution||authors.some(row=>row.engine!==job.engine)||job.commandWriteDenied||
       job.flow&&(modules?.length!==job.flow.length-1||job.flow.some(step=>step.status!=='done'))?'缺少本版开发回执。':
       !tester||!test||!passed(test.text)||checks?.test!=='pass'||!command||commands.some(step=>step.state==='failed')?
         '缺少本版测试命令成功回执或有效报告。':
-      !reviewer||!review||reviewer.permission!=='read'||authors.some(row=>!independent(reviewer,row))||!independent(reviewer,tester)||
-      !this.retainedIndependent(job,files,revision?.prior.version,reviewer)?
+      traces.indexOf(author)>=traces.indexOf(tester)?'无法核实开发与测试顺序。':undefined
+    const priorVersion=original?original.version-1:revision?.prior.version
+    const reason=blocked??(!reviewer||!review?'未取得完整独审答复，请核对审核客户端和执行记录。':
+      !tester||reviewer.permission!=='read'||authors.some(row=>!independent(reviewer,row))||!independent(reviewer,tester)||
+      !this.retainedIndependent(job,files,priorVersion,reviewer)?
         '请选用独立于开发和测试的只读审核客户端重新核验。':
-      !passed(review.text)||checks.review!=='pass'||job.state!=='ended'||!job.verification?.verified||
-      traces.indexOf(author)>=traces.indexOf(tester)||traces.indexOf(tester)>=traces.indexOf(reviewer)?'本版未取得有效的独立复核通过依据。':undefined
+      !passed(review.text)||checks?.review!=='pass'||job.state!=='ended'||!job.verification?.verified||
+      traces.indexOf(tester)>=traces.indexOf(reviewer)?'本版未取得有效的独立复核通过依据。':undefined)
     const inherited=this.inherited(job,retained,revision)
-    const issues:EditionIssue[]=this.issues(taskId).map(issue=>inherited.get(issue.id)??{...issue,
+    const issues:EditionIssue[]=original?original.issues.map(issue=>issue.resolution?issue:{...issue,review:response(review,issue.number)}):
+      this.issues(taskId).map(issue=>inherited.get(issue.id)??{...issue,
       reply:response(execution,issue.number),test:response(test,issue.number),review:response(review,issue.number)})
-    return {taskId,job:job.id,attempt,plan,criteria:planCriteria(plan),issues,denied,output:receipt?.detail,
+    return {blocked,taskId,job:job.id,attempt,plan,criteria:planCriteria(plan),issues,denied,output:receipt?.detail,
       material:stable?before:undefined,author:job.engine,execution,modules,files,command,test,review,reason,proof}
   }
 
   record(prepared:ReturnType<WorkbenchDelivery['prepare']>) {
     if(!prepared)return
-    const {taskId,job,reason}=prepared
+    const {blocked,...fields}=prepared
+    const {taskId,job,reason}=fields
     const last=this.last(taskId)
     const edition:WorkbenchEdition={id:randomUUID(),parent:last?.id,version:(last?.version??0)+1,created:Date.now(),
-      ...prepared,stage:reason?'blocked':'ready'}
+      ...fields,stage:reason?'blocked':'ready'}
     this.db.prepare('INSERT INTO local_projects.agent_editions VALUES(?,?,?,?,?)')
       .run(taskId,edition.version,job,JSON.stringify(edition),fingerprint(edition))
   }
@@ -254,7 +260,7 @@ export class WorkbenchDelivery {
   }
 
   /** 多次局部返修时逐版追到每份保留原件的开发调用，不能仅核对最后一次返修人的身份。 */
-  private retainedIndependent(job:Job,files:EditionFile[],version:number|undefined,reviewer:CallTrace) {
+  private retainedIndependent(job:Job,files:EditionFile[],version:number|undefined,reviewer:Reviewer) {
     const pending=new Map(files.map(file=>[editionPath(file),file]))
     for(const row of deliveryChanges(job.diff,true))pending.delete(row.path)
     while(pending.size) {
@@ -318,10 +324,50 @@ export class WorkbenchDelivery {
     return !!this.db.prepare(`SELECT 1 FROM local_projects.agent_editions WHERE task=? AND json_extract(body,'$.stage')='accepted'`).get(task)
   }
 
+  /** 只允许补齐原版独审。复用封版核对，旧版缺少原件、命令或完整回执时不能补造。 */
+  reviewBlock(job:Job,root:Candidate,main:Candidate|undefined,edition:WorkbenchEdition,reviewer:Reviewer) {
+    if(edition.stage!=='blocked'||edition.job!==job.id||edition.attempt!==job.attempt||edition.denied||
+      !job.finished||!['failed','attention','ended','stopped'].includes(job.state)||job.lostCalls?.length||
+      job.deliveryRequest||job.usedReference||job.incompleteDiff||job.verification?.checks.review==='fail')
+      return '本版不能单独重审，请核对执行状态和退回意见。'
+    const checked=this.prepare(job,root,undefined,edition.material,main,undefined,edition)
+    if(checked?.blocked)return checked.blocked
+    if(!checked||checked.proof!==edition.proof||!this.sourcesValid(job,edition.issues,edition.version))
+      return '原件、调用记录或测试依据已变化，请退回原卡重新验证。'
+    const participants=this.traces(job).filter(row=>row.role===job.role||row.role===agentRoles.test)
+    if(participants.some(row=>!independent(reviewer,row))||!this.retainedIndependent(job,edition.files,edition.version-1,reviewer))
+      return '请在项目设置选择独立于开发和测试的代码审核客户端。'
+  }
+
+  /** 复核前的完整回执须仍在，新增的只读调用只能更新同版审核依据。 */
+  prepareReview(job:Job,root:Candidate,original:WorkbenchEdition,prior:Job,trace?:string,main?:Candidate) {
+    const traces=this.traces(job)
+    const last=traces.at(-1)
+    const added=last&&last.id===trace&&last.role===agentRoles.review&&last.permission==='read'&&last.finished
+    const proof=this.proof(prior,traces.slice(0,-1),original.material,original.command&&testStamp(original.command,prior.cwd))
+    const next=this.prepare(job,root,undefined,original.material,main,undefined,original)
+    const seal=fingerprint(original)
+    if(!added||!next||proof!==original.proof||next.material!==original.material||job.diff!==prior.diff||
+      !this.sourcesValid(job,original.issues,original.version)) {
+      original.stage='stale'
+      original.reason='原件或执行依据已变化，请退回原卡重新验证。'
+      original.denied||=!!next?.denied
+    } else {
+      const {review,reason,issues,proof,denied}=next
+      Object.assign(original,{review,reason,issues,proof,denied,stage:reason?'blocked':'ready'})
+    }
+    return ()=>this.save(original,seal)
+  }
+
   handle(cmd:EditionCommand,job:Job,root:Candidate,main?:Candidate) {
     const {action,latest,taskId,project}=cmd
     const snapshot=this.read(cmd)
     const latestEdition=snapshot.editions.at(-1)
+    if(action.op==='review') {
+      if(snapshot.stamp!==action.stamp||latestEdition?.id!==action.edition||latestEdition.job!==latest||latestEdition.stage!=='blocked')
+        throw Error('本版状态或凭据已变化，请重新核对。')
+      return snapshot
+    }
     if(latestEdition?.job===latest&&(latestEdition.stage==='ready'||latestEdition.stage==='pending')) {
       const command=latestEdition.command
       const traces=this.traces(job)

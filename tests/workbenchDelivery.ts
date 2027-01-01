@@ -217,6 +217,121 @@ for(const problem of ['作者自批','没有命令','矛盾结论','空依据','
     assert.ok(edition.reason)
   })
 
+test('D04 原版仅重审 · 审核投递前失败后保留原件和测试，显式只读复审再由本人签收',async t=>{
+  let reviews=0
+  const h=fixture(t,{duringReview:()=>{
+    if(++reviews===1)throw Object.assign(Error('审核客户端未启动'),{code:'CLI_START'})
+  }})
+  await h.independent()
+  const job=await h.develop()
+  const before=h.calls.length
+  assert.equal(job.state,'failed')
+  await h.reopen()
+  const view=await h.read(),original=view.editions[0]
+  assert.equal(original.stage,'blocked')
+  assert.ok(original.material&&original.test&&original.files.length,original.reason)
+  assert.ok(view.canReview,view.reviewBlock)
+  assert.equal(h.calls.length,before)
+  assert.ok((await h.send({kind:'control',job:job.id,action:'retry'})).error)
+  const request=await h.act(view,{op:'review'})
+  assert.ok(request.accepted,request.error)
+  assert.ok((await h.act(view,{op:'review'})).error)
+  const completed=await h.idle()
+  assert.equal(completed.id,job.id)
+  assert.equal(completed.state,'ended',completed.error)
+  assert.equal(h.calls.length,before+1)
+  const review=h.calls.at(-1)!
+  assert.equal(review.client.engine,'Gemini')
+  assert.equal(review.permission,'read')
+  assert.equal(review.session,undefined)
+  assert.match(review.prompt,/你仅负责审核/)
+  assert.match(review.prompt,/电话在第三列/)
+  assert.match(review.prompt,/node --test export.test.js/)
+  assert.match(review.prompt,/export.ts/)
+  assert.doesNotMatch(review.prompt,/导出列顺序已更新|同一任务此前的要求/)
+  assert.ok((await h.act(view,{op:'review'})).error)
+  await h.reopen()
+  const checked=await h.read(),current=checked.editions[0]
+  assert.equal(checked.editions.length,1)
+  assert.equal(current.stage,'ready',current.reason)
+  assert.equal(current.id,original.id)
+  assert.deepEqual(current.execution,original.execution)
+  assert.deepEqual(current.test,original.test)
+  assert.deepEqual(current.files,original.files)
+  const pending=await h.act(checked,{op:'submit'})
+  assert.ok(pending.edition,pending.error)
+  assert.ok((await h.act(pending.edition,{op:'accept'})).accepted)
+})
+
+test('D04 资料补审即使回报通过也不作独审依据，仅重审失败后须重新点击',async t=>{
+  let reviews=0
+  const h=fixture(t,{duringReview:()=>{
+    reviews++
+    if(reviews===1||reviews===3)throw Object.assign(Error('ACP 回合已结束，客户端没有返回回答。本阶段有工具操作未获许可。'),{code:'TURN_FAILED'})
+  }})
+  await h.independent()
+  const job=await h.develop()
+  const before=await h.read()
+  assert.equal(job.verification?.checks.review,'unknown')
+  assert.equal(before.editions[0].review,undefined)
+  assert.match(job.output,/资料补审.*仅供诊断/)
+  assert.equal(h.calls.at(-1)?.evidenceOnly,true)
+  assert.equal(reviews,2)
+  assert.ok((await h.act(before,{op:'review'})).accepted,before.reviewBlock)
+  assert.equal((await h.idle()).state,'failed')
+  assert.equal(reviews,3)
+  assert.ok((await h.act(before,{op:'review'})).error)
+  const after=await h.read()
+  assert.ok((await h.act(after,{op:'review'})).accepted,after.reviewBlock)
+  await h.idle()
+  assert.equal(reviews,4)
+  assert.equal((await h.read()).editions[0].stage,'ready')
+})
+
+for(const problem of ['开发回执','测试命令','原件','同一实例','审核中换原件','审核中丢回执'] as const)
+  test('D04 原版仅重审 · 拒绝失效依据 '+problem,async t=>{
+    const options={review:'[UNKNOWN]\n缺少依据',alias:problem==='同一实例',duringReview:()=>{}}
+    const h=fixture(t,options)
+    await h.independent()
+    const job=await h.develop()
+    const view=await h.read(),calls=h.calls.length
+    const original=view.editions[0]
+    if(problem==='开发回执')h.loseTrace(job.id,original.execution!.trace)
+    if(problem==='测试命令')writeFileSync(join(h.root,'export.test.js'),'// 已替换')
+    if(problem==='原件')h.write('version 2')
+    if(problem.startsWith('审核中')) {
+      options.review='[PASS]\n已核对第三列'
+      options.duringReview=()=>problem==='审核中换原件'?h.write('version 2'):h.loseTrace(job.id,original.test!.trace)
+      assert.ok((await h.act(view,{op:'review'})).accepted,view.reviewBlock)
+      const result=await h.idle()
+      assert.equal(result.state,'attention')
+      assert.equal(result.verification?.verified,false)
+      const changed=await h.read()
+      assert.equal(changed.editions[0].stage,'stale')
+      assert.ok((await h.act(changed,{op:'submit'})).error)
+      return
+    }
+    assert.ok((await h.read()).reviewBlock)
+    assert.ok((await h.act(view,{op:'review'})).error)
+    assert.equal(h.calls.length,calls)
+  })
+
+test('D04 原版仅重审 · 失联重开保占，不自动再发',async t=>{
+  let reviews=0
+  const h=fixture(t,{review:'[UNKNOWN]\n缺少依据',duringReview:()=>{
+    if(++reviews===2)throw Object.assign(Error('失联'),{code:'OUTCOME_UNKNOWN'})
+  }})
+  await h.independent()
+  await h.develop()
+  const view=await h.read()
+  assert.ok((await h.act(view,{op:'review'})).accepted,view.reviewBlock)
+  await t.waitFor(async()=>assert.equal((await h.list()).running,0))
+  await h.reopen()
+  assert.equal((await h.list()).jobs.at(-1)?.state,'interrupted')
+  assert.ok((await h.act(view,{op:'review'})).error)
+  assert.equal(reviews,2)
+})
+
 test('D04 提交待验收和用户签收分开，重开拒绝旧票，已签收版本只读',async t=>{
   const h=fixture(t)
   await h.independent()
@@ -315,16 +430,22 @@ test('D04 真实写入缺失补丁也必须挡住 finish，续聊后仍保留原
 })
 
 test('D04 否决后明确退回，再交要有新测试、复核及回应，旧否决只读',async t=>{
-  const options={review:'[FAIL]\n电话位置不对'}
+  const options={review:'[UNKNOWN]\n工具受阻'}
   const h=fixture(t,options)
   await h.independent()
   const first=await h.develop()
+  options.review='[FAIL]\n电话位置不对'
+  assert.ok((await h.act(await h.read(),{op:'review'})).accepted)
+  await h.idle()
   const denied=await h.read()
+  assert.ok(denied.reviewBlock)
+  assert.ok((await h.act(denied,{op:'review'})).error)
   assert.equal(denied.editions[0].stage,'blocked')
   assert.equal((await h.list()).tasks![0].edition,'blocked')
   assert.ok((await h.act(denied,{op:'submit'})).error)
   const returned=await h.act(denied,{op:'return',reasons:['请修正第三列']})
   assert.equal(returned.edition?.editions[0].stage,'returned',returned.error)
+  assert.ok((await h.act(returned.edition!,{op:'review'})).error)
   options.review='[PASS]\n复核电话在第三列'
   await h.develop(first.taskId)
   const second=await h.read()

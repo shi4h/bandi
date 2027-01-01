@@ -74,12 +74,18 @@ if(['legacyBlocked','conflict','snapshotConflict','revokedDelivery','staleDelive
   }
 }
 if(['unknownFiles','gitConflict','pendingPush','verifyPush'].includes(scene))Object.assign(tasks[0],{latest:first.id,status:'待验收'})
-if(scene==='closedDelivery'||scene==='audited'||scene==='acceptedDelivery') {
+if(scene==='closedDelivery'||scene==='audited'||scene==='acceptedDelivery'||scene==='reviewOnly') {
   Object.assign(tasks[0],{closed:true,status:'已完成',phase:'待处理',added:23,removed:4,elapsedMs:65000,latest:first.id})
   Object.assign(first,{state:'attention',origin:'home',hasTrace:true})
   if(scene==='acceptedDelivery') {
     Object.assign(tasks[0],{closed:false,status:'待处理',edition:'ready',added:23,removed:0})
     first.state='ended'
+  }
+  if(scene==='reviewOnly') {
+    Object.assign(tasks[0],{closed:false,status:'失败',edition:'blocked'})
+    Object.assign(first,{finished:2300,state:'failed',error:'代码审核 · 客户端未启动',replayable:true,
+      confirmedPlan:{version:2,body:{goal:'登录',acceptance:'显示登录提示'}},
+      verification:{checks:{test:'pass',review:'pending'},files:[],reasons:[]}})
   }
 }
 if(scene==='deliver') {
@@ -369,16 +375,17 @@ function Workbench() {
       pendingApprovals:scene==='notice'?3:undefined
     }}
     window.commands.push(command)
-    if(scene==='acceptedDelivery'&&command.kind==='edition') {
+    if((scene==='acceptedDelivery'||scene==='reviewOnly')&&command.kind==='edition') {
       const task=tasks[0]
       const {op,edition,stamp}=command.action
       const issue={id:'note',number:1,from:1,body:'登录提示',reply:'已修订',test:'通过',review:'通过'}
       const ticket=()=>task.edition+'-'+(window.resolution?'resolved':'open')
       if(op!=='read'&&(edition!=='edition2'||stamp!==ticket()))return {error:'旧票'}
+      if(op==='review')return {accepted:true,target:first.id}
       if(op==='resolve')window.resolution={...command.action,version:2,at:2000}
       if(op==='submit')Object.assign(task,{edition:'pending',status:'待验收'})
       if(op==='accept')Object.assign(task,{edition:'accepted',closed:true,status:'已完成',added:0})
-      return {edition:{stamp:ticket(),editions:[{
+      return {edition:{stamp:ticket(),canReview:scene==='reviewOnly',editions:[{
         job:first.id,id:'edition2',stage:task.edition,version:2,author:'Codex',attempt:'second',
         plan:{version:2,body:{goal:'登录',scope:'前后端',logic:'核对提示'}},
         files:[{path:'login.ts',repository:'.',branch:'integration',head:'a'.repeat(40),after:'b'.repeat(40)}],

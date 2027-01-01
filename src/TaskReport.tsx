@@ -55,7 +55,7 @@ export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish,writ
   const body=job.confirmedPlan?.body
   const check=job.verification
   const report=reply(job).replace(/^\[READY\]\s*/,'')
-  const reviewFailed=job.error?.startsWith('代码审核 · ')
+  const reviewFailed=job.error?.startsWith('代码审核 · ')||job.error?.startsWith('资料补审 · ')
   const blocked=job.steps.filter(step=>step.id.startsWith(verificationStepPrefix)&&(step.state==='failed'||step.state==='pending')).at(-1)
   const delivery=job.deliveryRequest
   if(confirmedLocalCommit(job.audit,job.confirmedPlan?.delivery))
@@ -94,7 +94,7 @@ export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish,writ
     {job.error&&<div role="alert" className="warm">
       <b>{reviewFailed?'审核中断'+(check?.checks.test==='pass'?' · 测试已通过':''):'执行中断'}{!delivery?' · 未发起交付':''}</b>
       <p>{job.error}</p>
-      {reviewFailed&&<p>可在班底设置核对「代码审核」客户端，再回到本任务重新发起审核。{!job.authorization?.commit&&!job.authorization?.push?'提交或推送需再发送明确的交付要求。':''}</p>}
+      {reviewFailed&&<p>{edition==='blocked'&&inspectEdition?'请打开「核对交付版本」，查看独审条件或退回原卡。':'请在项目设置核对「代码审核」客户端和原回合记录。'}</p>}
     </div>}
     <h3>{body?.goal??job.question}</h3>
     <b>{job.confirmedPlan?.delivery?'交付预检':job.role+'反馈'}</b>

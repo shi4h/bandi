@@ -2,6 +2,7 @@ import {useEffect,useId,useRef,useState} from 'react'
 import {Check,Ellipsis,History,Square} from 'lucide-react'
 import {parseDeliveryRequest} from '../shared/authorization'
 import {policyPending} from '../shared/policy'
+import {reviewBlocked} from '../shared/workbenchDelivery'
 import {agentRoles,pendingOutcome,retryableStates,type AgentCommand,type AgentTask,type Approval,type Job} from '../shared/agent'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {CodeBlock,MessageBody} from './MessageBody'
@@ -169,7 +170,7 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
   const showPause=canReplay&&(running||job.state==='queued')
   const showRaise=canReplay&&job.state==='queued'
   const showCancel=canReplay&&['paused','queued'].includes(job.state)
-  const showRetry=canReplay&&edition!=='returned'&&!(edition==='blocked'&&job.verification?.checks.review==='fail')&&
+  const showRetry=canReplay&&edition!=='returned'&&!reviewBlocked(job,edition)&&
     !running&&!oldDelivery&&!deliveryStopped(job)&&(!job.confirmedPlan?.delivery||latest&&!job.deliveryRequest)&&
     retryableStates.includes(job.state)
   const hasSecondary=showPause||showRaise||(showCancel&&job.phase!==policyPending)
