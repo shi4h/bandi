@@ -89,13 +89,13 @@ async function checkoutVersion(candidate:Candidate,main?:Candidate,home?:string)
   const upstreamHead=tracking?await git(candidate,['rev-parse','--verify',tracking]).catch(()=>''):''
   const destination=remote?await deliveryGit(candidate,home,['remote','get-url','--push','--all','--',remote]).catch(()=>''):''
   const identity=digest(JSON.stringify([candidate.identity,metadata.identity,objects.identity,ref,tracking,remote,target,destination]))
-  return {identity,material:deliveryIdentity(candidate,objects.identity),branch,head,tracking,upstreamHead,remote,target,
+  return {identity,material:deliveryIdentity(candidate,objects.identity),metadata,branch,head,tracking,upstreamHead,remote,target,
     destination:/[\r\n]/.test(destination)?'':destination}
 }
 
 type Checkout=Awaited<ReturnType<typeof checkoutVersion>>
 type FileVersion={stamp:string;object:string}
-type PreviewRepo={checkout:Checkout;versions:Map<string,FileVersion>;pendingPush?:GitRepoSummary['pendingPush']}
+type PreviewRepo={checkout:Checkout;versions:Map<string,FileVersion>;pendingPush?:GitRepoSummary['pendingPush'];retryPrepared?:boolean}
 type DeliveryContext={home?:string;journal:ReturnType<DeliveryJournal['quick']>;main?:Candidate;verify:()=>void;edition?:WorkbenchEdition}
 export type GitPreview=DeliveryContext&{id:string;repos:Map<string,PreviewRepo>}
 
@@ -178,6 +178,24 @@ async function verifyReceipt(repo:string,candidate:Candidate,preview:GitPreview,
     } else if(intent.state!=='verified'||intent.commit!==checkout.head)throw Error(stale)
   }
   await verifyCommittedFiles(candidate,parent,objects,checkout.head)
+}
+
+/** 本检出的 HEAD 日志在提交、切换和回退时都会变化。缺日志或仍有写锁时不给出可重试凭据。 */
+function historyStamp(checkout:Checkout) {
+  const admin=checkedRoot(checkout.metadata)
+  if(!checkout.head||lstatSync(join(admin,'index.lock'),{throwIfNoEntry:false}))return ''
+  const logs=join(admin,'logs')
+  if(!lstatSync(logs,{throwIfNoEntry:false})?.isDirectory())return ''
+  const log=lstatSync(join(logs,'HEAD'),{bigint:true,throwIfNoEntry:false})
+  if(!log?.isFile()||log.nlink!==1n||!log.size)return ''
+  return digest([log.dev,log.ino,log.size,log.ctimeNs,log.mtimeNs].join('/'))
+}
+
+/** 只有系统明确报告原宿主已经退出才允许重新确认。PID 被复用、无权查询都继续待核实。 */
+function ownerExited(pid?:number) {
+  if(!pid||!Number.isSafeInteger(pid)||pid<=0)return false
+  try {process.kill(pid,0)} catch(error) {return (error as NodeJS.ErrnoException).code==='ESRCH'}
+  return false
 }
 
 /** 重开只补本地凭据。证据不足时保留原意图，不能仅凭说明、分支或路径相同认领。 */
@@ -281,7 +299,9 @@ export async function inspectTaskGit(root:Candidate,taskFiles:Set<string>,contex
     }
     if(summary.branch!==checkout.branch)throw Error(stale)
     const versions=await fileVersions(candidate,summary.files.map(file=>file.path))
-    preview.repos.set(repo,{checkout,versions,pendingPush:summary.pendingPush})
+    const intent=preview.journal.receipts.get(repo)?.intent
+    const retryPrepared=intent?.state==='prepared'&&ownerExited(intent.ownerPid)&&!!intent.history&&intent.history===historyStamp(checkout)
+    preview.repos.set(repo,{checkout,versions,pendingPush:summary.pendingPush,retryPrepared})
     return summary
   })))
     .filter((item):item is GitRepoSummary=>!!item)
@@ -345,10 +365,14 @@ async function pushCommit(candidate:Candidate,row:GitCommitRepoResult,preview:Gi
     if(pendingPush?.verifyOnly||actual!==upstreamHead||
       await git(candidate,['rev-list','-1','--parents',row.commit])!==row.commit+' '+upstreamHead)
       return {...row,warning:'远端、上游或提交历史已变化，请核对后重新扫描。'}
+    // 再查原始对象，避免本地 graft 改写 rev-list 显示的父关系。
+    const header=(await git(candidate,['cat-file','commit',row.commit])).split('\n\n',1)[0]
+    const parents=header.split('\n').filter(line=>line.startsWith('parent '))
+    if(parents.length!==1||parents[0]!=='parent '+upstreamHead)throw Error(stale)
     await verify()
-    // 固定对象号和唯一目标，保留 Git 的快进检查，禁用附带发布。
+    // 接收端也必须仍在已核实的唯一直接父提交，防止查询后回退导致一次快进多笔。
     await deliveryGit(candidate,preview.home,['push','--no-force','--no-follow-tags','--recurse-submodules=no',
-      '--',remote,row.commit+':'+target],45000)
+      '--force-with-lease='+target+':'+upstreamHead,'--',remote,row.commit+':'+target],45000)
     const confirmed=await remoteHead(candidate,preview.home,saved).catch(()=>undefined)
     if(confirmed!==row.commit)return {...row,warning:'推送后未核实目标提交，请核对远端分支后重新扫描。'}
     await verify(true)
@@ -416,14 +440,20 @@ export async function executeQuickCommit(root:Candidate,options:{
     const previous=preview.journal.receipts.get(repo)
     if(!previous)continue
     const {intent,result}=previous
-    if(intent?.state==='failed') {
-      const versions=preview.repos.get(repo)!.versions
+    if(intent?.state==='prepared'||intent?.state==='failed') {
+      const {versions,retryPrepared}=preview.repos.get(repo)!
+      if(intent.state==='prepared'&&(!retryPrepared||!intent.action||intent.commit||intent.history!==historyStamp(checkout)||
+        intent.upstreamHead!==checkout.upstreamHead||result.sourceJob!==preview.journal.job||
+        result.editionId!==preview.edition?.id||result.branch!==checkout.branch||result.commit||result.pushed||
+        result.files!==paths.length||previous.paths.length!==paths.length||paths.some(path=>!previous.paths.includes(path))))
+        throw Error('原提交仍待核实，请核对原工作台、仓库和提交历史。')
       const selected=new Set(paths)
       if(checkout.identity!==previous.identity||checkout.material!==intent.material||checkout.head!==intent.parent||
         intent.objects.length!==selected.size||intent.objects.some(([path,object])=>!selected.delete(path)||versions.get(path)?.object!==object))
         throw Error('重试前请核对原仓库、分支、父提交和本次失败的全部文件版本。')
+      continue
     }
-    const unresolved=intent?intent.state==='committing'||(intent.state==='verified'&&intent.push&&!result.pushed)
+    const unresolved=intent?intent.state!=='verified'||(intent.push&&!result.pushed)
       :!result.pushed&&(!result.commit||!!result.warning)
     if(unresolved)
       throw Error('该仓库还有待核实的交付，请先核实原提交或取消勾选该仓库。')
@@ -441,8 +471,19 @@ export async function executeQuickCommit(root:Candidate,options:{
     const save=(result:GitCommitRepoResult)=>confirmed.journal.save(checkout.identity,result,paths,{...intent})
     let row:GitCommitRepoResult={repo,branch:checkout.branch,commit:'',files:paths.length,pushed:false,sourceJob:confirmed.journal.job,
       ...(confirmed.edition&&{editionId:confirmed.edition.id})}
+    const previous=confirmed.journal.receipts.get(repo)?.intent
     const untracked=await verifySelection(candidate,repo,paths,confirmed)
+    const history=historyStamp(checkout)
+    if(previous?.state==='prepared'&&(!ownerExited(previous.ownerPid)||!history||previous.history!==history))throw Error(stale)
+    // 第二次原子核对并落盘后才允许执行 add 或 commit。旧 committing 缺少未启动证据，仍按未知处理。
+    confirmed.journal.save(checkout.identity,{...row,warning:'提交准备待核实，请在原工作台退出后重新扫描，核对原文件并确认。'},paths,
+      {...intent,state:'prepared',ownerPid:process.pid,upstreamHead:checkout.upstreamHead,history})
+    if(previous?.state==='prepared') {
+      await verifyPreview(confirmed,repo,candidate,paths)
+      if(history!==historyStamp(checkout))throw Error(stale)
+    }
     save({...row,warning:'提交结果待核实，请检查本地历史。'})
+    if(history&&history!==historyStamp(checkout))throw Error(stale)
     try {
       await commitSelected(candidate,paths,untracked,options.message,confirmed.home,intent.action)
       const current=await checkoutVersion(candidate,confirmed.main,confirmed.home)

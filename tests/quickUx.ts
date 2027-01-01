@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {execFileSync} from 'node:child_process'
+import {execFileSync,spawnSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import {existsSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,symlinkSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -745,6 +745,120 @@ function loseLocalReceipt(records:Records,repo:'one'|'two'='one') {
     "WHEN NEW.repo='"+repo+"' AND json_extract(NEW.result,'$.commit')<>'' BEGIN SELECT RAISE(ABORT,'lost local receipt'); END;")
 }
 
+/** 子宿主在意图已落盘、下一次写回执尚未提交时退出。只打开父用例创建的临时工作台。 */
+function interruptCommit(dir:string,project:string,taskId:string) {
+  const child=spawnSync(process.execPath,['--test','--test-isolation=none','--test-name-pattern=^D05 意图落盘',__filename],{
+    cwd:dir,encoding:'utf8',timeout:20000,
+    env:{...process.env,NODE_TEST_CONTEXT:undefined,BANDI_COMMIT_CHILD:JSON.stringify({project,taskId})}
+  })
+  assert.equal(child.status,73,child.stderr+child.stdout)
+}
+
+test('D05 意图落盘后宿主退出，重开仅凭新确认恢复原仓原文件一次',async t=>{
+  if(process.env.BANDI_COMMIT_CHILD) {
+    const target=JSON.parse(process.env.BANDI_COMMIT_CHILD)
+    const dir=process.cwd()
+    const records=new Records(dir)
+    records.personalDefault='Codex'
+    records.projects=new LocalProjects(records.db,dir,dir)
+    records.agents=new AgentManager(records,()=>undefined)
+    const channel=new Channel(records)
+    const view={scopeId:records.identity().scopeId,chatId:records.locate().chatId,viewId:randomUUID(),revision:records.locate().revision}
+    assert.ok(!channel.handle({...view,op:'view.subscribe',requestId:randomUUID()}).error)
+    const send=(command:AgentCommand)=>channel.receive({...view,op:'agent',command,requestId:randomUUID()})
+    const scan=await send({kind:'gitInspect',...target})
+    records.db.function('interrupt_commit',()=>process.exit(73))
+    records.db.exec('CREATE TEMP TRIGGER interrupt BEFORE INSERT ON local_projects.quick_receipts '+
+      'WHEN EXISTS(SELECT 1 FROM quick_receipts WHERE repo=NEW.repo) BEGIN SELECT interrupt_commit(); END;')
+    const reply=await send({kind:'gitCommit',...target,preview:scan.agent!.gitInspect!.preview,push:true,
+      message:'更新入口',files:[{repo:'one',path:'app.ts'}]})
+    assert.fail(reply.agent?.error??reply.error??'未中断')
+  }
+  const {dir,local,git,project,task,parent,inspect,reopen,commit,count,request}=await recoveryRepo(t)
+  const old={kind:'gitCommit' as const,project,taskId:task.id,preview:(await inspect()).preview,push:true,
+    message:'更新入口',files:[{repo:'one',path:'app.ts'}]}
+  interruptCommit(dir,project,task.id)
+  assert.equal(git('rev-parse','HEAD'),parent)
+  assert.ok((await request(old)).error,'旧预览不能覆盖中断的操作')
+  await reopen()
+  assert.equal((await inspect()).receipts?.[0].commit,'')
+  assert.equal(git('rev-parse','HEAD'),parent)
+  assert.equal(count(),0)
+  writeFileSync(join(local,'app.ts'),'different')
+  assert.ok((await commit(true)).error)
+  writeFileSync(join(local,'app.ts'),'change')
+  const fresh={...old,preview:(await inspect()).preview}
+  const result=await request(fresh)
+  assert.equal(result.gitCommit?.results[0].pushed,true,result.error)
+  assert.ok((await request(fresh)).error)
+  assert.equal(git('rev-list','--count','HEAD'),'2')
+  assert.equal(count(),1)
+})
+
+test('D05 准备中断后外部提交再回退到原父，重开不得用相同 HEAD 认领未执行',async t=>{
+  const {dir,git,project,task,parent,inspect,reopen,commit,count}=await recoveryRepo(t)
+  interruptCommit(dir,project,task.id)
+  git('commit','-am','更新入口')
+  git('reset','--soft',parent)
+  await reopen()
+  assert.match((await commit(true)).error??'',/核实/)
+  assert.equal((await inspect()).receipts?.[0].commit,'')
+  assert.equal(git('rev-parse','HEAD'),parent)
+  assert.equal(count(),0)
+})
+
+test('D05 重试确认到启动之间再次回退，拒绝覆盖原历史后继续提交',async t=>{
+  const {dir,project,task,records,git,parent,commit,count}=await recoveryRepo(t)
+  interruptCommit(dir,project,task.id)
+  records.db.function('rewind_checkout',()=>{
+    git('commit','--allow-empty','-m','external')
+    git('reset','--soft',parent)
+    return null
+  })
+  records.db.exec('CREATE TEMP TRIGGER rewind BEFORE INSERT ON local_projects.quick_receipts '+
+    "WHEN json_extract(NEW.intent,'$.state')='prepared' BEGIN SELECT rewind_checkout(); END;")
+  assert.ok((await commit(true)).error)
+  assert.equal(git('rev-parse','HEAD'),parent)
+  assert.equal(count(),0)
+})
+
+test('D05 意图宿主仍活跃、缺失进程或历史凭据、存在索引锁均不可恢复',async t=>{
+  const {records,local,git,parent,commit,count,inspect,reopen}=await recoveryRepo(t)
+  records.db.exec('CREATE TEMP TRIGGER block_start BEFORE INSERT ON local_projects.quick_receipts '+
+    "WHEN EXISTS(SELECT 1 FROM quick_receipts WHERE repo=NEW.repo) BEGIN SELECT RAISE(ABORT,'stop'); END;")
+  assert.ok((await commit(true)).error)
+  records.db.exec('DROP TRIGGER block_start')
+  assert.match((await commit(true)).error??'',/核实/,'原宿主仍活跃')
+  records.db.exec("UPDATE local_projects.quick_receipts SET intent=json_remove(intent,'$.ownerPid')")
+  assert.match((await commit(true)).error??'',/核实/,'缺宿主身份')
+  const exited=spawnSync('/usr/bin/true')
+  assert.equal(exited.status,0)
+  records.db.prepare("UPDATE local_projects.quick_receipts SET intent=json_set(intent,'$.ownerPid',?)").run(exited.pid)
+  const lock=join(local,'.git/index.lock')
+  writeFileSync(lock,'')
+  assert.match((await commit(true)).error??'',/核实/,'其他 Git 写操作尚未结束')
+  rmSync(lock)
+  records.db.exec("UPDATE local_projects.quick_receipts SET intent=json_remove(intent,'$.history')")
+  await reopen()
+  assert.match((await commit(true)).error??'',/核实/,'缺历史证据')
+  assert.equal((await inspect()).receipts?.[0].commit,'')
+  assert.equal(git('rev-parse','HEAD'),parent)
+  assert.equal(count(),0)
+})
+
+test('D05 已执行后丢回执又被外部回退，原父和文件均相同仍保留待核实',async t=>{
+  const {records,git,parent,commit,count,inspect,reopen}=await recoveryRepo(t)
+  loseLocalReceipt(records)
+  assert.ok((await commit(true)).error)
+  assert.notEqual(git('rev-parse','HEAD'),parent)
+  git('reset','--soft',parent)
+  await reopen()
+  assert.match((await commit(true)).error??'',/核实/)
+  assert.equal((await inspect()).receipts?.[0].commit,'')
+  assert.equal(git('rev-parse','HEAD'),parent)
+  assert.equal(count(),0)
+})
+
 test('D05 已知失败重开只重试原检出、原父提交和原文件版本，旧确认不可重放',async t=>{
   const {local,project,task,request,git,parent,reopen,inspect,commit,count}=await recoveryRepo(t)
   const reject=join(local,'.git/hooks/pre-commit')
@@ -936,6 +1050,35 @@ test('D05 续聊后按原回合核实独立 pushurl，跟踪引用滞后也不�
   assert.equal(gitSync(destination,['rev-parse','HEAD']),row.commit)
   await reopen()
   assert.deepEqual((await inspect()).receipts,[result])
+})
+
+test('D05 查询后接收前远端退到祖父，拒绝一次快进两笔，重开须重新确认',async t=>{
+  const {local,origin,git,parent,request,commit,retry,reopen}=await recoveryRepo(t)
+  git('commit','--allow-empty','-m','parent')
+  git('push','origin','HEAD')
+  const expected=git('rev-parse','HEAD')
+  const row=(await commit(false)).gitCommit!.results[0]
+  const ref='refs/heads/'+row.branch
+  // 只在 receive-pack 公告引用前回退，ls-remote 仍观察到正确的直接父提交。
+  writeFileSync(join(local,'.git/rewind'),[
+    '#!/bin/sh','set -eu',
+    '/usr/bin/git --git-dir="$1" update-ref '+ref+' '+parent+' '+expected,
+    'exec /usr/bin/git receive-pack "$1"'
+  ].join('\n'),{mode:0o700})
+  git('config','remote.origin.receivepack','./.git/rewind')
+  const push=await retry()
+  const result=(await request(push)).gitCommit!.results[0]
+  assert.equal(gitSync(origin,['rev-parse',ref]),parent)
+  assert.equal(result.pushed,false)
+  assert.match(result.warning??'',/核实/)
+  git('config','--unset','remote.origin.receivepack')
+  await reopen()
+  assert.ok((await request(push)).error)
+  assert.equal((await request(await retry())).gitCommit?.results[0].pushed,false)
+  assert.equal(gitSync(origin,['rev-parse',ref]),parent)
+  gitSync(origin,['update-ref',ref,expected,parent])
+  assert.equal((await request(await retry())).gitCommit?.results[0].pushed,true)
+  assert.equal(gitSync(origin,['rev-parse',ref]),row.commit)
 })
 
 test('D05 缺失目标、远端漂移均不执行 push，恢复直接父提交后必须重新确认',async t=>{

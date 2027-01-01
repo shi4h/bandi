@@ -8,7 +8,7 @@ import {atomic} from './queueRecords'
 
 /** 仅存在宿主的提交意图。操作编号写入本机 reflog，不进入提交正文或推送内容。 */
 export type CommitIntent={action:string;parent:string;material:string;objects:[string,string][];push:boolean;
-  state:'committing'|'failed'|'verified';commit?:string}
+  state:'prepared'|'committing'|'failed'|'verified';commit?:string;ownerPid?:number;upstreamHead?:string;history?:string}
 type QuickReceipt={identity:string;result:GitCommitRepoResult;paths:string[];intent?:CommitIntent}
 
 /** 只在宿主保存对象指纹。按来源回合关联，清除对话时一并清理，界面仅获得脱敏核验结果。 */
