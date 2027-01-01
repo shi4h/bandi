@@ -11,6 +11,7 @@ import {RoleAvatar} from './RoleAvatar'
 import {Proposal} from './Proposal'
 import {TaskReport,deliveryStopped,DeliveryFacts} from './TaskReport'
 import {TaskMemory} from './ProjectMemory'
+import {BudgetForm,GoalEvidence} from './ManagerBudget'
 
 export const jobStates={queued:'排队中',paused:'已暂停',cancelled:'已取消',running:'执行中',ended:'回合结束',failed:'执行异常',attention:'待处理',stopped:'已停止',interrupted:'待核实'}
 export type JobControl=Extract<AgentCommand,{kind:'control'}>['action']
@@ -137,6 +138,7 @@ export function RunActivity({job}:{job:Job}) {
 }
 
 type TaskRowProps={
+  budget?:AgentTask['budget'];budgetTarget?:string
   edition?:AgentTask['edition'];inspectEdition?:()=>void
   job:Job;latest:boolean;fileGrant?:string;names:ReturnType<typeof projectChoices>
   file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;control:(action:JobControl)=>void;history:()=>void
@@ -157,7 +159,7 @@ function confirmedLabel(job:Job) {
 }
 
 /** 展示 job（Job），采用三层降噪：精简抬头、核心结论/决策卡、折叠技术明细。 */
-export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish,edition,inspectEdition}:TaskRowProps) {
+export function TaskRow({job,latest,budget,budgetTarget,fileGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish,edition,inspectEdition}:TaskRowProps) {
   const menuId=useId()
   const menuRef=useRef<HTMLDivElement>(null)
   const project=names.get(job.project)
@@ -212,6 +214,7 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
         </>}
       </div>
       {unresolved&&<p className="warm" role="alert">{pendingOutcome}</p>}
+      {(budgetTarget||budget)&&<BudgetForm project={job.project} taskId={budgetTarget??job.id} latest={job.id} budget={budget} perform={perform}/>}
       {job.state==='interrupted'&&<StopCheck key={job.stopReview?.digest??job.id} job={job} perform={perform}/>}
       {!unresolved&&job.proposal&&<Proposal job={job} perform={perform} revise={resume}/>}
       {job.advice&&<small className="adviceLine">{job.advice.reason}</small>}
@@ -242,6 +245,7 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
           <p>{task.request}</p>
           <small>{task.delivery&&task.delivery!=='不会自动交付'?'确认派发时授权：'+task.delivery:'不会自动交付'}</small>
           {task.phase&&<small>{task.phase}{task.result?' · '+task.result:''}</small>}
+          {task.evidence&&<GoalEvidence value={task.evidence} open={()=>openSource(task.project,task.evidence!.taskId)}/>}
         </section>
       })}
       {job.approvals.map(a=><ApprovalForm key={a.id} job={job.id} cwd={job.cwd} approval={a} answer={value=>answer(a.id,value)}/>)}

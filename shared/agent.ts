@@ -40,6 +40,8 @@ export type ProposalRecord={version:number;status:'drafting'|'pending'|'confirme
   criteria?:PlanCriterion[];
   role:'development'|'docs'|'test';permission:AgentPolicy['permission'];worktree:boolean;body?:ProposalBody;execution?:string;delivery?:DeliveryRequest;coordinate?:boolean}
 export const concurrencyLimit=z.int().min(1).max(64)
+export const callAmount=z.int().positive()
+export type CallBudget={id:string;revision:number;limit:number;used:number;held:number;remaining:number;permission:AgentPolicy['permission']}
 const memberRole=z.enum(Object.keys(agentRoles) as (keyof typeof agentRoles)[])
 const queueOffer=z.strictObject({project,taskId:job,job,role:memberRole,version:z.int().nonnegative(),
   attempt:z.uuid().nullable(),revision:z.string().regex(/^[a-f0-9]{64}$/)})
@@ -49,6 +51,7 @@ export const agentCommand=z.discriminatedUnion('kind',[
   memoryCommand,editionCommand,contextBoardCommand,
   z.strictObject({kind:z.literal('offers'),project,role:memberRole}),
   z.strictObject({kind:z.literal('claim'),offer:queueOffer}),
+  z.strictObject({kind:z.literal('budget'),project,taskId:job,latest:job,revision:z.int().nonnegative(),amount:callAmount}),
   z.strictObject({kind:z.literal('concurrency'),limit:concurrencyLimit,expected:concurrencyLimit}),
   z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional(),
     members:z.literal(true).optional(),history:z.literal(true).optional(),query:z.string().trim().max(120).optional(),status:z.enum(['all','failed','running','ended']).optional()}),
@@ -63,7 +66,7 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('proposal'),project,taskId:job,job,version:z.int().positive(),action:z.enum(['confirm','cancel'])}),
   z.strictObject({kind:z.literal('save'),project,policy:agentPolicy}),
   z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto',...dispatchRoles]),
-    managerScope:managerScope.optional(),
+    managerScope:managerScope.optional(),callLimit:callAmount.optional(),
     reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),unfocused:z.literal(true).optional(),
     plan:z.literal(true).optional(),manual:z.literal(true).optional(),reopen:job.optional(),expected:job.optional(),deliveryFor:job.optional(),
     fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
@@ -95,7 +98,10 @@ export const allowTaskFiles='始终允许'
 export const pendingOutcome='原回合结果待核实，仍占用执行名额和目录。请核对原调用、文件差异及客户端退出记录，避免重复执行。'
 export const retryableStates=['failed','stopped','attention','cancelled']
 export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';command?:boolean}
-export type Assignment={delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;projectRevision?:number;
+export type AssignmentEvidence={taskId:string;latest:string;goal:string;scope:string;criteria:PlanCriterion[];version:number;
+  permission:AgentPolicy['permission'];status:ProposalRecord['status'];edition?:{version:number;stage:WorkbenchEdition['stage'];
+    execution?:string;test?:string;review?:string;command?:string;reason?:string;files:number;unresolved:number}}
+export type Assignment={evidence?:AssignmentEvidence;delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;projectRevision?:number;
   id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
 export type LedgerTask={index:number;id:string;title:string;status:string;closed:boolean;goal?:string;phase:string;
   pending?:number;risk?:'low'|'medium'|'high';openQuestions?:number;lastResult?:string}
@@ -135,12 +141,13 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   commandWriteDenied?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
-export type AgentTask={edition?:WorkbenchEdition['stage']|'history'|'unsealed';id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
+export type AgentTask={budget?:CallBudget;edition?:WorkbenchEdition['stage']|'history'|'unsealed';id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
   offer?:QueueOffer;elapsedMs?:number;runningSince?:number;verificationHint?:string;relatedTaskId?:string;
   proposal?:boolean;
   role?:string;engine?:string;added?:number;removed?:number;
   status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
 export type AgentView={concurrency?:ConcurrencyView;jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
+  budgets?:Record<string,CallBudget>;
   fileGrants?:Record<string,string>;
   pendingMemory?:Record<string,number>;running?:number;held?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
 export type GitFileChange={repo:string;path:string;status:'M'|'A'|'D'|'?'|'U';added?:number;removed?:number;fromTask:boolean;scratch:boolean;staged:boolean}
