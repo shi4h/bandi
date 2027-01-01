@@ -12,6 +12,7 @@ import {LocalProjects} from '../desktop/localProjects'
 import type {AgentRun} from '../desktop/providers/projectAgent'
 import {Records} from '../desktop/records'
 import type {AgentCommand} from '../shared/agent'
+import {planCriteria} from '../shared/planCriteria'
 
 function git(cwd:string,...args:string[]) {
   return execFileSync('/usr/bin/git',['-c','core.hooksPath=/dev/null',...args],{cwd,encoding:'utf8',
@@ -37,15 +38,16 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>) {
   const records=new Records(dir)
   records.personalDefault='Codex'
   const {scopeId,botId}=records.identity()
-  const projects=records.projects=new LocalProjects(records.db,dir)
+  const projects=records.projects=new LocalProjects(records.db,dir,dir)
   const project=projects.add(scopeId,botId,root)
   const calls:AgentRun[]=[]
+  const sample={cores:16,load:0,availableMiB:16384}
   const manager=records.agents=new AgentManager(records,engine=>({engine,file:join(dir,engine),version:'1',env:{},current:()=>true}),async run=>{
     calls.push(run)
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({goal:'新增登录',logic:'前端输入后端核实',scope:'前端和后端',acceptance:'联测登录'}))
     if(turn)return turn(run)
     run.text('[PASS] 已核对')
-  },new AdaptiveConcurrency(()=>({cores:16,load:0,availableMiB:16384})))
+  },new AdaptiveConcurrency(()=>sample))
   const channel=new Channel(records)
   const view={scopeId,chatId:records.locate().chatId,viewId:randomUUID()}
   const request=()=>({...view,revision:records.locate().revision,requestId:randomUUID()})
@@ -80,7 +82,12 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>) {
     records.db.prepare('UPDATE chats SET body=?,revision=revision+1 WHERE id=?').run('查看项目',view.chatId)
     return send({kind:'start',project,role:'analysis',engine:'',permission:'read',test:false,review:false,fresh:true,worktree:false})
   }
-  return {plan,root,head,calls,send,row,idle,confirm,enter}
+  async function deliver(command:Extract<AgentCommand,{kind:'gitInspect'|'gitCommit'}>) {
+    const result=await channel.receive({...request(),op:'agent',command})
+    assert.ok(result.agent,result.error)
+    return result.agent
+  }
+  return {plan,root,head,calls,send,row,idle,confirm,enter,deliver,sample,db:records.db}
 }
 
 test('D02 只读方案绑定同仓模块与原提交，确认前没有新工作树',async t=>{
@@ -88,6 +95,15 @@ test('D02 只读方案绑定同仓模块与原提交，确认前没有新工作�
   assert.deepEqual(plan.flow?.map(step=>step.folder),['web','api',undefined])
   assert.equal(plan.flow?.at(-1)?.base?.head,head)
   assert.deepEqual(calls.map(run=>run.permission),['read'])
+  assert.equal(git(root,'worktree','list','--porcelain').match(/^worktree /gm)?.length,1)
+})
+
+test('D02 D01 拟定后替换同仓基线，确认时拒绝建树及启动',async t=>{
+  const {plan,db,send,calls,root}=await project(t)
+  db.prepare("UPDATE local_projects.jobs SET body=json_set(body,'$.flow[2].base.head',?) WHERE id=?").run('a'.repeat(40),plan.id)
+  const result=send({kind:'proposal',action:'confirm',project:plan.project,taskId:plan.taskId!,job:plan.id,version:plan.proposal!.version})
+  assert.match(result.error??'',/方案/)
+  assert.equal(calls.length,1)
   assert.equal(git(root,'worktree','list','--porcelain').match(/^worktree /gm)?.length,1)
 })
 
@@ -164,6 +180,53 @@ async function develop(run:AgentRun) {
   run.text('[PASS] 已核对联测树')
 }
 
+test('D02 D01 确认后按 E05 恢复名额，D05 只能在获准的联测树提交并回查原方案',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const host=await project(t,develop)
+  const {plan,root,head,sample,row,calls,deliver}=host
+  sample.load=1
+  t.mock.timers.tick(1000)
+  const execution=host.confirm()
+  assert.equal(row().state,'queued')
+  assert.deepEqual(planCriteria(row().confirmedPlan),[{id:'v1-1',text:'联测登录'}])
+  sample.load=0
+  t.mock.timers.tick(1000)
+  assert.equal(row().state,'queued')
+  assert.equal(calls.length,1)
+  assert.equal(git(root,'worktree','list','--porcelain').match(/^worktree /gm)?.length,1)
+  t.mock.timers.tick(1000)
+  await createTrees(t,host)
+  assert.ok((await permission(t,host,/整合/)).answer().accepted)
+  await host.idle()
+  const result=row()
+  assert.equal(result.state,'ended',result.error)
+  assert.equal(result.id,execution)
+  assert.equal(result.confirmedPlan?.job,plan.id)
+  assert.deepEqual(planCriteria(result.confirmedPlan),planCriteria(plan.proposal))
+  const approved=result.flow!.map(step=>join(step.checkout!.path,step.folder??''))
+  assert.ok(approved.every(path=>path!==root&&dirname(path)!==root))
+  assert.ok(calls.slice(1).every(call=>approved.includes(call.cwd)))
+  const target={project:plan.project,taskId:plan.taskId!,tree:result.tree}
+  const inspect={kind:'gitInspect' as const,...target}
+  assert.ok((await deliver({...inspect,tree:undefined})).error)
+  const scan=await deliver(inspect)
+  assert.ok(scan.gitInspect,scan.error)
+  const files=scan.gitInspect.repos.flatMap(repo=>repo.files.map(({repo,path})=>({repo,path})))
+  assert.deepEqual(files.map(file=>file.path).sort(),['api/login.ts','web/login.ts','web/new file.ts'])
+  writeFileSync(join(dirname(root),'.gitconfig'),'[user]\n name = Fixture\n email = fixture@example.invalid\n')
+  const commit={kind:'gitCommit' as const,...target,preview:scan.gitInspect.preview,files,push:false,message:'联测通过'}
+  assert.ok((await deliver({...commit,tree:undefined})).error)
+  const reply=await deliver(commit)
+  assert.ok(reply.gitCommit,reply.error)
+  const receipt=reply.gitCommit.results[0]
+  assert.equal(receipt.sourceJob,execution)
+  assert.equal(receipt.commit,git(result.cwd,'rev-parse','HEAD'),receipt.warning)
+  assert.equal(receipt.pushed,false)
+  assert.deepEqual((await deliver(inspect)).gitInspect?.receipts,[receipt])
+  assert.equal(git(root,'rev-parse','HEAD'),head)
+  assert.equal(git(root,'status','--porcelain'),'')
+})
+
 test('D02 明确许可后仅在联测树整合真实增改，原仓保持原提交，审核看到实物',async t=>{
   const host=await project(t,develop)
   await createTrees(t,host)
@@ -184,6 +247,22 @@ test('D02 明确许可后仅在联测树整合真实增改，原仓保持原提�
   assert.equal(readFileSync(join(job.cwd,'web/new file.ts'),'utf8'),'new\n')
   assert.deepEqual(calls.slice(3).map(run=>run.cwd),[job.cwd,job.cwd])
   assert.equal(result.deliveryRequest,undefined)
+})
+
+test('D02 审批期间主目录出现未提交修改，拒绝整合并保留现场',async t=>{
+  const host=await project(t,develop)
+  await createTrees(t,host)
+  const {job,answer}=await permission(t,host,/整合/)
+  const file=join(host.root,'web/login.ts')
+  writeFileSync(file,'manual edit\n')
+  assert.ok(answer().accepted)
+  await host.idle()
+  assert.equal(host.row().state,'failed')
+  assert.equal(readFileSync(file,'utf8'),'manual edit\n')
+  assert.equal(git(host.root,'rev-parse','HEAD'),host.head)
+  assert.equal(git(host.root,'diff','--cached'),'')
+  assert.equal(git(job.cwd,'status','--porcelain'),'')
+  assert.equal(host.calls.length,3)
 })
 
 for(const change of ['联测冲突','产物替换','原仓前移','联测中改动'])test('D02 拒绝陈旧整合和通过结论 · '+change,async t=>{
