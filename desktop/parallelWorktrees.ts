@@ -10,7 +10,21 @@ import {flowBase,flowScope,stepRoot} from './ownerFlow'
 import {directory} from './projectIndex'
 
 type Permit=(title:string,detail:string)=>Promise<void>
-export type TreeFlow={main:Candidate;steps:FlowStep[];execution:string;verify:()=>void;approve:Permit;save:()=>void}
+type TreeBinding={main:Candidate;steps:FlowStep[];execution:string}
+export type TreeFlow=TreeBinding&{paths:string[];verify:()=>void;approve:Permit;save:()=>void}
+
+/** 在第一次异步建树之前就保留全部目标，包括系统已创建、宿主尚未完成登记的目录。 */
+export function treePaths({main,steps,execution}:TreeBinding) {
+  return steps.map(step=>worktreeTarget(main,step.folder?step.id:execution).path)
+}
+
+/** 领取及阶段切换时核对已经登记的全部工作树。中途暂停允许尚未申请的步骤缺少登记。 */
+export function verifyCheckouts(flow:TreeBinding) {
+  for(const step of flow.steps) {
+    if(step.checkout)treeScope(flow,step)
+    else if(step.status==='done'||step.version)throw Error(step.label+'工作树登记缺失，请核实。')
+  }
+}
 
 /** 任一目录失效都使整份分工失效，包括已领过的上游。 */
 export function verifySource(flow:TreeFlow) {
@@ -20,11 +34,12 @@ export function verifySource(flow:TreeFlow) {
   if(main.identity!==joint.identity||current.identity!==base.identity||current.head!==base.head||current.branch!==base.branch)
     throw Error('原仓基线已变化，请重新分析。')
   for(const step of steps.slice(0,-1))stepRoot(main,step,step.identity)
+  verifyCheckouts(flow)
   flow.verify()
 }
 
 /** 每次从原任务和步骤编号推导位置。磁盘登记、分支、原始索引及模块身份必须仍匹配。 */
-export function treeScope(flow:TreeFlow,step:FlowStep) {
+export function treeScope(flow:TreeBinding,step:FlowStep) {
   const {main,steps,execution}=flow
   const target=worktreeTarget(main,step.folder?step.id:execution)
   const repo={...directory(target.path),main}
@@ -44,10 +59,7 @@ export async function prepareTrees(flow:TreeFlow,register:(repo:Candidate)=>void
   const joint=steps.at(-1)!,base=joint.base!
   verifySource(flow)
   for(const step of [joint,...steps.slice(0,-1)]) {
-    if(step.checkout) {
-      treeScope(flow,step)
-      continue
-    }
+    if(step.checkout)continue
     const id=step.folder?step.id:execution
     const target=worktreeTarget(main,id)
     await approve('创建'+step.label+'工作树',base.branch+' · '+base.head+'\n'+target.branch+' · '+target.path+

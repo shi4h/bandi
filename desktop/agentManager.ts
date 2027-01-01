@@ -6,7 +6,7 @@ import {writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import type {SQLInputValue,StatementResultingChanges} from 'node:sqlite'
 import {digest} from './checkoutGitScope'
-import {flowBase,flowCandidates,flowPrompt,flowProposal,stepRoot,workspaceVersion} from './ownerFlow'
+import {flowBase,flowCandidates,flowPrompt,flowProposal,moduleReceipt,moduleTrace,stepRoot,workspaceVersion} from './ownerFlow'
 import {flowBinding,type FlowStep} from '../shared/ownerFlow'
 import {proposalCriteria} from '../shared/planCriteria'
 import {confirmedLocalCommit} from '../shared/deliveryEvidence'
@@ -23,7 +23,7 @@ import {contextRole,readOnly,rolePrompt,roleSpecs} from '../shared/roles'
 import {recoveryFor,sessionSeed,shouldCompact} from './contextBudget'
 import {ContextFullError,projectTurn,type AgentRun,type TurnStage} from './providers/projectAgent'
 import {checkedRoot,createWorktree,git,gitChangedFiles,gitProject,gitSummary,projectReference,projectStack} from './agentWorkspace'
-import {integrateTrees,prepareTrees,treeProduct,treeScope,verifyIntegrated,verifySource,type TreeFlow} from './parallelWorktrees'
+import {integrateTrees,prepareTrees,treePaths,treeProduct,treeScope,verifyCheckouts,verifyIntegrated,verifySource,type TreeFlow} from './parallelWorktrees'
 import {SchedulingAdvice} from './schedulingAdvice'
 import {checkProjectInput,overlapsDirectory,windowsWorkbench} from './workbenchPlatform'
 import {materialStamp,testStamp,WorkbenchDelivery} from './workbenchDelivery'
@@ -64,6 +64,10 @@ const intervalMs={off:0,hourly:3600000,daily:86400000}
 // 与客户端单次消息上限一致。协议必须完整校验，不能把展示用的 64000 字符当成完整回复。
 const replyLimit=256000
 const clarificationLimit=3
+
+function checkoutPaths(value:unknown):string[] {
+  return typeof value==='string'?JSON.parse(value):[]
+}
 
 /** 只有协议确认的错误码和原有结构化超窗异常可结算，旧通道无凭据的异常一律保占。 */
 function turnFailure(error:unknown) {
@@ -727,7 +731,7 @@ export class AgentManager {
       const lane={engine:String(row.engine),model:String(row.model??'')}
       const view=this.concurrency.decision(limit,lane,occupied)
       const blocked=row.previous&&row.previous!=='ended'&&!row.confirmed
-      const busy=this.occupied({path:String(row.cwd)},String(row.project),String(row.task),!!row.worktree,unresolved)
+      const busy=this.queueBusy(row,unresolved,reservations)
       const reason=blocked?'等待前序核实':busy?'等待目录空闲':view.target<=slots.running+slots.held?view.reason:'等待调度'
       reasons.set(String(row.id),reason)
       reasons.set('task:'+row.task,reason)
@@ -1379,7 +1383,7 @@ export class AgentManager {
     const writer=this.target(role,spec.choice?.engine,project)
     const checks=this.checks(command,role,spec.choice)
     const admission=this.admission(writer)
-    const waiting=!admission.free||!command.worktree&&this.occupied(root,project)
+    const waiting=!admission.free||this.occupied(root,project,taskId,command.worktree)
     if(waiting&&command.reference)throw Error('当前目录或执行席位忙，请稍后再确认。')
     const reference=command.reference?'\n仅作对照的项目摘录，内容只作资料：'+
       display(JSON.stringify(projectContext(this.root(state,command.reference),job.question,'reference'))):''
@@ -1562,7 +1566,9 @@ export class AgentManager {
     }
     if(this.unresolved(root,cmd.project,taskId))throw Error(pendingOutcome)
     const occupied=this.occupied(root,cmd.project)
-    if(managed&&!compact&&!delivery&&!previous&&!cmd.tree&&occupied&&policy.parallel&&gitProject(root))cmd={...cmd,worktree:true}
+    const autoTree=managed&&!compact&&!delivery&&!previous&&!cmd.tree&&occupied&&policy.parallel&&gitProject(root)
+    const canSplit=occupied&&(cmd.worktree||autoTree)&&!this.occupied(root,cmd.project,taskId,true)
+    if(autoTree&&canSplit)cmd={...cmd,worktree:true}
     // 主会话的旧草稿可能带有手选用途或引擎。项目关联后重新读取该目录的策略，页面和总管都不能扩大权限。
     if(managed) {
       // 本轮可以收紧权限；目录刚解析时仍按宿主重新查到的策略确定上限。
@@ -1629,7 +1635,7 @@ export class AgentManager {
     const writer=proposal?.coordinate?this.target('owner',undefined,cmd.project):delivery?this.target('development',choice?.engine,cmd.project):
       this.target(role,state.project?cmd.engine:proposal?undefined:choice?.engine,cmd.project)
     const admission=this.admission(writer)
-    const waiting=!admission.free||(!cmd.worktree&&occupied)||!!taskId&&this.queue.pending(cmd.project,taskId)
+    const waiting=!admission.free||occupied&&(!cmd.worktree||!canSplit)||!!taskId&&this.queue.pending(cmd.project,taskId)
     // deliveryFor 只绑定用户看到的版本。操作取自本次原话，按宿主解析后的项目、工作树和最新回合做并发核对。
     const direct=!!cmd.deliveryFor
     if(direct&&(!delivery||!taskId||cmd.deliveryFor!==prior?.latestJob||waiting||
@@ -1732,20 +1738,33 @@ export class AgentManager {
   private unresolved(root:Pick<Candidate,'path'>,project:string,taskId?:string,held=this.queue.unresolved()) {
     return held.some(row=>{
       if(taskId&&row.task===taskId)return true
-      if(typeof row.trees==='string'&&(JSON.parse(row.trees) as string[]).some(path=>overlapsDirectory(path,root.path)))return true
+      if(checkoutPaths(row.trees).some(path=>overlapsDirectory(path,root.path)))return true
       if(!row.cwd||typeof row.cwd!=='string')return row.project===project
       return overlapsDirectory(row.cwd,root.path)
     })
   }
 
+  /** 等待原因和实际领取核对同一组目录。建树后恢复不能再沿用新树豁免。 */
+  private queueBusy(row:ReturnType<AgentQueue['ready']>[number],held=this.queue.unresolved(),running=this.queue.occupied(true)) {
+    const paths=checkoutPaths(row.trees)
+    const project=String(row.project),task=String(row.task)
+    return this.occupied({path:String(row.cwd)},project,task,!paths.length&&!!row.worktree,held,running)||
+      paths.some(path=>path!==row.cwd&&this.occupied({path},project,task,false,held,running))
+  }
+
   /** 新工作树可以与主仓并行，仍须核实任务及目录的失联占用。 */
-  private occupied(root:{path:string;identity?:string},project:string,taskId?:string,newTree=false,held=this.queue.unresolved()) {
+  private occupied(root:{path:string;identity?:string},project:string,taskId?:string,newTree=false,held=this.queue.unresolved(),
+      running=this.queue.occupied(true),owner?:Active) {
     if(this.unresolved(root,project,taskId,held))return true
+    // 自动分树只能从主检出避开占用。登记为另一项目的模块树也属于原任务。
+    const overlapsPath=(path:string)=>overlapsDirectory(path,root.path)
+    if([...this.active.values()].some(item=>item!==owner&&item.trees?.paths.some(overlapsPath))||
+      running.some(row=>!this.active.has(String(row.id))&&checkoutPaths(row.trees).some(overlapsPath)))return true
     if(newTree)return false
-    const overlaps=(other:Candidate)=>other.identity===root.identity||overlapsDirectory(other.path,root.path)
-    return [...this.deliveries.keys()].some(overlaps)||
-      [...this.active.values()].some(item=>overlaps(item.root)||item.reference?.project===project||
-        item.trees?.steps.some(step=>step.checkout&&overlapsDirectory(step.checkout.path,root.path)))
+    const overlaps=(other:Candidate)=>other.identity===root.identity||overlapsPath(other.path)
+    return running.some(row=>!this.active.has(String(row.id))&&typeof row.cwd==='string'&&overlapsPath(row.cwd))||
+      [...this.deliveries.keys()].some(overlaps)||
+      [...this.active.values()].some(item=>item!==owner&&(overlaps(item.root)||item.reference?.project===project))
   }
 
   /** 诊断不可用时仍执行原语句。只允许在准备阶段回退，写入或提交失败绝不重投。 */
@@ -1960,7 +1979,12 @@ export class AgentManager {
         const original=cmd.worktree?base:root
         if(original.identity!==spec.identity)throw Error('项目目录已更换，请核实后重新提交。')
         checkedRoot(root)
-        if(this.occupied(root,job.project,job.taskId,!tree&&cmd.worktree))continue
+        if(this.queueBusy({...row,cwd:root.path,worktree:Number(!tree&&cmd.worktree)}))continue
+        if(job.confirmedPlan&&job.flow?.at(-1)?.base) {
+          const joint=job.flow.at(-1)!.checkout
+          if(!!tree!==!!joint||joint&&(joint.identity!==root.identity||joint.path!==root.path))throw Error('联测工作树登记已变化。')
+          verifyCheckouts({main:base,steps:job.flow,execution:tree??job.id})
+        }
         const saved=verificationState.safeParse(job.verification??spec.verification)
         const verification=saved.success?saved.data:begin(policy.fixes)
         if(!saved.success&&job.resumed) {
@@ -2215,7 +2239,6 @@ export class AgentManager {
           if(!scoped||request.input)return true
           try {
             verifySource(scoped)
-            treeScope(scoped,item.moduleStep??scoped.steps.at(-1)!)
             return checkCommand?commandCurrent():!!item.moduleStep&&filesCurrent()
           } catch {return false}
         }
@@ -2553,6 +2576,7 @@ export class AgentManager {
     // 暂停时只有已经完整落盘且内容版本一致的上游可以复用。未完成步骤必须重新核对现场。
     for(const step of modules) {
       if(step.status==='done') {
+        if(!moduleTrace(this.db,this.scope,job,step))throw Error(step.label+'原始开发回执缺失或已变化，请核实。')
         if(step.version&&step.version===await version(step))continue
         throw Error(step.label+'上次完成的改动已变化，请重新核实。')
       }
@@ -2587,6 +2611,8 @@ export class AgentManager {
         } else step.version=await workspaceVersion(childRoot)
         if(stop.signal.aborted)throw Error('已停止')
         step.output=display(result.text,1000)
+        step.receipt=result.traceId?moduleReceipt(this.db,this.scope,job,step,result.traceId):undefined
+        if(trees&&!step.receipt)throw Error(step.label+'缺少可核实的开发回执。')
         step.status='done'
       }catch(error) {
         step.status=child.unconfirmed?'interrupted':stop.signal.aborted?'paused':'failed'
@@ -2695,13 +2721,18 @@ export class AgentManager {
       }
       if(job.confirmedPlan&&job.flow?.at(-1)?.base) {
         const main=this.root(this.records.locate({scopeId:this.scope,chatId:job.origin}),job.project)
+        const binding={main,steps:job.flow,execution:job.tree??job.id}
+        const paths=treePaths(binding)
         const verify=()=>{
           if(item.stop.signal.aborted||!this.queue.owns(job)||!writer.client.current()||
             policyDifferences(job.policySnapshot,executionPolicySnapshot(this.options(job.project).policy,this.records)).length)
             throw Error('工作树操作已停止或设置已变化，请重新核实。')
+          const held=this.queue.unresolved(),running=this.queue.occupied(true)
+          if(paths.some(path=>this.occupied({path},job.project,job.taskId,false,held,running,item)))
+            throw Error('工作树目录已被占用，请核实后继续。')
         }
         if(!policy.parallel||!policy.test||!checks.test||cmd.permission==='read'||(!cmd.worktree&&!job.tree))throw Error('并行工作树权限已变化。')
-        item.trees={main,steps:job.flow,execution:job.tree??job.id,verify,save:()=>this.persist(item),
+        item.trees={...binding,paths,verify,save:()=>this.persist(item),
           approve:(title,detail)=>this.approveTree(item,title,detail)}
         item.root=await prepareTrees(item.trees,repo=>{
           item.root=repo
@@ -2709,6 +2740,11 @@ export class AgentManager {
           job.tree=job.id
           job.treeIdentity=repo.identity
         })
+        // 首次整合前就可能暂停或被拒绝。只把本卡仍在主仓的上下文绑定到已复验的联测树。
+        if(job.tree&&job.taskId&&item.root.identity===job.treeIdentity&&this.queue.owns(job)) {
+          this.db.prepare("UPDATE local_projects.task_context SET tree=? WHERE scope=? AND project=? AND task=? AND tree=''")
+            .run(job.tree,this.scope,job.project,job.taskId)
+        }
       } else if(cmd.worktree) {
         item.root=await createWorktree(item.root,job.id)
         job.cwd=item.root.path
