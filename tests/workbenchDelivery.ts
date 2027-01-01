@@ -24,6 +24,7 @@ const plan={goal:'修订导出模板',logic:'输出列保持固定顺序',scope:
 
 /** 沿用 planFlow 和 quickUx 的主会话、临时库与重开边界。只有客户端用合成回执。 */
 function fixture(t:TestContext,options:{
+  scope?:string;added?:string[];fixColumn?:boolean;
   otherFile?:boolean;incremental?:boolean;native?:'paired'|'changed'|'progress'|'only'|'conflict';reuse?:boolean;alias?:boolean;badTest?:boolean;
   changeScript?:boolean;omit?:number;noDiff?:boolean;noCommand?:boolean;review?:string;duringReview?:()=>void
 }={}) {
@@ -47,11 +48,30 @@ function fixture(t:TestContext,options:{
   let version=0
   async function turn(run:AgentRun) {
     calls.push(run)
-    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(plan))
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({...plan,scope:options.scope??plan.scope}))
     const replies=[...run.prompt.matchAll(/意见 #(\d+)：/g)].map(match=>Number(match[1]))
       .filter(number=>number!==options.omit).map(number=>'#'+number+' 已核对第 '+number+' 项电话位置')
     const answer=(body:string)=>run.text([body,...new Set(replies)].join('\n'))
     if(run.prompt.includes('本轮职责：主力开发')) {
+      if(options.fixColumn) {
+        const path='columns.ts'
+        const before=git('hash-object',path).trim()
+        writeFileSync(join(root,path),'export const phone = 4\n')
+        const after=git('hash-object',path).trim()
+        run.diff(['diff --git a/columns.ts b/columns.ts','index '+before+'..'+after+' 100644',
+          '--- a/columns.ts','+++ b/columns.ts','@@ -1 +1 @@','-export const phone = 3','+export const phone = 4',''].join('\n'))
+        return answer('已修改新增文件的列定义')
+      }
+      if(options.added) {
+        const patches=options.added.map(path=>{
+          writeFileSync(join(root,path),'export const phone = 3\n')
+          const blob=git('hash-object',path).trim()
+          return ['diff --git a/'+path+' b/'+path,'new file mode 100644','index '+'0'.repeat(40)+'..'+blob,
+            '--- /dev/null','+++ b/'+path,'@@ -0,0 +1 @@','+export const phone = 3',''].join('\n')
+        })
+        run.diff(patches.join(''))
+        return answer('已补齐缺少的列定义')
+      }
       if(options.otherFile) {
         writeFileSync(join(root,'export.test.js'),'// 改动另一文件\n')
         run.diff(git('diff','--full-index','HEAD','--','export.test.js'))
@@ -538,4 +558,93 @@ for(const native of ['progress','only','conflict'] as const)test('D04 协议回�
     assert.equal(edition.stage,'blocked')
     assert.ok((await h.act(view,{op:'submit'})).error)
   }
+})
+
+const columnScope='export.ts、columns.ts'
+const missingColumn='请补齐遗漏文件 columns.ts'
+
+for(const denied of [false,true])test('D04 同卡只补原方案遗漏文件，旧件不变 · '+(denied?'独立复核指出遗漏':'用户验收指出遗漏'),async t=>{
+  const options={scope:denied?'修改 export.ts，新增 columns.ts':columnScope,review:denied?'[FAIL]\n缺少 columns.ts':undefined,added:undefined as string[]|undefined}
+  const h=fixture(t,options)
+  await h.independent()
+  const job=await h.develop()
+  const first=await h.read()
+  assert.equal(first.editions[0].stage,denied?'blocked':'ready')
+  const original=denied?first:(await h.act(first,{op:'submit'})).edition!
+  const returned=(await h.act(original,{op:'return',reasons:[denied?'新增文件：columns.ts':missingColumn]})).edition!
+  options.review=undefined
+  options.added=['columns.ts']
+  await h.develop(job.taskId)
+  await h.reopen()
+  const second=await h.read()
+  const [old,edition]=second.editions
+  assert.deepEqual(old,returned.editions[0])
+  assert.deepEqual(edition.files.find(file=>file.path==='export.ts'),old.files[0])
+  const added=edition.files.find(file=>file.path==='columns.ts')!
+  assert.equal(added.before,'')
+  assert.equal(added.after,h.git('hash-object','columns.ts').trim())
+  assert.equal(edition.stage,'ready',edition.reason)
+  assert.ok((await h.act(second,{op:'submit'})).error)
+  const resolved=await h.act(second,{op:'resolve',issue:edition.issues[0].id,criterion:edition.criteria[0].id,
+    files:['columns.ts'],note:'已核实缺失的列定义和电话位置'})
+  assert.ok(resolved.edition,resolved.error)
+  const pending=(await h.act(resolved.edition,{op:'submit'})).edition!
+  assert.ok((await h.act(pending,{op:'accept'})).accepted)
+})
+
+for(const scenario of [
+  {name:'旧件审核否决',review:'[FAIL]\n导出列顺序错误'},
+  {name:'还要求修正旧件',reasons:[missingColumn,'修正导出列顺序']},
+  {name:'否定句',reasons:['不要新增 columns.ts']},
+  {name:'尚有其他遗漏',reasons:[missingColumn,'新增 other.ts'],scope:'export.ts、columns.ts、other.ts'},
+  {name:'原范围不明',scope:'导出功能'},
+  {name:'原范围排除',scope:'export.ts，禁止新增 columns.ts'},
+  {name:'仅引用清单',scope:'用于对照：export.ts、columns.ts'},
+  {name:'否定整份清单',scope:'禁止修改export.ts、columns.ts'},
+  {name:'仅新版扩大范围',scope:'export.ts',next:columnScope},
+  {name:'新版已收窄',next:'export.ts'},
+  {name:'同名尾缀',scope:'export.ts、other-columns.ts'},
+  {name:'新文件在复核时变化',tamper:true},
+  {name:'夹带另一文件',added:['columns.ts','other.ts']},
+  {name:'意见指向其他文件',reasons:['新增 other.ts']},
+  {name:'缺少逐项依据',omit:1},
+  {name:'改动已有文件',otherFile:true,scope:'export.ts、export.test.js',reasons:['新增 export.test.js']}
+])test('D04 补件不能绕过原否决 · '+scenario.name,async t=>{
+  const options={scope:scenario.scope??columnScope,review:scenario.review,added:undefined as string[]|undefined,
+    omit:scenario.omit,otherFile:false,duringReview:undefined as (()=>void)|undefined}
+  const h=fixture(t,options)
+  await h.independent()
+  const job=await h.develop()
+  const returned=await h.act(await h.read(),{op:'return',reasons:scenario.reasons??[missingColumn]})
+  assert.ok(returned.edition,returned.error)
+  options.review=undefined
+  options.scope=scenario.next??options.scope
+  if(scenario.tamper)options.duringReview=()=>writeFileSync(join(h.root,'columns.ts'),'已被替换')
+  options.otherFile=!!scenario.otherFile
+  if(!options.otherFile)options.added=scenario.added??['columns.ts']
+  await h.develop(job.taskId)
+  const view=await h.read()
+  assert.equal(view.editions[1].stage,'blocked')
+  assert.ok((await h.act(view,{op:'submit'})).error)
+})
+
+test('D04 补件后再退回修正新增文件，按原 HEAD 核对遗漏且保留旧件',async t=>{
+  const options={scope:columnScope,added:undefined as string[]|undefined,fixColumn:false}
+  const h=fixture(t,options)
+  await h.independent()
+  const first=await h.develop()
+  assert.ok((await h.act(await h.read(),{op:'return',reasons:['新增 columns.ts']})).accepted)
+  options.added=['columns.ts']
+  await h.develop(first.taskId)
+  const second=await h.read()
+  assert.equal(second.editions[1].stage,'ready')
+  assert.ok((await h.act(second,{op:'return',reasons:['修正新增列的编号']})).accepted)
+  options.fixColumn=true
+  await h.develop(first.taskId)
+  const view=await h.read()
+  const third=view.editions[2]
+  assert.equal(third.stage,'ready',third.reason)
+  assert.equal(third.files.find(file=>file.path==='columns.ts')?.headBefore,'')
+  assert.ok(third.issues.every(issue=>!issue.resolution))
+  assert.ok((await h.act(view,{op:'submit'})).error)
 })

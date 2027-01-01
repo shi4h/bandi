@@ -68,6 +68,45 @@ function response(report:EditionReport|undefined,number:number) {
   if(/\p{L}/u.test(text)&&!text.includes('[已隐藏]'))return text
 }
 
+/** 只接受整条点名的补件意见。混有旧件修改、否定或其他要求时，由原否决继续阻断。 */
+function missingPath(text:string) {
+  const match=/^请?(?:新增|补充|补齐|补上|补交|添加|缺少|缺失|遗漏|漏交|漏)了?(?:(?:遗漏|缺失|缺少)的?)?(?:文件)?[：:\s]*(.+?)。?$/.exec(text.trim())
+  return match?.[1].trim().replace(/^`(.+)`$/,'$1')
+}
+
+/** 方案只有文字范围。只认完整文件清单，不能从说明、参考清单或目录名猜测可新增的文件。 */
+function includesFiles(scope:string,paths:Set<string>) {
+  if(/不|无需|别|勿|禁止|排除|除外|只读|参考|参照|对照|忽略|跳过|\b(?:not|except|without|ignore|reference)\b/i.test(scope))return false
+  const listed=new Set<string>()
+  for(const item of scope.split(/[、，,；;\n]/)) {
+    const path=item.trim().replace(/^(?:修改|新增|添加|补齐)(?:文件)?[：:\s]*/,'').replace(/^`(.+)`$/,'$1')
+    if(!/^(?:[\p{L}\d_.-]+\/)*[\p{L}\d_.-]+\.[\w-]+$/u.test(path))return false
+    listed.add(path)
+  }
+  return [...paths].every(path=>listed.has(path))
+}
+
+/** 旧件全部保留时，只允许用确实新增的原方案文件补足已明确退回的缺项。 */
+function suppliedMissingFiles(old:WorkbenchEdition,plan:WorkbenchEdition['plan'],files:EditionFile[],issues:EditionIssue[]) {
+  if(!old.returned?.length)return false
+  const paths=new Set<string>()
+  for(const request of old.returned) {
+    const path=missingPath(request.body)
+    const issue=issues.find(row=>row.id===request.id)
+    if(!path||!issue?.reply||!issue.test||!issue.review)return false
+    paths.add(path)
+  }
+  if(old.denied) {
+    const [first,...reasons]=old.review?.text.trim().split(/\r?\n/)??[]
+    if(first!=='[FAIL]'||!reasons.length||reasons.some(line=>!paths.has(missingPath(line)??'')))return false
+  }
+  const original=new Set(old.files.map(editionPath))
+  const extra=files.filter(file=>!original.has(editionPath(file)))
+  // 再次返修新增件会有上版对象，是否新增仍按封存的原始 HEAD 判断。
+  if(extra.length!==paths.size||extra.some(file=>(file.headBefore??file.before)!==''||!file.after||!paths.has(editionPath(file))))return false
+  return includesFiles(old.plan.body.scope,paths)&&includesFiles(plan.body.scope,paths)
+}
+
 function checkedNote(text:string) {
   checkProjectInput(text)
   if(historyText(text)!==text||text.includes('[已隐藏]'))throw Error('请移除敏感信息并填写可核对的依据。')
@@ -144,13 +183,17 @@ export class WorkbenchDelivery {
     const stable=before&&before===materialStamp(root,job.diff,main,files)
     const proof=this.proof(job,traces,before,receipt?.commandStamp)
     const denied=traces.some(row=>row.role===agentRoles.review&&/^\s*\[FAIL\](?:\s|$)/.test(row.finalReply??row.reply??''))
+    const inherited=this.inherited(job,retained,revision)
+    const issues:EditionIssue[]=this.issues(taskId).map(issue=>inherited.get(issue.id)??{...issue,
+      reply:response(execution,issue.number),test:response(test,issue.number),review:response(review,issue.number)})
     const previouslyDenied=files.length&&this.db.prepare(`SELECT * FROM local_projects.agent_editions
       WHERE task=? AND (json_extract(body,'$.denied')=1 OR json_extract(body,'$.stage')='returned')`).all(taskId).some(row=>{
         const old=sealed(row,taskId)
         // 已否决的文件必须有本次增量或复验过的上版原件，整套内容原样重交仍拒绝。
         if(!old.files.length)return false
         const matching=old.files.map(file=>files.find(next=>next.repository===file.repository&&next.path===file.path))
-        return matching.some(file=>!file)||matching.every((file,index)=>file?.after===old.files[index].after)
+        if(matching.some(file=>!file))return true
+        return matching.every((file,index)=>file?.after===old.files[index].after)&&!suppliedMissingFiles(old,plan,files,issues)
       })
     const checks=job.verification?.checks
     const reason=!stable||!files.length?'缺少可核实的实际改动。':
@@ -164,9 +207,6 @@ export class WorkbenchDelivery {
         '请选用独立于开发和测试的只读审核客户端重新核验。':
       !passed(review.text)||checks.review!=='pass'||job.state!=='ended'||!job.verification?.verified||
       traces.indexOf(author)>=traces.indexOf(tester)||traces.indexOf(tester)>=traces.indexOf(reviewer)?'本版未取得有效的独立复核通过依据。':undefined
-    const inherited=this.inherited(job,retained,revision)
-    const issues:EditionIssue[]=this.issues(taskId).map(issue=>inherited.get(issue.id)??{...issue,
-      reply:response(execution,issue.number),test:response(test,issue.number),review:response(review,issue.number)})
     return {taskId,job:job.id,attempt,plan,criteria:planCriteria(plan),issues,denied,output:receipt?.detail,
       material:stable?before:undefined,author:job.engine,execution,modules,files,command,test,review,reason,proof}
   }
