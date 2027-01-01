@@ -6,7 +6,7 @@ import {writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import type {SQLInputValue,StatementResultingChanges} from 'node:sqlite'
 import {digest} from './checkoutGitScope'
-import {flowBase,flowCandidates,flowPrompt,flowProposal,moduleReceipt,moduleTrace,stepRoot,workspaceVersion} from './ownerFlow'
+import {dependencyNotice,flowBase,flowCandidates,flowPrompt,flowProposal,moduleReceipt,moduleTrace,stepRoot,workspaceVersion} from './ownerFlow'
 import {flowBinding,type FlowStep} from '../shared/ownerFlow'
 import {proposalCriteria} from '../shared/planCriteria'
 import {confirmedLocalCommit} from '../shared/deliveryEvidence'
@@ -26,7 +26,7 @@ import {checkedRoot,createWorktree,git,gitChangedFiles,gitProject,gitSummary,pro
 import {integrateTrees,prepareTrees,treePaths,treeProduct,treeScope,verifyCheckouts,verifyIntegrated,verifySource,type TreeFlow} from './parallelWorktrees'
 import {SchedulingAdvice} from './schedulingAdvice'
 import {checkProjectInput,overlapsDirectory,windowsWorkbench} from './workbenchPlatform'
-import {testStamp,WorkbenchDelivery} from './workbenchDelivery'
+import {testStamp,withoutPeerNotes,WorkbenchDelivery} from './workbenchDelivery'
 import {reviewBinding,reviewCovered,reviewEvidenceLabel} from './reviewCoverage'
 import {reviewBlocked,type WorkbenchEdition} from '../shared/workbenchDelivery'
 import type {DeliveryEvidence} from '../shared/deliveryEvidence'
@@ -52,7 +52,8 @@ import {managerPlan,managerPrompt,projectReply,projectDispatch,projectRouting,ty
 
 type State=ReturnType<Records['locate']>
 type Role=keyof typeof agentRoles
-type Target={role:Role;client:Client;model:string;routeGeneration?:string;evidenceOnly?:boolean;reviewMaterial?:string}
+type Target={role:Role;client:Client;model:string;routeGeneration?:string;evidenceOnly?:boolean;reviewMaterial?:string;
+  peer?:{material:string;current:()=>boolean}}
 type JobWrite=StatementResultingChanges&{reservation?:()=>void}
 type Thread={id:string;contextTokens?:number}
 type Dispatch={plan:Job;assignment:Assignment;basis:ReturnType<typeof applyAuthorization>}
@@ -66,6 +67,7 @@ export {readOnly} from '../shared/roles'
 const intervalMs={off:0,hourly:3600000,daily:86400000}
 // 与客户端单次消息上限一致。协议必须完整校验，不能把展示用的 64000 字符当成完整回复。
 const replyLimit=256000
+const traceLimit=16000
 const clarificationLimit=3
 
 function checkoutPaths(value:unknown):string[] {
@@ -1048,6 +1050,19 @@ export class AgentManager {
         const main=job.tree?this.root(state,cmd.project):undefined
         const edition=this.editions.handle(cmd,job,root,main)
         const current=edition.editions.at(-1)
+        if(current?.test&&current.job===job.id&&current.stage!=='returned'&&current.stage!=='accepted') {
+          try {
+            this.checkConfirmation(job,spec,true)
+            const policy=this.options(job.project).policy
+            const original=spec.policySnapshot
+            if(original&&original.permission===policy.permission&&original.mcp===policy.mcp&&
+              original.test===policy.test&&(policy.test||spec.choice?.test)) {
+              const member=this.target('test',spec.choice?.test,job.project)
+              edition.peer=this.editions.peer(edition,job,root,main,
+                {model:member.model,engine:member.client.engine,clientIdentity:clientIdentity(member.client)})
+            }
+          } catch { /* 缺少当前任职或原方案时，只有历史档案供查看。 */ }
+        }
         if(current?.job===job.id&&current.stage==='blocked'&&(cmd.action.op==='read'||cmd.action.op==='review')) {
           try {
             this.checkConfirmation(job,spec,true)
@@ -1128,6 +1143,7 @@ export class AgentManager {
         this.db.prepare('INSERT OR REPLACE INTO local_projects.options(project,settings,due) VALUES(?,?,?)')
           .run(cmd.project,JSON.stringify(cmd.policy),period?Date.now()+period:0)
         if(JSON.stringify(before.roles)!==JSON.stringify(cmd.policy.roles))this.routeGenerations.set(cmd.project,randomUUID())
+        this.emitChange()
         if(previous!==cmd.policy.permission)this.clearFileGrants(cmd.project)
         const tightened=previous==='edit'&&cmd.policy.permission!=='edit'||previous==='ask'&&cmd.policy.permission==='read'||
           before.mcp&&!cmd.policy.mcp||cmd.policy.fixes<before.fixes||!before.test&&cmd.policy.test||!before.review&&cmd.policy.review
@@ -2183,6 +2199,31 @@ export class AgentManager {
     const owner=item.parent??item
     if(stop.signal.aborted||owner.unconfirmed||owner.turnStopped||!this.queue.owns(owner.job))throw Error('已停止')
     const {client,role,model}=target
+    const recipient=item.moduleStep??(role==='test'?job.flow?.at(-1):undefined)
+    const notice=dependencyNotice(this.db,this.scope,owner.job,recipient)
+    if(notice)prompt+=notice.prompt
+    // 通知借用本次已获准的执行通道。初始化期间撤权或改派，旧客户端也不能继续投递。
+    const phaseId=randomUUID()
+    const request=target.peer?this.editions.peerPrompt(job,target.peer.material,phaseId,
+      {engine:client.engine,clientIdentity:clientIdentity(client)}):''
+    const input=prompt==='/compact'?prompt:(target.evidenceOnly?'':rolePrompt(role,this.records.personalRoles?.prompts?.[role]))+redactSecrets(prompt)
+    const peer=input.length+request.length<=traceLimit?request:''
+    const sent=input+peer
+    const receiving=!!recipient?.after.length||!!peer
+    const routeCurrent=()=>target.routeGeneration===this.routeGenerations.get(job.project)
+    const stillAssigned=()=>{
+      if(!receiving)return true
+      const current=owner.job
+      try {
+        if(!client.current()||!routeCurrent()||notice&&!notice.current())return false
+        if(target.peer&&!target.peer.current())return false
+        const {spec}=this.queue.get(current.id)
+        this.checkConfirmation(current,spec)
+        return !!spec.policySnapshot&&!policyDifferences(spec.policySnapshot,
+          executionPolicySnapshot(this.options(current.project).policy,this.records)).length
+      } catch {return false}
+    }
+    if(!stillAssigned())throw Error('分工或权限已变化，请重新核实依赖。')
     const lane={engine:client.engine,model}
     const blocked=this.concurrency.blocked(lane)
     if(blocked)throw Object.assign(Error(blocked+'，请核对后再继续。'),{code:'CLI_START'})
@@ -2197,7 +2238,6 @@ export class AgentManager {
     const routing=role==='owner'||role==='lead'&&!job.manager
     if(job.taskId&&job.output&&(role==='test'||role==='review'))this.notify?.({job:job.id,phase:'正在'+title})
     const prefix=job.output?job.output+'\n\n---\n\n**'+label+'**\n\n':role==='lead'?'**'+label+'**\n\n':''
-    const phaseId=randomUUID()
     if(item.reviewOnly)item.reviewOnly.trace=phaseId
     const stage=target.evidenceOnly?'资料补审':item.parent?agentRoles[role]+' · '+root.name:item.delivering?'执行交付':role!=='development'?agentRoles[role]:job.repair?'故障修复':job.confirmedPlan?.delivery?'交付预检':agentRoles[role]
     const activity:NonNullable<Job['activity']>={stage,since:Date.now(),operations:0}
@@ -2217,16 +2257,15 @@ export class AgentManager {
     const previousDiff=job.diff
     let text='',history='',used=0,oversized=false
     let treeDenied=false
-    const sent=prompt==='/compact'?prompt:(target.evidenceOnly?'':rolePrompt(role,this.records.personalRoles?.prompts?.[role]))+redactSecrets(prompt)
     // 暂停后可沿用回合编号，原生回调只属于签发它的这次阶段调用。
     const current=():boolean=>item.run===run&&!stop.signal.aborted&&!this.closed&&this.queue.owns(owner.job)
     const run:AgentRun={client,cwd:checkedRoot(root),model,permission,signal:stop.signal,prompt:sent,manager:job.manager,
       evidenceOnly:target.evidenceOnly,mark:this.onTiming?stage=>this.timing(owner.job,stage,phaseId):undefined,
-      canSubmit:()=>!this.concurrency.blocked(lane),
+      canSubmit:()=>!this.concurrency.blocked(lane)&&stillAssigned(),
       quota:report=>{if(current()&&client.current())this.feedback(target,report)},
       mcp:policy.mcp&&!job.scheduled&&permission!=='read',session:session?.id,
-      canResume:()=>target.routeGeneration===this.routeGenerations.get(job.project),
-      valid:()=>current()&&client.current()&&checkedRoot(root)===job.cwd&&(!item.managerTurn||item.managerTurn.valid()),
+      canResume:routeCurrent,
+      valid:()=>current()&&client.current()&&(!receiving||routeCurrent())&&checkedRoot(root)===job.cwd&&(!item.managerTurn||item.managerTurn.valid()),
       sessionReady:id=>{
         if(!current())return
         if(slot&&session?.id!==id) {
@@ -2248,6 +2287,7 @@ export class AgentManager {
           const tail=text.slice(start)
           if(questionMarker.startsWith(tail)||tail.startsWith(questionMarker))visible=text.slice(0,start).trimEnd()
         }
+        if(target.peer||target.reviewMaterial)visible=withoutPeerNotes(visible)
         if(visible||history) {
           showReply(history+visible)
           activity.updated=Date.now()
@@ -2405,8 +2445,8 @@ export class AgentManager {
     const visibleText=(value:string,track=true)=>{
       if(job.usedReference||item.reference||item.managerTurn)return '本阶段含临时参考资料，未留存正文。'
       const safe=historyText(redactGit(value))
-      if(track&&safe.length>16000)trace.truncated=true
-      return safe.slice(0,16000)
+      if(track&&safe.length>traceLimit)trace.truncated=true
+      return safe.slice(0,traceLimit)
     }
     if(job.confirmedPlan&&!job.confirmedPlan.delivery)trace.clientIdentity=clientIdentity(client)
     trace.prompt=visibleText(sent)
@@ -2432,6 +2472,9 @@ export class AgentManager {
       // 停止请求不能推翻原号成功回执，也不能再解析指令或派发下一阶段。
       if(stop.signal.aborted)owner.completedOnStop=true
       if(!run.valid())throw Error('项目已更改，结果待核实。')
+      if(!stillAssigned())throw Error('依赖、分工权限或本版差异已变化，结果待核实。')
+      // 初始化、待核实和投递前失败都不记作已通知。重开仅展示随该次调用完成的记录。
+      if(notice)trace.dependencies=notice.dependencies
       if(treeDenied)throw Error('工作树操作被拒绝，请核对实际改动。')
       if(oversized)throw Error('客户端回复超出处理上限，请缩短回复后重试。')
       if(prompt==='/compact'&&slot&&session)this.saveThread(item,slot,{id:session.id})
@@ -2455,6 +2498,7 @@ export class AgentManager {
           body='[UNKNOWN] 缺少本次改动的完整文件快照或只读回执。'
         }
       }
+      if(target.peer||target.reviewMaterial)body=withoutPeerNotes(body)
       if(asking)showReply(history+body)
       const question=parsed?{rest:body,question:display(parsed.question,500),
         options:parsed.options?.map(option=>display(option,80))}:undefined
@@ -3243,7 +3287,9 @@ export class AgentManager {
           if(integration)integration.status='running'
           const joint=item.trees?'在当前联测树核对已整合的模块，执行联测，禁止修改文件。':
             integration?'在本项目中按已确认范围执行跨子仓联测，核实接口和端到端行为。':''
-          const result=await this.checkedTest(item,test,()=>this.phase(item,test,base('test')+context+joint+'\n根据改动选择并运行相关测试。'+verdictRule,policy,item.trees?'ask':mode))
+          const peer=verification?.material?{material:verification.material,current:verification.current}:undefined
+          const result=await this.checkedTest(item,test,()=>this.phase(item,{...test,peer},
+            base('test')+context+joint+'\n根据改动选择并运行相关测试。'+verdictRule,policy,item.trees?'ask':mode))
           if(integration) {
             if(item.trees)await verifyIntegrated(item.trees)
             integration.status=result.verdict==='pass'?'done':'failed'

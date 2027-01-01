@@ -43,6 +43,8 @@ async function reviewTurn(t:TestContext,run:AgentRun,events:ReadEvents) {
 
 /** 沿用 planFlow 和 quickUx 的主会话、临时库与重开边界。只有客户端用合成回执。 */
 function fixture(t:TestContext,options:{
+  peer?:boolean|'only'|'previous'|'long'|'echo'|'duplicate'
+  beforeTest?:(run:AgentRun)=>void
   suffix?:string;readEvents?:ReadEvents
   scope?:string;added?:string[];fixColumn?:boolean;fixExport?:boolean;
   otherFile?:boolean;incremental?:boolean;native?:'paired'|'changed'|'progress'|'only'|'conflict';reuse?:boolean;alias?:boolean;badTest?:boolean;
@@ -66,6 +68,7 @@ function fixture(t:TestContext,options:{
   const view={scopeId,chatId:records.locate().chatId,viewId:randomUUID()}
   const calls:AgentRun[]=[]
   let version=0
+  let originalKey:string|undefined
   async function turn(run:AgentRun) {
     calls.push(run)
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({...plan,scope:options.scope??plan.scope}))
@@ -112,9 +115,10 @@ function fixture(t:TestContext,options:{
       if(options.incremental&&version>1)run.diff(['diff --git a/export.ts b/export.ts','index '+before+'..'+after+' 100644',
         '--- a/export.ts','+++ b/export.ts','@@ -1 +1 @@','-version '+(version-1),'+version '+version,''].join('\n'))
       else if(!options.noDiff)run.diff(git('diff','--full-index','HEAD','--','export.ts'))
-      return answer('导出列顺序已更新')
+      return answer(options.peer==='long'?'列顺序'.repeat(3950):'导出列顺序已更新')
     }
     if(run.prompt.includes('你仅负责审核')) {
+      if(options.peer==='echo')return answer('[PASS]\n交叉复核 '+originalKey+' 导出列与电话位置一致')
       options.duringReview?.()
       if(options.readEvents)return reviewTurn(t,run,options.readEvents)
       if(options.review)return answer(options.review)
@@ -141,11 +145,19 @@ function fixture(t:TestContext,options:{
       return
     }
     if(!options.noCommand&&run.prompt.includes('运行相关测试')) {
+      options.beforeTest?.(run)
       const step={id:'check',title:'node --test export.test.js'}
       run.step({...step,state:'active',commandStarted:true})
       if(options.changeScript)writeFileSync(join(root,'export.test.js'),'// 已改变')
       if(options.badTest)run.step({...step,id:'fail',state:'failed',exitCode:1})
       run.step({...step,state:'done',detail:'电话列通过',exitCode:0})
+    }
+    const request=options.peer&&run.prompt.includes('运行相关测试')&&run.prompt.match(/交叉复核 ([a-f0-9]{64}) /)
+    if(request) {
+      originalKey??=request[1]
+      const key=options.peer==='previous'?originalKey:request[1]
+      const opinion=options.peer==='duplicate'?'[PASS] 重复通过':'导出列与电话位置一致'
+      return answer((options.peer==='only'?'[PASS]':'[PASS]\n电话在第三列')+'\n交叉复核 '+key+' '+opinion)
     }
     answer('[PASS]\n电话在第三列')
   }
@@ -220,6 +232,146 @@ function fixture(t:TestContext,options:{
   }
   return {project,act,read,relink,loseTrace,independent,send,develop,write,root,git,calls,reopen,start,idle,list,get db(){return records.db}}
 }
+
+async function peerTeam(h:ReturnType<typeof fixture>,review:'Gemini'|'Antigravity'='Gemini',permission:'ask'|'read'='ask') {
+  const roles={test:{engine:'Antigravity' as const,model:''},review:{engine:review,model:''}}
+  assert.ok((await h.send({kind:'save',project:h.project,policy:{...defaultPolicy,permission,roles}})).accepted)
+}
+
+test('E04 测试成员按本版差异交叉复核，同一成员独审不能提交或签收，重开只读原意见',async t=>{
+  const h=fixture(t,{peer:true})
+  await peerTeam(h,'Antigravity')
+  const job=await h.develop()
+  const view=await h.read()
+  const [edition]=view.editions
+  const tester=h.calls.find(run=>run.prompt.includes('运行相关测试'))!
+  assert.match(tester.prompt,/交叉复核 [a-f0-9]{64} /)
+  assert.ok(tester.prompt.includes(JSON.stringify(job.diff)))
+  assert.equal(view.peer?.text,'导出列与电话位置一致')
+  assert.equal(view.peer?.trace,edition.test?.trace)
+  assert.equal(view.peer?.edition,edition.id)
+  assert.equal(edition.stage,'blocked')
+  assert.ok((await h.act(view,{op:'submit'})).error)
+  assert.ok((await h.act(view,{op:'accept'})).error)
+  const count=h.calls.length
+  await h.reopen()
+  assert.deepEqual((await h.read()).peer,view.peer)
+  assert.equal(h.calls.length,count)
+})
+
+test('E04 长报告下可选差异不能截断原测试调用档案或阻断独审',async t=>{
+  const h=fixture(t,{peer:'long',suffix:'// '+'列'.repeat(4500)+'\n'})
+  await peerTeam(h)
+  const job=await h.develop()
+  const tester=(await h.send({kind:'trace',job:job.id})).traces!.find(trace=>trace.role==='测试验证')!
+  assert.ok(tester)
+  assert.ok(!tester.truncated)
+  const view=await h.read()
+  assert.equal(view.peer,undefined)
+  assert.equal(view.editions[0].stage,'ready',view.editions[0].reason)
+})
+
+test('E04 同行行内的重复通过仍按原 D04 拒绝，不能靠剥离意见洗掉冲突标记',async t=>{
+  const h=fixture(t,{peer:'duplicate'})
+  await peerTeam(h)
+  await h.develop()
+  const view=await h.read()
+  assert.equal(view.editions[0].stage,'blocked')
+  assert.equal(view.peer,undefined)
+  assert.ok((await h.act(view,{op:'submit'})).error)
+})
+
+test('E04 独审只复述带版号的同行意见不能作为独立报告',async t=>{
+  const h=fixture(t,{peer:'echo'})
+  await peerTeam(h)
+  await h.develop()
+  const view=await h.read()
+  assert.ok(view.peer)
+  assert.equal(view.editions[0].stage,'blocked')
+  assert.ok((await h.act(view,{op:'submit'})).error)
+})
+
+test('E04 纯交叉意见不补测试报告，独审不接收同行结论作为测试依据',async t=>{
+  const h=fixture(t,{peer:'only'})
+  await peerTeam(h)
+  await h.develop()
+  const view=await h.read()
+  assert.equal(view.editions[0].stage,'blocked')
+  assert.match(view.editions[0].reason??'',/测试/)
+  assert.doesNotMatch(h.calls.find(run=>run.prompt.includes('你仅负责审核'))!.prompt,/导出列与电话位置一致/)
+  assert.ok((await h.act(view,{op:'submit'})).error)
+})
+
+test('E04 初始化时差异已换，旧版通知不能投递或取得有效回执',async t=>{
+  let allowed:boolean|undefined
+  const h=fixture(t,{peer:true,beforeTest:run=>{
+    h.write('外部改版')
+    allowed=run.canSubmit?.()
+  }})
+  await peerTeam(h)
+  await h.develop()
+  assert.equal(allowed,false)
+  assert.equal((await h.read()).peer,undefined)
+  assert.ok(!h.calls.some(run=>run.prompt.includes('你仅负责审核')))
+})
+
+test('E04 撤销测试分工后撤下当前交叉意见，旧操作票不能签收',async t=>{
+  const h=fixture(t,{peer:true})
+  await peerTeam(h)
+  await h.develop()
+  const before=await h.read()
+  assert.ok(before.peer)
+  assert.equal(before.editions[0].stage,'ready')
+  assert.ok((await h.act(before,{op:'accept'})).error)
+  assert.ok((await h.send({kind:'save',project:h.project,policy:{...defaultPolicy,test:false}})).accepted)
+  assert.equal((await h.read()).peer,undefined)
+  assert.ok((await h.act(before,{op:'accept'})).error)
+})
+
+test('E04 测试成员未变但执行权限收紧，重开不能沿用原权限下的交叉意见',async t=>{
+  const h=fixture(t,{peer:true})
+  await peerTeam(h)
+  await h.develop()
+  assert.ok((await h.read()).peer)
+  await peerTeam(h,'Gemini','read')
+  await h.reopen()
+  assert.equal((await h.read()).peer,undefined)
+})
+
+test('E04 作者换引擎但复用同一实例，不能取得交叉复核请求或自批',async t=>{
+  const h=fixture(t,{peer:true,alias:true})
+  await peerTeam(h)
+  await h.develop()
+  const tester=h.calls.find(run=>run.prompt.includes('运行相关测试'))!
+  assert.doesNotMatch(tester.prompt,/交叉复核/)
+  const view=await h.read()
+  assert.equal(view.peer,undefined)
+  assert.equal(view.editions[0].stage,'blocked')
+  assert.ok((await h.act(view,{op:'submit'})).error)
+})
+
+for(const peer of ['previous',true] as const)test('E04 返修后只展示当前差异的同行意见 · '+(peer==='previous'?'旧版迟到':'本版回执'),async t=>{
+  const h=fixture(t,{peer,incremental:true})
+  await peerTeam(h)
+  const job=await h.develop()
+  const before=await h.read()
+  assert.ok(before.peer)
+  const returned=await h.act(before,{op:'return',reasons:['调整列序']})
+  assert.ok(returned.accepted,returned.error)
+  assert.equal(returned.edition!.peer,undefined)
+  await h.develop(job.taskId)
+  const after=await h.read()
+  assert.equal(after.editions.length,2)
+  assert.notEqual(after.editions[1].files[0].after,before.editions[0].files[0].after)
+  if(peer==='previous')assert.equal(after.peer,undefined)
+  else {
+    assert.equal(after.peer?.edition,after.editions[1].id)
+    assert.notEqual(after.peer?.trace,before.peer.trace)
+  }
+  assert.ok((await h.act(before,{op:'submit'})).error)
+  h.write('外部修改')
+  assert.equal((await h.read()).peer,undefined)
+})
 
 test('D03 工作台有交付改动时拒绝标记完成，独立普通聊天可照常结束',async t=>{
   const h=fixture(t)

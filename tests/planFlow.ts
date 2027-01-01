@@ -2012,6 +2012,143 @@ test('B02 并行子仓同时失联，重开保留两个占用，联测不启动'
   assert.equal(calls,2)
 })
 
+test('E04 联测投递前丢失一份上游凭据，乱序到达的成功答复不能补发通知',async t=>{
+  let allowed:boolean|undefined
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('当前子步骤')) {
+      writeFileSync(join(run.cwd,'login.ts'),'登录模块')
+      return run.text('完成')
+    }
+    if(run.prompt.includes('跨子仓联测')) {
+      const receipt=h.row().flow![0].receipt!
+      h.records.db.prepare('DELETE FROM local_projects.agent_traces WHERE job=? AND id=?').run(receipt.job,receipt.trace)
+      allowed=run.canSubmit?.()
+    }
+    run.text('[PASS] 已完成')
+  })
+  pairedModules(h.dir)
+  await h.submit('前端和后端新增登录功能')
+  await h.idle()
+  const job=h.send(decision(h.row())).target!
+  await h.idle()
+  assert.equal(allowed,false)
+  assert.notEqual(h.row(job).flow!.at(-1)!.status,'done')
+  assert.ok(h.send({kind:'trace',job}).traces!.every(trace=>!trace.dependencies))
+})
+
+test('E04 同尝试联测失败后返修不重复转发旧模块的完成通知',async t=>{
+  let tests=0
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('当前子步骤')) {
+      writeFileSync(join(run.cwd,'login.ts'),'登录模块')
+      return run.text('完成')
+    }
+    if(run.prompt.includes('跨子仓联测')&&++tests===1)return run.text('[FAIL] 接口不匹配')
+    if(run.prompt.includes('本轮职责：主力开发'))writeFileSync(join(run.cwd,'web','login.ts'),'返修内容')
+    run.text('[PASS] 已完成')
+  })
+  pairedModules(h.dir)
+  await h.submit('前端和后端新增登录功能')
+  await h.idle()
+  const job=h.send(decision(h.row())).target!
+  await h.idle()
+  const sent=h.calls.filter(run=>run.prompt.includes('依赖完成通知'))
+  assert.equal(sent.length,1)
+  assert.equal(h.send({kind:'trace',job}).traces!.filter(trace=>trace.dependencies).length,1)
+  assert.equal(tests,2)
+})
+
+test('E04 顺序分工握手期间撤销下游角色，旧调用不再有效，晚到答复不能唤起联测',async t=>{
+  let valid:boolean|undefined,submit:boolean|undefined
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({...content,
+      steps:[{number:1,after:[]},{number:2,after:[1]},{number:3,after:[2]}]}))
+    if(run.prompt.includes('当前子步骤：前端')) {
+      writeFileSync(join(run.cwd,'login.ts'),'登录页面')
+      return run.text('前端实现完成')
+    }
+    if(run.prompt.includes('当前子步骤：后端')) {
+      assert.match(run.prompt,/依赖完成通知.*前端/)
+      assert.equal(run.permission,'ask')
+      const roles={development:{engine:'Antigravity' as const,model:''}}
+      assert.ok(h.send({kind:'save',project:h.project,policy:{...defaultPolicy,roles}}).accepted)
+      submit=run.canSubmit?.()
+      valid=run.valid()
+      return run.text('过期答复')
+    }
+    run.text('[PASS] 已检查')
+  })
+  pairedModules(h.dir)
+  await h.submit('前端和后端新增登录功能')
+  await h.idle()
+  const id=h.send(decision(h.row())).target!
+  await h.idle()
+  assert.equal(submit,false)
+  assert.equal(valid,false)
+  assert.equal(h.row(id).flow![1].receipt,undefined)
+  assert.ok(!h.send({kind:'trace',job:id}).traces!.some(trace=>trace.dependencies),'被拒的投递不登记为已通知')
+  assert.ok(!h.calls.some(run=>run.prompt.includes('跨子仓联测')))
+})
+
+test('E04 上游完成时撤下测试成员，下游不得收到旧分工通知或取得执行权',async t=>{
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('当前子步骤')) {
+      writeFileSync(join(run.cwd,'login.ts'),'登录模块')
+      if(run.cwd.endsWith('/web'))assert.ok(h.send({kind:'save',project:h.project,policy:{...defaultPolicy,test:false}}).accepted)
+      return run.text('模块已完成')
+    }
+    run.text('[PASS] 已检查')
+  })
+  pairedModules(h.dir)
+  await h.submit('前端和后端新增登录功能')
+  await h.idle()
+  const id=h.send(decision(h.row())).target!
+  await h.idle()
+  assert.equal(h.calls.filter(run=>run.prompt.includes('跨子仓联测')).length,0)
+  assert.ok(h.send({kind:'trace',job:id}).traces!.every(trace=>!trace.dependencies))
+  assert.notEqual(h.row(id).state,'ended')
+})
+
+test('E04 后端先完成仍按确认依赖合并通知联测，重开和重复确认不重投',async t=>{
+  let finishFront!:()=>void
+  const gate=new Promise<void>(resolve=>{finishFront=resolve})
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('当前子步骤')) {
+      if(run.cwd.endsWith('/web'))await gate
+      writeFileSync(join(run.cwd,'login.ts'),'登录模块')
+      return run.text('模块已完成')
+    }
+    run.text('[PASS] 已检查')
+  })
+  pairedModules(h.dir)
+  await h.submit('前端和后端新增登录功能')
+  await h.idle()
+  const confirm=decision(h.row())
+  const id=h.send(confirm).target!
+  try {
+    await t.waitFor(()=>assert.equal(h.row(id).flow?.[1].status,'done'))
+    assert.equal(h.calls.length,3)
+  } finally {finishFront()}
+  await h.idle()
+  const job=h.row(id)
+  const joint=h.calls.filter(run=>run.prompt.includes('跨子仓联测'))
+  assert.equal(joint.length,1,job.error)
+  assert.match(joint[0].prompt,/依赖完成通知/)
+  const notices=()=>h.send({kind:'trace',job:id}).traces!.flatMap(trace=>trace.dependencies??[])
+  const saved=notices()
+  assert.deepEqual(saved.map(n=>[n.from,n.to,n.version,n.attempt]),job.flow!.slice(0,2).map(step=>
+    [step.id,job.flow![2].id,step.version,job.attempt]))
+  const count=h.calls.length
+  await h.restart()
+  assert.equal(h.send(confirm).target,id)
+  assert.deepEqual(notices(),saved)
+  assert.equal(h.calls.length,count)
+})
+
 for(const mode of ['并行','顺序','单名额','上游失败','暂停重启'])test('V12 P08 前后端独立子仓与联测共用一张主卡 · '+mode,async t=>{
   let active=0,peak=0,tests=0,backend=0,frontend=0
   const {submit,row,idle,send,dir,restart}=fixture(t,async run=>{

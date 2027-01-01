@@ -1215,6 +1215,31 @@ test('验证码问题的实时阶段显示审核成员、活动时间和操作�
   assert.equal(await card.getAttribute('data-working'),'true')
 })
 
+test('E04 从原卡调用记录查看发给联测的依赖完成通知及原产物版本',async()=>{
+  await open('reviewOnly')
+  await page.locator('#job-job0').getByRole('button',{name:/对话记录/}).click()
+  await page.getByText('调用流程与交接提示词',{exact:true}).click()
+  await page.locator('.historyStep summary').first().click()
+  const text=await page.locator('.historyStep').first().innerText()
+  assert.match(text,/依赖完成通知/)
+  assert.match(text,/前端 · a{12}/)
+  assert.match(text,/后端 · b{12}/)
+})
+
+test('E04 任务回报按版展示同行意见，仍需独审与本人签收',async()=>{
+  await open('reviewOnly')
+  await page.getByLabel('任务回报').getByRole('button',{name:'核对交付版本'}).click()
+  const dialog=page.getByRole('dialog',{name:'核对交付版本'})
+  await dialog.getByRole('button',{name:'仅重新独立审核'}).waitFor()
+  assert.match(await dialog.innerText(),/交叉复核 · v2 · Antigravity/)
+  assert.match(await dialog.innerText(),/登录失败提示已核对/)
+  assert.equal(await dialog.getByRole('button',{name:/提交验收|本人签收/}).count(),0)
+  await dialog.getByLabel('退回意见').fill('核实失败路径')
+  await page.evaluate(()=>window.withdrawPeer())
+  await dialog.getByText('登录失败提示已核对').waitFor({state:'hidden'})
+  assert.equal(await dialog.getByLabel('退回意见').inputValue(),'核实失败路径')
+})
+
 for(const entry of ['任务回报','当前任务'])test('D04 原卡核对交付版本，仅重审带上当前票据，保留退回入口 · '+entry,async()=>{
   await open('reviewOnly')
   const card=page.getByLabel('任务回报')

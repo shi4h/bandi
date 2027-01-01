@@ -42,10 +42,12 @@ export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(c
   const [busy,setBusy]=useState(true)
   const [error,setError]=useState('')
   const [reasons,setReasons]=useState('')
+  const change=useRef(0)
   const current=view?.editions.at(-1)
   const editable=current?.job===task.latest&&!task.closed&&current.stage!=='accepted'&&current.stage!=='returned'
   const unresolved=current?.issues.filter(issue=>!issue.resolution)??[]
   async function run(decision?:EditionDecision) {
+    const revision=++change.current
     setBusy(true)
     setError('')
     try {
@@ -53,7 +55,7 @@ export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(c
         action:decision&&view&&current?{...decision,edition:current.id,stamp:view.stamp}:{op:'read'}})
       if(decision?.op==='review'&&result.accepted)return close()
       if(!result.edition)throw Error(result.error||'无法核对交付版本。')
-      setView(result.edition)
+      setView(revision===change.current?result.edition:{...result.edition,peer:undefined})
     } catch(err) {
       setError(err instanceof Error?err.message:'无法核对交付版本。')
       setView(undefined)
@@ -65,6 +67,15 @@ export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(c
     void run()
     return ()=>node.close()
   },[])
+  // 变更事件只触发原票据的意见复验。迟到的读回执不能替换当前决定、表单或新版票据。
+  useLayoutEffect(()=>window.bandi.onAgentChange?.(async()=>{
+    const revision=++change.current
+    if(!view?.peer||busy)return
+    const result=await agent({kind:'edition',project:task.project,taskId:task.id,latest:task.latest,action:{op:'read'}})
+    if(revision!==change.current)return
+    if(result.edition?.stamp!==view.stamp||result.edition.peer?.trace!==view.peer.trace)
+      setView({...view,peer:undefined})
+  }),[busy,view,task,agent])
   const lines=reasons.split('\n').map(line=>line.trim()).filter(Boolean)
   return <dialog ref={dialog} className="engineSettings deliverDialog editionDialog" aria-label="核对交付版本"
     onCancel={event=>{event.preventDefault();if(!busy)close()}}>
@@ -76,6 +87,11 @@ export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(c
     {current&&<>
       <b>v{current.version} · {current.job===task.latest?editionStatus[current.stage]:'已有后续回合，仅供回看'}</b>
       <Evidence edition={current}/>
+      {editable&&view?.peer?.edition===current.id&&<section className="deliverSummary">
+        <b>交叉复核 · v{current.version} · {view.peer.engine} {view.peer.model}</b>
+        <p>{view.peer.text}</p>
+        <small>测试成员的意见仅供参考，仍需独立审核和本人签收。</small>
+      </section>}
       {editable&&current.stage==='blocked'&&view?.canReview&&<div className="deliverSummary">
         <p>沿用本版文件、开发回执和测试结果，仅发起一次只读审核。通过后仍需提交验收和本人签收。</p>
         <button className="btn primary" disabled={busy||!!lines.length} onClick={()=>void run({op:'review'})}>仅重新独立审核</button>

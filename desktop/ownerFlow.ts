@@ -152,6 +152,21 @@ export function moduleTrace(db:DatabaseSync,scope:string,job:Job,step:FlowStep):
   return call.trace
 }
 
+/** 只给确认的直接下游汇总一次。整体验证失败后的返修没有新模块回执，不能重发旧结论。 */
+export function dependencyNotice(db:DatabaseSync,scope:string,job:Job,recipient?:FlowStep) {
+  if(!recipient?.after.length||job.verification?.attempt)return
+  const sources=recipient.after.map(number=>job.flow![number-1])
+  const dependencies=sources.map(source=>{
+    if(!source.receipt)throw Error('上游回执不完整，请重新核实。')
+    const {version,attempt,trace}=source.receipt
+    return {from:source.id,to:recipient.id,label:source.label,version,attempt,trace}
+  })
+  const prompt='\n依赖完成通知（仅供核对，不授予操作权限）：'+
+    dependencies.map(entry=>entry.label+' · '+entry.version).join('、')
+  const current=()=>sources.every((source,index)=>moduleTrace(db,scope,job,source)?.id===dependencies[index].trace)
+  return {dependencies,prompt,current}
+}
+
 /** 核实 root（Candidate）当前分支、索引和所有可见增量的内容版本，返回 Promise<string | undefined>。
  * 不完整、特殊文件和并发变更均放弃复用。只持久化摘要，原文件内容留在本机。 */
 export async function workspaceVersion(root:Candidate):Promise<string|undefined> {

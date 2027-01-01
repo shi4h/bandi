@@ -269,6 +269,14 @@ window.bandi={tools:true,onMenuCommand:listener=>{
   return ()=>delete window.menu
 }}
 window.commands=[]
+if(scene==='reviewOnly') {
+  const listeners=new Set()
+  window.bandi.onAgentChange=listener=>{listeners.add(listener);return ()=>listeners.delete(listener)}
+  window.withdrawPeer=()=>{
+    window.revoked=true
+    for(const listener of listeners)listener()
+  }
+}
 if(scene==='personal'){
   window.deskCommands=[]
   window.bandi.personalDesk=async command=>{
@@ -341,6 +349,12 @@ function Workbench() {
       first.audit=audit
       return {audit}
     }
+    if(scene==='reviewOnly'&&command.kind==='trace')return {traces:[
+      {id:'test2',role:'测试验证',stage:'测试验证',engine:'Antigravity',created:1000,finished:2100,
+        prompt:'执行本次联测',reply:'已核实登录',dependencies:[
+          {from:'front',to:'join',label:'前端',version:'a'.repeat(64),attempt:'first',trace:'dev1'},
+          {from:'back',to:'join',label:'后端',version:'b'.repeat(64),attempt:'second',trace:'dev2'}]}
+    ]}
     if(scene==='owner'&&command.kind==='trace')return {traces:[
       {id:'one',role:'项目负责人',stage:'项目负责人',engine:'Gemini',created:1000,finished:1100,prompt:'核实项目目标',reply:'ONCUE_ROLE=review',permission:'read'},
       {id:'two',role:'代码审核',stage:'代码审核',engine:'Codex',created:1200,finished:1300,prompt:'核查登录入口',reply:'已审核',permission:'read'}
@@ -385,7 +399,9 @@ function Workbench() {
       if(op==='resolve')window.resolution={...command.action,version:2,at:2000}
       if(op==='submit')Object.assign(task,{edition:'pending',status:'待验收'})
       if(op==='accept')Object.assign(task,{edition:'accepted',closed:true,status:'已完成',added:0})
-      return {edition:{stamp:ticket(),canReview:scene==='reviewOnly',editions:[{
+      return {edition:{stamp:ticket(),canReview:scene==='reviewOnly',
+        peer:scene==='reviewOnly'&&!window.revoked?{edition:'edition2',engine:'Antigravity',at:2100,trace:'test2',text:'登录失败提示已核对'}:undefined,
+        editions:[{
         job:first.id,id:'edition2',stage:task.edition,version:2,author:'Codex',attempt:'second',
         plan:{version:2,body:{goal:'登录',scope:'前后端',logic:'核对提示'}},
         files:[{path:'login.ts',repository:'.',branch:'integration',head:'a'.repeat(40),after:'b'.repeat(40)}],

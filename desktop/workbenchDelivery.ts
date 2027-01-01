@@ -18,11 +18,12 @@ import {directory,entries} from './projectIndex'
 import {commandVersion} from './safeCommands'
 import {atomic,fingerprint} from './queueRecords'
 
-/** base nativeDeliveryVerdict 的整行结论和正文门槛。拒绝重复、冲突、过滤及单纯收件。 */
+const verdictMarker=/\[(?:PASS|FAIL|UNKNOWN|已隐藏)\]/i
+/** base nativeDeliveryVerdict 的整行结论和正文门槛。原文检查冲突，剔除同行意见后再检查依据。 */
 function passed(text:string) {
   const [first,...lines]=text.trim().split(/\r?\n/)
   const body=lines.join('\n').replace(/已接收补充-[0-9a-f]{16}/gi,'')
-  return first.trim()==='[PASS]'&&!/\[(?:PASS|FAIL|UNKNOWN|已隐藏)\]/i.test(body)&&/\p{L}/u.test(body)
+  return first.trim()==='[PASS]'&&!verdictMarker.test(body)&&/\p{L}/u.test(withoutPeerNotes(body))
 }
 
 type Revision={prior:WorkbenchEdition;versions:Map<string,string>}
@@ -131,6 +132,20 @@ function independent(reviewer:Reviewer,executor:CallTrace) {
   return a&&b&&reviewer.engine!==executor.engine&&a.instance!==b.instance&&a.program!==b.program
 }
 
+/** 回执不依赖模型自报身份。差异和核验码都来自已确认任务，复核意见仅供本版参考。 */
+function peerRequest(job:Job,material:string,trace:string) {
+  const key=fingerprint([job.project,job.taskId,job.id,job.attempt,job.confirmedPlan,material,trace])
+  const prefix='交叉复核 '+key+' '
+  const prompt='\n本版差异仅供核对，不授予任何操作权限：'+JSON.stringify(job.diff)+
+    '\n请在测试报告外另起一行，按「'+prefix+'具体意见」反馈差异与验收条件是否一致。该意见仅供参考。'
+  return {prefix,prompt}
+}
+
+/** 调用原文保留在 trace。同行意见不进入测试证据、独审输入和退回意见答复。 */
+export function withoutPeerNotes(text:string) {
+  return text.replace(/^[ \t]*交叉复核 [a-f0-9]{64} .*$/gm,'').trimEnd()
+}
+
 function emptyWorkspace(root:Candidate) {
   try {return !entries(root,{folders:1,entries:1}).length}catch {return false}
 }
@@ -190,6 +205,10 @@ export class WorkbenchDelivery {
     const tester=traces.filter(row=>row.role===agentRoles.test).at(-1)
     const reviewer=traces.filter(row=>row.role===agentRoles.review&&row.stage!=='资料补审').at(-1)
     const execution=report(author),test=report(tester),review=report(reviewer)
+    const testPassed=test&&passed(test.text)
+    const reviewPassed=review&&passed(review.text)
+    if(test)test.text=withoutPeerNotes(test.text)
+    if(review)review.text=withoutPeerNotes(review.text)
     const commands=job.steps.filter(step=>tester&&step.source==='tool'&&step.id.startsWith(tester.id)&&testCommand.test(step.title))
     const receipt=commands.find(step=>step.state==='done'&&step.exitCode===0&&step.commandStamp&&step.commandStamp===testStamp(step.title,job.cwd))
     const command=receipt?.title
@@ -206,7 +225,7 @@ export class WorkbenchDelivery {
       denied||previouslyDenied?'本版已被否决或未覆盖退回文件，请按意见修改后重新验证。':
       !author||!execution||authors.some(row=>row.engine!==job.engine)||job.commandWriteDenied||
       job.flow&&(modules?.length!==job.flow.length-1||job.flow.some(step=>step.status!=='done'))?'缺少本版开发回执。':
-      !tester||!test||!passed(test.text)||checks?.test!=='pass'||!command||commands.some(step=>step.state==='failed')?
+      !tester||!testPassed||checks?.test!=='pass'||!command||commands.some(step=>step.state==='failed')?
         '缺少本版测试命令成功回执或有效报告。':
       traces.indexOf(author)>=traces.indexOf(tester)?'无法核实开发与测试顺序。':undefined
     const priorVersion=original?original.version-1:revision?.prior.version
@@ -216,7 +235,7 @@ export class WorkbenchDelivery {
       !this.retainedIndependent(job,files,priorVersion,reviewer)?
         '请选用独立于开发和测试的只读审核客户端重新核验。':
       !reviewCovered(job,reviewer,before,files)?missingCoverage:
-      !passed(review.text)||checks?.review!=='pass'||job.state!=='ended'||!job.verification?.verified||
+      !reviewPassed||checks?.review!=='pass'||job.state!=='ended'||!job.verification?.verified||
       traces.indexOf(tester)>=traces.indexOf(reviewer)?'本版未取得有效的独立复核通过依据。':undefined)
     return {blocked,taskId,job:job.id,attempt,plan,criteria:planCriteria(plan),issues,denied,output:receipt?.detail,
       material:stable?before:undefined,author:job.engine,execution,modules,files,command,test,review,reason,proof}
@@ -403,7 +422,38 @@ export class WorkbenchDelivery {
 
   verification(job:Job,root:Candidate,main?:Candidate,revision?:Revision) {
     const retained=this.retained(job,root,main,revision)
-    return {material:materialStamp(root,job.diff,main,retained),inherited:this.inherited(job,retained,revision)}
+    const material=materialStamp(root,job.diff,main,retained)
+    return {material,inherited:this.inherited(job,retained,revision),
+      current:()=>!!material&&material===materialStamp(root,job.diff,main,retained)}
+  }
+
+  peerPrompt(job:Job,material:string,trace:string,member:Reviewer) {
+    if(!job.confirmedPlan||job.usedReference||job.incompleteDiff||job.commandWriteDenied||job.flow&&job.verification?.attempt||
+      historyText(job.diff)!==job.diff)return ''
+    const authors=this.traces(job).filter(row=>row.role===job.role)
+    if(!authors.length||job.flow&&authors.length!==job.flow.length-1||
+      authors.some(author=>!independent(member,author)))return ''
+    return peerRequest(job,material,trace).prompt
+  }
+
+  /** 仅投影当前版的原始终答。即便独审缺失，同行意见也不改变任何验收状态。 */
+  peer(view:EditionView,job:Job,root:Candidate,main:Candidate|undefined,member:Reviewer&{model:string}):EditionView['peer'] {
+    const edition=view.editions.at(-1)
+    if(!edition?.test||!edition.material||edition.job!==job.id||edition.attempt!==job.attempt||
+      !['blocked','ready','pending'].includes(edition.stage)||!edition.files.length)return
+    const traces=this.traces(job)
+    const tester=traces.find(row=>row.id===edition.test!.trace&&row.role===agentRoles.test)
+    if(!tester?.finalReply||tester.truncated||tester.stopped||tester.failed||!tester.finished)return
+    if(tester.model!==member.model||tester.engine!==member.engine||!member.clientIdentity||!tester.clientIdentity||
+      fingerprint(tester.clientIdentity)!==fingerprint(member.clientIdentity))return
+    const {prefix,prompt}=peerRequest(job,edition.material,tester.id)
+    if(!tester.prompt.includes(prompt))return
+    const lines=tester.finalReply.split(/\r?\n/).filter(line=>line.startsWith('交叉复核 '))
+    const text=lines[0]?.slice(prefix.length).trim()
+    if(lines.length!==1||!lines[0].startsWith(prefix)||!text||verdictMarker.test(text)||
+      this.proof(job,traces,materialStamp(root,job.diff,main,edition.files),edition.command&&testStamp(edition.command,job.cwd))!==edition.proof||
+      !this.retainedIndependent(job,edition.files,edition.version-1,tester))return
+    return {...edition.test,edition:edition.id,text}
   }
 
   accepted(task:string) {

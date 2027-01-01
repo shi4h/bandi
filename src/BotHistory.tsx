@@ -110,6 +110,8 @@ function CallDetails({workspace,job,author}:{workspace:Workspace;job:Job;author:
       return <details key={trace.id} className="historyStep">
         <summary>{previous&&previous.role!==trace.role?previous.role+' → ':''}{trace.stage} · {trace.engine} {trace.model} · {trace.stopped?'已核停':trace.failed?'异常':trace.finished?'结束':'未收到回执'}</summary>
         <small>{new Date(trace.created).toLocaleString()} · {trace.permission}{trace.tokens?' · '+trace.tokens.toLocaleString()+' tokens':''}{trace.truncated?' · 内容已截断':''}</small>
+        {!!trace.dependencies?.length&&<p>依赖完成通知　{trace.dependencies.map(source=>
+          <span key={source.from} title={source.version+' · 开发尝试 '+source.attempt}>{source.label} · {source.version.slice(0,12)}　</span>)}</p>}
         <div className="spread historySubHead"><p>OnCue 发送的提示词</p><CopyButton text={historyText(trace.prompt)} label="复制提示词"/></div>
         <pre>{prompt.core}</pre>
         {prompt.context&&<details><summary>展开完整附带上下文</summary><pre>{prompt.context}</pre></details>}
