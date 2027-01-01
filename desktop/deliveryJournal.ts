@@ -7,7 +7,7 @@ import {reconcileDelivery} from './deliveryEvidence'
 import {atomic} from './queueRecords'
 
 /** 仅存在宿主的提交意图。操作编号写入本机 reflog，不进入提交正文或推送内容。 */
-export type CommitIntent={action:string;parent:string;material:string;objects:[string,string][];push:boolean;
+export type CommitIntent={action:string;parent:string;material:string;objects:[string,string][];push:boolean;permit?:string;
   state:'prepared'|'committing'|'failed'|'verified';commit?:string;ownerPid?:number;upstreamHead?:string;history?:string}
 type QuickReceipt={identity:string;result:GitCommitRepoResult;paths:string[];intent?:CommitIntent}
 

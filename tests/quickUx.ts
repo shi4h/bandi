@@ -745,18 +745,18 @@ function loseLocalReceipt(records:Records,repo:'one'|'two'='one') {
     "WHEN NEW.repo='"+repo+"' AND json_extract(NEW.result,'$.commit')<>'' BEGIN SELECT RAISE(ABORT,'lost local receipt'); END;")
 }
 
-/** 子宿主在意图已落盘、下一次写回执尚未提交时退出。只打开父用例创建的临时工作台。 */
-function interruptCommit(dir:string,project:string,taskId:string) {
+/** 子宿主只打开父用例的临时工作台，在指定回执已提交后退出。 */
+function interruptCommit(dir:string,project:string,taskId:string,stop:'prepared'|'committing'|'launch'|'granted'='prepared') {
   const child=spawnSync(process.execPath,['--test','--test-isolation=none','--test-name-pattern=^D05 意图落盘',__filename],{
     cwd:dir,encoding:'utf8',timeout:20000,
-    env:{...process.env,NODE_TEST_CONTEXT:undefined,BANDI_COMMIT_CHILD:JSON.stringify({project,taskId})}
+    env:{...process.env,NODE_TEST_CONTEXT:undefined,BANDI_COMMIT_CHILD:JSON.stringify({project,taskId,stop})}
   })
   assert.equal(child.status,73,child.stderr+child.stdout)
 }
 
 test('D05 意图落盘后宿主退出，重开仅凭新确认恢复原仓原文件一次',async t=>{
   if(process.env.BANDI_COMMIT_CHILD) {
-    const target=JSON.parse(process.env.BANDI_COMMIT_CHILD)
+    const {stop,...target}=JSON.parse(process.env.BANDI_COMMIT_CHILD)
     const dir=process.cwd()
     const records=new Records(dir)
     records.personalDefault='Codex'
@@ -767,9 +767,28 @@ test('D05 意图落盘后宿主退出，重开仅凭新确认恢复原仓原文�
     assert.ok(!channel.handle({...view,op:'view.subscribe',requestId:randomUUID()}).error)
     const send=(command:AgentCommand)=>channel.receive({...view,op:'agent',command,requestId:randomUUID()})
     const scan=await send({kind:'gitInspect',...target})
-    records.db.function('interrupt_commit',()=>process.exit(73))
-    records.db.exec('CREATE TEMP TRIGGER interrupt BEFORE INSERT ON local_projects.quick_receipts '+
-      'WHEN EXISTS(SELECT 1 FROM quick_receipts WHERE repo=NEW.repo) BEGIN SELECT interrupt_commit(); END;')
+    if(stop==='prepared') {
+      records.db.function('interrupt_commit',()=>process.exit(73))
+      records.db.exec('CREATE TEMP TRIGGER interrupt BEFORE INSERT ON local_projects.quick_receipts '+
+        'WHEN EXISTS(SELECT 1 FROM quick_receipts WHERE repo=NEW.repo) BEGIN SELECT interrupt_commit(); END;')
+    } else if(stop==='committing'||stop==='granted') {
+      // SQLite 触发器仍在事务内。只在真正提交返回后退出，避免回滚成 prepared。
+      const exec=records.db.exec.bind(records.db)
+      const state=records.db.prepare("SELECT json_extract(intent,'$.permit') permit FROM local_projects.quick_receipts "+
+        "WHERE json_extract(intent,'$.state')='committing'")
+      t.mock.method(records.db,'exec',(sql:string)=>{
+        exec(sql)
+        if(sql!=='COMMIT')return
+        const row=state.get()
+        if(row&&(stop==='committing'||!row.permit))process.exit(73)
+      })
+    } else {
+      // 首个写命令已拉起，发放文件清单的事务尚未提交。退出使子进程只读到 EOF。
+      records.db.function('interrupt_launch',()=>process.exit(73))
+      records.db.exec("CREATE TEMP TRIGGER interrupt BEFORE INSERT ON local_projects.quick_receipts "+
+        "WHEN EXISTS(SELECT 1 FROM quick_receipts WHERE repo=NEW.repo AND json_extract(intent,'$.permit') IS NOT NULL) "+
+        "BEGIN SELECT interrupt_launch(); END;")
+    }
     const reply=await send({kind:'gitCommit',...target,preview:scan.agent!.gitInspect!.preview,push:true,
       message:'更新入口',files:[{repo:'one',path:'app.ts'}]})
     assert.fail(reply.agent?.error??reply.error??'未中断')
@@ -793,6 +812,96 @@ test('D05 意图落盘后宿主退出，重开仅凭新确认恢复原仓原文�
   assert.ok((await request(fresh)).error)
   assert.equal(git('rev-list','--count','HEAD'),'2')
   assert.equal(count(),1)
+})
+
+test('D05 committing 已落盘但未启动 Git，重开复验并重新确认后只交付一次',async t=>{
+  const {dir,local,git,project,task,parent,inspect,reopen,count,request}=await recoveryRepo(t)
+  const started=join(local,'.git/started')
+  writeFileSync(join(local,'.git/hooks/pre-commit'),'#!/bin/sh\necho start >> .git/started\n',{mode:0o700})
+  const old={kind:'gitCommit' as const,project,taskId:task.id,preview:(await inspect()).preview,push:true,
+    message:'更新入口',files:[{repo:'one',path:'app.ts'}]}
+  interruptCommit(dir,project,task.id,'committing')
+  assert.ok((await request(old)).error)
+  await reopen()
+  const scan=await inspect()
+  assert.equal(scan.receipts?.[0].commit,'')
+  assert.equal(git('rev-parse','HEAD'),parent)
+  assert.equal(existsSync(started),false)
+  assert.equal(count(),0)
+  const fresh={...old,preview:scan.preview}
+  const result=await request(fresh)
+  assert.equal(result.gitCommit?.results[0].pushed,true,result.error)
+  assert.ok((await request(fresh)).error)
+  assert.equal(git('rev-parse','HEAD^'),parent)
+  assert.equal(readFileSync(started,'utf8'),'start\n')
+  assert.equal(count(),1)
+})
+
+for(const tracked of [true,false])test('D05 启动许可事务中断，保留无关暂存项，重开新确认仅提交原文件 · '+(tracked?'已跟踪':'新增'),async t=>{
+  const {dir,local,git,project,task,reopen,inspect,commit,count}=await recoveryRepo(t)
+  if(!tracked) {
+    git('rm','--cached','app.ts')
+    git('commit','-m','remove')
+    git('push','origin','HEAD')
+  }
+  const before=git('rev-parse','HEAD')
+  const initialPushes=count()
+  writeFileSync(join(local,'other.ts'),'other')
+  git('add','other.ts')
+  const status=git('status','--porcelain')
+  interruptCommit(dir,project,task.id,'launch')
+  await reopen()
+  assert.equal((await inspect()).receipts?.[0].commit,'')
+  assert.equal(git('rev-parse','HEAD'),before)
+  assert.equal(git('status','--porcelain'),status)
+  const result=await commit(false)
+  assert.ok(result.gitCommit?.results[0].commit,result.error)
+  assert.equal(git('diff','--name-only',before,'HEAD'),'app.ts')
+  assert.equal(git('diff','--cached','--name-only'),'other.ts')
+  assert.equal(git('rev-parse','HEAD^'),before)
+  assert.equal(count(),initialPushes)
+})
+
+test('D05 新增文件发放许可时 Git 已持索引锁，仍只提交勾选项',async t=>{
+  const {records,local,git,project,task,parent,inspect,request,count}=await recoveryRepo(t)
+  writeFileSync(join(local,'new.ts'),'new')
+  // 让 Git 有机会在宿主提交许可事务之前进入等待输入的阶段。
+  records.db.function('wait_for_git',()=>{
+    const wait=new Int32Array(new SharedArrayBuffer(4))
+    for(let i=0;i<100&&!existsSync(join(local,'.git/index.lock'));i++)Atomics.wait(wait,0,0,5)
+    return null
+  })
+  records.db.exec("CREATE TEMP TRIGGER delay BEFORE INSERT ON local_projects.quick_receipts "+
+    "WHEN EXISTS(SELECT 1 FROM quick_receipts WHERE repo=NEW.repo AND json_extract(intent,'$.permit') IS NOT NULL) "+
+    "BEGIN SELECT wait_for_git(); END;")
+  const result=await request({kind:'gitCommit',project,taskId:task.id,preview:(await inspect()).preview,push:false,
+    message:'新增文件',files:[{repo:'one',path:'new.ts'}]})
+  const row=result.gitCommit?.results[0]
+  assert.ok(row?.commit,result.error??row?.warning)
+  assert.equal(git('diff','--name-only',parent,'HEAD'),'new.ts')
+  assert.equal(count(),0)
+})
+
+for(const fault of ['缺许可','许可已消费','外部回退','同名不同内容','确认时许可丢失'])
+test('D05 committing 重开不凭相同 HEAD 放行 · '+fault,async t=>{
+  const {dir,local,git,records,project,task,parent,reopen,inspect,request,count}=await recoveryRepo(t)
+  const losePermit=()=>records.db.exec("UPDATE local_projects.quick_receipts SET intent=json_remove(intent,'$.permit')")
+  interruptCommit(dir,project,task.id,fault==='许可已消费'?'granted':'committing')
+  if(fault==='缺许可')losePermit()
+  if(fault==='外部回退') {
+    git('commit','-am','external')
+    git('reset','--soft',parent)
+  }
+  if(fault==='同名不同内容')writeFileSync(join(local,'app.ts'),'other')
+  if(fault!=='确认时许可丢失')await reopen()
+  const scan=await inspect()
+  if(fault==='确认时许可丢失')losePermit()
+  const result=await request({kind:'gitCommit',project,taskId:task.id,preview:scan.preview,push:true,
+    message:'更新入口',files:[{repo:'one',path:'app.ts'}]})
+  assert.match(result.error??'',/核实|核对|变化/)
+  assert.equal((await inspect()).receipts?.[0].commit,'')
+  assert.equal(git('rev-parse','HEAD'),parent)
+  assert.equal(count(),0)
 })
 
 test('D05 准备中断后外部提交再回退到原父，重开不得用相同 HEAD 认领未执行',async t=>{

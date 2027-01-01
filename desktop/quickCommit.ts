@@ -51,13 +51,37 @@ export function discoverGitRepos(root:Candidate):{repo:string;candidate:Candidat
 
 /** 在 root（已核实的 Candidate）执行宿主生成的 args（string[]），timeout 为毫秒数，返回 Git 标准输出。
  * 开发启动器使用临时 HOME。仅将宿主核实的 home（可选 string）交给 Git 自行加载用户身份与凭据。 */
-async function deliveryGit(root:Candidate,home:string|undefined,args:string[],timeout=30000,action?:string) {
+async function deliveryGit(root:Candidate,home:string|undefined,args:string[],timeout=30000,action?:string,
+  launch?:{paths:string[];authorize:()=>void}) {
   const cwd=checkedRoot(root)
   if(!lstatSync(join(cwd,'.git'),{throwIfNoEntry:false}))throw Error('目标不是有效的 Git 仓库。')
   const tool=workbenchGit(true,home)
-  const {stdout}=await execute(tool.file,['--no-optional-locks','--literal-pathspecs','-c','color.ui=false','-c','user.useConfigOnly=true',...args],{
+  if(launch)args=[...args,'--pathspec-from-file=-','--pathspec-file-nul']
+  const running=execute(tool.file,['--no-optional-locks','--literal-pathspecs','-c','color.ui=false','-c','user.useConfigOnly=true',...args],{
     cwd,windowsHide:true,timeout,maxBuffer:2*1024*1024,
     env:{...tool.env,GIT_TERMINAL_PROMPT:'0',LC_ALL:'C',GIT_REFLOG_ACTION:action}
+  })
+  // Git 已拉起，首个写命令仍须从 stdin 取得清单。宿主在许可消费前退出时，
+  // 空输入下 add -N 不选择文件，commit --only 拒绝提交无关暂存项。
+  let brokenPipe=false
+  if(launch) {
+    const child=running.child
+    const input=child.stdin
+    try {
+      if(!child.pid||!input)throw Error('Git 未启动，请重新核实提交。')
+      input.once('error',()=>{brokenPipe=true})
+      tool.verify()
+      checkedRoot(root)
+      launch.authorize()
+      input.end(launch.paths.join('\0')+'\0')
+    } catch(error) {
+      input?.destroy()
+      await running.catch(()=>undefined)
+      throw error
+    }
+  }
+  const {stdout}=await running.finally(()=>{
+    if(brokenPipe)throw Error('Git 文件清单传输中断，请核实本地历史。')
   })
   tool.verify()
   checkedRoot(root)
@@ -184,7 +208,12 @@ async function verifyReceipt(repo:string,candidate:Candidate,preview:GitPreview,
 function historyStamp(checkout:Checkout) {
   const admin=checkedRoot(checkout.metadata)
   if(!checkout.head||lstatSync(join(admin,'index.lock'),{throwIfNoEntry:false}))return ''
-  const logs=join(admin,'logs')
+  return headLogStamp(checkout)
+}
+
+/** 启动前和重开时检查索引锁。add -N 读取路径前会自己持锁，此后仍须复验 HEAD 日志。 */
+function headLogStamp(checkout:Checkout) {
+  const logs=join(checkedRoot(checkout.metadata),'logs')
   if(!lstatSync(logs,{throwIfNoEntry:false})?.isDirectory())return ''
   const log=lstatSync(join(logs,'HEAD'),{bigint:true,throwIfNoEntry:false})
   if(!log?.isFile()||log.nlink!==1n||!log.size)return ''
@@ -198,11 +227,16 @@ function ownerExited(pid?:number) {
   return false
 }
 
+/** 新回执只有原操作的一次性许可仍在时才可重审。旧 committing 缺少此证据。 */
+function awaitingLaunch(intent:CommitIntent) {
+  return intent.state==='prepared'||intent.state==='committing'&&!!intent.action&&intent.permit===intent.action
+}
+
 /** 重开只补本地凭据。证据不足时保留原意图，不能仅凭说明、分支或路径相同认领。 */
 async function recoverCommit(repo:string,candidate:Candidate,preview:GitPreview,checkout:Checkout) {
   const receipt=preview.journal.receipts.get(repo)
   const intent=receipt?.intent
-  if(!receipt||intent?.state!=='committing'||checkout.head===intent.parent)return
+  if(!receipt||intent?.state!=='committing'||awaitingLaunch(intent)||checkout.head===intent.parent)return
   try {
     await verifyLocalCommit(repo,candidate,preview,checkout)
   } catch {return}
@@ -300,7 +334,7 @@ export async function inspectTaskGit(root:Candidate,taskFiles:Set<string>,contex
     if(summary.branch!==checkout.branch)throw Error(stale)
     const versions=await fileVersions(candidate,summary.files.map(file=>file.path))
     const intent=preview.journal.receipts.get(repo)?.intent
-    const retryPrepared=intent?.state==='prepared'&&ownerExited(intent.ownerPid)&&!!intent.history&&intent.history===historyStamp(checkout)
+    const retryPrepared=intent&&awaitingLaunch(intent)&&ownerExited(intent.ownerPid)&&!!intent.history&&intent.history===historyStamp(checkout)
     preview.repos.set(repo,{checkout,versions,pendingPush:summary.pendingPush,retryPrepared})
     return summary
   })))
@@ -440,9 +474,9 @@ export async function executeQuickCommit(root:Candidate,options:{
     const previous=preview.journal.receipts.get(repo)
     if(!previous)continue
     const {intent,result}=previous
-    if(intent?.state==='prepared'||intent?.state==='failed') {
+    if(intent&&(awaitingLaunch(intent)||intent.state==='failed')) {
       const {versions,retryPrepared}=preview.repos.get(repo)!
-      if(intent.state==='prepared'&&(!retryPrepared||!intent.action||intent.commit||intent.history!==historyStamp(checkout)||
+      if(intent.state!=='failed'&&(!retryPrepared||!intent.action||intent.commit||intent.history!==historyStamp(checkout)||
         intent.upstreamHead!==checkout.upstreamHead||result.sourceJob!==preview.journal.job||
         result.editionId!==preview.edition?.id||result.branch!==checkout.branch||result.commit||result.pushed||
         result.files!==paths.length||previous.paths.length!==paths.length||paths.some(path=>!previous.paths.includes(path))))
@@ -472,24 +506,34 @@ export async function executeQuickCommit(root:Candidate,options:{
     const previous=confirmed.journal.receipts.get(repo)?.intent
     const untracked=await verifySelection(candidate,repo,paths,confirmed)
     const history=historyStamp(checkout)
-    if(previous?.state==='prepared'&&(!ownerExited(previous.ownerPid)||!history||previous.history!==history))throw Error(stale)
-    // 第二次原子核对并落盘后才允许执行 add 或 commit。旧 committing 缺少未启动证据，仍按未知处理。
-    confirmed.journal.save(checkout.identity,{...row,warning:'提交准备待核实，请在原工作台退出后重新扫描，核对原文件并确认。'},paths,
-      {...intent,state:'prepared',ownerPid:process.pid,upstreamHead:checkout.upstreamHead,history})
-    if(previous?.state==='prepared') {
+    const retry=previous&&awaitingLaunch(previous)
+    if(retry&&(!ownerExited(previous.ownerPid)||!history||previous.history!==history))throw Error(stale)
+    const waiting={...row,warning:'提交准备待核实，请在原工作台退出后重新扫描，核对原文件并确认。'}
+    const evidence={ownerPid:process.pid,upstreamHead:checkout.upstreamHead,history}
+    confirmed.journal.save(checkout.identity,waiting,paths,{...intent,state:'prepared',...evidence})
+    if(retry) {
       await verifyPreview(confirmed,repo,candidate,paths)
       if(history!==historyStamp(checkout))throw Error(stale)
     }
-    save({...row,warning:'提交结果待核实，请检查本地历史。'})
+    confirmed.journal.save(checkout.identity,waiting,paths,{...intent,...evidence,permit:intent.action})
     if(history&&history!==historyStamp(checkout))throw Error(stale)
+    // 复用逐仓事务的原回执比较，许可与重开后的新确认只能有一方成功。
+    const authorize=()=>{
+      if(confirmed.journal.receipts.get(repo)?.intent?.permit!==intent.action)throw Error(stale)
+      confirmed.verify()
+      if(history&&history!==headLogStamp(checkout))throw Error(stale)
+      save({...row,warning:'提交结果待核实，请检查本地历史。'})
+      if(history&&history!==headLogStamp(checkout))throw Error(stale)
+    }
     try {
-      await commitSelected(candidate,paths,untracked,options.message,confirmed.home,intent.action)
+      await commitSelected(candidate,paths,untracked,options.message,confirmed.home,intent.action,authorize)
       const current=await checkoutVersion(candidate,confirmed.main,confirmed.home)
       await verifyLocalCommit(repo,candidate,confirmed,current)
       row={...row,commit:current.head}
       intent.state='verified'
       intent.commit=current.head
     } catch(error) {
+      if(confirmed.journal.receipts.get(repo)?.intent?.permit)throw error
       const current=await checkoutVersion(candidate,confirmed.main,confirmed.home).catch(()=>undefined)
       if(current?.identity===checkout.identity&&current.head===checkout.head&&current.material===checkout.material&&
         error instanceof Error&&'code' in error&&typeof error.code==='number'&&error.code>0)intent.state='failed'
@@ -535,10 +579,13 @@ async function verifySelection(candidate:Candidate,repo:string,paths:string[],pr
 }
 
 /** 保留无关暂存项。仅撤销这次为新文件创建的 intent-to-add。 */
-async function commitSelected(candidate:Candidate,paths:string[],untracked:string[],message:string,home:string|undefined,action:string) {
-  if(untracked.length)await deliveryGit(candidate,home,['add','-N','--',...untracked])
+async function commitSelected(candidate:Candidate,paths:string[],untracked:string[],message:string,home:string|undefined,action:string,
+  authorize:()=>void) {
+  if(untracked.length)await deliveryGit(candidate,home,['add','-N'],30000,undefined,{paths:untracked,authorize})
   try {
-    await deliveryGit(candidate,home,['commit','--only','-m',message,'--',...paths],30000,action)
+    const commit=['commit','--only','-m',message]
+    if(untracked.length)await deliveryGit(candidate,home,[...commit,'--',...paths],30000,action)
+    else await deliveryGit(candidate,home,commit,30000,action,{paths,authorize})
   } catch(error) {
     if(untracked.length)await deliveryGit(candidate,home,['reset','--',...untracked]).catch(()=>void 0)
     throw error
