@@ -15,7 +15,7 @@ if(process.argv.includes('--scenes')) {
 // 系统 Node 可能没有 SQLite，使用已安装的 Electron 同款运行时，不启动应用或打开用户目录。
 const suites=['local','input','admission','readonly','events','history','accept','delivery','send','task','memory','dispatch','taskSources','memoryInput','memoryStop','memoryRules','cardReceipts','quick','document','taskDesk','taskProof','taskTrial','versions','feedback','revision','review','exportFile','export']
 suites.push('authorization','commandApproval','verification','context','projectIndex','orgWork','organization','lead','leadTasks')
-suites.push('planFlow','deliveryEvidence','projectMemory','personalDesk','schedulingAdvice','agentHistory','quickUx')
+suites.push('planFlow','planCriteria','deliveryEvidence','projectMemory','personalDesk','schedulingAdvice','agentHistory','quickUx')
 suites.push('providerProtocol','providerLifecycle','workspaceStartup','agyStartup','engineCost')
 suites.push('planRules','planWork','planService','planRequest','plan')
 suites.push('queueMeter','queueSource','queueResources','queueRace','queueFailure','queueEdges','queueRecovery')

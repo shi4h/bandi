@@ -12,7 +12,7 @@ const installed=dirname(require.resolve('electron'))
 const electron=join(installed,'dist',readFileSync(join(installed,'path.txt'),'utf8').trim())
 const suites=[
   'providerProtocol','providerLifecycle','workspaceStartup','agyStartup','engineCost',
-  'planFlow','deliveryEvidence','projectMemory','personalDesk','schedulingAdvice','agentHistory','quickUx','commandApproval',
+  'planFlow','planCriteria','deliveryEvidence','projectMemory','personalDesk','schedulingAdvice','agentHistory','quickUx','commandApproval',
   'planRules','briefOrder','briefAccess','briefProjection','leadTasks','memoryRules','feedback',
   'briefService','briefIsolation','briefStage','briefSampleTest','planWork','queueFailure','queueEdges',
   'taskSources','document','review','local','authorization','verification','context','checkoutFiles'

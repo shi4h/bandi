@@ -15,6 +15,7 @@ import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
 import type {AgentRun} from '../desktop/providers/projectAgent'
 import {defaultPolicy,type AgentCommand,type AgentStart} from '../shared/agent'
+import {planCriteria} from '../shared/planCriteria'
 import {parseDiffFiles} from '../src/DiffViewer'
 import {ApprovalForm,summarizeApproval,TaskRow} from '../src/TaskRow'
 
@@ -586,6 +587,52 @@ test('A05 首仓已推、次仓提交失败、末仓推送失败，重开只补�
     assert.equal(child.git('rev-list','--count','HEAD'),'2')
     assert.equal(gitSync(child.origin,['rev-parse','HEAD']),child.git('rev-parse','HEAD'))
   }
+})
+
+test('D01 D05 双仓部分交付重开后重复确认不重放，补推仍指向同一执行回合和方案条件',async t=>{
+  const {dir,projectPath,project,startDraft,send,request,waitIdle,reopen}=setup(t)
+  const first=childRepo(dir,projectPath,'one')
+  const second=childRepo(dir,projectPath,'two')
+  const draft=await startDraft('新增验证码登录功能',{permission:'ask'})
+  const proposal=(await waitIdle()).jobs.find(job=>job.id===draft.target)!
+  assert.equal(proposal.proposal?.status,'pending')
+  const target={project,taskId:proposal.taskId!}
+  const confirm={kind:'proposal' as const,action:'confirm' as const,...target,job:proposal.id,version:proposal.proposal.version}
+  const execution=send(confirm)
+  assert.ok(execution.target,execution.error)
+  await waitIdle()
+  const files=[first,second].map(({repo,local})=>{
+    writeFileSync(join(local,'app.ts'),'updated')
+    return {repo,path:'app.ts'}
+  })
+  const reject=join(second.origin,'hooks/pre-receive')
+  writeFileSync(reject,'#!/bin/sh\nexit 1\n',{mode:0o700})
+  const scan=(await request({kind:'gitInspect',...target})).gitInspect!
+  const commit={kind:'gitCommit' as const,...target,preview:scan.preview,message:'更新登录入口',push:true,files}
+  const rows=(await request(commit)).gitCommit!.results
+  assert.deepEqual(rows.map(row=>[row.repo,row.sourceJob,row.pushed]),[['one',execution.target,true],['two',execution.target,false]])
+  rmSync(reject)
+  await reopen()
+  assert.equal(send(confirm).target,execution.target)
+  assert.ok((await request(commit)).error)
+  const retry=(await request({kind:'gitInspect',...target})).gitInspect!
+  assert.deepEqual(retry.receipts,rows)
+  assert.deepEqual(retry.repos.map(row=>row.repo),['two'])
+  const repo=retry.repos[0]
+  const push={kind:'gitPush' as const,...target,preview:retry.preview,repo:repo.repo,branch:repo.branch,
+    upstream:repo.upstream!,head:repo.pendingPush!.head}
+  const done=(await request(push)).gitCommit!.results[0]
+  assert.equal(done.pushed,true)
+  assert.equal(done.sourceJob,execution.target)
+  assert.ok((await request(push)).error)
+  const view=await waitIdle()
+  const source=view.jobs.find(job=>job.id===done.sourceJob)!
+  assert.equal(source.confirmedPlan?.job,proposal.id)
+  assert.equal(source.confirmedPlan?.version,confirm.version)
+  assert.deepEqual(planCriteria(source.confirmedPlan),[{id:'v1-1',text:'构建通过'}])
+  assert.equal(view.tasks![0].status,'待验收')
+  assert.deepEqual((await request({kind:'gitInspect',...target})).gitInspect?.receipts,[rows[0],done])
+  for(const child of [first,second])assert.equal(gitSync(child.origin,['rev-list','--count','HEAD']),'2')
 })
 
 async function recoveryRepo(t:TestContext) {
