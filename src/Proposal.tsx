@@ -1,19 +1,13 @@
 import {useState} from 'react'
-import {agentRoles,permissions,type AgentCommand,type Job,type ProposalRecord} from '../shared/agent'
+import {agentRoles,permissions,type AgentCommand,type Job} from '../shared/agent'
 import {renderAuthorization} from '../shared/authorization'
 import {planCriteria} from '../shared/planCriteria'
 
-/** 详情与待我确认共用宿主给定的版本和逐项编号。 */
-export function ProposalCriteria({proposal}:{proposal:ProposalRecord}) {
-  return <div><b>验收条件</b>{planCriteria(proposal).map(item=>
-    <p key={item.id}><small>{item.id}　</small>{item.text}</p>)}</div>
-}
-
 /** 展示 job（Job）保存的方案。perform（AgentCommand 异步回调）仅接收宿主编号和版本，
- * revise（无参回调）定位原任务输入框，返回当前方案卡或 null。 */
-export function Proposal({job,perform,revise}:{job:Job;perform:(cmd:AgentCommand)=>Promise<boolean>;revise:()=>void}) {
+ * revise（无参回调）在看板打开原任务，在会话定位输入框。返回当前方案卡或 null。 */
+export function Proposal({job,perform,revise,onBoard=false}:{job:Job;perform:(cmd:AgentCommand)=>Promise<boolean>;revise:()=>void;onBoard?:boolean}) {
   const [busy,setBusy]=useState(false)
-  const {proposal,taskId}=job
+  const {proposal,taskId,flow}=job
   if(!proposal||!taskId)return null
   const {version,status,body,delivery}=proposal
   const authorization=job.authorization&&renderAuthorization(job.authorization)
@@ -48,20 +42,32 @@ export function Proposal({job,perform,revise}:{job:Job;perform:(cmd:AgentCommand
       {pending&&job.error&&<p role="alert" className="warm">{job.error}</p>}
       {pending&&<div className="row">
         <button className="btn primary" disabled={busy||!actions} onClick={()=>decide('confirm')}>确认交付</button>
+        {onBoard&&<button className="link" disabled={busy} onClick={revise}>查看详情 / 修订</button>}
         <button className="link" disabled={busy} onClick={()=>decide('cancel')}>取消交付</button>
       </div>}
     </section>
   }
   if(!body)return null
   const title='需求方案 v'+version
-  const base=job.flow?.at(-1)?.base
+  const base=flow?.at(-1)?.base
   const fields=<>
+    <p><b>需求原文　</b>{job.question}</p>
     <p><b>目标　</b>{body.goal}</p>
     <p><b>主要流程　</b>{body.logic}</p>
     <p><b>范围　</b>{body.scope}</p>
-    <ProposalCriteria proposal={proposal}/>
-    {job.flow&&<p><b>分工　</b>{job.flow.map(step=>step.label+(step.folder?'（'+step.folder+'）':'')).join(' · ')}</p>}
-    {base&&<p><b>并行工作树　</b>{base.branch} · <code>{base.head}</code>。各模块仅在各自工作树的指定目录开发，另建一棵联测树。建树和整合分别申请许可。</p>}
+    <div><b>验收条件</b>{planCriteria(proposal).map(item=>
+      <p key={item.id}><small>{item.id}　</small>{item.text}</p>)}</div>
+    <p><b>{proposal.worktree?'源目录':'执行目录'}　</b>{job.cwd}</p>
+    {base?<p><b>并行工作树基点　</b>{base.branch} · <code>{base.head}</code>。各模块仅在各自工作树的指定目录开发，另建一棵联测树。建树和整合分别申请许可。</p>
+      :proposal.worktree&&<p><b>独立工作树基点　</b>从创建时的 HEAD 新建独立工作树。</p>}
+    {flow&&<div><b>分工</b>{flow.map(step=><p key={step.id}>
+      {step.label}{step.folder&&'（'+step.folder+'）'} · {agentRoles[step.role]} · {step.after.length
+        ?'依赖 '+step.after.map(n=>flow[n-1]?.label??'步骤 '+n).join('、'):'无前置依赖'}
+      {step.initial&&<small>　基线指纹 <code>{step.initial}</code></small>}
+    </p>)}</div>}
+    <p><b>执行权限　</b>{agentRoles[proposal.role]} · {permissions[proposal.permission]}
+      {base&&'。模块开发和联测按需确认，联测禁止修改文件。'}</p>
+    <p><b>本轮交付授权　</b>{job.deliveryUnclear?'交付结果待核实，暂停自动交付':authorization||'不会自动提交、推送、发布或删除'}</p>
   </>
   if(!pending&&status!=='drafting')return <details className="detailCard assignment" aria-label={title}>
     <summary>{title} · {label}</summary>{fields}
@@ -69,14 +75,10 @@ export function Proposal({job,perform,revise}:{job:Job;perform:(cmd:AgentCommand
   return <section className="detailCard assignment" aria-label={title}>
     <div className="spread"><b>{title}</b><span>{label}</span></div>
     {fields}
-    {pending&&<>
-      <small>{agentRoles[proposal.role]} · {permissions[proposal.permission]} · {proposal.worktree?'新建独立工作树':job.cwd}</small>
-      <small>{authorization?'本轮授权交付 · '+authorization:'不会自动提交、推送、发布或删除'}</small>
-      <div className="row">
-        <button className="btn primary" disabled={busy} onClick={()=>decide('confirm')}>确认执行</button>
-        <button className="link" disabled={busy} onClick={revise}>修订方案</button>
-        <button className="link" disabled={busy} onClick={()=>decide('cancel')}>取消方案</button>
-      </div>
-    </>}
+    {pending&&<div className="row">
+      <button className="btn primary" disabled={busy} onClick={()=>decide('confirm')}>确认执行</button>
+      <button className="link" disabled={busy} onClick={revise}>{onBoard?'查看详情 / 修订':'修订方案'}</button>
+      <button className="link" disabled={busy} onClick={()=>decide('cancel')}>取消方案</button>
+    </div>}
   </section>
 }
