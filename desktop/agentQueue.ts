@@ -4,7 +4,8 @@ import {atomic,fingerprint} from './queueRecords'
 import {pendingOutcome,retryableStates,type AgentStart,type CallTrace,type Job,type TurnChoice,type agentRoles} from '../shared/agent'
 export {retryableStates} from '../shared/agent'
 
-export type RunSpec={verification?:Job['verification'];cmd:AgentStart;task:string;choice?:TurnChoice;role:keyof typeof agentRoles;identity:string;settings?:string;policySnapshot?:Job['policySnapshot']}
+export type RunSpec={verification?:Job['verification'];cmd:AgentStart;task:string;choice?:TurnChoice;role:keyof typeof agentRoles;
+  identity:string;settings?:string;policySnapshot?:Job['policySnapshot'];proposalFingerprint?:string}
 export type QueueEntry={job:Job;spec:RunSpec}
 
 /** 内置客户端在 dispose 等到原进程 close 后仍会保留的失联原因。 */

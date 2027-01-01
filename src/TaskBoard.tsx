@@ -5,6 +5,7 @@ import {cliEngines,type ToolSettings} from '../shared/local'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {boardTasks,projectTone,taskElapsed,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
 import {deliveryStopped} from './TaskReport'
+import {ProposalCriteria} from './Proposal'
 import {summarizeApproval} from './TaskRow'
 import {RoleAvatar} from './RoleAvatar'
 import type {ThemeMode} from './themeMode'
@@ -205,6 +206,7 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
       <p className="pendingDetail">{delivery
         ?`分支 ${delivery.branch??'当前分支'} · ${deliveryActions||'授权已撤销'} · ${proposal.body?.scope??job.name}`
         :`目标：${proposal.body?.goal??''}${proposal.body?.scope?' · 范围：'+proposal.body.scope:''}`}</p>
+      {!delivery&&<div className="pendingDetail"><ProposalCriteria proposal={proposal}/></div>}
       <div className="row pendingActions">
         <button className="btn primary" disabled={busy||(!!delivery&&!deliveryActions)}
           onClick={()=>void run({kind:'proposal',action:'confirm',project:job.project,taskId:job.taskId!,job:job.id,version:proposal.version})}>

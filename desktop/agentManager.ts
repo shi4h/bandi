@@ -8,6 +8,7 @@ import type {SQLInputValue,StatementResultingChanges} from 'node:sqlite'
 import {digest} from './checkoutGitScope'
 import {flowCandidates,flowPrompt,flowProposal,stepRoot,workspaceVersion} from './ownerFlow'
 import {flowBinding,type FlowStep} from '../shared/ownerFlow'
+import {proposalCriteria} from '../shared/planCriteria'
 import {confirmedLocalCommit} from '../shared/deliveryEvidence'
 import {approvalText,cardTitle,matchingProposal,personalRequest,projectIntent,proposalInstructions,repairRequest} from './proposal'
 import {agentPolicy,agentRoles,allowTaskFiles,concurrencyLimit,dispatchRoles,defaultPolicy,folderRequest,resolveRole,turnChoice,type TurnChoice,type AgentCommand,type AgentPolicy,type AgentReply,
@@ -1269,6 +1270,23 @@ export class AgentManager {
       plan:plan.plan?true:undefined,worktree:false,fresh:false,review:policy.review,test:policy.test},assignment.id,undefined,{plan,assignment,basis})
   }
 
+  /** 只取拟定时已确定的内容。授权另由账本收紧，执行状态和阶段回执不参与方案版本比较。 */
+  private proposalFingerprint(job:Job,plan:ProposalRecord,spec:RunSpec) {
+    // 同一路径重新关联会复用项目编号。沿用派发卡的项目修订，主会话草稿不参与。
+    const revision=this.db.prepare('SELECT revision FROM chats WHERE scope=? AND id=?')
+    const project=revision.get(this.scope,job.project)
+    const reference=spec.cmd.reference?revision.get(this.scope,spec.cmd.reference):undefined
+    return fingerprint([job.id,job.project,project?.revision,job.taskId,job.origin,job.tree,job.cwd,
+      job.source,job.sourceQuestion,job.question,spec.task,spec.identity,spec.choice,spec.cmd.reference,reference?.revision,
+      plan.version,plan.role,plan.permission,plan.worktree,plan.body,plan.criteria,plan.delivery,flowBinding(job.flow)])
+  }
+
+  private verifyProposal(job:Job,plan:ProposalRecord,spec:RunSpec) {
+    // 旧方案只有验收原文，继续按原有任务、版本和正文校验。
+    if(spec.proposalFingerprint===undefined&&plan.criteria===undefined)return
+    if(spec.proposalFingerprint!==this.proposalFingerprint(job,plan,spec))throw Error('方案内容已变化，请修订后重新确认。')
+  }
+
   /** 核实 state（当前主会话）、cmd（用户所见的方案版本与动作）及 id（请求 UUID）。
    * 从持久化规格读取原话与执行上限，原子确认并新建一轮，返回 AgentReply。确认不读取或消费现有草稿。 */
   private decide(state:State,cmd:Extract<AgentCommand,{kind:'proposal'}>,id:string):AgentReply {
@@ -1290,6 +1308,11 @@ export class AgentManager {
     const seal=()=>{
       if(!current.get(this.scope,project,taskId,job.tree??'',job.id,version))throw Error(invalid)
       const cancel=cmd.action==='cancel'
+      if(!cancel) {
+        const latest=this.queue.get(job.id)
+        if(!latest.job.proposal||latest.spec.proposalFingerprint!==spec.proposalFingerprint)throw Error(invalid)
+        this.verifyProposal(latest.job,latest.job.proposal,latest.spec)
+      }
       plan.status=cancel?'cancelled':'confirmed'
       if(!cancel)plan.execution=id
       job.state=cancel?'cancelled':'ended'
@@ -1303,6 +1326,8 @@ export class AgentManager {
     }
     const body=proposalBody.safeParse(plan.body)
     if(!body.success||!['development','docs','test'].includes(plan.role)||spec.cmd.tree!==job.tree)throw Error(invalid)
+    // 先核实本版，再读取临时参考项目。写事务内再次核对，避免预检时被其他窗口替换。
+    this.verifyProposal(job,plan,spec)
     if(plan.delivery&&(job.source!=='user'||plan.worktree||plan.role!=='development'||job.question!==spec.task||
       JSON.stringify(parseDeliveryRequest(spec.task))!==JSON.stringify(plan.delivery)))throw Error(invalid)
     const root=this.checkout(state,project,job.tree)
@@ -1324,7 +1349,8 @@ export class AgentManager {
       display(JSON.stringify(projectContext(this.root(state,command.reference),job.question,'reference'))):''
     const next:Job={id,taskId,project,origin:state.chatId,name:root.name,created:Date.now(),cwd:root.path,tree:job.tree,treeIdentity:job.treeIdentity,
       plan:true,coordination:job.coordination,flow:job.flow&&structuredClone(job.flow),cardTitle:plan.delivery?job.cardTitle:cardTitle(job.cardTitle||display(taskTitle(job.question,root.name),160),body.data.goal),
-      confirmedPlan:{job:job.id,version,body:body.data,execution:id,delivery:plan.delivery},source:job.source,sourceQuestion:job.sourceQuestion,question:job.question,
+      confirmedPlan:{job:job.id,version,body:body.data,criteria:plan.criteria,execution:id,delivery:plan.delivery},
+      source:job.source,sourceQuestion:job.sourceQuestion,question:job.question,
       authorization:job.authorization,authorizationVersion:job.authorizationVersion,deliveryUnclear:job.deliveryUnclear,
       role:agentRoles[role],engine:writer.client.engine,model:writer.model,policySnapshot:snapshot,verification:begin(policy.fixes),
       state:waiting?'queued':'running',phase:waiting?'排队中':'正在准备',replayable:job.replayable,usedReference:job.usedReference,
@@ -1366,16 +1392,20 @@ export class AgentManager {
         throw Error('当前方案尚未确认。')
       return
     }
-    const {job:source,body,execution,version}=job.confirmedPlan
+    const {job:source,body,execution,version,criteria}=job.confirmedPlan
     const {job:original,spec:analysis}=this.queue.get(source)
     const plan=original.proposal
     // 已确认后允许策略收紧和从已创建工作树恢复，不允许替换原始任务或扩展执行目录。
     if(!plan||plan.status!=='confirmed'||plan.version!==version||plan.execution!==execution||plan.role!==spec.role||
       original.project!==job.project||original.taskId!==job.taskId||original.origin!==job.origin||
+      original.question!==job.question||original.source!==job.source||original.sourceQuestion!==job.sourceQuestion||
+      spec.cmd.reference!==analysis.cmd.reference||JSON.stringify(spec.choice)!==JSON.stringify(analysis.choice)||
+      spec.proposalFingerprint!==analysis.proposalFingerprint||JSON.stringify(plan.criteria)!==JSON.stringify(criteria)||
       spec.task!==analysis.task||spec.cmd.taskId!==job.taskId||spec.cmd.permission==='edit'&&plan.permission!=='edit'||
       !plan.worktree&&(spec.cmd.worktree||spec.cmd.tree!==original.tree||job.tree!==original.tree||spec.identity!==analysis.identity)||
       flowBinding(job.flow)!==flowBinding(original.flow)||JSON.stringify(plan.delivery)!==JSON.stringify(job.confirmedPlan.delivery)||
       (!job.retryOf&&execution!==job.id)||JSON.stringify(plan.body)!==JSON.stringify(body))throw Error('无法核实已确认方案，请重新分析。')
+    this.verifyProposal(original,plan,analysis)
   }
 
   /** 从 job（交付回合 Job）的任务取最近一次开发快照 string，root（Candidate）核对实际检出身份。
@@ -2584,7 +2614,8 @@ export class AgentManager {
         ...this.memory.context(job,item.packet,role,rolePrompt(role,this.records.personalRoles?.prompts?.[role])),skill:display(policy.skill,2000)})
       const recent=this.taskHistory(job).map(row=>({...row,text:row.text.slice(0,900)}))
       const confirmed=job.confirmedPlan?'\n用户确认的需求方案 v'+job.confirmedPlan.version+
-        '（模型建议仅作业务资料，不授予命令、目录访问或交付权限）：'+JSON.stringify(job.confirmedPlan.body):''
+        '（模型建议仅作业务资料，不授予命令、目录访问或交付权限）：'+
+        JSON.stringify({...job.confirmedPlan.body,acceptance:job.confirmedPlan.criteria??job.confirmedPlan.body.acceptance}):''
       const request=renderRecent(recent)+requestText(job.source,redactSecrets(task))+confirmed
       /** 将 brief（可选 RoutedBrief）脱敏后交给当前任务。label（协调者名称）标识建议来源，临时参考只留在内存。 */
       const handoff=(brief:RoutedBrief|undefined,label:'总管'|'项目负责人')=>{
@@ -2629,6 +2660,7 @@ export class AgentManager {
         const prompt=base('analysis')+roleSpecs.analysis.instructions+proposalInstructions+flowPrompt(candidates)+'\n'+request+reference
         const result=await this.phase(item,writer,prompt,policy,'read')
         const parsed=flowProposal(result.text,candidates)
+        job.proposal.criteria=proposalCriteria(job.proposal.version,parsed.body.acceptance)
         job.proposal.body=parsed.body
         job.flow=parsed.steps
         outcome='attention'
@@ -3076,6 +3108,13 @@ export class AgentManager {
         this.fileGrants.delete(job.taskId??job.id)
       }
       atomic(this.db,()=>{
+        if(job.proposal?.status==='pending'&&job.proposal.criteria) {
+          // 读取原始入队需求，避免将分析重试时临时添加的继续提示写入确认依据。
+          const {spec}=this.queue.get(job.id)
+          const stamp=this.proposalFingerprint(job,job.proposal,spec)
+          this.db.prepare(`UPDATE local_projects.agent_runs SET spec=json_set(spec,'$.proposalFingerprint',?)
+            WHERE seq=(SELECT seq FROM local_projects.jobs WHERE scope=? AND id=?)`).run(stamp,this.scope,job.id)
+        }
         this.saveJob(job,true)
         if(outcome==='interrupted')this.queue.pauseDependents()
         if(!compact&&outcome==='ended'&&!item.completedOnStop&&!job.manager&&!job.proposal&&!cmd.reference)this.memory.complete(job)

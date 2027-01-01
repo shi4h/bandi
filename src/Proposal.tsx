@@ -1,6 +1,13 @@
 import {useState} from 'react'
-import {agentRoles,permissions,type AgentCommand,type Job} from '../shared/agent'
+import {agentRoles,permissions,type AgentCommand,type Job,type ProposalRecord} from '../shared/agent'
 import {renderAuthorization} from '../shared/authorization'
+import {planCriteria} from '../shared/planCriteria'
+
+/** 详情与待我确认共用宿主给定的版本和逐项编号。 */
+export function ProposalCriteria({proposal}:{proposal:ProposalRecord}) {
+  return <div><b>验收条件</b>{planCriteria(proposal).map(item=>
+    <p key={item.id}><small>{item.id}　</small>{item.text}</p>)}</div>
+}
 
 /** 展示 job（Job）保存的方案。perform（AgentCommand 异步回调）仅接收宿主编号和版本，
  * revise（无参回调）定位原任务输入框，返回当前方案卡或 null。 */
@@ -51,7 +58,7 @@ export function Proposal({job,perform,revise}:{job:Job;perform:(cmd:AgentCommand
     <p><b>目标　</b>{body.goal}</p>
     <p><b>主要流程　</b>{body.logic}</p>
     <p><b>范围　</b>{body.scope}</p>
-    <p><b>验收方法　</b>{body.acceptance}</p>
+    <ProposalCriteria proposal={proposal}/>
     {job.flow&&<p><b>分工　</b>{job.flow.map(step=>step.label+(step.folder?'（'+step.folder+'）':'')).join(' · ')}</p>}
   </>
   if(!pending&&status!=='drafting')return <details className="detailCard assignment" aria-label={title}>
