@@ -110,6 +110,39 @@ test('V1 · 待我确认打开方案，确认限当前项目、任务、回合�
   assert.deepEqual(await lastCommand(),{kind:'proposal',action:'confirm',project:'proj',taskId:'task0',job:'job0',version:2})
 })
 
+for(const entry of ['主会话','待我确认'])test('D01 · 批准前可核对原版分工、依赖、权限和工作树基点 · '+entry,async()=>{
+  await open('treeProposal')
+  if(entry==='待我确认')await button('待我确认').click()
+  await page.setViewportSize({width:900,height:800})
+  const card=page.locator(entry==='待我确认'?'.pendingCard':'.agentJob .assignment').first()
+  const text=await card.innerText()
+  for(const value of ['需求方案 v4','修改前端和后端登录，完成后提交','仅登录页面和验证接口','v4-1','过期码提示重试',
+    '主力开发','自主 · 工作区可写','模块开发和联测按需确认',
+    '提交(commit)','/demo/server','feature/login','1234567890abcdef1234567890abcdef12345678','建树和整合分别申请许可'])
+    assert.ok(text.includes(value),value+' 缺失，实际显示 '+text)
+  assert.match(text,/前端.*web.*依赖.*后端/)
+  assert.match(text,/后端.*api/)
+  assert.match(text,/联测.*测试验证.*依赖.*前端、后端/)
+  assert.doesNotMatch(text,/推送\(push\)|local-only/)
+  assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth))
+  await card.getByRole('button',{name:'确认执行',exact:true}).click()
+  assert.deepEqual(await lastCommand(),{kind:'proposal',action:'confirm',project:'proj',taskId:'task0',job:'job0',version:4})
+})
+
+test('D01 · 普通独立工作树显示创建时基点，看板修订回原版',async()=>{
+  await open('singleTreeProposal')
+  await button('待我确认').click()
+  const card=page.getByLabel('需求方案 v2')
+  const text=await card.innerText()
+  assert.match(text,/创建时的 HEAD/)
+  assert.match(text,/开发 · 按需确认/)
+  assert.match(text,/不会自动提交、推送、发布或删除/)
+  assert.doesNotMatch(text,/并行工作树|联测树/)
+  await button('查看详情 / 修订').click()
+  await button('取消方案').click()
+  assert.deepEqual(await lastCommand(),{kind:'proposal',action:'cancel',project:'proj',taskId:'task0',job:'job0',version:2})
+})
+
 test('V1 · 方案修订保留草稿并绑定原任务，取消按原版本',async()=>{
   await open('proposal')
   await page.getByLabel('草稿').fill('验证码要能重发')
@@ -1239,8 +1272,9 @@ test('已完成卡显示耗时，提交代码弹出 0 Token 勾选文件本地�
   assert.equal(command.deliveryFor,'job0')
 })
 
-test('纯交付只展示简洁交付确认，核对后发送版本和编号',async()=>{
+for(const entry of ['主会话','待我确认'])test('纯交付只展示简洁交付确认，核对后发送版本和编号 · '+entry,async()=>{
   await open('deliver')
+  if(entry==='待我确认')await button('待我确认').click()
   const card=page.getByLabel('交付确认 v3')
   assert.match(await card.innerText(),/提交并推送/)
   assert.match(await card.innerText(),/dev-20261228/)

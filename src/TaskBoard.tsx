@@ -5,7 +5,7 @@ import {cliEngines,type ToolSettings} from '../shared/local'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {boardTasks,projectTone,taskElapsed,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
 import {deliveryStopped} from './TaskReport'
-import {ProposalCriteria} from './Proposal'
+import {Proposal} from './Proposal'
 import {summarizeApproval} from './TaskRow'
 import {RoleAvatar} from './RoleAvatar'
 import type {ThemeMode} from './themeMode'
@@ -160,9 +160,6 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
     try {await perform(command)}finally {setBusy(false)}
   }
   const proposal=job?.proposal?.status==='pending'&&job.state==='attention'?job.proposal:undefined
-  const delivery=proposal?.delivery
-  const deliveryActions=delivery?[delivery.commit&&job?.authorization?.commit&&'提交',delivery.push&&job?.authorization?.push&&'推送']
-    .filter(Boolean).join('并'):''
   const stopped=!!job&&deliveryStopped(job)&&!!job.replayable&&job.deliveryIssue?.kind!=='revoked'&&!job.deliveryUnclear&&
     !!(job.confirmedPlan?.delivery?.commit&&job.authorization?.commit||job.confirmedPlan?.delivery?.push&&job.authorization?.push)
   const canFinish=!request&&entry.task.status==='待验收'&&!entry.task.closed&&!entry.task.active&&!entry.task.pending&&!entry.task.consultation
@@ -202,21 +199,7 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
         </form>}
       </div>
     })()}
-    {perform&&!request&&proposal&&job?.taskId&&<div className="pendingBody">
-      <p className="pendingDetail">{delivery
-        ?`分支 ${delivery.branch??'当前分支'} · ${deliveryActions||'授权已撤销'} · ${proposal.body?.scope??job.name}`
-        :`目标：${proposal.body?.goal??''}${proposal.body?.scope?' · 范围：'+proposal.body.scope:''}`}</p>
-      {!delivery&&<div className="pendingDetail"><ProposalCriteria proposal={proposal}/></div>}
-      <div className="row pendingActions">
-        <button className="btn primary" disabled={busy||(!!delivery&&!deliveryActions)}
-          onClick={()=>void run({kind:'proposal',action:'confirm',project:job.project,taskId:job.taskId!,job:job.id,version:proposal.version})}>
-          {delivery?'确认交付':'确认执行'}</button>
-        <button className="btn" disabled={busy} onClick={()=>open(entry.task)}>查看详情 / 修订</button>
-        <button className="link" disabled={busy}
-          onClick={()=>void run({kind:'proposal',action:'cancel',project:job.project,taskId:job.taskId!,job:job.id,version:proposal.version})}>
-          {delivery?'取消交付':'取消方案'}</button>
-      </div>
-    </div>}
+    {perform&&!request&&proposal&&job?.taskId&&<Proposal job={job} perform={perform} revise={()=>open(entry.task)} onBoard/>}
     {perform&&!request&&!proposal&&stopped&&job&&<div className="pendingBody">
       {job.deliveryIssue?.reason&&<p className="pendingDetail">{job.deliveryIssue.reason}</p>}
       <div className="row pendingActions">

@@ -73,6 +73,8 @@
 .boardList .boardCard[data-working=true] .boardOwner{min-height:34px}
 .pendingCard{background:var(--bg-card);border:1px solid var(--line-strong);border-radius:12px;margin-bottom:10px;box-shadow:var(--shadow-card);overflow:hidden}
 .pendingCard .queueLine{border-top:none;padding:12px 14px}
+.pendingCard>.assignment{margin:0;border:0;border-top:1px solid var(--line);border-radius:0;overflow-wrap:anywhere}
+.pendingCard>.assignment>.row{flex-wrap:wrap;gap:12px;margin-top:12px}
 .pendingBody{padding:0 14px 12px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg-card) 92%,var(--bg-card-subtle))}
 .pendingDetail{margin:9px 0 8px;font-size:12.5px;line-height:1.6;color:var(--ink-secondary);white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto}
 .pendingActions{gap:8px;flex-wrap:wrap;padding-top:8px}

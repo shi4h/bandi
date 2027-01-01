@@ -84,6 +84,7 @@ if(scene==='closedDelivery'||scene==='audited'||scene==='acceptedDelivery') {
 }
 if(scene==='deliver') {
   const body={goal:'登录交付',scope:'仅限登录入口',acceptance:'核对提交号',logic:'核对已完成代码'}
+  Object.assign(tasks[0],{proposal:true,status:'待确认',latest:first.id,phase:'待确认交付'})
   Object.assign(first,{state:'attention',phase:'待确认交付',role:'主力开发',question:'代码提交推送到dev-20261228分支',
     cwd:'/demo/server',authorization:{commit:true,push:true},proposal:{body,status:'pending',version:3,role:'development',
       permission:'ask',worktree:false,delivery:{commit:true,push:true,branch:'dev-20261228'}}})
@@ -112,12 +113,25 @@ if(scene==='verifying') {
   Object.assign(tasks[0],{active:first.id,role:first.role,engine:first.engine})
   Object.assign(first,{state:'running',phase:'测试验证 · Gemini / test-1'})
 }
-if(scene==='proposal'||scene==='result') {
+if(scene==='treeProposal') {
+  const body={goal:'验证码登录',logic:'前端输入，后端核对',scope:'仅登录页面和验证接口',acceptance:'过期码提示重试'}
+  const base={branch:'feature/login',head:'1234567890abcdef1234567890abcdef12345678',identity:'local-only'}
+  const flow=[
+    {number:1,id:'front',label:'前端',folder:'web',role:'development',after:[2]},
+    {number:2,id:'back',label:'后端',folder:'api',role:'development',after:[]},
+    {number:3,id:'join',label:'联测',role:'test',after:[1,2],base}
+  ]
+  Object.assign(tasks[0],{proposal:true,status:'待确认',latest:first.id,phase:'待确认方案'})
+  Object.assign(first,{state:'attention',phase:'待确认方案',role:'需求分析',cwd:'/demo/server',flow,
+    authorization:{commit:true,push:false},question:'修改前端和后端登录，完成后提交',
+    proposal:{body,status:'pending',version:4,role:'development',permission:'edit',worktree:true}})
+}
+if(scene==='proposal'||scene==='singleTreeProposal'||scene==='result') {
   const body={goal:'登录支持验证码',logic:'校验手机号',scope:'登录页',acceptance:'使用已过期验证码登录'}
-  if(scene==='proposal') {
+  if(scene!=='result') {
     Object.assign(tasks[0],{proposal:true,status:'待确认',latest:first.id,phase:'待确认方案'})
     Object.assign(first,{state:'attention',phase:'待确认方案',role:'需求分析',cwd:'/demo/server',
-      proposal:{body,status:'pending',version:2,role:'development',permission:'ask',worktree:false}})
+      proposal:{body,status:'pending',version:2,role:'development',permission:'ask',worktree:scene==='singleTreeProposal'}})
   }else {
     const text='登录页已增加过期校验。'
     const output=text+'[PASS] 测试结果'
