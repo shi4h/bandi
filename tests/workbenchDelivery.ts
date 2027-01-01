@@ -15,6 +15,7 @@ import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
 import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
+import {fingerprint} from '../desktop/queueRecords'
 import {projectTurn,type AgentRun} from '../desktop/providers/projectAgent'
 import {peer} from './providerPeer'
 import type {EditionView,EditionDecision} from '../shared/workbenchDelivery'
@@ -24,9 +25,9 @@ const plan={goal:'修订导出模板',logic:'输出列保持固定顺序',scope:
 
 /** 沿用 planFlow 和 quickUx 的主会话、临时库与重开边界。只有客户端用合成回执。 */
 function fixture(t:TestContext,options:{
-  scope?:string;added?:string[];fixColumn?:boolean;
+  scope?:string;added?:string[];fixColumn?:boolean;fixExport?:boolean;
   otherFile?:boolean;incremental?:boolean;native?:'paired'|'changed'|'progress'|'only'|'conflict';reuse?:boolean;alias?:boolean;badTest?:boolean;
-  changeScript?:boolean;omit?:number;noDiff?:boolean;noCommand?:boolean;review?:string;duringReview?:()=>void
+  changeScript?:boolean;omit?:number;omitReview?:number;noDiff?:boolean;noCommand?:boolean;review?:string;duringReview?:()=>void
 }={}) {
   const dir=mkdtempSync(join(tmpdir(),'d34-'))
   const root=join(dir,'demo')
@@ -50,17 +51,26 @@ function fixture(t:TestContext,options:{
     calls.push(run)
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({...plan,scope:options.scope??plan.scope}))
     const replies=[...run.prompt.matchAll(/意见 #(\d+)：/g)].map(match=>Number(match[1]))
-      .filter(number=>number!==options.omit).map(number=>'#'+number+' 已核对第 '+number+' 项电话位置')
+      .filter(number=>number!==options.omit&&(!run.prompt.includes('你仅负责审核')||number!==options.omitReview))
+      .map(number=>'#'+number+' 已核对第 '+number+' 项电话位置')
     const answer=(body:string)=>run.text([body,...new Set(replies)].join('\n'))
     if(run.prompt.includes('本轮职责：主力开发')) {
+      let modified=''
+      if(options.fixExport) {
+        write('version 2')
+        modified=git('diff','--full-index','HEAD','--','export.ts')
+      }
       if(options.fixColumn) {
         const path='columns.ts'
         const before=git('hash-object',path).trim()
         writeFileSync(join(root,path),'export const phone = 4\n')
         const after=git('hash-object',path).trim()
-        run.diff(['diff --git a/columns.ts b/columns.ts','index '+before+'..'+after+' 100644',
-          '--- a/columns.ts','+++ b/columns.ts','@@ -1 +1 @@','-export const phone = 3','+export const phone = 4',''].join('\n'))
-        return answer('已修改新增文件的列定义')
+        modified=['diff --git a/columns.ts b/columns.ts','index '+before+'..'+after+' 100644',
+          '--- a/columns.ts','+++ b/columns.ts','@@ -1 +1 @@','-export const phone = 3','+export const phone = 4',''].join('\n')
+        if(!options.added?.length) {
+          run.diff(modified)
+          return answer('已修改新增文件的列定义')
+        }
       }
       if(options.added) {
         const patches=options.added.map(path=>{
@@ -69,7 +79,7 @@ function fixture(t:TestContext,options:{
           return ['diff --git a/'+path+' b/'+path,'new file mode 100644','index '+'0'.repeat(40)+'..'+blob,
             '--- /dev/null','+++ b/'+path,'@@ -0,0 +1 @@','+export const phone = 3',''].join('\n')
         })
-        run.diff(patches.join(''))
+        run.diff(modified+patches.join(''))
         return answer('已补齐缺少的列定义')
       }
       if(options.otherFile) {
@@ -903,6 +913,7 @@ test('D04 补件后再退回修正新增文件，按原 HEAD 核对遗漏且保�
   const second=await h.read()
   assert.equal(second.editions[1].stage,'ready')
   assert.ok((await h.act(second,{op:'return',reasons:['修正新增列的编号']})).accepted)
+  options.added=undefined
   options.fixColumn=true
   await h.develop(first.taskId)
   const view=await h.read()
@@ -911,4 +922,148 @@ test('D04 补件后再退回修正新增文件，按原 HEAD 核对遗漏且保�
   assert.equal(third.files.find(file=>file.path==='columns.ts')?.headBefore,'')
   assert.ok(third.issues.every(issue=>!issue.resolution))
   assert.ok((await h.act(view,{op:'submit'})).error)
+})
+
+test('D04 普通返修漏答时保留原件，显式独审必须一次答全才可核销签收',async t=>{
+  const options={omitReview:2}
+  const h=fixture(t,options)
+  await h.independent()
+  const first=await h.develop()
+  assert.ok((await h.act(await h.read(),{op:'return',reasons:['调整列顺序','核对空行']})).accepted)
+  const next=await h.develop(first.taskId)
+  assert.equal(next.verification?.checks.review,'pass')
+  const calls=h.calls.length
+  await h.reopen()
+  let view=await h.read()
+  const original=view.editions[1]
+  assert.ok(original.issues.every(issue=>issue.reply&&issue.test))
+  assert.deepEqual(original.issues.map(issue=>!!issue.review),[true,false])
+  for(const omit of [1,0]) {
+    const edition=view.editions[1]
+    assert.equal(edition.stage,'blocked')
+    assert.ok(view.canReview,view.reviewBlock)
+    assert.ok((await h.act(view,{op:'submit'})).error)
+    assert.ok((await h.act(view,{op:'resolve',issue:edition.issues[0].id,criterion:edition.criteria[0].id,note:'核对列序'})).error)
+    options.omitReview=omit
+    const ticket=view
+    assert.ok((await h.act(ticket,{op:'review'})).accepted)
+    await h.idle()
+    assert.ok((await h.act(ticket,{op:'review'})).error)
+    const review=h.calls.at(-1)!
+    assert.equal(review.permission,'read')
+    assert.match(review.prompt,/意见 #1：/)
+    assert.match(review.prompt,/意见 #2：/)
+    view=await h.read()
+    assert.deepEqual(view.editions[1].issues.map(issue=>!!issue.review),[!omit,true])
+  }
+  assert.equal(h.calls.length,calls+2)
+  const revised=view.editions[1]
+  assert.equal(revised.id,original.id)
+  assert.equal(revised.stage,'ready',revised.reason)
+  assert.deepEqual(revised.files,original.files)
+  assert.deepEqual(revised.execution,original.execution)
+  assert.deepEqual(revised.test,original.test)
+  for(const issue of revised.issues) {
+    assert.ok((await h.act(view,{op:'submit'})).error)
+    view=(await h.act(view,{op:'resolve',issue:issue.id,criterion:revised.criteria[0].id,note:'已核实本项'})).edition!
+  }
+  const pending=(await h.act(view,{op:'submit'})).edition!
+  assert.ok((await h.act(pending,{op:'accept'})).accepted)
+})
+
+for(const mode of ['逐版补齐','补件漏答','夹带文件','改 A 时夹带文件','改 B 时夹带文件','上版污染','丢失中间回执','补件后再改 B'])test('D04 连续退回先补 B 再补 C · '+mode,async t=>{
+  const options={scope:columnScope+'、rows.ts、other.ts',added:undefined as string[]|undefined,omitReview:0,fixColumn:false,fixExport:false}
+  const h=fixture(t,options)
+  await h.independent()
+  const first=await h.develop()
+  assert.ok((await h.act(await h.read(),{op:'return',reasons:[missingColumn]})).accepted)
+  options.added=['columns.ts']
+  await h.develop(first.taskId)
+  const second=await h.read()
+  const middle=second.editions[1]
+  assert.equal(middle.stage,'ready',middle.reason)
+  const resolved=await h.act(second,{op:'resolve',issue:middle.issues[0].id,criterion:middle.criteria[0].id,
+    files:['columns.ts'],note:'列定义已补齐'})
+  const returned=await h.act(resolved.edition!,{op:'return',reasons:['新增 rows.ts']})
+  assert.ok(returned.edition,returned.error)
+  await h.reopen()
+  if(mode==='上版污染')writeFileSync(join(h.root,'columns.ts'),'其他任务的修改')
+  if(mode==='丢失中间回执')h.loseTrace(middle.job,middle.execution!.trace)
+  if(mode==='补件漏答')options.omitReview=2
+  options.fixColumn=mode==='改 B 时夹带文件'
+  options.fixExport=mode==='改 A 时夹带文件'
+  options.added=mode.includes('夹带文件')?['rows.ts','other.ts']:['rows.ts']
+  await h.develop(first.taskId)
+  await h.reopen()
+  let view=await h.read()
+  if(mode==='补件漏答') {
+    assert.equal(view.editions[2].stage,'blocked')
+    assert.ok(view.canReview,view.reviewBlock)
+    options.omitReview=0
+    assert.ok((await h.act(view,{op:'review'})).accepted)
+    await h.idle()
+    assert.doesNotMatch(h.calls.at(-1)!.prompt,/意见 #1：/)
+    assert.match(h.calls.at(-1)!.prompt,/意见 #2：/)
+    view=await h.read()
+  }
+  const third=view.editions[2]
+  assert.deepEqual(view.editions.slice(0,2),returned.edition.editions)
+  assert.ok((await h.act(view,{op:'submit'})).error)
+  if(mode.includes('夹带文件')||mode==='上版污染'||mode==='丢失中间回执') {
+    assert.equal(third.stage,'blocked')
+    assert.ok(!view.canReview)
+    return
+  }
+  assert.equal(third.stage,'ready',third.reason)
+  assert.deepEqual(third.files.filter(file=>file.path!=='rows.ts'),middle.files)
+  assert.equal(third.files.find(file=>file.path==='rows.ts')?.after,h.git('hash-object','rows.ts').trim())
+  assert.equal(third.issues[0].resolution?.version,2)
+  const checked=await h.act(view,{op:'resolve',issue:third.issues[1].id,criterion:third.criteria[0].id,
+    files:['rows.ts'],note:'已补齐行定义'})
+  if(mode==='补件后再改 B') {
+    assert.ok((await h.act(checked.edition!,{op:'return',reasons:['修正列编号']})).accepted)
+    options.added=undefined
+    options.fixColumn=true
+    await h.develop(first.taskId)
+    const fourth=(await h.read()).editions[3]
+    assert.equal(fourth.stage,'ready',fourth.reason)
+    assert.ok(!fourth.issues[0].resolution)
+    assert.deepEqual(fourth.files.find(file=>file.path==='rows.ts'),third.files.find(file=>file.path==='rows.ts'))
+    return
+  }
+  const pending=await h.act(checked.edition!,{op:'submit'})
+  assert.ok((await h.act(pending.edition!,{op:'accept'})).accepted)
+})
+
+test('D04 重开旧版漏答的 ready 卡，重新核对后仅允许同版独审或退回',async t=>{
+  const options={omitReview:1}
+  const h=fixture(t,options)
+  await h.independent()
+  const first=await h.develop()
+  assert.ok((await h.act(await h.read(),{op:'return',reasons:['核实电话列']})).accepted)
+  await h.develop(first.taskId)
+  const old={...(await h.read()).editions[1],stage:'ready',reason:undefined}
+  h.db.prepare('UPDATE local_projects.agent_editions SET body=?,seal=? WHERE job=?')
+    .run(JSON.stringify(old),fingerprint(old),old.job)
+  await h.reopen()
+  const view=await h.read()
+  assert.equal(view.editions[1].stage,'blocked')
+  assert.ok(view.canReview,view.reviewBlock)
+  options.omitReview=0
+  assert.ok((await h.act(view,{op:'review'})).accepted)
+  await h.idle()
+  const current=(await h.read()).editions[1]
+  assert.equal(current.stage,'ready',current.reason)
+  assert.equal(current.id,old.id)
+  assert.ok(current.issues[0].review)
+})
+
+test('D04 普通补充意见修改原件，不把补充说明当作新增文件',async t=>{
+  const h=fixture(t)
+  await h.independent()
+  const first=await h.develop()
+  assert.ok((await h.act(await h.read(),{op:'return',reasons:['补充电话列的说明']})).accepted)
+  await h.develop(first.taskId)
+  const revised=(await h.read()).editions[1]
+  assert.equal(revised.stage,'ready',revised.reason)
 })

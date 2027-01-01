@@ -68,10 +68,13 @@ function response(report:EditionReport|undefined,number:number) {
   if(/\p{L}/u.test(text)&&!text.includes('[已隐藏]'))return text
 }
 
+const filePath=/^(?:[\p{L}\d_.-]+\/)*[\p{L}\d_.-]+\.[\w-]+$/u
+
 /** 只接受整条点名的补件意见。混有旧件修改、否定或其他要求时，由原否决继续阻断。 */
 function missingPath(text:string) {
   const match=/^请?(?:新增|补充|补齐|补上|补交|添加|缺少|缺失|遗漏|漏交|漏)了?(?:(?:遗漏|缺失|缺少)的?)?(?:文件)?[：:\s]*(.+?)。?$/.exec(text.trim())
-  return match?.[1].trim().replace(/^`(.+)`$/,'$1')
+  const path=match?.[1].trim().replace(/^`(.+)`$/,'$1')
+  return path&&filePath.test(path)?path:undefined
 }
 
 /** 方案只有文字范围。只认完整文件清单，不能从说明、参考清单或目录名猜测可新增的文件。 */
@@ -80,7 +83,7 @@ function includesFiles(scope:string,paths:Set<string>) {
   const listed=new Set<string>()
   for(const item of scope.split(/[、，,；;\n]/)) {
     const path=item.trim().replace(/^(?:修改|新增|添加|补齐)(?:文件)?[：:\s]*/,'').replace(/^`(.+)`$/,'$1')
-    if(!/^(?:[\p{L}\d_.-]+\/)*[\p{L}\d_.-]+\.[\w-]+$/u.test(path))return false
+    if(!filePath.test(path))return false
     listed.add(path)
   }
   return [...paths].every(path=>listed.has(path))
@@ -106,6 +109,13 @@ function suppliedMissingFiles(old:WorkbenchEdition,plan:WorkbenchEdition['plan']
   if(extra.length!==paths.size||extra.some(file=>(file.headBefore??file.before)!==''||!file.after||!paths.has(editionPath(file))))return false
   return includesFiles(old.plan.body.scope,paths)&&includesFiles(plan.body.scope,paths)
 }
+
+/** 开发和测试已交齐的意见，必须在本次独审答复中逐条取得依据。 */
+function missingReview(issues:EditionIssue[]) {
+  return issues.some(issue=>!issue.resolution&&issue.reply&&issue.test&&!issue.review)
+}
+
+const incompleteReview='独立审核缺少逐项回应，请重新独立审核并一次答全待核对意见。'
 
 function checkedNote(text:string) {
   checkProjectInput(text)
@@ -188,20 +198,7 @@ export class WorkbenchDelivery {
     const issues:EditionIssue[]=original?original.issues.map(issue=>issue.resolution?issue:{...issue,review:response(review,issue.number)}):
       this.issues(taskId).map(issue=>inherited.get(issue.id)??{...issue,
       reply:response(execution,issue.number),test:response(test,issue.number),review:response(review,issue.number)})
-    let missingReview=false
-    const previouslyDenied=files.length&&this.db.prepare(`SELECT * FROM local_projects.agent_editions
-      WHERE task=? AND (json_extract(body,'$.denied')=1 OR json_extract(body,'$.stage')='returned')`).all(taskId).some(row=>{
-        const old=sealed(row,taskId)
-        // 已否决的文件必须有本次增量或复验过的上版原件，整套内容原样重交仍拒绝。
-        if(!old.files.length)return false
-        const matching=old.files.map(file=>files.find(next=>next.repository===file.repository&&next.path===file.path))
-        if(matching.some(file=>!file))return true
-        if(!matching.every((file,index)=>file?.after===old.files[index].after))return false
-        if(!suppliedMissingFiles(old,plan,files,issues))return true
-        // 仅缺独审逐项回应时允许补审，取得回应之前仍禁止提交验收。
-        missingReview||=!!old.returned?.some(request=>!issues.find(issue=>issue.id===request.id)?.review)
-        return false
-      })
+    const previouslyDenied=files.length&&this.unresolvedDenial(taskId,plan,files,issues)
     const checks=job.verification?.checks
     const blocked=!stable||!files.length?'缺少可核实的实际改动。':
       denied||previouslyDenied?'本版已被否决或未覆盖退回文件，请按意见修改后重新验证。':
@@ -211,7 +208,8 @@ export class WorkbenchDelivery {
         '缺少本版测试命令成功回执或有效报告。':
       traces.indexOf(author)>=traces.indexOf(tester)?'无法核实开发与测试顺序。':undefined
     const priorVersion=original?original.version-1:revision?.prior.version
-    const reason=blocked??(!reviewer||!review||missingReview?'未取得完整独审答复，请核对审核客户端和执行记录。':
+    const reason=blocked??(!reviewer||!review?'未取得完整独审答复，请核对审核客户端和执行记录。':
+      missingReview(issues)?incompleteReview:
       !tester||reviewer.permission!=='read'||authors.some(row=>!independent(reviewer,row))||!independent(reviewer,tester)||
       !this.retainedIndependent(job,files,priorVersion,reviewer)?
         '请选用独立于开发和测试的只读审核客户端重新核验。':
@@ -219,6 +217,32 @@ export class WorkbenchDelivery {
       traces.indexOf(tester)>=traces.indexOf(reviewer)?'本版未取得有效的独立复核通过依据。':undefined)
     return {blocked,taskId,job:job.id,attempt,plan,criteria:planCriteria(plan),issues,denied,output:receipt?.detail,
       material:stable?before:undefined,author:job.engine,execution,modules,files,command,test,review,reason,proof}
+  }
+
+  /** 倒序按每次退回核对直接返修版，扣除已核实的补件。旧否决仍对照当前内容，防止原样重交。 */
+  private unresolvedDenial(task:string,plan:WorkbenchEdition['plan'],files:EditionFile[],issues:EditionIssue[]) {
+    const rows=this.db.prepare(`SELECT * FROM local_projects.agent_editions
+      WHERE task=? AND (json_extract(body,'$.denied')=1 OR json_extract(body,'$.stage')='returned') ORDER BY version DESC`).all(task)
+    let remaining=files
+    let successor:WorkbenchEdition|undefined
+    for(const row of rows) {
+      const old=sealed(row,task)
+      const next=successor?.parent===old.id?successor:undefined
+      successor=old
+      if(!old.files.length)continue
+      const matching=old.files.map(file=>remaining.find(item=>item.repository===file.repository&&item.path===file.path))
+      if(!matching.every(file=>!!file))return true
+      const unchanged=matching.every((file,index)=>file.after===old.files[index].after)
+      const omission=old.returned?.every(request=>{
+        const path=missingPath(request.body)
+        return path&&!old.files.some(file=>editionPath(file)===path)
+      })
+      if(!unchanged&&!omission)continue
+      if(!suppliedMissingFiles(old,plan,remaining,issues))return true
+      if(next&&!suppliedMissingFiles(old,next.plan,next.files,next.issues))return true
+      remaining=matching
+    }
+    return false
   }
 
   record(prepared:ReturnType<WorkbenchDelivery['prepare']>) {
@@ -425,6 +449,15 @@ export class WorkbenchDelivery {
         latestEdition.reason='原件或测试依据已变化，请重新执行、测试和独立复核。'
         this.save(latestEdition,prior)
         if(action.op!=='read')throw Error(latestEdition.reason)
+        return this.read(cmd)
+      }
+      // 旧版可能在整体 PASS 但漏答时封为 ready。必须先复验原件，再换票开放同版独审。
+      if(latestEdition.stage==='ready'&&missingReview(latestEdition.issues)) {
+        const prior=fingerprint(latestEdition)
+        latestEdition.stage='blocked'
+        latestEdition.reason=incompleteReview
+        this.save(latestEdition,prior)
+        if(action.op!=='read')throw Error(incompleteReview)
         return this.read(cmd)
       }
     }
