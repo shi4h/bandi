@@ -22,6 +22,10 @@ const jobs=tasks.map((task,i)=>({
   steps:[],approvals:[],state:'ended',created:1234+i,role:'主力开发',engine:'Codex',name:chats.find(chat=>chat.chatId===task.project).title
 }))
 const [first,last]=jobs
+if(scene==='claim') {
+  Object.assign(first,{state:'queued',phase:'排队中'})
+  Object.assign(tasks[0],{latest:first.id,status:'排队中'})
+}
 if(scene==='contextBoard')tasks.forEach((task,i)=>Object.assign(task,{latest:jobs[i].id,status:'待验收'}))
 if(scene==='unresolved'||scene==='closedProcess') {
   Object.assign(first,{origin:'home',attempt:'attempt0',state:'interrupted',replayable:true,hasTrace:true,phase:'结果待核实'})
@@ -378,6 +382,8 @@ function Workbench() {
       return {view:{jobs:[plan]}}
     }
     if(command.kind==='list'&&window.holdList)return {error:'列表暂不可用'}
+    if(scene==='claim'&&command.kind==='list'&&command.members&&first.state==='queued')
+      tasks[0].offer={project:first.project,taskId:first.taskId,job:first.id,role:'development',version:2,attempt:null,revision:'a'.repeat(64)}
     if(command.kind==='list')return {view:{
       concurrency:{engine:'Codex',target:window.cap??7,limit:window.cap??8,reason:'等待持续空闲，逐步扩容',quota:'额度未知'},
       running:jobs.filter(job=>job.state==='running').length,
@@ -390,6 +396,12 @@ function Workbench() {
       pendingApprovals:scene==='notice'?3:undefined
     }}
     window.commands.push(command)
+    if(scene==='claim'&&command.kind==='claim') {
+      delete tasks[0].offer
+      Object.assign(tasks[0],{status:'执行中',active:first.id})
+      Object.assign(first,{state:'running',phase:'正在开发'})
+      return {accepted:true,target:first.id,attempt:'attempt1'}
+    }
     if(scene==='contextBoard'&&command.kind==='contextBoard') {
       const {action,taskId,latest,project}=command
       const source={project,revision:command.revision,taskId,job:latest,role:'主力开发',attempt:'attempt1',grant:1,plan:2,permission:'ask'}

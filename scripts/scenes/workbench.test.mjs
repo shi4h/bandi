@@ -1767,6 +1767,20 @@ test('UX · 待我确认分类筛选、/ 快捷搜索与命令面板高频直达
   await page.evaluate(()=>localStorage.removeItem('oncue.composer.fastMode'))
 })
 
+test('E02 工作台成员队列领取原任务方案版本，刷新后撤下已用票据',async()=>{
+  await open('claim')
+  await button('成员队列').click()
+  const claim=button('主力开发领取第 2 版')
+  await claim.click()
+  assert.deepEqual(await lastCommand(),{kind:'claim',offer:{project:'proj',taskId:'task0',job:'job0',
+    role:'development',version:2,attempt:null,revision:'a'.repeat(64)}})
+  await claim.waitFor({state:'detached'})
+  await button('项目看板').click()
+  await button('成员队列').click()
+  assert.equal(await page.getByRole('button',{name:/领取/}).count(),0)
+  assert.equal(await page.evaluate(()=>window.commands.filter(cmd=>cmd.kind==='claim').length),1)
+})
+
 test('E03 项目看板选择来源，发布和修订阻塞，查看历史，撤权与切换任务收起原文',async()=>{
   await open('contextBoard')
   await button('项目看板').click()

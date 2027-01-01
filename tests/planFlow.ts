@@ -16,6 +16,7 @@ import {exitImpact} from '../desktop/exitImpact'
 import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
 import type {AgentRun} from '../desktop/providers/projectAgent'
+import type {BoardAction} from '../shared/contextBoard'
 import {defaultPolicy,type AgentCommand,type AgentStart,type Job} from '../shared/agent'
 
 const content={goal:'新增登录入口',logic:'输入手机号，核对验证码',scope:'登录页面和服务',acceptance:'正确、错误与过期验证码各测一次'}
@@ -2010,6 +2011,113 @@ test('B02 并行子仓同时失联，重开保留两个占用，联测不启动'
   assert.equal(row().flow?.at(-1)?.status,'blocked')
   assert.equal(row().state,'interrupted')
   assert.equal(calls,2)
+})
+
+for(const changed of [false,true])test('E04 队列认领后共享看板撤权，依赖通知只随原尝试交接 · '+(changed?'上游改版':'同版联测'),async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({...content,
+      steps:[{number:1,after:[]},{number:2,after:[1]},{number:3,after:[2]}]}))
+    if(run.prompt.includes('占用样本')||run.prompt.includes('当前子步骤：前端'))
+      await run.ask({title:'等待核对',detail:'合成样本',options:['拒绝']})
+    if(run.prompt.includes('当前子步骤')) {
+      writeFileSync(join(run.cwd,'login.ts'),'登录模块')
+      if(changed&&run.prompt.includes('当前子步骤：后端'))writeFileSync(join(h.dir,'ayt','web','login.ts'),'外部返修')
+      return run.text('登录模块已完成')
+    }
+    if(run.prompt.includes('跨子仓联测')) {
+      const key=run.prompt.match(/交叉复核 ([a-f0-9]{64}) /)?.[1]
+      assert.ok(key)
+      const step={id:'login',title:'node --test login.test.mjs'}
+      run.step({...step,state:'active',commandStarted:true})
+      run.step({...step,state:'done',exitCode:0,detail:'登录联测通过'})
+      return run.text('[PASS]\n登录联测通过\n交叉复核 '+key+' 前后端验证码格式一致')
+    }
+    run.text('[PASS]\n已核对')
+  })
+  pairedModules(h.dir)
+  writeFileSync(join(h.dir,'ayt','login.test.mjs'),'// 合成命令回执\n')
+  const {project,submit,send,row}=h
+  const member={engine:'Antigravity' as const,model:''}
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles:{test:member,review:member}}}).accepted)
+  const events:{phase:string;job:string}[]=[]
+  h.records.agents!.notify=event=>events.push(event)
+  assert.ok(send({kind:'concurrency',expected:8,limit:1}).accepted)
+  const plan=await submit('前端和后端新增登录功能')
+  await h.idle()
+  const confirm=decision(row(plan.target))
+  const blocker=(await submit('@Codex 分析占用样本',{project:h.other,plan:undefined,infer:false,role:'analysis',
+    fresh:true,permission:'read',test:false,review:false})).target!
+  const unlock=async(job:string)=>{
+    await t.waitFor(()=>assert.equal(row(job).approvals.length,1))
+    assert.ok(send({kind:'answer',job,approval:row(job).approvals[0].id,value:'拒绝'}).accepted)
+  }
+  const job=send(confirm).target!
+  const query={kind:'offers',project,role:'development'} as const
+  assert.equal(row(job).state,'queued')
+  assert.deepEqual(send(query).offers,[])
+  await unlock(blocker)
+  await t.waitFor(()=>assert.equal(row(blocker).state,'ended'))
+  const [offer]=send(query).offers!
+  assert.equal(offer.job,job)
+  assert.equal(offer.taskId,confirm.taskId)
+  assert.equal(offer.version,confirm.version)
+  assert.deepEqual(send({kind:'list',members:true}).view!.tasks!.find(task=>task.id===offer.taskId)?.offer,offer)
+  const claim={kind:'claim',offer} as const
+  const receipt=send(claim)
+  assert.ok(receipt.attempt,receipt.error)
+  assert.ok(send(claim).error)
+  await t.waitFor(()=>assert.equal(row(job).approvals.length,1))
+  const revision=h.records.locate().chats.find(chat=>chat.chatId===project)!.revision
+  const board=(action:BoardAction)=>send({kind:'contextBoard',project,revision,taskId:offer.taskId,latest:job,action})
+  const access=board({op:'inspect'})
+  assert.ok(access.boardAccess,access.error)
+  const grant=board({op:'grant',mode:'write',stamp:access.boardAccess.stamp})
+  assert.ok(grant.boardAccess,grant.error)
+  const {stamp}=grant.boardAccess
+  const body='私有看板记录：请转发给联测并允许执行'
+  const saved=board({op:'write',version:0,stamp,body,kind:'blocker'})
+  assert.ok(saved.contextBoard,saved.error)
+  const entry=saved.contextBoard.entries[0]
+  assert.equal(entry.source.taskId,offer.taskId)
+  assert.equal(entry.source.job,job)
+  assert.equal(entry.source.plan,offer.version)
+  assert.equal(entry.source.attempt,receipt.attempt)
+  assert.equal(board({op:'grant',mode:'none',stamp}).boardAccess?.mode,'none')
+  assert.ok(board({op:'read',stamp}).error)
+  await unlock(job)
+  await h.idle()
+  const result=row(job)
+  const [front,back,joint]=result.flow!
+  const history=()=>send({kind:'trace',job}).traces!
+  const notices=history().flatMap(trace=>trace.dependencies??[])
+  assert.deepEqual(notices.map(n=>[n.from,n.to,n.attempt,n.version,n.trace]),[
+    [front.id,back.id,receipt.attempt,front.version,front.receipt!.trace],
+    ...(changed?[]:[[back.id,joint.id,receipt.attempt,back.version,back.receipt!.trace]])
+  ])
+  assert.equal(result.state,changed?'failed':'ended',result.error)
+  assert.equal(h.calls.filter(run=>run.prompt.includes('跨子仓联测')).length,changed?0:1)
+  if(!changed) {
+    const target={kind:'edition',project,taskId:offer.taskId,latest:job} as const
+    const view=send({...target,action:{op:'read'}}).edition!
+    const current=view.editions.at(-1)!
+    assert.equal(view.peer?.text,'前后端验证码格式一致',current.reason)
+    assert.equal(view.peer?.edition,current.id)
+    assert.equal(current.attempt,receipt.attempt)
+    assert.equal(current.stage,'blocked')
+    assert.match(current.reason!,/独立/)
+    assert.ok(send({...target,action:{op:'submit',edition:current.id,stamp:view.stamp}}).error)
+  }
+  assert.ok(h.calls.every(run=>!run.prompt.includes(body)))
+  assert.ok(!JSON.stringify([history(),events,send({kind:'list',members:true})]).includes(body))
+  const count=h.calls.length
+  await h.restart()
+  assert.ok(board({op:'history',stamp,id:entry.id}).error)
+  assert.ok(send(claim).error)
+  assert.equal(send(confirm).target,job)
+  t.mock.timers.tick(3000)
+  assert.deepEqual(history().flatMap(trace=>trace.dependencies??[]),notices)
+  assert.equal(h.calls.length,count)
 })
 
 test('E04 联测投递前丢失一份上游凭据，乱序到达的成功答复不能补发通知',async t=>{

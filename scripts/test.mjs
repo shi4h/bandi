@@ -16,6 +16,7 @@ if(process.argv.includes('--scenes')) {
 const suites=['local','input','admission','readonly','events','history','accept','delivery','send','task','memory','dispatch','taskSources','memoryInput','memoryStop','memoryRules','cardReceipts','quick','document','taskDesk','taskProof','taskTrial','versions','feedback','revision','review','exportFile','export']
 suites.push('authorization','commandApproval','verification','context','projectIndex','orgWork','organization','lead','leadTasks')
 suites.push('planFlow','planCriteria','parallelWorktrees','workbenchDelivery','deliveryEvidence','projectMemory','personalDesk','schedulingAdvice','agentHistory','quickUx')
+suites.push('agentClaims','contextBoard')
 suites.push('providerProtocol','providerLifecycle','workspaceStartup','agyStartup','engineCost')
 suites.push('planRules','planWork','planService','planRequest','plan')
 suites.push('queueMeter','queueSource','queueResources','queueRace','queueFailure','queueEdges','queueRecovery')
