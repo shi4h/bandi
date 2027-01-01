@@ -108,9 +108,9 @@ export function managerPrompt(projects:ProjectSummary[],question:string,includeR
   ].join('\n')
 }
 
-/** 从 answer（总管正文）提取候选任务，按 projects（本轮快照）绑定项目。sourceQuestion 为可选用户原话，返回正文、授权依据及待派发项。
+/** 从 answer（总管正文）提取候选任务，按 projects（本轮快照）绑定项目。sourceQuestion 为可选用户原话，readOnly 限制只读分工只接受撤权。
  * 项目越界、已有任务重复及格式不完整时保留原文，不创建动作。编号由宿主生成，持久化后用于防止重复派发。 */
-export function managerPlan(answer:string,projects:ProjectSummary[],sourceQuestion?:string):{output:string;assignments?:Assignment[];sourceQuestion?:string} {
+export function managerPlan(answer:string,projects:ProjectSummary[],sourceQuestion?:string,readOnly=false):{output:string;assignments?:Assignment[];sourceQuestion?:string} {
   const block=/```oncue\s*([\s\S]*?)```\s*$/.exec(answer)
   if(!block)return {output:answer}
   let parsed:unknown
@@ -118,7 +118,7 @@ export function managerPlan(answer:string,projects:ProjectSummary[],sourceQuesti
   const result=plan.safeParse(parsed)
   if(!result.success)return {output:answer}
   const assignments:Assignment[]=[]
-  const confirmation=deliveryConfirmation(applyAuthorization(sourceQuestion??'').authorization)
+  const confirmation=deliveryConfirmation(applyAuthorization(sourceQuestion??'',readOnly).authorization)
   for(const task of result.data.tasks) {
     const project=projects[task.project-1]
     if(!project)return {output:answer}

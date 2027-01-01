@@ -140,7 +140,7 @@ export function RunActivity({job}:{job:Job}) {
 type TaskRowProps={
   budget?:AgentTask['budget'];budgetTarget?:string
   edition?:AgentTask['edition'];inspectEdition?:()=>void
-  job:Job;latest:boolean;fileGrant?:string;names:ReturnType<typeof projectChoices>
+  job:Job;latest:boolean;historical?:boolean;fileGrant?:string;names:ReturnType<typeof projectChoices>
   file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;control:(action:JobControl)=>void;history:()=>void
   perform:(command:AgentCommand)=>Promise<boolean>;manage:(project:string,job?:string)=>void;openSource:(project:string,task:string)=>void
   stop:()=>void;retry:()=>void;resume:()=>void;inspectDiff?:()=>void;commit?:()=>void;finish?:()=>Promise<void>|void
@@ -159,7 +159,7 @@ function confirmedLabel(job:Job) {
 }
 
 /** 展示 job（Job），采用三层降噪：精简抬头、核心结论/决策卡、折叠技术明细。 */
-export function TaskRow({job,latest,budget,budgetTarget,fileGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish,edition,inspectEdition}:TaskRowProps) {
+export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish,edition,inspectEdition}:TaskRowProps) {
   const menuId=useId()
   const menuRef=useRef<HTMLDivElement>(null)
   const project=names.get(job.project)
@@ -244,8 +244,12 @@ export function TaskRow({job,latest,budget,budgetTarget,fileGrant,names,file,ans
             aria-label={target?.duplicate?action+' · '+name:undefined} onClick={()=>dispatch(task.id)}>{action}</button></div>
           <p>{task.request}</p>
           <small>{task.delivery&&task.delivery!=='不会自动交付'?'确认派发时授权：'+task.delivery:'不会自动交付'}</small>
-          {task.phase&&<small>{task.phase}{task.result?' · '+task.result:''}</small>}
-          {task.evidence&&<GoalEvidence value={task.evidence} open={()=>openSource(task.project,task.evidence!.taskId)}/>}
+          {historical&&task.started?
+            <button className="link" onClick={()=>openSource(task.project,task.taskId??task.id)}>到原任务核对最新验收依据</button>:
+            <>
+              {task.phase&&<small>{task.phase}{task.result?' · '+task.result:''}</small>}
+              {task.evidence&&<GoalEvidence value={task.evidence} open={()=>openSource(task.project,task.evidence!.taskId)}/>}
+            </>}
         </section>
       })}
       {job.approvals.map(a=><ApprovalForm key={a.id} job={job.id} cwd={job.cwd} approval={a} answer={value=>answer(a.id,value)}/>)}

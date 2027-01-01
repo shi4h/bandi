@@ -2847,7 +2847,7 @@ for(const [question,request,expected] of [
   })
   records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(question,records.locate().chatId)
   const plan=send({kind:'start',project:'manager',managerScope:{projects:[{project,revision:0}],results:false},
-    role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
+    role:'auto',permission:'ask',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
   await t.waitFor(()=>assert.equal(manager.running,0))
   const row=(id:string)=>send({kind:'list'}).view!.jobs.find(job=>job.id===id)!
   const assignment=row(plan).assignments![0]
@@ -3088,7 +3088,7 @@ for(const mode of ['当前派发','旧派发','缺少依据'])test('OnCue W03 '+
   const question='请提交并推送。'
   records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(question,records.locate().chatId)
   const plan=send({kind:'start',project:'manager',managerScope:{projects:[{project,revision:0}],results:false},
-    role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
+    role:'auto',permission:'ask',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
   await t.waitFor(()=>assert.equal(manager.running,0))
   const job=current(plan).assignments![0].id
   assert.ok(send({kind:'dispatch',job:plan,assignment:job}).accepted)
@@ -3119,7 +3119,7 @@ for(const mode of ['旧卡无授权','旧卡仅提交','旧卡无文案','结构
     const question=mode==='新版缩小'?'请提交并推送。别推了。':'提交和推送'
     records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(question,records.locate().chatId)
     const plan=send({kind:'start',project:'manager',managerScope:{projects:[{project,revision:0}],results:false},
-      role:'auto',permission:'read',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
+      role:'auto',permission:'ask',engine:'',fresh:false,worktree:false,test:false,review:false}).target!
     await t.waitFor(()=>assert.equal(manager.running,0))
     const list=()=>send({kind:'list'}).view!.jobs
     const card=()=>list().find(row=>row.id===plan)!.assignments![0]
