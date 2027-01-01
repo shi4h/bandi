@@ -1,6 +1,7 @@
 import {useState} from 'react'
 import {confirmedLocalCommit} from '../shared/deliveryEvidence'
-import {verificationStepPrefix,type Job} from '../shared/agent'
+import {editionStatus} from '../shared/workbenchDelivery'
+import {verificationStepPrefix,type AgentTask,type Job} from '../shared/agent'
 import {MessageBody} from './MessageBody'
 
 const verdicts={off:'未运行',pending:'未完成',pass:'通过',fail:'未通过',unknown:'无法判定'}
@@ -46,7 +47,10 @@ export function DeliveryFacts({job}:{job:Job}) {
 
 /** 将 job（方案执行或直接修复回合）汇总到主会话。file（相对路径回调）复用当前工作树预览。
  * retry（可选异步回调）仅在最新未结束任务中重新预检，resume（无参回调）聚焦原任务。返回回报卡。 */
-export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish,writeDenied}:{job:Job;file:(path:string)=>void;retry?:()=>Promise<boolean>;resume:()=>void;inspectDiff?:()=>void;commit?:()=>void;finish?:()=>Promise<void>|void;writeDenied?:boolean}) {
+export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish,writeDenied,edition,inspectEdition}:{
+  edition?:AgentTask['edition'];inspectEdition?:()=>void;job:Job;file:(path:string)=>void;retry?:()=>Promise<boolean>;
+  resume:()=>void;inspectDiff?:()=>void;commit?:()=>void;finish?:()=>Promise<void>|void;writeDenied?:boolean
+}) {
   const [busy,setBusy]=useState(false)
   const body=job.confirmedPlan?.body
   const check=job.verification
@@ -84,7 +88,7 @@ export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish,writ
     </section>
   }
   const passed=!writeDenied&&check?.verified&&check.checks.test==='pass'&&check.checks.review==='pass'
-  const status=job.state==='ended'?passed?'验证通过 · 待验收':'执行结束 · 待核验':'执行未完成 · 需要核实'
+  const status=edition?editionStatus[edition]:job.state==='ended'?passed?'验证通过 · 待验收':'执行结束 · 待核验':'执行未完成 · 需要核实'
   return <section className="detailCard taskReport" aria-label="任务回报">
     <div className="spread"><b>{status}</b>{check?.assessment&&<small>风险{risk[check.risk]} · 返修 {check.attempt} 次</small>}</div>
     {job.error&&<div role="alert" className="warm">
@@ -114,10 +118,11 @@ export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish,writ
     <p><b>交付　</b>{delivery?'已请求客户端执行「'+delivery.actions+'」，请核对回执。':'本轮未调度自动交付。'}</p>
     {delivery&&<p>客户端回执　{reply(job,true).slice(0,500)||'暂未取得，请核实实际状态。'}</p>}
     {job.confirmedPlan?.delivery&&!delivery&&!check?.assessment&&<p className="warm">请核对预检中的分支、文件范围和阻塞项。</p>}
-    {(inspectDiff||commit||finish)&&<div className="row reportActions">
+    {(inspectDiff||commit||finish||inspectEdition)&&<div className="row reportActions">
       {commit&&<button className="btn primary" disabled={busy} onClick={commit}>提交代码</button>}
       {inspectDiff&&<button className="btn" disabled={busy} onClick={inspectDiff}>查看改动差异</button>}
-      {finish&&<button className="btn" disabled={busy} onClick={async()=>{
+      {inspectEdition&&<button className="btn primary" onClick={inspectEdition}>核对交付版本</button>}
+      {!edition&&finish&&<button className="btn" disabled={busy} onClick={async()=>{
         if(busy)return
         setBusy(true)
         try {await finish()}finally {setBusy(false)}

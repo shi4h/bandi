@@ -226,8 +226,8 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
     </div>}
     {perform&&canFinish&&<div className="pendingBody">
       <div className="row pendingActions">
-        <button className="btn primary" disabled={busy} onClick={()=>void run({kind:'finish',project:entry.task.project,taskId:entry.task.id,latest:entry.task.latest,closed:true})}>
-          <Check size={14}/>标记完成</button>
+        {!entry.task.edition&&<button className="btn primary" disabled={busy} onClick={()=>void run({kind:'finish',project:entry.task.project,taskId:entry.task.id,latest:entry.task.latest,closed:true})}>
+          <Check size={14}/>标记完成</button>}
         <button className="btn" disabled={busy} onClick={()=>open(entry.task)}>查看验收详情</button>
       </div>
     </div>}
@@ -305,6 +305,7 @@ export function TaskBoard(props:Props) {
   const actionDecisions=view==='pending'?visible.filter(entry=>!reviewable.includes(entry)):visible
   const actionCount=waiting.length+actionDecisions.length
   const reviewCount=reviewable.length
+  const archivable=reviewable.filter(entry=>!entry.task.edition)
   const entries=view==='pending'
     ?(pendingTab==='action'?[...waiting,...actionDecisions]:pendingTab==='review'?reviewable:[...waiting,...visible])
     :visible
@@ -312,10 +313,10 @@ export function TaskBoard(props:Props) {
   const empty=keyword||selected?'没有匹配的任务':view==='pending'?(pendingTab==='action'?'暂无审批或方案待确认':pendingTab==='review'?'暂无待验收任务':'暂无待确认事项'):'暂无任务'
   /** 批量归档当前筛选下的全部可验收任务。 */
   async function finishAllReviewable() {
-    if(!props.perform||batching||!reviewable.length)return
+    if(!props.perform||batching||!archivable.length)return
     setBatching(true)
     try {
-      for(const entry of reviewable) {
+      for(const entry of archivable) {
         await props.perform({kind:'finish',project:entry.task.project,taskId:entry.task.id,latest:entry.task.latest,closed:true})
       }
     } finally {setBatching(false)}
@@ -345,8 +346,8 @@ export function TaskBoard(props:Props) {
         <button type="button" className="pendingTab" aria-pressed={pendingTab==='review'} onClick={()=>setPendingTab('review')}>待验收 {reviewCount}</button>
       </div>}
       <small aria-live="polite">{entries.length} 项</small>
-      {view==='pending'&&props.perform&&reviewCount>=2&&pendingTab!=='action'&&<button type="button" className="btn batchFinishBtn row" disabled={batching}
-        onClick={()=>void finishAllReviewable()}><CheckCheck size={14}/>{batching?'正在处理…':`全部标记完成 (${reviewCount})`}</button>}
+      {view==='pending'&&props.perform&&archivable.length>=2&&pendingTab!=='action'&&<button type="button" className="btn batchFinishBtn row" disabled={batching}
+        onClick={()=>void finishAllReviewable()}><CheckCheck size={14}/>{batching?'正在处理…':`全部标记完成 (${archivable.length})`}</button>}
       {view==='board'&&<div className="row boardMode">
         <button aria-label="看板" title="看板" aria-pressed={!list} className="boardIcon" onClick={()=>setList(false)}><Columns3/></button>
         <button aria-label="列表" title="列表" aria-pressed={list} className="boardIcon" onClick={()=>setList(true)}><List/></button>

@@ -1,0 +1,103 @@
+import {useLayoutEffect,useRef,useState} from 'react'
+import {X} from 'lucide-react'
+import type {AgentCommand,AgentReply,AgentTask} from '../shared/agent'
+import {editionStatus,type EditionDecision,type EditionView,type WorkbenchEdition} from '../shared/workbenchDelivery'
+
+function Evidence({edition}:{edition:WorkbenchEdition}) {
+  const {plan,criteria,author,files,command,test,review}=edition
+  return <section className="deliverSummary">
+    <b>方案 v{plan.version} · {plan.body.goal}</b>
+    <p>{plan.body.scope}　{plan.body.logic}</p>
+    {criteria.map(row=><p key={row.id}>{row.id}　{row.text}</p>)}
+    <small>执行 {author} · 尝试 {edition.attempt}</small>
+    {edition.execution&&<details><summary>开发回报</summary><p>{edition.execution.text}</p></details>}
+    {files.map(file=><details key={file.repository+'/'+file.path}>
+      <summary>{file.repository} · {file.branch} · {file.path}</summary>
+      <small>基线 {file.head}<br/>原件 {file.before||'新增'}<br/>本版 {file.after||'删除'}</small>
+    </details>)}
+    {command&&<p>测试命令通过　<code>{command}</code><br/>{edition.output}</p>}
+    {test&&<p>测试 · {test.engine} {test.model} · {new Date(test.at).toLocaleString()}<br/>{test.text}</p>}
+    {review&&<p>审核 · {review.engine} {review.model} · {new Date(review.at).toLocaleString()}<br/>{review.text}</p>}
+    {edition.reason&&<strong className="warm">{edition.reason}</strong>}
+    {edition.issues.map(issue=><div key={issue.id}>
+      <b>#{issue.number} · v{issue.from}　{issue.body}</b>
+      <p>开发　{issue.reply||'缺少回应'}<br/>测试　{issue.test||'缺少依据'}<br/>审核　{issue.review||'缺少依据'}</p>
+      {issue.resolution?<p>已核销 · {issue.resolution.criterion}　{issue.resolution.note}<br/><small>{new Date(issue.resolution.at).toLocaleString()}</small></p>:<small>未核销</small>}
+    </div>)}
+    {edition.returned?.map(issue=><p key={issue.id}>退回 #{issue.number}　{issue.body}</p>)}
+    {edition.submittedAt&&<small>提交验收 · {new Date(edition.submittedAt).toLocaleString()}</small>}
+    {edition.decidedAt&&<small>{editionStatus[edition.stage]} · {new Date(edition.decidedAt).toLocaleString()}</small>}
+  </section>
+}
+
+/** 一次只操作刚刚核对的版本。退回只准备原卡草稿，仍由用户确认新方案。 */
+export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(cmd:AgentCommand)=>Promise<AgentReply>;close:()=>void;repair:()=>void}) {
+  const dialog=useRef<HTMLDialogElement>(null)
+  const [view,setView]=useState<EditionView>()
+  const [busy,setBusy]=useState(true)
+  const [error,setError]=useState('')
+  const [reasons,setReasons]=useState('')
+  const current=view?.editions.at(-1)
+  const editable=current?.job===task.latest&&!task.closed&&current.stage!=='accepted'&&current.stage!=='returned'
+  const unresolved=current?.issues.filter(issue=>!issue.resolution)??[]
+  async function run(decision?:EditionDecision) {
+    setBusy(true)
+    setError('')
+    try {
+      const result=await agent({kind:'edition',project:task.project,taskId:task.id,latest:task.latest,
+        action:decision&&view&&current?{...decision,edition:current.id,stamp:view.stamp}:{op:'read'}})
+      if(!result.edition)throw Error(result.error||'无法核对交付版本。')
+      setView(result.edition)
+    } catch(err) {
+      setError(err instanceof Error?err.message:'无法核对交付版本。')
+      setView(undefined)
+    } finally {setBusy(false)}
+  }
+  useLayoutEffect(()=>{
+    const node=dialog.current!
+    node.showModal()
+    void run()
+    return ()=>node.close()
+  },[])
+  const lines=reasons.split('\n').map(line=>line.trim()).filter(Boolean)
+  return <dialog ref={dialog} className="engineSettings deliverDialog editionDialog" aria-label="核对交付版本"
+    onCancel={event=>{event.preventDefault();if(!busy)close()}}>
+    <div className="spread"><h2>核对交付版本</h2><button disabled={busy} aria-label="关闭" onClick={close}><X/></button></div>
+    <p>{task.displayTitle??task.title}</p>
+    {error&&<p role="alert">{error} <button className="link" disabled={busy} onClick={()=>void run()}>重新核对</button></p>}
+    {busy&&<p role="status">正在核对…</p>}
+    {view&&!current&&<p>已有改动缺少确认方案或封存证据，请在原卡核对范围并重新验证。</p>}
+    {current&&<>
+      <b>v{current.version} · {current.job===task.latest?editionStatus[current.stage]:'已有后续回合，仅供回看'}</b>
+      <Evidence edition={current}/>
+      {editable&&current.stage==='ready'&&unresolved.map(issue=>issue.reply&&issue.test&&issue.review?
+        <form className="deliverSummary" key={issue.id} onSubmit={event=>{
+          event.preventDefault()
+          const data=new FormData(event.currentTarget)
+          void run({op:'resolve',issue:issue.id,criterion:String(data.get('criterion')),note:String(data.get('note'))})
+        }}>
+          <label>#{issue.number}　{issue.body}
+            <select name="criterion" required defaultValue=""><option disabled value="">选择对应验收条件</option>
+              {current.criteria.map(row=><option key={row.id} value={row.id}>{row.id}　{row.text}</option>)}
+            </select>
+          </label>
+          <textarea name="note" required maxLength={500} aria-label="核销依据" placeholder="写下实际核对结果"/>
+          <button className="btn" disabled={busy}>核销 #{issue.number}</button>
+        </form>:<p key={issue.id}>#{issue.number} 缺少逐项依据，请退回补充。</p>)}
+      {editable&&<>
+        <textarea aria-label="退回意见" value={reasons} onChange={event=>setReasons(event.target.value)} placeholder="退回意见，每行一条，最多 12 条，每条 500 字"/>
+        <div className="engineDone row">
+          <button className="btn" disabled={busy||!lines.length||lines.length>12||lines.some(line=>line.length>500)}
+            onClick={()=>void run({op:'return',reasons:lines})}>退回原卡</button>
+          {current.stage==='ready'&&<button className="btn primary" disabled={busy||!!unresolved.length||!!lines.length} onClick={()=>void run({op:'submit'})}>提交验收</button>}
+          {current.stage==='pending'&&<button className="btn primary" disabled={busy||!!lines.length} onClick={()=>void run({op:'accept'})}>本人签收</button>}
+        </div>
+      </>}
+      {view?.editions.slice(0,-1).reverse().map(edition=><details key={edition.id}>
+        <summary>v{edition.version} · {editionStatus[edition.stage]} · 历史记录</summary><Evidence edition={edition}/>
+      </details>)}
+    </>}
+    {view&&!task.closed&&(current?.stage==='returned'||current?.job!==task.latest)&&!task.proposal&&
+      <button disabled={busy} className="btn primary" onClick={()=>{close();repair()}}>在原卡拟定返修方案</button>}
+  </dialog>
+}
