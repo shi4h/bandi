@@ -237,13 +237,20 @@ function MemberQueue({entries,jobs,inline,name,open,locate,perform}:{entries:Que
       const column=request?'待确认':entry.column
       const Icon=columns[column]
       const status=request?(entry.approval.input?'待答复':'待审批'):entry.status
-      return <button className="queueLine row" key={key} data-column={column}
+      const offer=request?undefined:entry.task.offer
+      const line=<button className="queueLine row" key={key} data-column={column}
         onClick={()=>request?locate(entry.job,entry.approval):open(entry.task)}>
         <span className="row"><Icon/>{status}</span><small>{name(record.project)}</small>
         <b>{request?entry.approval.title:entry.task.displayTitle??entry.task.title}</b>
         <small>{request?entry.job.question:[entry.phase,entry.engine].filter(Boolean).join(' · ')}</small>
         <ChevronRight/>
       </button>
+      return offer&&perform?<div className="row" key={key}>{line}
+        <button type="button" className="btn" aria-label={member+'领取'+(offer.version?'第 '+offer.version+' 版':'')}
+          onClick={()=>void perform({kind:'claim',offer})}>
+          领取{offer.version?'第 '+offer.version+' 版':''}
+        </button>
+      </div>:line
     })}
   </section>)}</div>
 }

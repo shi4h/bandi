@@ -1,12 +1,23 @@
 import type {DatabaseSync} from 'node:sqlite'
+import {isDeepStrictEqual} from 'node:util'
 import {authorizations} from '../shared/authorization'
 import {atomic,fingerprint} from './queueRecords'
 import {pendingOutcome,retryableStates,type AgentStart,type CallTrace,type Job,type TurnChoice,type agentRoles} from '../shared/agent'
 export {retryableStates} from '../shared/agent'
 
 export type RunSpec={verification?:Job['verification'];cmd:AgentStart;task:string;choice?:TurnChoice;role:keyof typeof agentRoles;
-  identity:string;settings?:string;policySnapshot?:Job['policySnapshot'];proposalFingerprint?:string}
+  identity:string;projectRevision?:number;settings?:string;policySnapshot?:Job['policySnapshot'];proposalFingerprint?:string}
 export type QueueEntry={job:Job;spec:RunSpec}
+
+/** 进度、阶段回执和最终结算使用同一归属。无方案的只读任务和独立会话按空值匹配。 */
+export const attemptBinding=`json_extract(body,'$.attempt')=? AND json_extract(body,'$.taskId') IS ?
+  AND json_extract(body,'$.confirmedPlan.job') IS ? AND json_extract(body,'$.confirmedPlan.version') IS ?
+  AND json_extract(body,'$.confirmedPlan.execution') IS ?`
+
+export function attemptValues(job:Job) {
+  const plan=job.confirmedPlan
+  return [job.attempt??null,job.taskId??null,plan?.job??null,plan?.version??null,plan?.execution??null]
+}
 
 /** 内置客户端在 dispose 等到原进程 close 后仍会保留的失联原因。 */
 export function closedCallReason(reason:unknown):reason is string {
@@ -66,7 +77,21 @@ export class AgentQueue {
   /** 领取后只有仍持有原回合的执行者可回写。恢复事务撤下运行位，旧调用随即失效。 */
   owns(job:Job) {
     return !!this.db.prepare(`SELECT 1 FROM local_projects.jobs WHERE scope=? AND project=? AND id=? AND running=1
-      AND json_extract(body,'$.attempt')=?`).get(this.scope,job.project,job.id,job.attempt??null)
+      AND ${attemptBinding}`).get(this.scope,job.project,job.id,...attemptValues(job))
+  }
+
+  /** 只结算本次调用的原始空档案。重复终态沿用首份落库时间，异义或失去所有权均不得覆盖。 */
+  settleTrace(job:Job,initial:string,trace:CallTrace) {
+    return atomic(this.db,()=>{
+      if(!this.owns(job)||trace.attempt!==job.attempt)return false
+      const saved=this.db.prepare('UPDATE local_projects.agent_traces SET body=? WHERE job=? AND id=? AND body=?')
+        .run(JSON.stringify(trace),job.id,trace.id,initial)
+      if(saved.changes)return true
+      const prior=this.db.prepare('SELECT body FROM local_projects.agent_traces WHERE job=? AND id=?').get(job.id,trace.id)
+      if(!prior)return false
+      const original:CallTrace=JSON.parse(String(prior.body))
+      return !!original.finished&&!!trace.finished&&isDeepStrictEqual(original,JSON.parse(JSON.stringify({...trace,finished:original.finished})))
+    })
   }
 
   /** 与原回合失联在同一事务暂停后续工作，触发器同步队列和任务索引。 */
@@ -129,10 +154,10 @@ export class AgentQueue {
     if(!job.taskId||this.unresolved().some(row=>row.task===job.taskId))return
     this.db.prepare(`UPDATE local_projects.jobs SET body=json_set(body,
       '$.phase','已暂停','$.error','上一轮需要核实，请检查后继续。',
-      '$.predecessor',json_object('id',?,'state','stopped','confirmed',json('false')))
+      '$.predecessorAttempt',?,'$.predecessor',json_object('id',?,'state','stopped','confirmed',json('false')))
       WHERE seq IN (SELECT j.seq FROM local_projects.agent_runs r JOIN local_projects.jobs j ON ${runBinding}
         WHERE r.scope=? AND r.project=? AND r.task=? AND r.state='paused' AND j.running=0
-          AND json_extract(j.body,'$.error')=?)`).run(job.id,this.scope,job.project,job.taskId,pendingOutcome)
+          AND json_extract(j.body,'$.error')=?)`).run(job.attempt??null,job.id,this.scope,job.project,job.taskId,pendingOutcome)
   }
 
   /** 保存 job（Job）的 spec（RunSpec），seq（SQLite 插入序号）与草稿消费在同一事务内。 */
@@ -195,21 +220,32 @@ export class AgentQueue {
   }
 
   /** 按优先级返回队首回合及其直接前序的 UUID 和状态。核对凭据只对同一任务内的这一次结果有效。 */
-  ready() {
+  ready(id?:string) {
     return this.db.prepare(`SELECT j.id,r.project,r.task,prior.id previousId,p.state previous,
+      json_extract(prior.body,'$.attempt') previousAttempt,f.identity,f.path,c.revision projectRevision,
+      (p.seq IS NOT (SELECT max(b.seq) FROM local_projects.jobs b WHERE b.scope=r.scope AND b.project=r.project
+        AND json_extract(b.body,'$.taskId')=r.task AND b.seq<r.seq AND json_extract(b.body,'$.question') IS NOT '/compact'
+        AND (json_extract(b.body,'$.replayable')=1 OR json_type(b.body,'$.proposal')='object' OR b.seq=p.seq))) missingPrevious,
       json_extract(j.body,'$.engine') engine,json_extract(j.body,'$.model') model,
-      json_extract(j.body,'$.cwd') cwd,json_extract(r.spec,'$.cmd.worktree') worktree,${treePaths},
+      json_extract(j.body,'$.cwd') cwd,
+      (json_extract(r.spec,'$.cmd.worktree') AND json_extract(j.body,'$.tree') IS NULL) worktree,${treePaths},
       (json_type(j.body,'$.predecessor.confirmed')='true' AND json_extract(j.body,'$.predecessor.id')=prior.id
+        AND json_extract(j.body,'$.predecessorAttempt') IS json_extract(prior.body,'$.attempt')
         AND json_extract(j.body,'$.predecessor.state')=p.state) confirmed
       FROM local_projects.agent_runs r JOIN local_projects.jobs j ON ${runBinding}
       JOIN local_projects.folders f ON f.chat=r.project AND f.scope=r.scope AND f.path IS NOT NULL
+      JOIN chats c ON c.scope=r.scope AND c.id=r.project
+      JOIN local_projects.agent_tasks t ON t.scope=r.scope AND t.project=r.project AND t.id=r.task AND t.closed=0 AND t.latest>=r.seq
       LEFT JOIN local_projects.agent_runs p ON p.seq=(SELECT max(a.seq) FROM local_projects.agent_runs a
         WHERE a.scope=r.scope AND a.project=r.project AND a.task=r.task AND a.seq<r.seq)
       LEFT JOIN local_projects.jobs prior ON prior.seq=p.seq AND prior.scope=r.scope AND prior.project=r.project
-      WHERE r.scope=? AND r.state='queued' AND NOT EXISTS(SELECT 1 FROM local_projects.agent_runs earlier
+      WHERE r.scope=? AND r.state='queued' AND j.running=0 ${id?'AND j.id=?':''}
+        AND (p.seq IS NULL OR (prior.running=0 AND json_extract(prior.body,'$.taskId')=r.task
+          AND json_extract(prior.body,'$.state')=p.state AND json_extract(prior.body,'$.id')=prior.id))
+        AND NOT EXISTS(SELECT 1 FROM local_projects.agent_runs earlier
         WHERE earlier.scope=r.scope AND earlier.project=r.project AND earlier.task=r.task
           AND earlier.seq<r.seq AND earlier.state IN ('running','queued','paused','interrupted'))
-      ORDER BY r.priority DESC,r.seq`).all(this.scope)
+      ORDER BY r.priority DESC,r.seq`).all(this.scope,...(id?[id]:[]))
   }
 
   /** 变更 job（已核权 Job）的 priority（boolean，加急）。仅排队中生效。 */

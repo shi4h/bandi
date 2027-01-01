@@ -39,12 +39,18 @@ export type ProposalRecord={version:number;status:'drafting'|'pending'|'confirme
   criteria?:PlanCriterion[];
   role:'development'|'docs'|'test';permission:AgentPolicy['permission'];worktree:boolean;body?:ProposalBody;execution?:string;delivery?:DeliveryRequest;coordinate?:boolean}
 export const concurrencyLimit=z.int().min(1).max(64)
+const memberRole=z.enum(Object.keys(agentRoles) as (keyof typeof agentRoles)[])
+const queueOffer=z.strictObject({project,taskId:job,job,role:memberRole,version:z.int().nonnegative(),
+  attempt:z.uuid().nullable(),revision:z.string().regex(/^[a-f0-9]{64}$/)})
+export type QueueOffer=z.infer<typeof queueOffer>
 export type ConcurrencyView={engine:string;limit:number;target:number;reason:string;quota:string}
 export const agentCommand=z.discriminatedUnion('kind',[
   memoryCommand,editionCommand,
+  z.strictObject({kind:z.literal('offers'),project,role:memberRole}),
+  z.strictObject({kind:z.literal('claim'),offer:queueOffer}),
   z.strictObject({kind:z.literal('concurrency'),limit:concurrencyLimit,expected:concurrencyLimit}),
   z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional(),
-    history:z.literal(true).optional(),query:z.string().trim().max(120).optional(),status:z.enum(['all','failed','running','ended']).optional()}),
+    members:z.literal(true).optional(),history:z.literal(true).optional(),query:z.string().trim().max(120).optional(),status:z.enum(['all','failed','running','ended']).optional()}),
   z.strictObject({kind:z.literal('finish'),project,taskId:job,latest:job,closed:z.boolean()}),
   z.strictObject({kind:z.literal('control'),job,action:z.enum(['pause','resume','retry','cancel','raise','normal'])}),
   z.strictObject({kind:z.literal('confirmStopped'),project,job,attempt:z.uuid(),review:z.string().regex(/^[a-f0-9]{64}$/)}),
@@ -123,12 +129,13 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   engine:string;model:string;state:'queued'|'paused'|'cancelled'|'running'|'ended'|'failed'|'stopped'|'interrupted'|'attention';phase:string;
   priority?:boolean;finished?:number;replayable?:boolean;started?:boolean;resumed?:boolean;retryOf?:string;requestFingerprint?:string;attempt?:string;
   lostCalls?:string[];stopReview?:{digest:string;calls:{id:string;stage:string;closedAt:number}[]};
-  predecessor?:{id:string;state:Job['state'];confirmed:boolean};clarificationCount?:number;usedReference?:boolean;deliveryUnclear?:boolean;
+  queueRevision?:string;predecessorAttempt?:string;predecessor?:{id:string;state:Job['state'];confirmed:boolean};
+  clarificationCount?:number;usedReference?:boolean;deliveryUnclear?:boolean;
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   commandWriteDenied?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
 export type AgentTask={edition?:WorkbenchEdition['stage']|'history'|'unsealed';id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
-  elapsedMs?:number;runningSince?:number;verificationHint?:string;relatedTaskId?:string;
+  offer?:QueueOffer;elapsedMs?:number;runningSince?:number;verificationHint?:string;relatedTaskId?:string;
   proposal?:boolean;
   role?:string;engine?:string;added?:number;removed?:number;
   status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
@@ -142,7 +149,9 @@ export type GitInspectResult={preview:string;editionVersion?:number;receipts?:Gi
 export type GitCommitRepoResult={repo:string;branch:string;commit:string;files:number;pushed:boolean;warning?:string;
   sourceJob?:string;editionId?:string;reconciled?:boolean}
 export type GitCommitResult={results:GitCommitRepoResult[]}
-export type AgentReply={edition?:EditionView;advice?:ScheduleAdvice[];audit?:DeliveryAudit;memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}
+export type AgentReply={offers?:QueueOffer[];attempt?:string;edition?:EditionView;advice?:ScheduleAdvice[];audit?:DeliveryAudit;
+  memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;
+  attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}
 
 /** 按 jobs（回合快照数组）的顺序返回回合与审批配对列表。merge（boolean）只合并同一回合内同一请求的重复提醒。 */
 export function approvalNotices<T extends Pick<Job,'id'|'approvals'>>(jobs:T[],merge:boolean) {

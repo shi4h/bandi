@@ -330,7 +330,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       inFlight=true
       if(timer){clearTimeout(timer);timer=undefined}
       try {
-        const result=await current.current.agent({kind:'list',project:inspectedProject||undefined,taskId:focus,summary:!!summary})
+        const result=await current.current.agent({kind:'list',project:inspectedProject||undefined,taskId:focus,summary:!!summary,
+          members:board==='members'?true:undefined})
         if(!live)return
         if(result.view)setView(result.view)
         if(result.error&&!current.current.switching)setError(result.error)
@@ -344,7 +345,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     const off=window.bandi.onAgentChange?.(()=>{if(live)void refresh()})
     void refresh()
     return ()=>{live=false;off?.();if(timer)clearTimeout(timer)}
-  },[epoch,inspectedProject,summary,focus,d.chats])
+  },[epoch,inspectedProject,summary,focus,d.chats,board])
   useEffect(()=>{setOlder([]);setBefore(undefined)},[focus])
   // 仅在进入任务或目标版本变化后核实一次。轮询状态刷新及执行/排队中不重复扫描 Git。
   useEffect(()=>{

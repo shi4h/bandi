@@ -12,7 +12,7 @@ import {proposalCriteria} from '../shared/planCriteria'
 import {confirmedLocalCommit} from '../shared/deliveryEvidence'
 import {approvalText,cardTitle,matchingProposal,personalRequest,projectIntent,proposalInstructions,repairRequest} from './proposal'
 import {agentPolicy,agentRoles,allowTaskFiles,concurrencyLimit,dispatchRoles,defaultPolicy,folderRequest,resolveRole,turnChoice,type TurnChoice,type AgentCommand,type AgentPolicy,type AgentReply,
-  historyText,type CallTrace,mentionsProject,pendingOutcome,proposalBody,type ProposalRecord,
+  historyText,type CallTrace,mentionsProject,pendingOutcome,proposalBody,type ProposalRecord,type QueueOffer,
   newTaskBody,taskTitle,verificationStepPrefix,type AgentTask,type AgentStart,type AgentView,type Assignment,type ProjectSummary,type Job,type Step} from '../shared/agent'
 import type {CliEngine} from '../shared/local'
 import type {Candidate} from '../shared/projectIndex'
@@ -42,7 +42,7 @@ import {decodeContext,ensureContext,ensureContextTable,readContext,writeContext}
 import {buildPhaseBase,renderRecent} from './contextPrompt'
 import {appendAuthorization,ensureAuthLedger,recheckAuthorization,refreshAuthorization,restrictJob} from './authLedger'
 import {AdaptiveConcurrency,type Lane,type Quota} from './adaptiveConcurrency'
-import {AgentQueue,closedCallReason,retryableStates,type RunSpec} from './agentQueue'
+import {AgentQueue,attemptBinding,attemptValues,closedCallReason,retryableStates,type QueueEntry,type RunSpec} from './agentQueue'
 import {queryJobPage} from './agentHistory'
 import {executeQuickCommit,inspectTaskGit,pushExistingCommit,type GitPreview} from './quickCommit'
 import {readCheckoutTextSync,resolveCheckoutItem} from './checkoutFiles'
@@ -52,6 +52,7 @@ import {managerPlan,managerPrompt,projectReply,projectDispatch,projectRouting,ty
 
 type State=ReturnType<Records['locate']>
 type Role=keyof typeof agentRoles
+type ReadyRow=ReturnType<AgentQueue['ready']>[number]
 type Target={role:Role;client:Client;model:string;routeGeneration?:string;evidenceOnly?:boolean;reviewMaterial?:string;
   peer?:{material:string;current:()=>boolean}}
 type JobWrite=StatementResultingChanges&{reservation?:()=>void}
@@ -772,7 +773,7 @@ export class AgentManager {
     for(const row of candidates) {
       const lane={engine:String(row.engine),model:String(row.model??'')}
       const view=this.concurrency.decision(limit,lane,occupied)
-      const blocked=row.previous&&row.previous!=='ended'&&!row.confirmed
+      const blocked=row.missingPrevious||row.previous&&row.previous!=='ended'&&!row.confirmed
       const busy=this.queueBusy(row,unresolved,reservations)
       const reason=blocked?'等待前序核实':busy?'等待目录空闲':view.target<=slots.running+slots.held?view.reason:'等待调度'
       reasons.set(String(row.id),reason)
@@ -785,7 +786,11 @@ export class AgentManager {
       concurrency={...concurrency,target:Math.min(slots.running+slots.held,concurrency.target),reason:'等待前序或目录空闲'}
     }
     for(const job of jobs)if(job.state==='queued')job.phase=reasons.get(job.id)??'等待前序完成'
-    for(const task of tasks??[])if(task.status==='排队中')task.phase=reasons.get('task:'+task.id)??'等待前序完成'
+    const offers=cmd.members&&tasks?new Map(this.offers(project,undefined,candidates).map(offer=>[offer.taskId,offer])):undefined
+    for(const task of tasks??[])if(task.status==='排队中') {
+      task.phase=reasons.get('task:'+task.id)??'等待前序完成'
+      if(offers?.has(task.id))task.offer=offers.get(task.id)
+    }
     const held=unresolved.filter(row=>!filter||filter===row.project)
     let stack:string[]=[]
     if(root)try {
@@ -977,6 +982,20 @@ export class AgentManager {
       }
       if(cmd.kind==='audit'||cmd.kind==='gitInspect'||cmd.kind==='gitCommit'||cmd.kind==='gitPush')throw Error('请从工作台异步调用。')
       if(cmd.kind==='list')return {view:this.list(state,cmd)}
+      if(cmd.kind==='offers') {
+        this.root(state,cmd.project)
+        return {offers:this.offers(cmd.project,cmd.role)}
+      }
+      if(cmd.kind==='claim') {
+        const {offer}=cmd
+        this.root(state,offer.project)
+        const [row]=this.queue.ready(offer.job)
+        if(row?.project===offer.project&&row.task===offer.taskId) {
+          const receipt=this.claim(row,offer)
+          if(receipt)return receipt
+        }
+        throw Error('领取条件已变化，请刷新成员队列。')
+      }
       if(cmd.kind==='trace') {
         // 只允许读取与列表相同的工作空间、在册项目和当前视图，历史回合不能指定目录。
         const row=this.db.prepare(`SELECT project FROM local_projects.jobs WHERE scope=? AND id=?`).get(this.scope,cmd.job)
@@ -1751,6 +1770,7 @@ export class AgentManager {
     job.deliveryUnclear=basis.deliveryUnclear
     job.policySnapshot=executionPolicySnapshot(policy,this.records)
     const spec:RunSpec={cmd,task,role,choice,identity:root.identity,policySnapshot:job.policySnapshot}
+    if(dispatch)spec.projectRevision=dispatch.assignment.projectRevision
     job.started=!waiting
     if(!waiting)job.attempt=randomUUID()
     job.replayable=!!taskId&&!compact&&!cmd.reference
@@ -1825,7 +1845,7 @@ export class AgentManager {
   }
 
   /** 等待原因和实际领取核对同一组目录。建树后恢复不能再沿用新树豁免。 */
-  private queueBusy(row:ReturnType<AgentQueue['ready']>[number],held=this.queue.unresolved(),running=this.queue.occupied(true)) {
+  private queueBusy(row:ReadyRow,held=this.queue.unresolved(),running=this.queue.occupied(true)) {
     const paths=checkoutPaths(row.trees)
     const project=String(row.project),task=String(row.task)
     return this.occupied({path:String(row.cwd)},project,task,!paths.length&&!!row.worktree,held,running)||
@@ -1912,15 +1932,22 @@ export class AgentManager {
   }
 
   /** 将 job（Job）的非运行状态一次写回，运行中领取时同时更新 running 位。 */
-  private saveJob(job:Job,finish=false) {
+  private saveJob(job:Job,finish=false,offer?:QueueOffer) {
     const active=this.active.has(job.id)
     const running=!finish&&(job.state==='running'||active)
     const claim=!active&&running
     const write=()=>this.writeJob(`UPDATE local_projects.jobs SET body=?,running=? WHERE scope=? AND project=? AND id=? AND running=?
-      AND (?=0 OR json_extract(body,'$.attempt')=?) AND (?=0 OR json_extract(body,'$.state')='queued')`,
+      AND (?=0 OR (${attemptBinding})) AND (?=0 OR json_extract(body,'$.state')='queued')`,
       [JSON.stringify({...redactJobRisk(job),approvals:[]}),Number(running),this.scope,job.project,job.id,Number(active),
-        Number(active),job.attempt??null,Number(claim)],claim)
+        Number(active),...attemptValues(job),Number(claim)],claim)
     const saved=claim?atomic(this.db,()=>{
+      const current=offer&&this.currentCandidate(job.id,offer.revision)
+      if(!current||this.queueBusy(current.row))throw Error('领取条件已变化。')
+      const {job:queued,spec}=current.entry
+      this.checkConfirmation(queued,spec)
+      const policy=this.options(job.project).policy
+      if(policyDifferences(spec.policySnapshot,executionPolicySnapshot(policy,this.records)).length)throw Error(policyPending)
+      recheckAuthorization(this.db,this.scope,job,spec.task)
       if(!this.capacity(job).free)throw Error('执行名额已变化。')
       return write()
     }):write()
@@ -2019,7 +2046,7 @@ export class AgentManager {
       const next:Job={...job,policySnapshot:spec.policySnapshot,verification,riskFiles:job.riskFiles&&verification.files,
         proposal:job.proposal?{...job.proposal,body:undefined}:undefined,
         id,attempt:undefined,lostCalls:undefined,requestFingerprint:undefined,created:Date.now(),state:'queued',phase:'等待重试',started:false,resumed:false,retryOf:job.id,
-        predecessor:{id:job.id,state:job.state,confirmed:true},clarificationCount:0,finished:undefined,
+        predecessor:{id:job.id,state:job.state,confirmed:true},predecessorAttempt:job.attempt,clarificationCount:0,finished:undefined,
         elapsedMs:undefined,runningSince:undefined,hasTrace:undefined,commandWriteDenied:undefined,
         error:undefined,output:'',replies:undefined,audit:undefined,deliveryRequest:undefined,deliveryIssue:undefined,memoryUse:undefined,added:undefined,removed:undefined,steps:[],diff:'',git:undefined,tokens:0,priority:false}
       if(job.tree&&job.treeIdentity) {
@@ -2061,6 +2088,8 @@ export class AgentManager {
       recheckAuthorization(this.db,this.scope,job,spec.task)
       // 只确认已经展示的前序异常。旧库缺少启动位时沿用续接核对，绝不凭 resumed 放行前序检查。
       if(job.predecessor)job.predecessor.confirmed=true
+      // 连续两次暂停再恢复可能得到完全相同的正文和旧尝试。恢复后旧窗口必须重新发现。
+      job.queueRevision=randomUUID()
       job.resumed=job.started??true
       job.state='queued';job.phase='等待继续';job.finished=undefined
     } else if(action==='pause'&&job.state==='queued') {
@@ -2072,91 +2101,138 @@ export class AgentManager {
     this.saveJob(job)
   }
 
-  /** 按任务顺序领取可运行工作。先重新校验目录、设置和前序结果，再标为执行中，崩溃后保留待核实状态。 */
+  /** 只在宿主核实原始分工、依赖、目录和本机额度。预览失败不改动队列。 */
+  private prepareClaim(row:ReadyRow,{job,spec}:QueueEntry,revision:string) {
+    const {cmd,role,choice}=spec
+    if(job.state!=='queued')return
+    if(spec.projectRevision!==undefined&&row.projectRevision!==spec.projectRevision)throw Error('总管项目范围已变化，请重新勾选。')
+    this.checkConfirmation(job,spec)
+    // 排队期间提前恢复无法确认未来的失败。重启后也要比对同一前序回合和终态。
+    if(row.missingPrevious)throw Error('无法核实上一轮的执行记录。')
+    if(row.previous&&row.previous!=='ended') {
+      if(typeof row.previousId!=='string'||!retryableStates.includes(String(row.previous)))throw Error('无法核实上一轮的执行记录。')
+      if(!row.confirmed) {
+        job.predecessorAttempt=typeof row.previousAttempt==='string'?row.previousAttempt:undefined
+        job.predecessor={id:row.previousId,state:row.previous as Job['state'],confirmed:false}
+        throw Error('上一轮需要核实，请检查后继续。')
+      }
+    }
+    const state=this.records.locate({scopeId:this.scope,chatId:job.origin})
+    const policy=this.options(job.project).policy
+    const changes=policyDifferences(spec.policySnapshot,executionPolicySnapshot(policy,this.records))
+    if((job.confirmedPlan||job.repair)&&(cmd.permission==='read'||policy.permission==='read'))changes.push('方案执行权限已收紧为只读')
+    if(changes.length) {
+      job.phase=policyPending
+      throw Error('执行设置已变化，请恢复原设置继续或取消后重新提交。'+changes.join('，'))
+    }
+    const base=this.root(state,job.project)
+    const tree=job.tree??cmd.tree
+    const root=this.checkout(state,job.project,tree)
+    const original=cmd.worktree?base:root
+    if(original.identity!==spec.identity)throw Error('项目目录已更换，请核实后重新提交。')
+    checkedRoot(root)
+    if(this.queueBusy({...row,cwd:root.path,worktree:Number(!tree&&cmd.worktree)}))return
+    if(job.confirmedPlan&&job.flow?.at(-1)?.base) {
+      const joint=job.flow.at(-1)!.checkout
+      if(!!tree!==!!joint||joint&&(joint.identity!==root.identity||joint.path!==root.path))throw Error('联测工作树登记已变化。')
+      verifyCheckouts({main:base,steps:job.flow,execution:tree??job.id})
+    }
+    const saved=verificationState.safeParse(job.verification??spec.verification)
+    const verification=saved.success?saved.data:begin(policy.fixes)
+    if(!saved.success&&job.resumed) {
+      // 旧回合可能在验证中途暂停。缺少预算时按已用尽处理，并沿用原来的执行角色。
+      verification.routedRole=dispatchRoles.find(key=>agentRoles[key]===job.role)
+      if(job.steps.some(step=>step.id.startsWith(verificationStepPrefix))) {
+        verification.risk='medium'
+        verification.attempt=verification.maxFixes
+        verification.reasons=['历史验证待核实']
+      }
+    }
+    job.verification=verification
+    // 负责人转给只读专员后，原方案入口仍是 analysis。重试仅可恢复白名单中的只读职责。
+    const specialist=job.plan&&!job.proposal&&!job.confirmedPlan&&!job.repair&&job.coordination?.source==='owner'
+      ?dispatchRoles.find(key=>key===job.coordination?.role&&roleSpecs[key].mode==='read'):undefined
+    const actualRole=job.plan?specialist??role:verification.routedRole??role
+    const targetRole=job.proposal?.coordinate?'owner':job.proposal?.delivery?'development':actualRole
+    const writer=this.target(targetRole,job.proposal&&!job.proposal.delivery?undefined:choice?.engine,job.project)
+    const checks=job.plan&&!job.confirmedPlan&&!job.repair?{}:this.checks(cmd,actualRole,choice)
+    job.role=agentRoles[writer.role]
+    job.engine=writer.client.engine
+    job.model=writer.model
+    if(!this.admission(writer).free)return
+    if(tree)spec.cmd={...cmd,tree,worktree:false}
+    recheckAuthorization(this.db,this.scope,job,spec.task)
+    if(job.resumed||job.retryOf) {
+      spec.cmd={...spec.cmd,fresh:false}
+      const prefix='这是用户要求继续的任务。先核实当前文件、进度和已执行操作，避免重复副作用。\n'
+      if(!spec.task.startsWith(prefix))spec.task=prefix+spec.task
+    }
+    const offer:QueueOffer={project:job.project,taskId:job.taskId!,job:job.id,role:writer.role,
+      version:job.confirmedPlan?.version??job.proposal?.version??0,attempt:job.attempt??null,revision}
+    return {offer,spec,policy,root,writer,checks}
+  }
+
+  /** 成员只得到宿主派给本职责的编号。用户查看阻塞原因仍走任务看板。 */
+  private offers(project?:string,role?:Role,rows=this.queue.ready()) {
+    const offers:QueueOffer[]=[]
+    for(const row of rows) {
+      if(project&&row.project!==project)continue
+      try {
+        const entry=this.queue.get(String(row.id))
+        const ready=this.prepareClaim(row,entry,fingerprint([row,entry]))
+        if(ready&&(!role||ready.writer.role===role))offers.push(ready.offer)
+      } catch { /* 由调度轮询处理待核实项。 */ }
+    }
+    return offers
+  }
+
+  /** BEGIN IMMEDIATE 后复查队首和原始版本。锁外读取的前序、目录、规格或尝试已变时放弃本次写入。 */
+  private currentCandidate(id:string,revision:string) {
+    const [row]=this.queue.ready(id)
+    if(!row)return
+    const entry=this.queue.get(id)
+    if(fingerprint([row,entry])===revision)return {row,entry}
+  }
+
+  /** 队列按钮与自动调度共用领取。只有调度器能暂停核验失败的队首，旧窗口不能代写状态。 */
+  private claim(row:ReadyRow,expected?:QueueOffer):AgentReply|undefined {
+    const entry=this.queue.get(String(row.id))
+    const {job}=entry
+    const revision=fingerprint([row,entry])
+    let ready
+    try {
+      ready=this.prepareClaim(row,entry,revision)
+    } catch(error) {
+      if(expected)return
+      job.state='paused'
+      if(job.phase!==policyPending)job.phase='已暂停'
+      job.error=error instanceof Error&&/^[一-龥]/.test(error.message)?error.message:'无法核验排队任务，请检查目录及客户端。'
+      const paused=atomic(this.db,()=>{
+        if(!this.currentCandidate(job.id,revision))return false
+        this.saveJob(job)
+        return true
+      })
+      if(paused)this.notify?.({job:job.id,phase:job.phase})
+      return
+    }
+    if(!ready)return
+    const {offer,root,spec,policy,writer,checks}=ready
+    if(expected&&(expected.revision!==revision||expected.role!==offer.role||expected.version!==offer.version||
+      expected.attempt!==offer.attempt))return
+    job.error=undefined
+    job.started=true
+    job.attempt=randomUUID()
+    job.state='running';job.phase='正在准备'
+    this.saveJob(job,false,offer)
+    this.launch(job,root,spec,policy,writer,checks)
+    return {accepted:true,target:job.id,attempt:job.attempt,project:job.project}
+  }
+
+  /** 按任务顺序领取可运行工作。崩溃后保留待核实状态。 */
   private drain() {
     for(const row of this.queue.ready()) {
       if(this.running>=this.limit)break
-      const {job,spec}=this.queue.get(String(row.id))
-      const {cmd,role,choice}=spec
-      if(job.state!=='queued')continue
-      try {
-        this.checkConfirmation(job,spec)
-        // 排队期间提前恢复无法确认未来的失败。重启后也要比对同一前序回合和终态。
-        if(row.previous&&row.previous!=='ended') {
-          if(typeof row.previousId!=='string'||!retryableStates.includes(String(row.previous)))throw Error('无法核实上一轮的执行记录。')
-          if(!row.confirmed) {
-            job.predecessor={id:row.previousId,state:row.previous as Job['state'],confirmed:false}
-            throw Error('上一轮需要核实，请检查后继续。')
-          }
-        }
-        const state=this.records.locate({scopeId:this.scope,chatId:job.origin})
-        const policy=this.options(job.project).policy
-        const changes=policyDifferences(spec.policySnapshot,executionPolicySnapshot(policy,this.records))
-        if((job.confirmedPlan||job.repair)&&cmd.permission==='read')changes.push('方案执行权限已收紧为只读')
-        if(changes.length) {
-          job.state='paused'
-          job.phase=policyPending
-          job.error='执行设置已变化，请恢复原设置继续或取消后重新提交。'+changes.join('，')
-          this.saveJob(job)
-          this.notify?.({job:job.id,phase:policyPending})
-          continue
-        }
-        const base=this.root(state,job.project)
-        const tree=job.tree??cmd.tree
-        const root=this.checkout(state,job.project,tree)
-        const original=cmd.worktree?base:root
-        if(original.identity!==spec.identity)throw Error('项目目录已更换，请核实后重新提交。')
-        checkedRoot(root)
-        if(this.queueBusy({...row,cwd:root.path,worktree:Number(!tree&&cmd.worktree)}))continue
-        if(job.confirmedPlan&&job.flow?.at(-1)?.base) {
-          const joint=job.flow.at(-1)!.checkout
-          if(!!tree!==!!joint||joint&&(joint.identity!==root.identity||joint.path!==root.path))throw Error('联测工作树登记已变化。')
-          verifyCheckouts({main:base,steps:job.flow,execution:tree??job.id})
-        }
-        const saved=verificationState.safeParse(job.verification??spec.verification)
-        const verification=saved.success?saved.data:begin(policy.fixes)
-        if(!saved.success&&job.resumed) {
-          // 旧回合可能在验证中途暂停。缺少预算时按已用尽处理，并沿用原来的执行角色。
-          verification.routedRole=dispatchRoles.find(key=>agentRoles[key]===job.role)
-          if(job.steps.some(step=>step.id.startsWith(verificationStepPrefix))) {
-            verification.risk='medium'
-            verification.attempt=verification.maxFixes
-            verification.reasons=['历史验证待核实']
-          }
-        }
-        job.verification=verification
-        // 负责人转给只读专员后，原方案入口仍是 analysis。重试仅可恢复白名单中的只读职责。
-        const specialist=job.plan&&!job.proposal&&!job.confirmedPlan&&!job.repair&&job.coordination?.source==='owner'
-          ?dispatchRoles.find(key=>key===job.coordination?.role&&roleSpecs[key].mode==='read'):undefined
-        const actualRole=job.plan?specialist??role:verification.routedRole??role
-        const targetRole=job.proposal?.coordinate?'owner':job.proposal?.delivery?'development':actualRole
-        const writer=this.target(targetRole,job.proposal&&!job.proposal.delivery?undefined:choice?.engine,job.project)
-        const checks=job.plan&&!job.confirmedPlan&&!job.repair?{}:this.checks(cmd,actualRole,choice)
-        job.role=agentRoles[writer.role]
-        job.engine=writer.client.engine
-        job.model=writer.model
-        if(!this.admission(writer).free)continue
-        if(tree)spec.cmd={...cmd,tree,worktree:false}
-        recheckAuthorization(this.db,this.scope,job,spec.task)
-        if(job.resumed||job.retryOf) {
-          spec.cmd={...spec.cmd,fresh:false}
-          const prefix='这是用户要求继续的任务。先核实当前文件、进度和已执行操作，避免重复副作用。\n'
-          if(!spec.task.startsWith(prefix))spec.task=prefix+spec.task
-        }
-        job.error=undefined
-        job.started=true
-        job.attempt=randomUUID()
-        job.state='running';job.phase='正在准备'
-        this.saveJob(job)
-        this.launch(job,root,spec,policy,writer,checks)
-      } catch(error) {
-        if(job.state==='running')continue // 已被其他执行者领取或失去领取条件，不能回写为暂停。
-        job.state='paused'
-        job.phase='已暂停'
-        job.error=error instanceof Error&&/^[一-龥]/.test(error.message)?error.message:'无法核验排队任务，请检查目录及客户端。'
-        this.saveJob(job)
-        this.notify?.({job:job.id,phase:'已暂停'})
-      }
+      try {this.claim(row)}catch { /* 领取竞争或写入失败，不得把旧快照回写为暂停。 */ }
     }
   }
 
@@ -2462,7 +2538,8 @@ export class AgentManager {
         if(!reads.some(row=>row.file===file))reads.push({file,blob})
       }
     }
-    this.db.prepare('INSERT INTO local_projects.agent_traces(job,id,body) VALUES(?,?,?)').run(job.id,phaseId,JSON.stringify(trace))
+    const initial=JSON.stringify(trace)
+    this.db.prepare('INSERT INTO local_projects.agent_traces(job,id,body) VALUES(?,?,?)').run(job.id,phaseId,initial)
     job.hasTrace=true
     item.run=run
     let returned=false
@@ -2522,11 +2599,14 @@ export class AgentManager {
       if(job.confirmedPlan&&!job.confirmedPlan.delivery)trace.finalReply=visibleText(text)
       trace.reply=visibleText(history+text,trace.finalReply===undefined)
       job.activity=undefined
-      if(this.queue.owns(owner.job))this.db.prepare('UPDATE local_projects.agent_traces SET body=? WHERE job=? AND id=?').run(JSON.stringify(trace),job.id,phaseId)
       item.run=undefined
       for(const reply of item.answers.values())reply('拒绝')
       for(const step of job.steps)if(step.state==='active')step.state='pending'
       item.dirty=true
+      if(!this.queue.settleTrace(owner.job,initial,trace)) {
+        item.unconfirmed=owner.unconfirmed=true
+        throw Error(pendingOutcome)
+      }
     }
   }
 
@@ -3519,7 +3599,8 @@ export class AgentManager {
           if(!original.denied)job.verification=recordCheck(job.verification!,'review','unknown')
         }
       }
-      atomic(this.db,()=>{
+      const settled=atomic(this.db,()=>{
+        if(!this.queue.owns(job))return false
         if(job.proposal?.status==='pending'&&job.proposal.criteria) {
           // 读取原始入队需求，避免将分析重试时临时添加的继续提示写入确认依据。
           const {spec}=this.queue.get(job.id)
@@ -3532,7 +3613,12 @@ export class AgentManager {
         this.editions.record(edition)
         if(outcome==='interrupted')this.queue.pauseDependents()
         if(!item.reviewOnly&&!compact&&outcome==='ended'&&!item.completedOnStop&&!job.manager&&!job.proposal&&!cmd.reference)this.memory.complete(job)
+        return true
       })
+      if(!settled) {
+        this.active.delete(job.id)
+        return
+      }
       if(outcome!=='interrupted')this.timing(job,'settled')
       this.active.delete(job.id)
       if(!item.reviewOnly&&!compact&&outcome==='ended'&&!item.completedOnStop&&policy.handoff&&!cmd.reference&&job.taskId&&!job.proposal)this.finishContext(item)
