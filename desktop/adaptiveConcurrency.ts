@@ -3,7 +3,7 @@ import type {CliEngine} from '../shared/local'
 import {resourceSampler,type Sampler} from './workbenchResources'
 
 export type Lane={engine:string;model:string}
-export type Occupation=Lane&{slots:number}
+export type Occupation=Lane&{slots:number;waiting?:boolean}
 export type Quota={remaining:number;until?:number;limited?:boolean;account?:boolean}
 
 // C08 短只读任务的进程树样本只用于区分成本。为工具、长任务及未测客户端预留余量。
@@ -121,6 +121,8 @@ export class AdaptiveConcurrency {
     let used=0,sameEngine=0,sameModel=0,available=this.memory.value
     for(const row of occupied) {
       used+=row.slots
+      // 交接中的原尝试仍占全局预留，上一阶段已结束，不再消耗引擎额度和内存。
+      if(row.waiting)continue
       available-=row.slots*estimate(row.engine)
       if(row.engine!==lane.engine)continue
       sameEngine+=row.slots
