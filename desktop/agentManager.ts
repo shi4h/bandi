@@ -1,5 +1,6 @@
 import {clip,display,observeRiskFiles,redactContext,redactGit,redactJobRisk,redactSecrets} from './redaction'
 import {executionPolicySnapshot,ownerRoute,policyDifferences,policyPending} from '../shared/policy'
+import {ContextBoard} from './contextBoard'
 import {ProjectMemory} from './projectMemory'
 import {randomUUID} from 'node:crypto'
 import {writeFileSync} from 'node:fs'
@@ -186,6 +187,7 @@ export class AgentManager {
   private readonly editions:WorkbenchDelivery
   private readonly journal:DeliveryJournal
   private readonly queue:AgentQueue
+  private readonly contextBoard:ContextBoard
   private readonly memory:ProjectMemory
   // 仅在多候选归属挂起时阻挡候选任务的交付。每次等待独立登记，重叠请求不会提前解锁。
   private readonly deliveryHolds=new Map<Promise<AgentStart>,Set<string>>()
@@ -244,6 +246,7 @@ export class AgentManager {
     ensureAuthLedger(this.db)
     this.memory=new ProjectMemory(this.db,this.scope)
     this.queue=new AgentQueue(this.db,this.scope)
+    this.contextBoard=new ContextBoard(this.db)
     this.editions=new WorkbenchDelivery(this.db,this.scope)
     this.journal=new DeliveryJournal(this.db,this.scope)
     this.advice=new SchedulingAdvice(this.db,this.scope)
@@ -1005,6 +1008,21 @@ export class AgentManager {
           .all(cmd.job).map(entry=>JSON.parse(String(entry.body)) as CallTrace)
         return {traces}
       }
+      if(cmd.kind==='contextBoard') {
+        const root=this.root(state,cmd.project)
+        checkedRoot(root)
+        const result=this.contextBoard.handle(state,cmd,root,()=>{
+          const {job,spec}=this.queue.get(cmd.latest)
+          if(job.project!==cmd.project||job.taskId!==cmd.taskId)throw Error('请核对任务所属项目。')
+          const checkout=this.checkout(state,cmd.project,job.tree)
+          if(checkedRoot(checkout)!==job.cwd||checkout.identity!==(job.treeIdentity??spec.identity))
+            throw Error('任务执行目录已变化。')
+          if(!job.proposal)this.checkConfirmation(job,spec,true)
+          return {job,spec,permission:this.options(cmd.project).policy.permission}
+        })
+        if(cmd.action.op==='write'||cmd.action.op==='grant')this.emitChange()
+        return result
+      }
       if(cmd.kind==='memory') {
         checkedRoot(this.root(state,cmd.project))
         const memory=this.memory.handle(cmd)
@@ -1161,8 +1179,9 @@ export class AgentManager {
         const previous=before.permission
         this.db.prepare('INSERT OR REPLACE INTO local_projects.options(project,settings,due) VALUES(?,?,?)')
           .run(cmd.project,JSON.stringify(cmd.policy),period?Date.now()+period:0)
-        if(JSON.stringify(before.roles)!==JSON.stringify(cmd.policy.roles))this.routeGenerations.set(cmd.project,randomUUID())
-        this.emitChange()
+        const routeChanged=JSON.stringify(before.roles)!==JSON.stringify(cmd.policy.roles)
+        if(routeChanged)this.routeGenerations.set(cmd.project,randomUUID())
+        if(routeChanged||previous!==cmd.policy.permission||before.test!==cmd.policy.test||before.mcp!==cmd.policy.mcp)this.emitChange()
         if(previous!==cmd.policy.permission)this.clearFileGrants(cmd.project)
         const tightened=previous==='edit'&&cmd.policy.permission!=='edit'||previous==='ask'&&cmd.policy.permission==='read'||
           before.mcp&&!cmd.policy.mcp||cmd.policy.fixes<before.fixes||!before.test&&cmd.policy.test||!before.review&&cmd.policy.review

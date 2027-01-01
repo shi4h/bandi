@@ -1,3 +1,4 @@
+import {contextBoardCommand,type BoardEntry,type BoardGrant,type ContextBoardView} from './contextBoard'
 import {editionCommand,type EditionView,type WorkbenchEdition} from './workbenchDelivery'
 import type {ScheduleAdvice} from './schedulingAdvice'
 import type {FlowStep} from './ownerFlow'
@@ -45,7 +46,7 @@ const queueOffer=z.strictObject({project,taskId:job,job,role:memberRole,version:
 export type QueueOffer=z.infer<typeof queueOffer>
 export type ConcurrencyView={engine:string;limit:number;target:number;reason:string;quota:string}
 export const agentCommand=z.discriminatedUnion('kind',[
-  memoryCommand,editionCommand,
+  memoryCommand,editionCommand,contextBoardCommand,
   z.strictObject({kind:z.literal('offers'),project,role:memberRole}),
   z.strictObject({kind:z.literal('claim'),offer:queueOffer}),
   z.strictObject({kind:z.literal('concurrency'),limit:concurrencyLimit,expected:concurrencyLimit}),
@@ -149,7 +150,8 @@ export type GitInspectResult={preview:string;editionVersion?:number;receipts?:Gi
 export type GitCommitRepoResult={repo:string;branch:string;commit:string;files:number;pushed:boolean;warning?:string;
   sourceJob?:string;editionId?:string;reconciled?:boolean}
 export type GitCommitResult={results:GitCommitRepoResult[]}
-export type AgentReply={offers?:QueueOffer[];attempt?:string;edition?:EditionView;advice?:ScheduleAdvice[];audit?:DeliveryAudit;
+export type AgentReply={boardAccess?:BoardGrant;contextBoard?:ContextBoardView;boardHistory?:BoardEntry[];
+  offers?:QueueOffer[];attempt?:string;edition?:EditionView;advice?:ScheduleAdvice[];audit?:DeliveryAudit;
   memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;
   attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}
 
