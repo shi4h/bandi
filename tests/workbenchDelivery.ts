@@ -1201,3 +1201,72 @@ test('D04 普通补充意见修改原件，不把补充说明当作新增文件'
   const revised=(await h.read()).editions[1]
   assert.equal(revised.stage,'ready',revised.reason)
 })
+
+for(const stage of ['pending','blocked'] as const)test('D04 旧版缺证核销撤回重审，保留有据核销，补答后须再次核销 · '+stage,async t=>{
+  let read=true,answer='[PASS]\n已核对原件'
+  const options={scope:columnScope,suffix,added:undefined as string[]|undefined,readEvents:(port:ReturnType<typeof peer>)=>{
+    if(read) {
+      const path=join(h.root,'export.ts')
+      port.update({sessionUpdate:'tool_call',toolCallId:'source',kind:'read',title:'查看',locations:[{path}]})
+      port.update({sessionUpdate:'tool_call_update',toolCallId:'source',status:'completed',
+        content:[{type:'content',content:{type:'text',text:readFileSync(path,'utf8')}}]})
+    }
+    return answer
+  }}
+  const h=fixture(t,options)
+  await h.independent()
+  const first=await h.develop()
+  assert.ok((await h.act(await h.read(),{op:'return',reasons:[missingColumn]})).accepted)
+  read=false
+  options.added=['columns.ts']
+  answer='[PASS]\n#1 已核对列定义'
+  await h.develop(first.taskId)
+  const second=await h.read(),middle=second.editions[1]
+  assert.equal(middle.stage,'ready',middle.reason)
+  const resolved=await h.act(second,{op:'resolve',issue:middle.issues[0].id,criterion:middle.criteria[0].id,
+    files:['columns.ts'],note:'列定义已补齐'})
+  assert.ok((await h.act(resolved.edition!,{op:'return',reasons:['调整电话位置']})).accepted)
+  options.added=undefined
+  answer='[PASS]\n#2 已核对电话位置'
+  await h.develop(first.taskId)
+  const old=(await h.read()).editions[2]
+  assert.match(old.reason??'',/完整文件快照/)
+  assert.equal(old.issues[0].resolution?.version,2)
+  assert.ok(old.issues[1].review)
+  // 旧版只凭局部补丁和口头答复核销并提交，保留实际调用和原件绑定。
+  old.stage=stage
+  old.submittedAt=Date.now()
+  if(stage==='pending')delete old.reason
+  old.issues[1].resolution={version:3,at:Date.now(),test:old.test!.trace,review:old.review!.trace,
+    files:['export.ts'],criterion:old.criteria[0].id,note:'旧版已核对'}
+  h.db.prepare('UPDATE local_projects.agent_editions SET body=?,seal=? WHERE job=?')
+    .run(JSON.stringify(old),fingerprint(old),old.job)
+  await h.reopen()
+  const withdrawn=await h.read()
+  assert.ok(withdrawn.canReview,withdrawn.reviewBlock)
+  read=true
+  answer='[PASS]\n已核对原件'
+  assert.ok((await h.act(withdrawn,{op:'review'})).accepted)
+  await h.idle()
+  const prompt=h.calls.at(-1)!.prompt
+  assert.match(prompt,/意见 #2：/)
+  assert.doesNotMatch(prompt,/意见 #1：/)
+  const current=withdrawn.editions[2]
+  assert.equal(current.submittedAt,undefined)
+  assert.equal(current.issues[1].resolution,undefined)
+  assert.equal(current.issues[1].review,undefined)
+  const incomplete=await h.read()
+  assert.equal(incomplete.editions[2].stage,'blocked')
+  answer='[PASS]\n#2 重审已核实电话位置'
+  assert.ok((await h.act(incomplete,{op:'review'})).accepted)
+  await h.idle()
+  await h.reopen()
+  const view=await h.read(),revised=view.editions[2]
+  assert.equal(revised.stage,'ready',revised.reason)
+  assert.deepEqual(revised.issues[0],old.issues[0])
+  assert.equal(revised.issues[1].review,'重审已核实电话位置')
+  assert.ok((await h.act(view,{op:'submit'})).error)
+  const checked=await h.act(view,{op:'resolve',issue:revised.issues[1].id,criterion:revised.criteria[0].id,note:'已复核位置'})
+  const pending=await h.act(checked.edition!,{op:'submit'})
+  assert.ok((await h.act(pending.edition!,{op:'accept'})).accepted)
+})

@@ -357,13 +357,25 @@ export class WorkbenchDelivery {
     return true
   }
 
-  private sourcesValid(job:Job,issues:EditionIssue[],current?:number) {
-    const versions=new Set(issues.map(issue=>issue.resolution?.version))
-    for(const version of versions) {
-      if(!version||version===current)continue
-      if(!this.sourceVersion(job,version)?.old.command)return false
+  /** 原版凭据丢失仍使版本失效。凭据完整时，按核销当时的回执逐项找出缺证意见。 */
+  private uncoveredIssues(job:Job,issues:EditionIssue[],current?:WorkbenchEdition,traces?:CallTrace[]) {
+    const uncovered:EditionIssue[]=[]
+    const coverage=new Map<string,boolean>()
+    for(const issue of issues) {
+      const decision=issue.resolution
+      if(!decision)continue
+      const version=decision.version??current?.version
+      if(!version)return
+      const key=version+':'+decision.review
+      if(!coverage.has(key)) {
+        const origin=version===current?.version?{source:job,old:current,traces:traces??this.traces(job)}:this.sourceVersion(job,version)
+        if(!origin?.old.command)return
+        const trace=origin.traces.find(row=>row.id===decision.review&&row.role===agentRoles.review)
+        coverage.set(key,!!trace&&reviewCovered(origin.source,trace,origin.old.material,origin.old.files))
+      }
+      if(!coverage.get(key))uncovered.push(issue)
     }
-    return true
+    return uncovered
   }
 
   /** 只迁移明确勾选的完整未改范围，验收文字必须在新旧方案内分别唯一。 */
@@ -383,7 +395,9 @@ export class WorkbenchDelivery {
       if(!text||matching.length!==1||prior.criteria.filter(item=>item.text===text).length!==1)continue
       inherited.set(issue.id,{...issue,resolution:{...resolution,criterion:matching[0].id}})
     }
-    if(!this.sourcesValid(job,[...inherited.values()]))inherited.clear()
+    const uncovered=this.uncoveredIssues(job,[...inherited.values()])
+    if(!uncovered)inherited.clear()
+    else for(const issue of uncovered)inherited.delete(issue.id)
     return inherited
   }
 
@@ -404,7 +418,7 @@ export class WorkbenchDelivery {
       return '本版不能单独重审，请核对执行状态和退回意见。'
     const checked=this.prepare(job,root,undefined,edition.material,main,undefined,edition)
     if(checked?.blocked)return checked.blocked
-    if(!checked||checked.proof!==edition.proof||!this.sourcesValid(job,edition.issues,edition.version))
+    if(!checked||checked.proof!==edition.proof||this.uncoveredIssues(job,edition.issues,edition)?.length!==0)
       return '原件、调用记录或测试依据已变化，请退回原卡重新验证。'
     const participants=this.traces(job).filter(row=>row.role===job.role||row.role===agentRoles.test)
     if(participants.some(row=>!independent(reviewer,row))||!this.retainedIndependent(job,edition.files,edition.version-1,reviewer))
@@ -420,7 +434,7 @@ export class WorkbenchDelivery {
     const next=this.prepare(job,root,undefined,original.material,main,undefined,original)
     const seal=fingerprint(original)
     if(!added||!next||proof!==original.proof||next.material!==original.material||job.diff!==prior.diff||
-      !this.sourcesValid(job,original.issues,original.version)) {
+      this.uncoveredIssues(prior,original.issues,original,traces)?.length!==0) {
       original.stage='stale'
       original.reason='原件或执行依据已变化，请退回原卡重新验证。'
       original.denied||=!!next?.denied
@@ -435,18 +449,15 @@ export class WorkbenchDelivery {
     const {action,latest,taskId,project}=cmd
     const snapshot=this.read(cmd)
     const latestEdition=snapshot.editions.at(-1)
-    if(action.op==='review') {
-      if(snapshot.stamp!==action.stamp||latestEdition?.id!==action.edition||latestEdition.job!==latest||latestEdition.stage!=='blocked')
-        throw Error('本版状态或凭据已变化，请重新核对。')
-      return snapshot
-    }
-    if(latestEdition?.job===latest&&(latestEdition.stage==='ready'||latestEdition.stage==='pending')) {
+    if(latestEdition?.job===latest&&(latestEdition.stage==='ready'||latestEdition.stage==='pending'||latestEdition.stage==='blocked')) {
+      const blocked=latestEdition.stage==='blocked'
       const command=latestEdition.command
       const traces=this.traces(job)
       const reviewer=traces.find(trace=>trace.id===latestEdition.review?.trace)
-      const proof=this.proof(job,traces,materialStamp(root,job.diff,main,latestEdition.files),command&&testStamp(command,job.cwd))
-      if(proof!==latestEdition.proof||!this.sourcesValid(job,latestEdition.issues,latestEdition.version)||
-        !reviewer||!this.retainedIndependent(job,latestEdition.files,latestEdition.version-1,reviewer)) {
+      const uncovered=this.uncoveredIssues(job,latestEdition.issues,latestEdition,traces)
+      const proof=blocked?undefined:this.proof(job,traces,materialStamp(root,job.diff,main,latestEdition.files),command&&testStamp(command,job.cwd))
+      if(!blocked&&(proof!==latestEdition.proof||!uncovered||!reviewer||
+        !this.retainedIndependent(job,latestEdition.files,latestEdition.version-1,reviewer))) {
         const prior=fingerprint(latestEdition)
         latestEdition.stage='stale'
         latestEdition.reason='原件或测试依据已变化，请重新执行、测试和独立复核。'
@@ -455,15 +466,25 @@ export class WorkbenchDelivery {
         return this.read(cmd)
       }
       // 旧版可能只凭整体通过进入待签收。先核对原件覆盖和逐项答复，再换票开放同版独审。
-      const covered=reviewCovered(job,reviewer,latestEdition.material,latestEdition.files)
-      if(!covered||missingReview(latestEdition.issues)) {
+      const covered=reviewer&&reviewCovered(job,reviewer,latestEdition.material,latestEdition.files)
+      if(uncovered&&(uncovered.length||!blocked&&(!covered||missingReview(latestEdition.issues)))) {
         const prior=fingerprint(latestEdition)
+        for(const issue of uncovered) {
+          delete issue.resolution
+          delete issue.review
+        }
+        delete latestEdition.submittedAt
         latestEdition.stage='blocked'
-        latestEdition.reason=covered?incompleteReview:missingCoverage
+        latestEdition.reason=covered&&!uncovered.length?incompleteReview:missingCoverage
         this.save(latestEdition,prior)
         if(action.op!=='read')throw Error(latestEdition.reason)
         return this.read(cmd)
       }
+    }
+    if(action.op==='review') {
+      if(snapshot.stamp!==action.stamp||latestEdition?.id!==action.edition||latestEdition.job!==latest||latestEdition.stage!=='blocked')
+        throw Error('本版状态或凭据已变化，请重新核对。')
+      return snapshot
     }
     if(action.op==='read')return snapshot
     return atomic(this.db,()=>{
