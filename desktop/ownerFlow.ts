@@ -6,7 +6,8 @@ import {z} from 'zod'
 import {checkedDependencies,flowChoice,type FlowStep} from '../shared/ownerFlow'
 import type {Candidate} from '../shared/projectIndex'
 import {checkedRoot,git,gitChangedFiles,gitProject} from './agentWorkspace'
-import {digest} from './checkoutGitScope'
+import {digest,gitScope,linked} from './checkoutGitScope'
+import {queryOptions} from './workbenchGit'
 import {readCheckoutTextSync} from './checkoutFiles'
 import {directory} from './projectIndex'
 import {parseProposal} from './proposal'
@@ -18,23 +19,48 @@ const modules=[
   {label:'管理端',intent:/管理端|管理后台/,folders:['admin','console']}
 ]
 
-/** 在 root（项目 Candidate）下按 task（本轮用户原话）绑定多个明确、独立的 Git 子仓。input 为方案回合 UUID。
+/** 在 root（项目 Candidate）下按 task（本轮用户原话）绑定独立子仓或同仓模块。input 为方案回合 UUID。
  * 只使用宿主枚举的首层目录，重名、嵌套、外部 Git 指针或不完整时交给常规执行器串行处理。 */
-export function flowCandidates(root:Candidate,task:string,input:string):FlowStep[]|undefined {
+export function flowCandidates(root:Candidate,task:string,input:string,worktrees=false):FlowStep[]|undefined {
   // 只有明确要求共同实施的模块才展开。带排除、范围限定或参考关系的原话交给常规方案分析。
   if(/不|无须|无需|别|勿|禁止|保持|排除|仅|只|参考|参照|对照|对比|沿用|基于|除外|\b(?:not|only|except|without|ignore|reference)\b/i.test(task))return
   const requested=modules.filter(item=>item.intent.test(task))
-  if(requested.length<2||gitProject(root))return
+  if(requested.length<2||gitProject(root)!==worktrees)return
   const steps:FlowStep[]=[]
   for(const {label,folders} of requested) {
     const choices=folders.filter(name=>lstatSync(join(checkedRoot(root),name),{throwIfNoEntry:false})?.isDirectory())
     if(choices.length!==1)return
     const folder=choices[0],child=directory(join(root.path,folder))
-    if(!lstatSync(join(child.path,'.git'),{throwIfNoEntry:false})?.isDirectory())return
+    const marker=lstatSync(join(child.path,'.git'),{throwIfNoEntry:false})
+    if(worktrees?!!marker:!marker?.isDirectory())return
     steps.push({number:steps.length+1,id:randomUUID(),input,identity:child.identity,role:'development',label,folder,after:[],status:'pending'})
   }
   steps.push({number:steps.length+1,id:randomUUID(),input,identity:root.identity,role:'test',label:'联测',after:steps.map(step=>step.number),status:'pending'})
   return steps
+}
+
+/** 复用 Windows 的保守配置检查，拒绝过滤器和外部配置。 */
+export function flowScope(root:Candidate,main?:Candidate) {
+  const path=checkedRoot(root)
+  const marker=join(path,'.git')
+  const input={root:path,allowedRoots:main?[checkedRoot(main)]:[],verify:()=>checkedRoot(root),allow:()=>false}
+  const admin=main?linked(input,marker).admin:directory(marker).path
+  if(['MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-apply','rebase-merge','index.lock','sequencer'].some(name=>
+    lstatSync(join(admin,name),{throwIfNoEntry:false})))throw Error('存在未结束的 Git 操作，请核对冲突现场。')
+  queryOptions(path,['status'],main?.path)
+  const scope=gitScope(input)
+  if(!scope?.head||scope.branch==='分离头指针')throw Error('并行工作树需要可核实的原分支和提交。')
+  return {...scope,head:scope.head}
+}
+
+/** 同仓只从普通主检出的已知干净提交分工。 */
+export async function flowBase(root:Candidate) {
+  const scope=flowScope(root)
+  const index=await git(root,['ls-files','-v','--stage','-z'],true)
+  if(!index||index.includes('\uFFFD')||index.split('\0').some(row=>row&&!/^H 100(?:644|755) [0-9a-f]{40} 0\t/.test(row))||
+    (await gitChangedFiles(root))?.length!==0||flowScope(root).identity!==scope.identity)
+    throw Error('并行工作树需要干净且可核实的原分支和提交。')
+  return {head:scope.head,branch:scope.branch,identity:scope.identity}
 }
 
 /** 按 steps（本轮可选 FlowStep[]）生成依赖提示，返回字符串。角色、路径与权限均由宿主绑定。 */
@@ -58,10 +84,13 @@ export function flowProposal(text:string,steps?:FlowStep[]) {
 }
 
 /** 核对 root（已授权项目）与 step（宿主子步骤）的绑定，返回实际 Candidate。拒绝目录更换与非白名单路径。 */
-export function stepRoot(root:Candidate,step:FlowStep) {
+export function stepRoot(root:Candidate,step:FlowStep,moduleIdentity?:string|null) {
   if(!step.folder||!modules.some(item=>item.label===step.label&&item.folders.includes(step.folder!)))throw Error('子仓范围无效。')
   const child=directory(join(checkedRoot(root),step.folder))
-  if(child.identity!==step.identity||!lstatSync(join(child.path,'.git'),{throwIfNoEntry:false})?.isDirectory())throw Error('子仓已更换，请重新核实方案。')
+  const marker=lstatSync(join(child.path,'.git'),{throwIfNoEntry:false})
+  if(moduleIdentity===undefined) {
+    if(child.identity!==step.identity||!marker?.isDirectory())throw Error('子仓已更换，请重新核实方案。')
+  } else if(marker||moduleIdentity!==null&&child.identity!==moduleIdentity)throw Error('模块目录已更换，请重新核实方案。')
   return child
 }
 

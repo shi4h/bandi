@@ -82,14 +82,20 @@ export function gitProject(root:Candidate) {
   return !!lstatSync(join(checkedRoot(root),'.git'),{throwIfNoEntry:false})
 }
 
-/** 显式工作树或启用并行时，从 root（仓库）当前提交建立 id（任务 UUID）对应分支，返回新目录身份。
- * 目录保留供查看和后续开发，不移动原项目的未提交内容。 */
-export async function createWorktree(root:Candidate,id:string) {
+/** 由仓库与宿主步骤编号推导唯一的审批、创建和复验目标。 */
+export function worktreeTarget(root:Candidate,id:string) {
+  if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id))throw Error('工作树编号无效。')
   const suffix=id.slice(0,12)
-  const path=join(dirname(root.path),root.name+'-oncue-'+suffix)
+  return {path:join(dirname(root.path),root.name+'-oncue-'+suffix),branch:'oncue/'+suffix}
+}
+
+/** 从 root（仓库）的 base（已确认提交，默认 HEAD）建立 id（任务 UUID）对应分支，返回新目录身份。
+ * 目录保留供查看和后续开发，不移动原项目的未提交内容。 */
+export async function createWorktree(root:Candidate,id:string,base='HEAD') {
+  const {path,branch}=worktreeTarget(root,id)
   if(lstatSync(path,{throwIfNoEntry:false}))throw Error('独立工作目录已存在。')
   try {
-    await git(root,['worktree','add','-b','oncue/'+suffix,'--',path,'HEAD'])
+    await git(root,['worktree','add','-b',branch,'--',path,base])
     const tree=directory(path)
     return windowsWorkbench?{...tree,main:root}:tree
   } catch {throw Error('工作树创建未核实，请检查 Git 仓库、HEAD 和相邻目录。')}

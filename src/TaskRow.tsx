@@ -216,6 +216,8 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
         {job.flow.map(step=><details key={step.id} className="jobSteps">
           <summary>{step.label} · {({pending:'待执行',running:unresolved?'待核实':'执行中',interrupted:'待核实',done:'已完成',failed:'未通过',paused:'暂停',blocked:'等待上游'})[step.status]}</summary>
           {step.after.length>0&&<p>依赖　{step.after.map(n=>job.flow![n-1].label).join('、')}</p>}
+          {step.checkout&&<p>工作树　{step.checkout.branch} · {step.checkout.path}
+            {step.version&&<><br/>产物　<code title={step.version}>{step.version.slice(0,12)}</code> · {step.checkout.files?.join('、')}</>}</p>}
           <p>{step.failure||step.output||agentRoles[step.role]}</p>
         </details>)}
       </section>}

@@ -3,7 +3,9 @@ import {z} from 'zod'
 const index=z.int().min(1).max(5)
 export const flowChoice=z.strictObject({number:index,after:z.array(index).max(4)})
 export type FlowChoice=z.infer<typeof flowChoice>
+export type FlowBase={head:string;branch:string;identity:string}
 export type FlowStep={id:string;number:number;after:number[];role:'development'|'test';label:string;
+  base?:FlowBase;checkout?:{path:string;branch:string;identity:string;scope:string;module?:string;files?:string[]};
   folder?:string;identity:string;input:string;initial?:string;version?:string;output?:string;failure?:string;
   status:'pending'|'running'|'done'|'failed'|'paused'|'blocked'|'interrupted'}
 
@@ -33,5 +35,6 @@ export function checkedDependencies(choices:unknown,count:number):FlowChoice[] {
 
 /** 以 steps（FlowStep[]）的原始宿主绑定生成不可变部分的字符串，用于恢复前比对已确认的方案。 */
 export function flowBinding(steps?:FlowStep[]) {
-  return JSON.stringify(steps?.map(({number,id,after,role,label,folder,identity,input,initial})=>({number,id,after,role,label,folder,identity,input,initial})))
+  return JSON.stringify(steps?.map(({number,id,after,role,label,folder,identity,input,initial,base})=>
+    ({number,id,after,role,label,folder,identity,input,initial,base})))
 }
