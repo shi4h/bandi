@@ -1880,6 +1880,201 @@ test('E05 未获额度窗口时同一引擎的第三路保持排队',async t=>{
   assert.equal(calls.length,2)
 })
 
+test('E05 三路总管切到同一未知额度引擎，第三路原尝试等候，释放后只补一次',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const {submit,send,project,other,dir,records,row,calls}=fixture(t,async run=>{
+    if(run.client.engine==='Codex')return run.text('ONCUE_ROLE=analysis')
+    await run.ask({title:'核对',detail:'等待',options:['拒绝']})
+    run.text('只读核对完成')
+  })
+  const {scopeId,botId}=records.identity()
+  const path=join(dir,'third')
+  mkdirSync(path)
+  const third=records.projects!.add(scopeId,botId,path)
+  const roles={analysis:{engine:'Antigravity' as const,model:'check'}}
+  assert.ok(send({kind:'concurrency',limit:3,expected:8}).accepted)
+  const jobs:string[]=[]
+  for(const id of [project,other,third]) {
+    assert.ok(send({kind:'save',project:id,policy:{...defaultPolicy,roles}}).accepted)
+    const reply=await submit('检查入口',{project:id,plan:undefined,infer:false,fresh:true,permission:'read',review:false,test:false})
+    assert.ok(reply.accepted)
+    jobs.push(reply.target!)
+    if(id!==third)await t.waitFor(()=>assert.equal(row(reply.target).approvals.length,1))
+  }
+  const [first,,last]=jobs
+  const attempt=row(last).attempt
+  assert.ok(attempt)
+  t.mock.timers.tick(3000)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.length,5)
+  assert.match(row(last).phase,/等待.*Antigravity.*额度未知/)
+  assert.equal(row(last).approvals.length,0)
+  assert.ok(send({kind:'answer',job:first,approval:row(first).approvals[0].id,value:'拒绝'}).accepted)
+  await t.waitFor(()=>assert.equal(row(first).state,'ended'))
+  t.mock.timers.tick(3000)
+  await t.waitFor(()=>assert.equal(row(last).approvals.length,1))
+  assert.equal(row(last).attempt,attempt)
+  assert.equal(send({kind:'list'}).view!.concurrency!.limit,3)
+  assert.deepEqual(calls.map(run=>run.client.engine),['Codex','Antigravity','Codex','Antigravity','Codex','Antigravity'])
+  assert.equal(calls[5].model,'check')
+})
+
+test('E05 两个引擎各剩一席，反向交接不互等也不并占',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const policy=new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192}))
+  const {submit,send,project,other,row,calls}=fixture(t,async run=>{
+    await run.ask({title:'核对',detail:'等待',options:['拒绝']})
+    run.text(run.model==='route'?'ONCUE_ROLE=analysis':'已完成')
+  },policy)
+  assert.ok(send({kind:'concurrency',limit:2,expected:8}).accepted)
+  const jobs:string[]=[]
+  for(const [id,from,to] of [[project,'Codex','Antigravity'],[other,'Antigravity','Codex']] as const) {
+    policy.observe({engine:from,model:''},{account:true,remaining:5})
+    const roles={lead:{engine:from,model:'route'},analysis:{engine:to,model:'check'}}
+    assert.ok(send({kind:'save',project:id,policy:{...defaultPolicy,roles}}).accepted)
+    const reply=await submit('检查入口',{project:id,plan:undefined,infer:false,fresh:true,permission:'read',review:false,test:false})
+    assert.ok(reply.accepted)
+    jobs.push(reply.target!)
+    await t.waitFor(()=>assert.equal(row(reply.target).approvals.length,1))
+  }
+  assert.deepEqual(calls.map(run=>run.client.engine),['Codex','Antigravity'])
+  for(const id of jobs) {
+    assert.ok(send({kind:'answer',job:id,approval:row(id).approvals[0].id,value:'拒绝'}).accepted)
+    await new Promise(resolve=>setImmediate(resolve))
+    if(id===jobs[0])assert.equal(calls.length,2)
+  }
+  t.mock.timers.tick(2000)
+  await t.waitFor(()=>assert.equal(calls.length,4))
+  assert.deepEqual(calls.slice(2).map(run=>[run.client.engine,run.model]).sort(),[['Antigravity','check'],['Codex','check']])
+  for(const id of jobs)assert.equal(row(id).approvals.length,1)
+})
+
+test('E05 转往高成本引擎时按目标内存等待，停止后不再投递',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  let availableMiB=1024
+  const policy=new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB}))
+  const {submit,send,project,row,calls,idle}=fixture(t,async run=>{
+    run.text('ONCUE_ROLE=analysis')
+  },policy)
+  const roles={analysis:{engine:'Antigravity' as const,model:'check'}}
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
+  const id=(await submit('检查入口',{plan:undefined,infer:false,permission:'read'})).target!
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.length,1)
+  assert.match(row(id).phase,/等待.*可用内存/)
+  assert.ok(send({kind:'stop',job:id}).accepted)
+  await idle()
+  availableMiB=8192
+  t.mock.timers.tick(3000)
+  assert.equal(calls.length,1)
+  assert.equal(row(id).state,'stopped')
+})
+
+test('E05 同引擎换模型受冷却限制，降限后保留原选择并逐个补位',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  let now=1000
+  const policy=new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192}),()=>now)
+  const {submit,send,project,other,row,calls}=fixture(t,async run=>{
+    if(run.model!=='check')return run.text('ONCUE_ROLE=analysis')
+    await run.ask({title:'核对',detail:'等待',options:['拒绝']})
+    run.text('已完成')
+  },policy)
+  const analysis={engine:'Codex' as const,model:'check'}
+  policy.observe(analysis,{remaining:0,limited:true,until:2000})
+  const jobs:string[]=[]
+  for(const id of [project,other]) {
+    assert.ok(send({kind:'save',project:id,policy:{...defaultPolicy,roles:{analysis}}}).accepted)
+    const result=await submit('检查入口',{project:id,plan:undefined,infer:false,fresh:true,permission:'read'})
+    assert.ok(result.accepted)
+    jobs.push(result.target!)
+    await t.waitFor(()=>assert.match(row(result.target).phase,/等待.*模型限流/))
+  }
+  assert.ok(send({kind:'concurrency',limit:1,expected:8}).accepted)
+  t.mock.timers.tick(3000)
+  assert.equal(calls.length,2)
+  now=2000
+  t.mock.timers.tick(4000)
+  const [first,last]=jobs
+  await t.waitFor(()=>assert.equal(row(first).approvals.length,1))
+  assert.equal(calls.length,3)
+  assert.match(row(last).phase,/等待.*全局上限/)
+  assert.ok(send({kind:'answer',job:first,approval:row(first).approvals[0].id,value:'拒绝'}).accepted)
+  await t.waitFor(()=>assert.equal(row(first).state,'ended'))
+  t.mock.timers.tick(2000)
+  await t.waitFor(()=>assert.equal(row(last).approvals.length,1))
+  assert.deepEqual(calls.map(run=>run.model),['','','check','check'])
+})
+
+test('E05 同一模型换角色，CPU 高负载使目标降到零时等待两帧恢复再开始',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const sample={cores:8,load:0,availableMiB:8192}
+  const {submit,send,row,calls,idle}=fixture(t,async run=>{
+    if(calls.length===1) {
+      await run.ask({title:'核对',detail:'等待',options:['拒绝']})
+      return run.text('ONCUE_ROLE=analysis')
+    }
+    run.text('只读核对完成')
+  },new AdaptiveConcurrency(()=>sample))
+  const id=(await submit('检查入口',{plan:undefined,infer:false,permission:'read'})).target!
+  await t.waitFor(()=>assert.equal(row(id).approvals.length,1))
+  sample.load=1
+  t.mock.timers.tick(1000)
+  assert.ok(send({kind:'answer',job:id,approval:row(id).approvals[0].id,value:'拒绝'}).accepted)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.length,1)
+  assert.match(row(id).phase,/等待.*CPU/)
+  sample.load=0
+  t.mock.timers.tick(1000)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls.length,1)
+  t.mock.timers.tick(1000)
+  await idle()
+  assert.equal(calls.length,2)
+  assert.equal(row(id).state,'ended')
+})
+
+test('E05 等候中改变角色绑定，拒绝沿用旧选择或静默换用其他客户端',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const policy=new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:1024}))
+  const {submit,send,project,row,calls,idle}=fixture(t,async run=>run.text('ONCUE_ROLE=analysis'),policy)
+  const roles={analysis:{engine:'Antigravity' as const,model:'check'}}
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
+  const id=(await submit('检查入口',{plan:undefined,infer:false,permission:'read'})).target!
+  await t.waitFor(()=>assert.match(row(id).phase,/等待.*Antigravity/))
+  assert.ok(send({kind:'save',project,policy:defaultPolicy}).accepted)
+  t.mock.timers.tick(1000)
+  await idle()
+  assert.equal(calls.length,1)
+  assert.equal(row(id).state,'failed')
+  assert.match(row(id).error!,/角色设置已变化/)
+})
+
+test('E05 审核后等待交付换席，期间撤销提交不得发出交付请求',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  let now=1000
+  const policy=new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192}),()=>now)
+  const {submit,send,project,row,calls,idle}=fixture(t,async run=>{
+    if(run.prompt.includes('这是已有改动的交付预检'))return run.text('[READY]\n已核对')
+    if(run.client.engine==='Antigravity')policy.observe({engine:'Codex',model:''},{remaining:0,limited:true,until:2000})
+    run.text('[PASS] 已通过')
+  },policy)
+  const roles={review:{engine:'Antigravity' as const,model:'check'}}
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
+  await submit('提交代码')
+  await idle()
+  assert.ok(send(decision(row())).accepted)
+  await t.waitFor(()=>assert.match(row().phase,/等待.*Codex.*模型限流/))
+  const {id,taskId}=row()
+  assert.equal(row(id).deliveryRequest,undefined)
+  assert.ok((await submit('别提交了',{taskId,infer:false})).accepted)
+  now=2000
+  t.mock.timers.tick(3000)
+  await idle()
+  assert.equal(row(id).authorization?.commit,false)
+  assert.equal(row(id).deliveryRequest,undefined)
+  assert.ok(!calls.some(run=>run.prompt.includes('用户本轮明确授权的操作')))
+})
+
 test('E05 定时检查受实际模型限流约束，解锁后只领取一次',async t=>{
   t.mock.timers.enable({apis:['setInterval']})
   let now=1000
@@ -1902,10 +2097,13 @@ test('E05 定时检查受实际模型限流约束，解锁后只领取一次',as
 })
 
 test('E05 跨引擎阶段失联重开按在途引擎保占，沿用审批与目录边界',async t=>{
-  const {submit,send,row,project,restart}=fixture(t,async run=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const policy=new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192}))
+  policy.observe({engine:'Gemini',model:''},{account:true,remaining:5})
+  const {submit,send,row,project,other,restart,calls}=fixture(t,async run=>{
     if(run.client.engine==='Gemini')throw Object.assign(Error('模拟断管'),{code:'OUTCOME_UNKNOWN',reason:'pipe'})
     run.text('ONCUE_ROLE=analysis')
-  })
+  },policy)
   const roles={analysis:{engine:'Gemini' as const,model:'check'}}
   assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
   const id=(await submit('检查入口',{plan:undefined,infer:false,permission:'read'})).target!
@@ -1916,6 +2114,16 @@ test('E05 跨引擎阶段失联重开按在途引擎保占，沿用审批与目�
   assert.equal(view.running,0)
   assert.equal(view.concurrency!.engine,'Gemini')
   assert.equal(row(id).approvals.length,0)
+  assert.ok(send({kind:'save',project:other,policy:{...defaultPolicy,roles}}).accepted)
+  const options={project:other,plan:undefined,infer:false,permission:'read' as const}
+  const waiting=(await submit('检查入口',options)).target!
+  await t.waitFor(()=>assert.match(row(waiting).phase,/等待.*Gemini/))
+  const next=(await submit('继续核对',{...options,taskId:waiting})).target!
+  t.mock.timers.tick(3000)
+  assert.equal(row(next).phase,'等待前序完成')
+  assert.equal(row(next).attempt,undefined)
+  assert.equal(send({kind:'list'}).view!.held,1)
+  assert.deepEqual(calls.map(run=>run.client.engine),['Codex','Gemini','Codex'])
 })
 
 test('E05 同任务只领取已解锁的队首，重复轮询不复投',async t=>{

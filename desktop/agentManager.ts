@@ -60,6 +60,7 @@ type Active={job:Job;stop:AbortController;answers:Map<string,(answer:string)=>vo
   task?:Promise<void>;dirty:boolean;settling?:boolean;reference?:{project:string;threads:Map<string,Thread>};packet?:TaskContext;
   root:Candidate;managerTurn?:{threads:Map<string,Thread>;valid:()=>boolean};
   compacted?:boolean;rebuilt?:boolean;delivering?:boolean;parent?:Active;lane?:Lane;unconfirmed?:boolean;turnStopped?:boolean;
+  waiting?:{lane:Lane;retry:()=>void};
   completedOnStop?:boolean;trees?:TreeFlow;moduleStep?:FlowStep;
   reviewOnly?:{original:WorkbenchEdition;prior:Job;main?:Candidate;trace?:string;paths?:string[]}}
 export {readOnly} from '../shared/roles'
@@ -277,15 +278,20 @@ export class AgentManager {
   }
 
   private occupations(replace?:string,running=this.queue.occupied(true),held=this.queue.unresolved()) {
-    const rows=[...running,...held]
-    return rows.filter(row=>row.id!==replace).map(row=>{
-      const current=this.active.get(String(row.id))?.lane
-      return {engine:current?.engine??String(row.engine),model:current?.model??String(row.model??''),slots:Number(row.slots)}
+    const rows=running.filter(row=>row.id!==replace).map(row=>{
+      const item=this.active.get(String(row.id))
+      const current=item?.waiting?.lane??item?.lane
+      return {engine:current?.engine??String(row.engine),model:current?.model??String(row.model??''),
+        slots:Number(row.slots),waiting:!!item?.waiting}
     })
+    for(const row of held)rows.push({engine:String(row.engine),model:String(row.model??''),slots:Number(row.slots),waiting:false})
+    return rows
   }
 
-  private capacity(lane:Lane,replace?:string) {
-    const occupied=this.occupations(replace)
+  private capacity(lane:Lane,replace?:string,switching=false) {
+    // 新任务和子仓增位都计入全部预留。原尝试换席只和仍在执行或失联的席位竞争，降限后也能逐个推进。
+    const reservations=this.occupations(replace)
+    const occupied=switching?reservations.filter(row=>!row.waiting):reservations
     const view=this.concurrency.decision(this.limit,lane,occupied)
     const free=Math.max(0,view.target-occupied.reduce((n,row)=>n+row.slots,0))
     return {view,free}
@@ -293,6 +299,49 @@ export class AgentManager {
 
   private admission(target:Target,replace?:string) {
     return this.capacity({engine:target.client.engine,model:target.model},replace)
+  }
+
+  /** 首阶段已随领取预留。后续阶段即使沿用相同模型也复验资源，不另建尝试或改写用户选择。
+   * 同步复验和发布之间不让出事件循环。等候保留目录、前序和全局预留，释放旧引擎以允许反向交接。 */
+  private switchLane(item:Active,target:Target) {
+    if(!item.lane)return
+    const {job,stop}=item
+    const lane={engine:target.client.engine,model:target.model}
+    const claim=()=>{
+      if(stop.signal.aborted||item.unconfirmed||item.turnStopped)throw Error('已停止')
+      if(item.waiting&&(!target.client.current()||target.routeGeneration!==this.routeGenerations.get(job.project)))
+        throw Error('等待期间客户端或角色设置已变化，请重新确认。')
+      const {free,view}=atomic(this.db,()=>{
+        if(!this.queue.owns(job))throw Error('已停止')
+        return this.capacity(lane,job.id,true)
+      })
+      if(free) {
+        item.lane=lane
+        return true
+      }
+      const phase='等待 '+lane.engine+' · '+view.reason
+      if(job.phase!==phase) {
+        job.phase=phase
+        item.dirty=true
+        this.emitChange()
+      }
+      return false
+    }
+    if(claim())return
+    pauseClock(job)
+    return new Promise<void>((resolve,reject)=>{
+      const retry=()=>{
+        try {
+          if(!claim())return
+          job.runningSince=Date.now()
+          resolve()
+        } catch(error) {
+          reject(error)
+        }
+        item.waiting=undefined
+      }
+      item.waiting={lane,retry}
+    })
   }
 
   private feedback(target:Target,quota:Quota) {
@@ -2181,6 +2230,11 @@ export class AgentManager {
   private async phase(item:Active,target:Target,prompt:string,policy:AgentPolicy,permission:AgentPolicy['permission'],slot?:string,fresh=false,asking=false) {
     const {job,root,stop}=item
     const owner=item.parent??item
+    // 子仓已按整批预留，交付已在最终授权之前换席，这两处必须直接使用已领的席位。
+    if(!item.parent&&!item.delivering) {
+      const waiting=this.switchLane(item,target)
+      if(waiting)await waiting
+    }
     if(stop.signal.aborted||owner.unconfirmed||owner.turnStopped||!this.queue.owns(owner.job))throw Error('已停止')
     const {client,role,model}=target
     const lane={engine:client.engine,model}
@@ -2760,6 +2814,9 @@ export class AgentManager {
       if(stop.signal.aborted)throw Error('已停止')
       const eligible=modules.filter(step=>step.status==='pending'&&step.after.every(n=>steps[n-1].status==='done'))
       if(!eligible.length)throw Error('子步骤依赖未完成，请核实任务。')
+      const waiting=this.switchLane(item,writer)
+      if(waiting)await waiting
+      if(stop.signal.aborted||!this.queue.owns(job))throw Error('已停止')
       // 主回合已预留一位，只为同批其他子仓追加名额。降限后已在途的主回合仍可串行完成。
       const ready=atomic(this.db,()=>{
         const {free}=this.admission(writer,job.id)
@@ -3330,6 +3387,8 @@ export class AgentManager {
         this.journal.save(job,root,editionEvidence,revision?'':job.diff)
         if(item.stop.signal.aborted)throw Error('已停止')
       }
+      const needsAcceptance=()=>job.confirmedPlan&&!deliveryOnly&&(job.authorization!.commit||job.authorization!.push)
+      const verified=()=>canDeliver(job.verification!,policy)&&!(primaryTest&&!cmd.test&&!review)
       // 最后一次候选检查也可能遇到并发撤销。等待归属判断后再次核对文件和基线，再同步读取授权。
       while(!read&&renderAuthorization(job.authorization!)) {
         const waiting=this.holds(job.taskId??job.id)
@@ -3349,6 +3408,15 @@ export class AgentManager {
           if(JSON.stringify(latest)!==candidate)return block('验证期间仓库或候选内容已变化，请重新检查。','scope')
           if(this.holds(job.taskId??job.id).length)continue
         }
+        // 交付换席必须早于最后的授权读取。等候期间候选和授权都可能变化，唤醒后从头核实。
+        if(!job.deliveryUnclear&&!needsAcceptance()&&verified()) {
+          const seat=this.switchLane(item,writer)
+          if(seat) {
+            await seat
+            if(item.stop.signal.aborted||!this.queue.owns(job))throw Error('已停止')
+            continue
+          }
+        }
         break
       }
       if(item.stop.signal.aborted)throw Error('已停止')
@@ -3364,7 +3432,7 @@ export class AgentManager {
         return
       }
       // 开发方案要在本轮终态封存。提前提交会改变待签收的 HEAD 和索引。
-      if(job.confirmedPlan&&!deliveryOnly&&(job.authorization.commit||job.authorization.push)) {
+      if(needsAcceptance()) {
         job.output+='\n请先核对交付版本，签收后从任务卡选择提交代码。'
         return
       }
@@ -3372,7 +3440,7 @@ export class AgentManager {
       if(delivery) {
         // 仅允许对本轮实际选中的验证应用文档豁免。用户手动全关与低风险跳过有不同的交付边界。
         const {exemption}=job.verification!
-        if(!canDeliver(job.verification!,policy)||primaryTest&&!cmd.test&&!review) {
+        if(!verified()) {
           job.output+='\n本轮验证设置未满足自动交付条件，未自动交付。'
           outcome='attention'
           return
@@ -3503,6 +3571,7 @@ export class AgentManager {
     item.interrupt=intent
     this.fileGrants.delete(item.job.taskId??item.job.id)
     item.stop.abort()
+    item.waiting?.retry()
     for(const reply of item.answers.values())reply('拒绝')
     item.job.phase='已请求停止，等待执行回执'
     item.dirty=true
@@ -3516,6 +3585,7 @@ export class AgentManager {
       for(const item of this.active.values())if(item.dirty)this.persist(item)
       const limit=this.limit
       this.concurrency.tick(limit)
+      for(const item of this.active.values())item.waiting?.retry()
       if(!this.records.personalDefault||this.running>=limit)return
       this.drain()
       const rows=this.db.prepare(`SELECT project,settings,due FROM local_projects.options o JOIN local_projects.folders f ON f.chat=o.project
