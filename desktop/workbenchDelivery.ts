@@ -190,13 +190,15 @@ export function withoutPeerNotes(text:string) {
 
 function hasEvidence(body:string,opinions:string[]=[]) {
   if(verdictMarker.test(body))return false
-  const evidence=separateNotes(body,opinions).report.replace(/已接收补充-[0-9a-f]{16}/gi,'')
+  // 先查完整终答。摘掉同行原句后留下的引导语无法证明独立核验，须另交无同文的依据。
+  const evidence=body.replace(/已接收补充-[0-9a-f]{16}/gi,'')
+  if(opinions.length) {
+    const full=comparable(evidence)
+    if(opinions.some(opinion=>full.includes(opinion)))return false
+  }
   // 空标题和引用标记本身没有提供核验结果。
-  const lines=evidence.split(/\r?\n/).filter(line=>!/^\s*#{1,6}\s|[:：]\s*$/u.test(line))
-  let normalized=comparable(lines.join(''))
-  // 跨行引用和行内引用同样不能单独构成依据。
-  for(const opinion of opinions)normalized=normalized.replaceAll(opinion,'')
-  return /\p{L}/u.test(normalized)
+  const lines=separateNotes(evidence).report.split(/\r?\n/).filter(line=>!/^\s*#{1,6}\s|[:：]\s*$/u.test(line))
+  return /\p{L}/u.test(comparable(lines.join('')))
 }
 
 function emptyWorkspace(root:Candidate) {

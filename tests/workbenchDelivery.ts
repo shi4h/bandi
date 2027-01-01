@@ -298,6 +298,8 @@ for(const [format,statement] of [
   ['引用','> **交叉复核**: 导出列与电话位置一致'],
   ['省略标签','导出列与电话位置一致。'],
   ['分行','同行意见：\n导出列与电话位置一致'],
+  ['引导词另起一行','以下为原文\n导出列与电话位置一致'],
+  ['引导词加跨行原句','复查说明\n> 导出列与\n> 电话位置一致。'],
   ['空标题','### 审核依据：\n交叉复核：导出列与电话位置一致'],
   ['带核验码的冒号','交叉复核：'+'a'.repeat(64)+'：导出列与电话位置一致'],
   ['分段复述','导出列与\n电话位置一致。']
@@ -311,6 +313,16 @@ for(const [format,statement] of [
   assert.notEqual(job.verification?.checks.review,'pass')
   assert.ok((await h.act(view,{op:'submit'})).error)
   assert.ok((await h.act(view,{op:'accept'})).error)
+})
+
+test('E04 同行意见存在时，无同文的简短独审结论仍可提交',async t=>{
+  const h=fixture(t,{peer:true,review:'[PASS]\n空值仍占列'})
+  await peerTeam(h)
+  await h.develop()
+  const view=await h.read()
+  assert.equal(view.peer?.text,'导出列与电话位置一致')
+  assert.equal(view.editions[0].stage,'ready',view.editions[0].reason)
+  assert.ok((await h.act(view,{op:'submit'})).accepted)
 })
 
 test('E04 重开旧待签收版须重新核对同行复述，另交独立依据后才可提交',async t=>{

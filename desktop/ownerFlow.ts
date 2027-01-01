@@ -25,13 +25,19 @@ const modules=[
 const moduleList=new RegExp('(?:'+modules.map(item=>item.intent.source).join('|')+')','gi')
 function developmentTargets(text:string,scope=false) {
   const targets=new Set<string>()
-  if(/不|无须|无需|别|勿|禁止|保持|排除|仅|只|参考|参照|对照|对比|沿用|基于|除外|\b(?:not|only|except|without|ignore|reference)\b/i.test(text))return targets
-  for(const part of text.split(scope?/[、，,。；;\n]/:/[，,。；;\n]/)) {
-    if(/调用|既有|现有|已有|复用|对接|依赖|读取|查询|使用|消费|接入|联调|只读|\b(?:existing|use|call|consume)\b/i.test(part))continue
+  // “这部分别核实”仍有否定含义。只在判断限制时排除明确的“分别核实”。
+  const restrictions=text.replace(/(?<!部)分别核实/g,' ')
+  if(/不|无须|无需|别|勿|禁止|保持|排除|仅|只|参考|参照|对照|对比|沿用|基于|除外|\b(?:not|only|except|without|ignore|reference)\b/i.test(restrictions))return targets
+  for(const clause of text.split(scope?/[、，,。；;\n]/:/[，,。；;\n]/)) {
+    if(/调用|既有|现有|已有|复用|对接|依赖|读取|查询|使用|消费|接入|联调|只读|\b(?:existing|use|call|consume)\b/i.test(clause))continue
+    // 核实对象和“修改情况”等描述不构成开发授权，保留前面已明确要求的开发。
+    const [part]=clause.split(/(?:分别|逐项)核实/,1)
+    const development=/开发|新增|修改|改造|实现|更新|调整|修复|增加/.test(part)
+    if(!development&&part!==clause)continue
     const between=part.split(moduleList).slice(1,-1)
     if(between.length) {
       if(!between.every(word=>/^(?:和|与|及|、|\+|&|and)$/i.test(word.trim())))continue
-    } else if(!scope&&!/开发|新增|修改|改造|实现|更新|调整|修复|增加/.test(part))continue
+    } else if(!scope&&!development)continue
     for(const item of modules)if(item.intent.test(part))targets.add(item.label)
   }
   return targets

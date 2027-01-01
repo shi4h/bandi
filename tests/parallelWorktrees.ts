@@ -158,6 +158,29 @@ test('D02 显式并行开发允许方案按页面和接口逐项列出范围',as
   assert.deepEqual(plan.flow?.map(step=>step.folder),['web','api',undefined])
 })
 
+for(const check of ['分别核实','逐项核实'])test('E04 并行开发后'+check+'保留前后端和联测候选',async t=>{
+  const {plan,calls,root}=await project(t,undefined,undefined,undefined,{
+    task:'前端和后端并行开发新增登录功能，'+check+'两个模块的改动',
+    scope:'前端和后端，'+check+'两个模块的改动'
+  })
+  assert.deepEqual(plan.flow?.map(step=>step.folder),['web','api',undefined])
+  assert.deepEqual(plan.flow?.at(-1)?.after,[1,2])
+  assert.deepEqual(calls.map(run=>run.permission),['read'])
+  assert.equal(git(root,'worktree','list','--porcelain').match(/^worktree /gm)?.length,1)
+})
+
+for(const input of [
+  {task:'前端和后端并行开发，分别核实，别修改后端'},
+  {scope:'前端和后端，后端部分别修改'},
+  {task:'新增登录功能，分别核实前端和后端的修改情况'},
+  {task:'前端和后端新增登录功能，后端部分别核实'},
+  {scope:'前端和后端分别核实'}
+])test('E04 否定或单纯核实不派发双模块开发 · '+JSON.stringify(input),async t=>{
+  const {plan,calls}=await project(t,undefined,undefined,undefined,input)
+  assert.equal(plan.flow,undefined)
+  assert.deepEqual(calls.map(run=>run.permission),['read'])
+})
+
 test('D02 只读方案绑定同仓模块与原提交，确认前没有新工作树',async t=>{
   const {plan,root,head,calls}=await project(t)
   assert.deepEqual(plan.flow?.map(step=>step.folder),['web','api',undefined])
