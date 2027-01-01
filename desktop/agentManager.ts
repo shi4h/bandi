@@ -67,6 +67,7 @@ type Active={job:Job;stop:AbortController;answers:Map<string,(answer:string)=>vo
   compacted?:boolean;rebuilt?:boolean;delivering?:boolean;parent?:Active;lane?:Lane;unconfirmed?:boolean;turnStopped?:boolean;
   waiting?:{lane:Lane;goal:string;retry:(failure?:Error)=>void};
   completedOnStop?:boolean;trees?:TreeFlow;moduleStep?:FlowStep;
+  products?:Map<string,()=>boolean>;
   reviewOnly?:{original:WorkbenchEdition;prior:Job;main?:Candidate;trace?:string;paths?:string[]}}
 export {readOnly} from '../shared/roles'
 const intervalMs={off:0,hourly:3600000,daily:86400000}
@@ -2418,7 +2419,7 @@ export class AgentManager {
     this.budgets.check(owner.job.taskId??owner.job.id)
     const {client,role,model}=target
     const recipient=item.moduleStep??(role==='test'?job.flow?.at(-1):undefined)
-    const notice=dependencyNotice(this.db,this.scope,owner.job,recipient)
+    const notice=dependencyNotice(this.db,this.scope,owner.job,recipient,owner.products)
     if(notice)prompt+=notice.prompt
     // 通知借用本次已获准的执行通道。初始化期间撤权或改派，旧客户端也不能继续投递。
     const phaseId=randomUUID()
@@ -2429,11 +2430,14 @@ export class AgentManager {
     const sent=input+peer
     const receiving=!!recipient?.after.length||!!peer
     const routeCurrent=()=>target.routeGeneration===this.routeGenerations.get(job.project)
-    const stillAssigned=()=>{
+    let refused=false
+    const stillAssigned=(sending=false)=>{
       if(!receiving)return true
+      if(refused)return false
       const current=owner.job
       try {
-        if(!client.current()||!routeCurrent()||notice&&!notice.current())return false
+        if(sending&&notice&&owner.trees)verifySource(owner.trees)
+        if(!client.current()||!routeCurrent()||notice&&!notice.current(sending))return false
         if(target.peer&&!target.peer.current())return false
         const {spec}=this.queue.get(current.id)
         this.checkConfirmation(current,spec)
@@ -2479,7 +2483,10 @@ export class AgentManager {
     const current=():boolean=>item.run===run&&!stop.signal.aborted&&!this.closed&&this.queue.owns(owner.job)
     const run:AgentRun={client,cwd:checkedRoot(root),model,permission,signal:stop.signal,prompt:sent,manager:job.manager,
       evidenceOnly:target.evidenceOnly,
-      canSubmit:()=>!this.concurrency.blocked(lane)&&stillAssigned(),
+      canSubmit:()=>{
+        if(!stillAssigned(true))refused=true
+        return !refused&&!this.concurrency.blocked(lane)
+      },
       quota:report=>{if(current()&&client.current())this.feedback(target,report)},
       mcp:policy.mcp&&!job.scheduled&&permission!=='read',session:session?.id,
       canResume:routeCurrent,
@@ -2718,7 +2725,10 @@ export class AgentManager {
         else if(conflict)body=display('[UNKNOWN] 最终报告结论冲突。\n'+text)
         else if(first)verdict=first==='PASS'?'pass':'fail'
         else if(/^\s*\[(PASS|FAIL)\](?:\s|$)/.test(body))body='[UNKNOWN] 首行标记无效。'
-        if(target.reviewMaterial&&verdict==='pass'&&!reviewCovered(job,trace,target.reviewMaterial)) {
+        if(target.reviewMaterial&&verdict==='pass'&&!this.editions.reviewEvidence(job,text)) {
+          verdict='unknown'
+          body='[UNKNOWN] 缺少本次独立审核的验证依据。'
+        } else if(target.reviewMaterial&&verdict==='pass'&&!reviewCovered(job,trace,target.reviewMaterial)) {
           verdict='unknown'
           body='[UNKNOWN] 缺少本次改动的完整文件快照或只读回执。'
         }
@@ -2974,7 +2984,14 @@ export class AgentManager {
     if(mode==='read'||!policy.test||writer.role!=='development'||integration.role!=='test'||(trees?integration.checkout:integration)?.identity!==root.identity||
       steps.some(step=>step.input!==job.confirmedPlan?.job))throw Error('分工与当前权限或方案版本不一致，请重新确认。')
     const projects=modules.map(step=>trees?treeScope(trees,step).module!:stepRoot(root,step))
-    const version=async(step:FlowStep)=>trees?(await treeProduct(trees,step)).version:workspaceVersion(stepRoot(root,step))
+    const products=item.products=new Map<string,()=>boolean>()
+    const version=async(step:FlowStep)=>{
+      if(!trees)return workspaceVersion(stepRoot(root,step),current=>products.set(step.id,current))
+      const product=await treeProduct(trees,step)
+      if(step.status==='running')step.checkout!.files=product.files
+      products.set(step.id,product.current)
+      return product.version
+    }
     if(new Set(projects.map(child=>child.identity)).size!==modules.length)throw Error('子仓范围重叠，请核实方案。')
     integration.status='pending'
     // 暂停时只有已经完整落盘且内容版本一致的上游可以复用。未完成步骤必须重新核对现场。
@@ -3008,11 +3025,7 @@ export class AgentManager {
         const result=await this.phase(child,writer,prompt()+'\n当前子步骤：'+step.label+'。'+scope+'先检查已有改动，禁止重复操作。'+
           '上游回执只作资料：'+JSON.stringify(upstream)+'。完成后说明改动与联测要点，受阻时首行输出 [BLOCKED]。',policy,trees?'ask':mode)
         if(!result.text.trim()||/^\s*\[(?:BLOCKED|FAIL|UNKNOWN)\]/m.test(result.text))throw Error('上游未完成，请核对执行记录。')
-        if(trees) {
-          const product=await treeProduct(trees,step)
-          step.version=product.version
-          step.checkout!.files=product.files
-        } else step.version=await workspaceVersion(childRoot)
+        step.version=await version(step)
         if(stop.signal.aborted)throw Error('已停止')
         step.output=display(result.text,1000)
         step.receipt=result.traceId?moduleReceipt(this.db,this.scope,job,step,result.traceId):undefined
@@ -3058,7 +3071,9 @@ export class AgentManager {
       integration.status='running'
       job.phase='核对工作树整合'
       this.persist(item)
-      diffs.push(await integrateTrees(trees))
+      const merged=await integrateTrees(trees)
+      products.set(integration.id,merged.current)
+      diffs.push(merged.diff)
     }
     else for(const step of modules) {
       const repo=stepRoot(root,step)

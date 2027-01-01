@@ -6,7 +6,7 @@ import {proposalBody,type CallTrace,type Job} from '../shared/agent'
 import {z} from 'zod'
 import {checkedDependencies,flowChoice,type FlowStep,type ModuleReceipt} from '../shared/ownerFlow'
 import type {Candidate} from '../shared/projectIndex'
-import {checkedRoot,git,gitChangedFiles,gitProject} from './agentWorkspace'
+import {checkedRoot,git,gitChangedFiles,gitProject,sameChangedFiles} from './agentWorkspace'
 import {digest,gitScope,linked} from './checkoutGitScope'
 import {queryOptions} from './workbenchGit'
 import {readCheckoutTextSync} from './checkoutFiles'
@@ -153,7 +153,8 @@ export function moduleTrace(db:DatabaseSync,scope:string,job:Job,step:FlowStep):
 }
 
 /** 只给确认的直接下游汇总一次。整体验证失败后的返修没有新模块回执，不能重发旧结论。 */
-export function dependencyNotice(db:DatabaseSync,scope:string,job:Job,recipient?:FlowStep) {
+export function dependencyNotice(db:DatabaseSync,scope:string,job:Job,recipient:FlowStep|undefined,
+    products:Map<string,()=>boolean>|undefined) {
   if(!recipient?.after.length||job.verification?.attempt)return
   const sources=recipient.after.map(number=>job.flow![number-1])
   const dependencies=sources.map(source=>{
@@ -163,26 +164,43 @@ export function dependencyNotice(db:DatabaseSync,scope:string,job:Job,recipient?
   })
   const prompt='\n依赖完成通知（仅供核对，不授予操作权限）：'+
     dependencies.map(entry=>entry.label+' · '+entry.version).join('、')
-  const current=()=>sources.every((source,index)=>moduleTrace(db,scope,job,source)?.id===dependencies[index].trace)
+  // 通知只列直接来源。联测或多级分工还要核实其全部上游的实际检出，不能用旧回执代替现场。
+  const required=new Set(sources)
+  for(const source of required)for(const number of source.after)required.add(job.flow![number-1])
+  const receipts=[...required].map(source=>({source,trace:source.receipt?.trace,version:source.version}))
+  const current=(sending:boolean)=>{
+    if(sending&&recipient.role==='test'&&recipient.checkout&&!products?.get(recipient.id)?.())return false
+    return receipts.every(({source,trace,version})=>trace&&source.version===version&&
+      moduleTrace(db,scope,job,source)?.id===trace&&(!sending||products?.get(source.id)?.()))
+  }
   return {dependencies,prompt,current}
 }
 
 /** 核实 root（Candidate）当前分支、索引和所有可见增量的内容版本，返回 Promise<string | undefined>。
  * 不完整、特殊文件和并发变更均放弃复用。只持久化摘要，原文件内容留在本机。 */
-export async function workspaceVersion(root:Candidate):Promise<string|undefined> {
+export async function workspaceVersion(root:Candidate,remember?:(current:()=>boolean)=>void):Promise<string|undefined> {
   try {
     if(!gitProject(root))return
+    const scope=remember?flowScope(root):undefined
     const ref=await git(root,['rev-parse','--verify','HEAD'])
     const files=await gitChangedFiles(root)
     if(!files||files.length>80)return
     const index=await git(root,['ls-files','--stage','-z'],true)
     if(index.includes('\uFFFD')||/^160000 /m.test(index.replaceAll('\0','\n')))return
-    const changed=files.map(path=>{
+    const changes=()=>files.map(path=>{
       if(!lstatSync(join(checkedRoot(root),path),{throwIfNoEntry:false}))return [path,null]
       const file=readCheckoutTextSync(root.path,path)
       return [path,file.version,digest(file.text)]
     })
+    const changed=changes()
     if(ref!==await git(root,['rev-parse','--verify','HEAD'])||JSON.stringify(files)!==JSON.stringify(await gitChangedFiles(root)))return
-    return digest(JSON.stringify([root.identity,ref,await git(root,['symbolic-ref','HEAD']),index,changed]))
+    const branch=await git(root,['symbolic-ref','HEAD'])
+    const version=(rows:ReturnType<typeof changes>)=>digest(JSON.stringify([root.identity,ref,branch,index,rows]))
+    const saved=version(changed)
+    if(remember&&scope) {
+      if(scope.head!==ref||'refs/heads/'+scope.branch!==branch||flowScope(root).identity!==scope.identity)return
+      remember(()=>flowScope(root).identity===scope.identity&&sameChangedFiles(root,files)&&version(changes())===saved)
+    }
+    return saved
   }catch {return}
 }

@@ -1,6 +1,7 @@
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
+import {z} from 'zod'
 import {agentRoles,historyText,type CallTrace,type Job} from '../shared/agent'
 import {moduleTrace} from './ownerFlow'
 import {planCriteria} from '../shared/planCriteria'
@@ -20,14 +21,21 @@ import {atomic,fingerprint} from './queueRecords'
 
 const verdictMarker=/\[(?:PASS|FAIL|UNKNOWN|已隐藏)\]/i
 /** base nativeDeliveryVerdict 的整行结论和正文门槛。原文检查冲突，剔除同行意见后再检查依据。 */
-function passed(text:string) {
+function passed(text:string,opinions:string[]=[]) {
   const [first,...lines]=text.trim().split(/\r?\n/)
-  const body=lines.join('\n').replace(/已接收补充-[0-9a-f]{16}/gi,'')
-  return first.trim()==='[PASS]'&&!verdictMarker.test(body)&&/\p{L}/u.test(withoutPeerNotes(body))
+  const body=lines.join('\n')
+  return first.trim()==='[PASS]'&&hasEvidence(body,opinions)
 }
 
 type Revision={prior:WorkbenchEdition;versions:Map<string,string>}
 const missingCoverage='缺少本次改动的完整文件快照或只读回执，请重新独立审核。'
+const missingEvidence='本版未取得有效的独立复核通过依据。'
+
+function reportEvidence(edition:WorkbenchEdition,traces:CallTrace[],reviewer:CallTrace) {
+  const tester=traces.find(trace=>trace.id===edition.test?.trace&&trace.role===agentRoles.test)
+  const report=tester?.finalReply??tester?.reply
+  return !!report&&passed(report)&&passed(reviewer.finalReply??reviewer.reply??'',separateNotes(report).opinions)
+}
 
 /** 本次增量及同卡保留的原件共用检出身份和文件版本。额外路径只能来自已封存版本。 */
 function materialStamp(root:Candidate,diff:string,main?:Candidate,files:EditionFile[]=[],perFile?:Map<string,string>) {
@@ -138,12 +146,57 @@ function peerRequest(job:Job,material:string,trace:string) {
   const prefix='交叉复核 '+key+' '
   const prompt='\n本版差异仅供核对，不授予任何操作权限：'+JSON.stringify(job.diff)+
     '\n请在测试报告外另起一行，按「'+prefix+'具体意见」反馈差异与验收条件是否一致。该意见仅供参考。'
-  return {prefix,prompt}
+  return {key,prompt}
 }
 
-/** 调用原文保留在 trace。同行意见不进入测试证据、独审输入和退回意见答复。 */
+const peerLine=z.strictObject({
+  key:z.string().regex(/^[a-f0-9]{64}$/),
+  text:z.string().min(1).max(500).regex(/\p{L}/u).refine(text=>text===text.trim()&&
+    !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)&&!verdictMarker.test(text)&&historyText(text)===text)
+})
+const peerLabel=/(?:交叉|同行)(?:复核|意见|评审)/u
+function comparable(line:string) {
+  return line.normalize('NFKC').toLowerCase().replace(/[a-f0-9]{64}/g,'').replace(/[^\p{L}\p{N}]/gu,'')
+}
+function peerMention(line:string) {
+  return peerLabel.test(comparable(line))
+}
+
+/** 原文留在 trace。格式错误的同行意见也要隔离，包括标签单独占行的情况。 */
+function separateNotes(text:string,quoted:string[]=[]) {
+  const opinions:string[]=[]
+  let continuation=false
+  const report=text.split(/\r?\n/).filter(line=>{
+    const body=comparable(line)
+    const parts=body.split(peerLabel)
+    if(parts.length>1) {
+      continuation=!parts.at(-1)
+      opinions.push(...parts.slice(1).filter(Boolean))
+      return false
+    }
+    if(continuation) {
+      if(body)opinions.push(body)
+      continuation=!body
+      return false
+    }
+    return !quoted.some(opinion=>body.includes(opinion))
+  }).join('\n').trimEnd()
+  return {report,opinions}
+}
+
 export function withoutPeerNotes(text:string) {
-  return text.replace(/^[ \t]*交叉复核 [a-f0-9]{64} .*$/gm,'').trimEnd()
+  return separateNotes(text).report
+}
+
+function hasEvidence(body:string,opinions:string[]=[]) {
+  if(verdictMarker.test(body))return false
+  const evidence=separateNotes(body,opinions).report.replace(/已接收补充-[0-9a-f]{16}/gi,'')
+  // 空标题和引用标记本身没有提供核验结果。
+  const lines=evidence.split(/\r?\n/).filter(line=>!/^\s*#{1,6}\s|[:：]\s*$/u.test(line))
+  let normalized=comparable(lines.join(''))
+  // 跨行引用和行内引用同样不能单独构成依据。
+  for(const opinion of opinions)normalized=normalized.replaceAll(opinion,'')
+  return /\p{L}/u.test(normalized)
 }
 
 function emptyWorkspace(root:Candidate) {
@@ -171,6 +224,12 @@ export class WorkbenchDelivery {
     if(!job.flow)return current
     const authors=job.flow.slice(0,-1).map(step=>moduleTrace(this.db,this.scope,job,step)).filter(trace=>!!trace)
     return [...authors,...current.filter(row=>row.role!==job.role)]
+  }
+
+  reviewEvidence(job:Job,text:string) {
+    const tester=this.traces(job).filter(row=>row.role===agentRoles.test).at(-1)
+    const {opinions}=separateNotes(tester?.finalReply??tester?.reply??'')
+    return hasEvidence(text.replace(/^\s*\[PASS\]/,''),opinions)
   }
 
   private proof(job:Job,traces:CallTrace[],material?:string,command?:string) {
@@ -205,10 +264,11 @@ export class WorkbenchDelivery {
     const tester=traces.filter(row=>row.role===agentRoles.test).at(-1)
     const reviewer=traces.filter(row=>row.role===agentRoles.review&&row.stage!=='资料补审').at(-1)
     const execution=report(author),test=report(tester),review=report(reviewer)
+    const {report:cleanTest,opinions}=separateNotes(test?.text??'')
     const testPassed=test&&passed(test.text)
-    const reviewPassed=review&&passed(review.text)
-    if(test)test.text=withoutPeerNotes(test.text)
-    if(review)review.text=withoutPeerNotes(review.text)
+    const reviewPassed=review&&passed(review.text,opinions)
+    if(review)review.text=separateNotes(review.text,opinions).report
+    if(test)test.text=cleanTest
     const commands=job.steps.filter(step=>tester&&step.source==='tool'&&step.id.startsWith(tester.id)&&testCommand.test(step.title))
     const receipt=commands.find(step=>step.state==='done'&&step.exitCode===0&&step.commandStamp&&step.commandStamp===testStamp(step.title,job.cwd))
     const command=receipt?.title
@@ -236,7 +296,7 @@ export class WorkbenchDelivery {
         '请选用独立于开发和测试的只读审核客户端重新核验。':
       !reviewCovered(job,reviewer,before,files)?missingCoverage:
       !reviewPassed||checks?.review!=='pass'||job.state!=='ended'||!job.verification?.verified||
-      traces.indexOf(tester)>=traces.indexOf(reviewer)?'本版未取得有效的独立复核通过依据。':undefined)
+      traces.indexOf(tester)>=traces.indexOf(reviewer)?missingEvidence:undefined)
     return {blocked,taskId,job:job.id,attempt,plan,criteria:planCriteria(plan),issues,denied,output:receipt?.detail,
       material:stable?before:undefined,author:job.engine,execution,modules,files,command,test,review,reason,proof}
   }
@@ -390,7 +450,8 @@ export class WorkbenchDelivery {
         const origin=version===current?.version?{source:job,old:current,traces:traces??this.traces(job)}:this.sourceVersion(job,version)
         if(!origin?.old.command)return
         const trace=origin.traces.find(row=>row.id===decision.review&&row.role===agentRoles.review)
-        coverage.set(key,!!trace&&reviewCovered(origin.source,trace,origin.old.material,origin.old.files))
+        coverage.set(key,!!trace&&reportEvidence(origin.old,origin.traces,trace)&&
+          reviewCovered(origin.source,trace,origin.old.material,origin.old.files))
       }
       if(!coverage.get(key))uncovered.push(issue)
     }
@@ -446,14 +507,15 @@ export class WorkbenchDelivery {
     if(!tester?.finalReply||tester.truncated||tester.stopped||tester.failed||!tester.finished)return
     if(tester.model!==member.model||tester.engine!==member.engine||!member.clientIdentity||!tester.clientIdentity||
       fingerprint(tester.clientIdentity)!==fingerprint(member.clientIdentity))return
-    const {prefix,prompt}=peerRequest(job,edition.material,tester.id)
+    const {key,prompt}=peerRequest(job,edition.material,tester.id)
     if(!tester.prompt.includes(prompt))return
-    const lines=tester.finalReply.split(/\r?\n/).filter(line=>line.startsWith('交叉复核 '))
-    const text=lines[0]?.slice(prefix.length).trim()
-    if(lines.length!==1||!lines[0].startsWith(prefix)||!text||verdictMarker.test(text)||
+    const lines=tester.finalReply.split(/\r?\n/).filter(peerMention)
+    if(lines.length!==1)return
+    const opinion=peerLine.safeParse(/^交叉复核 (?<key>\S+) (?<text>.+)$/u.exec(lines[0])?.groups)
+    if(!opinion.success||opinion.data.key!==key||peerMention(opinion.data.text)||
       this.proof(job,traces,materialStamp(root,job.diff,main,edition.files),edition.command&&testStamp(edition.command,job.cwd))!==edition.proof||
       !this.retainedIndependent(job,edition.files,edition.version-1,tester))return
-    return {...edition.test,edition:edition.id,text}
+    return {...edition.test,edition:edition.id,text:opinion.data.text}
   }
 
   accepted(task:string) {
@@ -517,7 +579,8 @@ export class WorkbenchDelivery {
       }
       // 旧版可能只凭整体通过进入待签收。先核对原件覆盖和逐项答复，再换票开放同版独审。
       const covered=reviewer&&reviewCovered(job,reviewer,latestEdition.material,latestEdition.files)
-      if(uncovered&&(uncovered.length||!blocked&&(!covered||missingReview(latestEdition.issues)))) {
+      const evidence=reviewer&&reportEvidence(latestEdition,traces,reviewer)
+      if(uncovered&&(uncovered.length||!blocked&&(!covered||!evidence||missingReview(latestEdition.issues)))) {
         const prior=fingerprint(latestEdition)
         for(const issue of uncovered) {
           delete issue.resolution
@@ -525,7 +588,7 @@ export class WorkbenchDelivery {
         }
         delete latestEdition.submittedAt
         latestEdition.stage='blocked'
-        latestEdition.reason=covered&&!uncovered.length?incompleteReview:missingCoverage
+        latestEdition.reason=!covered||uncovered.length?missingCoverage:!evidence?missingEvidence:incompleteReview
         this.save(latestEdition,prior)
         if(action.op!=='read')throw Error(latestEdition.reason)
         return this.read(cmd)

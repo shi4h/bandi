@@ -569,6 +569,33 @@ test('D02 审批期间主目录出现未提交修改，拒绝整合并保留现�
   assert.equal(host.calls.length,3)
 })
 
+for(const [source,path] of [['上游','web/login.ts'],['上游','web/extra.ts'],['联测','web/extra.ts'],['上游','web/ignored.ts']])
+test('E04 同仓联测握手期间核对上游和联测树 · '+source+' '+path,async t=>{
+  let before:boolean|undefined,allowed:boolean|undefined
+  const host=await project(t,async run=>{
+    if(run.prompt.includes('依赖完成通知')) {
+      before=run.canSubmit?.()
+      const tree=host.row().flow!.at(source==='上游'?0:-1)!.checkout!.path
+      if(path==='web/ignored.ts') {
+        mkdirSync(join(host.root,'.git/info'),{recursive:true})
+        writeFileSync(join(host.root,'.git/info/exclude'),path+'\n')
+      }
+      writeFileSync(join(tree,path),'已改版\n')
+      allowed=run.canSubmit?.()
+    }
+    return develop(run)
+  })
+  await createTrees(t,host)
+  const {answer}=await permission(t,host,/整合/)
+  assert.ok(answer().accepted)
+  await host.idle()
+  assert.equal(before,true)
+  assert.equal(allowed,false)
+  const job=host.row()
+  assert.notEqual(job.flow!.at(-1)!.status,'done')
+  assert.ok(host.send({kind:'trace',job:job.id}).traces!.every(trace=>!trace.dependencies))
+})
+
 for(const change of ['联测冲突','产物替换','原仓前移','联测中改动'])test('D02 拒绝陈旧整合和通过结论 · '+change,async t=>{
   const host=await project(t,async run=>{
     if(change==='联测中改动'&&run.prompt.includes('联测')&&!run.prompt.includes('当前子步骤'))

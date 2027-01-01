@@ -2,7 +2,7 @@ import {writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import type {FlowStep} from '../shared/ownerFlow'
 import type {Candidate} from '../shared/projectIndex'
-import {checkedRoot,createWorktree,git,gitChangedFiles,worktreeTarget} from './agentWorkspace'
+import {checkedRoot,createWorktree,git,gitChangedFiles,sameChangedFiles,worktreeTarget} from './agentWorkspace'
 import {readCheckoutTextSync,workspaceEditVersion} from './checkoutFiles'
 import {digest} from './checkoutGitScope'
 import {deliveryChanges,deliveryCopy,verifyFiles} from './deliveryPreparation'
@@ -88,7 +88,7 @@ export async function treeProduct(flow:TreeFlow,step:FlowStep,clean=false) {
   if(!files.length) {
     if(!clean)throw Error(step.label+'未取得可核实的文件改动。')
     treeScope(flow,step)
-    return {diff:'',version:'',files}
+    return {diff:'',version:'',files,current:()=>false}
   }
   const versions=()=>files.map(path=>readCheckoutTextSync(checkedRoot(repo),path).version)
   const before=versions()
@@ -107,7 +107,10 @@ export async function treeProduct(flow:TreeFlow,step:FlowStep,clean=false) {
   if(JSON.stringify(await gitChangedFiles(repo))!==JSON.stringify(files)||JSON.stringify(before)!==JSON.stringify(versions()))
     throw Error(step.label+'产物已变化或差异不完整。')
   treeScope(flow,step)
-  return {diff,version:digest(JSON.stringify([scope.identity,before,diff])),files}
+  const version=digest(JSON.stringify([scope.identity,before,diff]))
+  const current=()=>treeScope(flow,step).scope.identity===scope.identity&&sameChangedFiles(repo,files)&&
+    digest(JSON.stringify([scope.identity,versions(),diff]))===version
+  return {diff,version,files,current}
 }
 
 async function patches(flow:TreeFlow) {
@@ -127,7 +130,7 @@ export async function verifyIntegrated(flow:TreeFlow) {
     const current=await treeProduct(flow,joint)
     verifySource(flow)
     if(!joint.version||joint.version!==current.version)throw Error('联测树产物已变化，请重新核实整合结果。')
-    return current.diff
+    return current
   } catch(error) {
     // 已通过联测后再失效的步骤也交给主回合记录失败或中断原因。
     joint.status='running'
@@ -167,5 +170,5 @@ export async function integrateTrees(flow:TreeFlow) {
   joint.version=merged.version
   joint.checkout!.files=merged.files
   flow.save()
-  return merged.diff
+  return merged
 }

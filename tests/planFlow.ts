@@ -2378,6 +2378,41 @@ test('E04 同尝试联测失败后返修不重复转发旧模块的完成通知'
   assert.equal(tests,2)
 })
 
+for(const [phase,path] of [['后端','login.ts'],['后端','extra.ts'],['联测','login.ts']])
+test('E04 握手期间上游实际文件改版，旧回执不能放行或登记通知 · '+phase+' '+path,async t=>{
+  let before:boolean|undefined,allowed:boolean|undefined
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({...content,
+      steps:[{number:1,after:[]},{number:2,after:[1]},{number:3,after:[2]}]}))
+    if(run.prompt.includes('当前子步骤：前端')) {
+      writeFileSync(join(run.cwd,'login.ts'),'登录页面')
+      return run.text('前端实现完成')
+    }
+    if(phase==='联测'&&run.prompt.includes('当前子步骤：后端')) {
+      writeFileSync(join(run.cwd,'login.ts'),'登录服务')
+      return run.text('后端实现完成')
+    }
+    if(run.prompt.includes('依赖完成通知')) {
+      before=run.canSubmit?.()
+      writeFileSync(join(h.dir,'ayt','web',path),'外部改版')
+      allowed=run.canSubmit?.()
+    }
+    run.text('[PASS] 过期答复')
+  })
+  pairedModules(h.dir)
+  await h.submit('前端和后端新增登录功能')
+  await h.idle()
+  const id=h.send(decision(h.row())).target!
+  await h.idle()
+  assert.equal(before,true)
+  assert.equal(allowed,false)
+  const step=h.row(id).flow!.find(item=>item.label===phase)!
+  assert.notEqual(step.status,'done')
+  assert.equal(step.receipt,undefined)
+  assert.ok(!h.send({kind:'trace',job:id}).traces!.some(trace=>trace.dependencies?.some(note=>note.to===step.id)))
+  assert.ok(!h.calls.some(run=>run.prompt.includes('你仅负责审核')))
+})
+
 test('E04 顺序分工握手期间撤销下游角色，旧调用不再有效，晚到答复不能唤起联测',async t=>{
   let valid:boolean|undefined,submit:boolean|undefined
   const h=fixture(t,async run=>{

@@ -1,5 +1,5 @@
 import {clip,redactGit} from './redaction'
-import {execFile} from 'node:child_process'
+import {execFile,execFileSync} from 'node:child_process'
 import {promisify} from 'node:util'
 import {lstatSync} from 'node:fs'
 import {dirname,join,win32} from 'node:path'
@@ -39,15 +39,20 @@ export function projectStack(root:Candidate):string[] {
   return [...new Set([...labels].filter(([name])=>names.has(name)).map(([,label])=>label))]
 }
 
-/** 在 root（项目）调用受限参数 args（由宿主构造的 string[]）。返回 Git 标准输出，exact（boolean）为真时保留补丁尾部空白。 */
-export async function git(root:Candidate&{main?:Candidate},args:string[],exact=false) {
+function gitCommand(root:Candidate&{main?:Candidate},args:string[]) {
   const cwd=checkedRoot(root)
   if(!lstatSync(join(cwd,'.git'),{throwIfNoEntry:false}))throw Error('需要选择 Git 仓库根目录。')
   const tool=workbenchGit()
   const options=windowsWorkbench?queryOptions(cwd,args,root.main&&checkedRoot(root.main)):args
-  const {stdout}=await execute(tool.file,['--no-optional-locks','-c','core.hooksPath='+tool.empty,
-    '-c','core.fsmonitor=false','-c','color.ui=false',...options],{cwd,windowsHide:true,timeout:15000,maxBuffer:1024*1024,
-    env:{...tool.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:tool.empty,GIT_TERMINAL_PROMPT:'0',GIT_NO_LAZY_FETCH:'1',GIT_ALLOW_PROTOCOL:'',GIT_NO_REPLACE_OBJECTS:'1',LC_ALL:'C'}})
+  const flags=['--no-optional-locks','-c','core.hooksPath='+tool.empty,'-c','core.fsmonitor=false','-c','color.ui=false',...options]
+  const env={...tool.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:tool.empty,GIT_TERMINAL_PROMPT:'0',GIT_NO_LAZY_FETCH:'1',GIT_ALLOW_PROTOCOL:'',GIT_NO_REPLACE_OBJECTS:'1',LC_ALL:'C'}
+  return {tool,flags,options:{cwd,windowsHide:true,timeout:15000,maxBuffer:1024*1024,env}}
+}
+
+/** 在 root（项目）调用受限参数 args（由宿主构造的 string[]）。返回 Git 标准输出，exact（boolean）为真时保留补丁尾部空白。 */
+export async function git(root:Candidate&{main?:Candidate},args:string[],exact=false) {
+  const {tool,flags,options}=gitCommand(root,args)
+  const {stdout}=await execute(tool.file,flags,options)
   tool.verify()
   checkedRoot(root)
   return exact?stdout:stdout.trimEnd()
@@ -63,17 +68,31 @@ export async function gitSummary(root:Candidate) {
   } catch {return ''}
 }
 
+const statusArgs=['status','--porcelain=v1','-z','--no-renames','-uall']
+function changedFiles(status:string) {
+  if(!status)return []
+  if(!status.endsWith('\0')||status.includes('\uFFFD'))return
+  const rows=status.slice(0,-1).split('\0')
+  if(rows.some(row=>row.length<4||row[2]!==' '))return
+  return rows.map(row=>row.slice(3))
+}
+
+/** 握手后紧邻写管道的同步复核。只查询上游实际清单，超时或不完整时拒绝投递。 */
+export function sameChangedFiles(root:Candidate&{main?:Candidate},files:string[]) {
+  // 登记的受控工作树沿用 treeProduct 的范围，出现忽略文件也会使本次核对失效。
+  const {tool,flags,options}=gitCommand(root,root.main?[...statusArgs,'--ignored']:statusArgs)
+  const status=execFileSync(tool.file,flags,{...options,timeout:1000,encoding:'utf8',stdio:['ignore','pipe','pipe']})
+  tool.verify()
+  checkedRoot(root)
+  return JSON.stringify(changedFiles(status))===JSON.stringify(files)
+}
+
 /** 为 root（已授权的 Git 根目录 Candidate）读取暂存、工作区和未跟踪路径。
  * 返回 Promise<string[] | undefined>，读取失败或路径不完整时禁止据此跳过验证。 */
 export async function gitChangedFiles(root:Candidate):Promise<string[]|undefined> {
   try {
     // 与 workspace.status 一致，保留含空格的路径，重命名拆成删除和新增。
-    const status=await git(root,['status','--porcelain=v1','-z','--no-renames','-uall'])
-    if(!status)return []
-    if(!status.endsWith('\0')||status.includes('\uFFFD'))return
-    const rows=status.slice(0,-1).split('\0')
-    if(rows.some(row=>row.length<4||row[2]!==' '))return
-    return rows.map(row=>row.slice(3))
+    return changedFiles(await git(root,statusArgs))
   } catch {return undefined}
 }
 

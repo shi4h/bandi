@@ -43,7 +43,8 @@ async function reviewTurn(t:TestContext,run:AgentRun,events:ReadEvents) {
 
 /** 沿用 planFlow 和 quickUx 的主会话、临时库与重开边界。只有客户端用合成回执。 */
 function fixture(t:TestContext,options:{
-  peer?:boolean|'only'|'previous'|'long'|'echo'|'duplicate'
+  peer?:boolean|'only'|'previous'|'long'|'echo'|'duplicate'|'split'
+  opinion?:string
   beforeTest?:(run:AgentRun)=>void
   suffix?:string;readEvents?:ReadEvents
   scope?:string;added?:string[];fixColumn?:boolean;fixExport?:boolean;
@@ -156,7 +157,8 @@ function fixture(t:TestContext,options:{
     if(request) {
       originalKey??=request[1]
       const key=options.peer==='previous'?originalKey:request[1]
-      const opinion=options.peer==='duplicate'?'[PASS] 重复通过':'导出列与电话位置一致'
+      const opinion=options.peer==='duplicate'?'[PASS] 重复通过':options.opinion??'导出列与电话位置一致'
+      if(options.peer==='split')return answer('[PASS]\n交叉复核：\n'+opinion)
       return answer((options.peer==='only'?'[PASS]':'[PASS]\n电话在第三列')+'\n交叉复核 '+key+' '+opinion)
     }
     answer('[PASS]\n电话在第三列')
@@ -289,6 +291,70 @@ test('E04 独审只复述带版号的同行意见不能作为独立报告',async
   assert.ok(view.peer)
   assert.equal(view.editions[0].stage,'blocked')
   assert.ok((await h.act(view,{op:'submit'})).error)
+})
+
+for(const [format,statement] of [
+  ['中文冒号','交叉复核：导出列与电话位置一致'],
+  ['引用','> **交叉复核**: 导出列与电话位置一致'],
+  ['省略标签','导出列与电话位置一致。'],
+  ['分行','同行意见：\n导出列与电话位置一致'],
+  ['空标题','### 审核依据：\n交叉复核：导出列与电话位置一致'],
+  ['带核验码的冒号','交叉复核：'+'a'.repeat(64)+'：导出列与电话位置一致'],
+  ['分段复述','导出列与\n电话位置一致。']
+])test('E04 独审改写同行意见格式仍缺少独立依据 · '+format,async t=>{
+  const h=fixture(t,{peer:true,review:'[PASS]\n'+statement})
+  await peerTeam(h)
+  const job=await h.develop()
+  const view=await h.read()
+  assert.equal(view.peer?.text,'导出列与电话位置一致')
+  assert.equal(view.editions[0].stage,'blocked')
+  assert.notEqual(job.verification?.checks.review,'pass')
+  assert.ok((await h.act(view,{op:'submit'})).error)
+  assert.ok((await h.act(view,{op:'accept'})).error)
+})
+
+test('E04 重开旧待签收版须重新核对同行复述，另交独立依据后才可提交',async t=>{
+  const options={peer:true,review:'[PASS]\n交叉复核：导出列与电话位置一致'}
+  const h=fixture(t,options)
+  await peerTeam(h)
+  const job=await h.develop()
+  const [edition]=(await h.read()).editions
+  const old={...edition,stage:'pending',reason:undefined,submittedAt:Date.now()}
+  h.db.prepare('UPDATE local_projects.agent_editions SET body=?,seal=? WHERE job=?')
+    .run(JSON.stringify(old),fingerprint(old),job.id)
+  await h.reopen()
+  const view=await h.read()
+  assert.equal(view.editions[0].stage,'blocked')
+  assert.equal(view.editions[0].submittedAt,undefined)
+  assert.ok((await h.act(view,{op:'accept'})).error)
+  options.review='[PASS]\n独立核对 export.ts，空房间仍有第三列'
+  assert.ok((await h.act(view,{op:'review'})).accepted,view.reviewBlock)
+  await h.idle()
+  assert.ok((await h.act(await h.read(),{op:'submit'})).accepted)
+})
+
+for(const [format,opinion] of [
+  ['超长','列'.repeat(501)],['仅标点','！！'],['控制字符','一致\u200b正常'],
+  ['重复意见','导出列一致\n交叉复核：导出列有误'],['多余空格',' 位置一致']
+])test('E04 拒收非法同行行但保留另有依据的独审 · '+format,async t=>{
+  const h=fixture(t,{peer:true,opinion})
+  await peerTeam(h)
+  await h.develop()
+  const view=await h.read()
+  assert.equal(view.peer,undefined)
+  assert.equal(view.editions[0].stage,'ready',view.editions[0].reason)
+  assert.doesNotMatch(view.editions[0].test!.text,/交叉复核/)
+})
+
+test('E04 非法分行的交叉意见也不能补齐空测试报告或进入独审输入',async t=>{
+  const h=fixture(t,{peer:'split'})
+  await peerTeam(h)
+  await h.develop()
+  const view=await h.read()
+  assert.equal(view.peer,undefined)
+  assert.equal(view.editions[0].stage,'blocked')
+  assert.match(view.editions[0].reason??'',/测试/)
+  assert.doesNotMatch(h.calls.find(run=>run.prompt.includes('你仅负责审核'))!.prompt,/导出列与电话位置一致/)
 })
 
 test('E04 纯交叉意见不补测试报告，独审不接收同行结论作为测试依据',async t=>{
