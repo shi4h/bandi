@@ -47,12 +47,14 @@ export function Proposal({job,perform,revise}:{job:Job;perform:(cmd:AgentCommand
   }
   if(!body)return null
   const title='需求方案 v'+version
+  const base=job.flow?.at(-1)?.base
   const fields=<>
     <p><b>目标　</b>{body.goal}</p>
     <p><b>主要流程　</b>{body.logic}</p>
     <p><b>范围　</b>{body.scope}</p>
     <p><b>验收方法　</b>{body.acceptance}</p>
     {job.flow&&<p><b>分工　</b>{job.flow.map(step=>step.label+(step.folder?'（'+step.folder+'）':'')).join(' · ')}</p>}
+    {base&&<p><b>并行工作树　</b>{base.branch} · <code>{base.head}</code>。各模块仅在各自工作树的指定目录开发，另建一棵联测树。建树和整合分别申请许可。</p>}
   </>
   if(!pending&&status!=='drafting')return <details className="detailCard assignment" aria-label={title}>
     <summary>{title} · {label}</summary>{fields}

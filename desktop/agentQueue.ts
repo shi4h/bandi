@@ -79,6 +79,8 @@ export class AgentQueue {
     const where=running?'j.running=1':"j.running=0 AND json_extract(j.body,'$.state')='interrupted'"
     // 审核、测试等阶段可能已换引擎。重开后只读原尝试未结束的档案，旧库无档案时沿用回合记录。
     return this.db.prepare(`SELECT j.id,j.project,json_extract(j.body,'$.taskId') task,json_extract(j.body,'$.cwd') cwd,
+      CASE WHEN j.running=0 THEN (SELECT json_group_array(json_extract(step.value,'$.checkout.path'))
+        FROM json_each(j.body,'$.flow') step WHERE json_type(step.value,'$.checkout.path')='text') END trees,
       coalesce(json_extract(t.body,'$.engine'),json_extract(j.body,'$.engine')) engine,
       coalesce(json_extract(t.body,'$.model'),json_extract(j.body,'$.model')) model,
       max(1,(SELECT count(*) FROM json_each(j.body,'$.flow') step
