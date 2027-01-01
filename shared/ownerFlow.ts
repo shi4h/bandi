@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import type {DeliveryBaseline} from './deliveryEvidence'
 
 const index=z.int().min(1).max(5)
 export const flowChoice=z.strictObject({number:index,after:z.array(index).max(4)})
@@ -6,6 +7,7 @@ export type FlowChoice=z.infer<typeof flowChoice>
 export type FlowBase={head:string;branch:string;identity:string}
 export type FlowStep={id:string;number:number;after:number[];role:'development'|'test';label:string;
   base?:FlowBase;checkout?:{path:string;branch:string;identity:string;scope:string;module?:string;files?:string[]};
+  source?:{job:string;attempt:string;trace:string};baseline?:DeliveryBaseline;
   folder?:string;identity:string;input:string;initial?:string;version?:string;output?:string;failure?:string;
   status:'pending'|'running'|'done'|'failed'|'paused'|'blocked'|'interrupted'}
 

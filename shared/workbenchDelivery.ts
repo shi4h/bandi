@@ -7,21 +7,26 @@ const note=z.string().trim().min(1).max(500).regex(/[\p{L}\p{N}]/u)
 const action=z.discriminatedUnion('op',[
   z.strictObject({op:z.literal('read')}),
   z.strictObject({...ticket,op:z.literal('return'),reasons:z.array(note).min(1).max(12)}),
-  z.strictObject({...ticket,op:z.literal('resolve'),issue:z.uuid(),criterion:z.string().min(1).max(120),note}),
+  z.strictObject({...ticket,op:z.literal('resolve'),issue:z.uuid(),criterion:z.string().min(1).max(120),note,
+    files:z.array(z.string().min(1).max(4096)).min(1).max(80).optional()}),
   z.strictObject({...ticket,op:z.literal('submit')}),
   z.strictObject({...ticket,op:z.literal('accept')})
 ])
 type Decision=Exclude<z.infer<typeof action>,{op:'read'}>
 export type EditionDecision={ [A in Decision as A['op']]:Omit<A,'stamp'|'edition'> }[Decision['op']]
 export type EditionIssue={id:string;number:number;from:number;body:string;reply?:string;test?:string;review?:string;
-  resolution?:{at:number;criterion:string;note:string;test:string;review:string}}
+  resolution?:{at:number;criterion:string;note:string;test:string;review:string;files?:string[];version?:number}}
 export const editionCommand=z.strictObject({kind:z.literal('edition'),project:z.uuid(),taskId:z.uuid(),latest:z.uuid(),
   action})
 export type EditionCommand=z.infer<typeof editionCommand>
-export type EditionFile={path:string;repository:string;identity:string;branch:string;head:string;before:string;after:string}
+export type EditionFile={path:string;repository:string;identity:string;branch:string;head:string;before:string;headBefore?:string;after:string}
+export function editionPath(file:EditionFile) {
+  return file.repository==='.'?file.path:file.repository+'/'+file.path
+}
 export type EditionReport={trace:string;at:number;engine:string;model:string;text:string}
 export type WorkbenchEdition={id:string;version:number;parent?:string;taskId:string;job:string;attempt:string;created:number;
   plan:NonNullable<Job['confirmedPlan']>;criteria:PlanCriterion[];files:EditionFile[];author:string;execution?:EditionReport;
+  modules?:{id:string;label:string;version:string;job:string;attempt:string;report:EditionReport}[];
   denied:boolean;command?:string;output?:string;
   issues:EditionIssue[];returned?:EditionIssue[];material?:string;proof:string;stage:'returned'|'stale'|'ready'|'blocked'|'pending'|'accepted';
   submittedAt?:number;decidedAt?:number;reason?:string;test?:EditionReport;review?:EditionReport}

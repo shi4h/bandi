@@ -112,7 +112,11 @@ if(scene==='verifying') {
   Object.assign(tasks[0],{active:first.id,role:first.role,engine:first.engine})
   Object.assign(first,{state:'running',phase:'测试验证 · Gemini / test-1'})
 }
-if(scene==='proposal'||scene==='result') {
+if(scene==='proposal'||scene==='result'||scene==='resultHistory') {
+  if(scene==='resultHistory') {
+    Object.assign(tasks[0],{latest:'newer',edition:'ready'})
+    Object.assign(tasks[1],{latest:last.id,edition:'blocked'})
+  }
   const body={goal:'登录支持验证码',logic:'校验手机号',scope:'登录页',acceptance:'使用已过期验证码登录'}
   if(scene==='proposal') {
     Object.assign(tasks[0],{proposal:true,status:'待确认',latest:first.id,phase:'待确认方案'})
@@ -357,12 +361,13 @@ function Workbench() {
       const issue={id:'note',number:1,from:1,body:'登录提示',reply:'已修订',test:'通过',review:'通过'}
       const ticket=()=>task.edition+'-'+(window.resolution?'resolved':'open')
       if(op!=='read'&&(edition!=='edition2'||stamp!==ticket()))return {error:'旧票'}
-      if(op==='resolve')window.resolution={...command.action,at:2000}
+      if(op==='resolve')window.resolution={...command.action,version:2,at:2000}
       if(op==='submit')Object.assign(task,{edition:'pending',status:'待验收'})
       if(op==='accept')Object.assign(task,{edition:'accepted',closed:true,status:'已完成',added:0})
       return {edition:{stamp:ticket(),editions:[{
         job:first.id,id:'edition2',stage:task.edition,version:2,author:'Codex',attempt:'second',
-        plan:{version:2,body:{goal:'登录',scope:'前后端',logic:'核对提示'}},files:[],
+        plan:{version:2,body:{goal:'登录',scope:'前后端',logic:'核对提示'}},
+        files:[{path:'login.ts',repository:'.',branch:'integration',head:'a'.repeat(40),after:'b'.repeat(40)}],
         criteria:[{id:'v2-1',text:'显示登录提示'}],issues:[{...issue,resolution:window.resolution}]
       }]}}
     }

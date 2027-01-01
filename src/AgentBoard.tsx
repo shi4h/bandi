@@ -922,12 +922,14 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             if(result.view){follow.current=false;setBefore(result.view.older);setOlder([...result.view.jobs,...older])}
           }}>加载更早记录</button>}
           {jobs.map(job=>{
-            const latest=tasks.find(row=>row.latest===job.id&&!row.active&&!row.pending)
+            const owner=tasks.find(row=>row.id===job.taskId&&row.project===job.project)
+            const latest=owner?.latest===job.id&&!owner.active&&!owner.pending?owner:undefined
+            const superseded=owner?.latest&&owner.latest!==job.id&&job.diff&&job.finished
             const task=latest?.closed?undefined:latest
             const canCommit=!!task&&canSelectFiles(task,job)
-            const canFinish=!!task&&!task.edition&&!task.consultation&&!task.proposal
+            const canFinish=!!task&&!job.diff&&!task.edition&&!task.consultation&&!task.proposal
             return <TaskRow key={job.id} names={choices} job={job}
-              edition={latest?.edition??(job.diff&&job.finished?'history':undefined)} inspectEdition={latest?.edition?()=>setEditionTarget(latest):undefined}
+              edition={superseded?'history':latest?.edition} inspectEdition={latest?.edition?()=>setEditionTarget(latest):undefined}
               latest={!!task} file={path=>void file(job.project,path,job)}
               perform={perform} manage={manage} openSource={openSource} fileGrant={view?.fileGrants?.[job.id]}
               inspectDiff={job.diff?()=>{resume(job);openInspector('差异')}:undefined}
@@ -976,8 +978,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           {currentTask?<><i className="repoDot" style={{background:projectTone(currentTask.project)}}/><strong title={currentTask.title}>{currentTitle.length>24?currentTitle.slice(0,24)+'…':currentTitle}</strong><span className="taskStatusTag">{currentTask.consultation?'咨询':currentTask.status}</span>
             {!active&&canSelectFiles(currentTask,currentJob)&&
               <button className="link" title="选择要提交的文件，保留当前草稿" onClick={()=>selectFiles(currentTask,currentJob)}>提交代码</button>}
-            {currentTask.edition&&!active&&!currentTask.pending&&<button className="link" onClick={()=>setEditionTarget(currentTask)}>核对交付版本</button>}
-            {!currentTask.edition&&currentTask.status!=='待核实'&&!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
+            {currentTask.latest&&currentTask.edition&&!active&&!currentTask.pending&&<button className="link" onClick={()=>setEditionTarget(currentTask)}>核对交付版本</button>}
+            {currentTask.latest&&!currentJob?.diff&&!currentTask.edition&&currentTask.status!=='待核实'&&!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
               if(await perform({kind:'finish',project:currentTask.project,taskId:currentTask.id,latest:currentTask.latest,closed:!currentTask.closed})) {
                 if(currentTask.closed)openTask(currentTask)
                 else openTask()

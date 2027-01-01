@@ -1,7 +1,7 @@
 import {useLayoutEffect,useRef,useState} from 'react'
 import {X} from 'lucide-react'
 import type {AgentCommand,AgentReply,AgentTask} from '../shared/agent'
-import {editionStatus,type EditionDecision,type EditionView,type WorkbenchEdition} from '../shared/workbenchDelivery'
+import {editionPath,editionStatus,type EditionDecision,type EditionView,type WorkbenchEdition} from '../shared/workbenchDelivery'
 
 function Evidence({edition}:{edition:WorkbenchEdition}) {
   const {plan,criteria,author,files,command,test,review}=edition
@@ -10,7 +10,11 @@ function Evidence({edition}:{edition:WorkbenchEdition}) {
     <p>{plan.body.scope}　{plan.body.logic}</p>
     {criteria.map(row=><p key={row.id}>{row.id}　{row.text}</p>)}
     <small>执行 {author} · 尝试 {edition.attempt}</small>
-    {edition.execution&&<details><summary>开发回报</summary><p>{edition.execution.text}</p></details>}
+    {edition.modules?.map(module=><details key={module.id}>
+      <summary>{module.label} · {module.report.engine}</summary>
+      <small>开发尝试 {module.attempt}<br/>产物 {module.version}</small><p>{module.report.text}</p>
+    </details>)}
+    {!edition.modules&&edition.execution&&<details><summary>开发回报</summary><p>{edition.execution.text}</p></details>}
     {files.map(file=><details key={file.repository+'/'+file.path}>
       <summary>{file.repository} · {file.branch} · {file.path}</summary>
       <small>基线 {file.head}<br/>原件 {file.before||'新增'}<br/>本版 {file.after||'删除'}</small>
@@ -22,7 +26,8 @@ function Evidence({edition}:{edition:WorkbenchEdition}) {
     {edition.issues.map(issue=><div key={issue.id}>
       <b>#{issue.number} · v{issue.from}　{issue.body}</b>
       <p>开发　{issue.reply||'缺少回应'}<br/>测试　{issue.test||'缺少依据'}<br/>审核　{issue.review||'缺少依据'}</p>
-      {issue.resolution?<p>已核销 · {issue.resolution.criterion}　{issue.resolution.note}<br/><small>{new Date(issue.resolution.at).toLocaleString()}</small></p>:<small>未核销</small>}
+      {issue.resolution?<p>已核销 · {issue.resolution.criterion}　{issue.resolution.note}<br/>
+        {issue.resolution.files&&<small>核销版 v{issue.resolution.version} · {issue.resolution.files.join('、')}<br/></small>}<small>{new Date(issue.resolution.at).toLocaleString()}</small></p>:<small>未核销</small>}
     </div>)}
     {edition.returned?.map(issue=><p key={issue.id}>退回 #{issue.number}　{issue.body}</p>)}
     {edition.submittedAt&&<small>提交验收 · {new Date(edition.submittedAt).toLocaleString()}</small>}
@@ -74,13 +79,20 @@ export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(c
         <form className="deliverSummary" key={issue.id} onSubmit={event=>{
           event.preventDefault()
           const data=new FormData(event.currentTarget)
-          void run({op:'resolve',issue:issue.id,criterion:String(data.get('criterion')),note:String(data.get('note'))})
+          const files=data.getAll('file').map(String)
+          void run({op:'resolve',issue:issue.id,criterion:String(data.get('criterion')),note:String(data.get('note')),
+            files:files.length?files:undefined})
         }}>
           <label>#{issue.number}　{issue.body}
             <select name="criterion" required defaultValue=""><option disabled value="">选择对应验收条件</option>
               {current.criteria.map(row=><option key={row.id} value={row.id}>{row.id}　{row.text}</option>)}
             </select>
           </label>
+          <fieldset><legend>本条涉及的全部文件（不选则下版重新核验）</legend>
+            {current.files.map(editionPath).map(path=><label key={path}>
+              <input type="checkbox" name="file" value={path}/>{path}
+            </label>)}
+          </fieldset>
           <textarea name="note" required maxLength={500} aria-label="核销依据" placeholder="写下实际核对结果"/>
           <button className="btn" disabled={busy}>核销 #{issue.number}</button>
         </form>:<p key={issue.id}>#{issue.number} 缺少逐项依据，请退回补充。</p>)}

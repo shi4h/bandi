@@ -24,7 +24,7 @@ const plan={goal:'修订导出模板',logic:'输出列保持固定顺序',scope:
 
 /** 沿用 planFlow 和 quickUx 的主会话、临时库与重开边界。只有客户端用合成回执。 */
 function fixture(t:TestContext,options:{
-  otherFile?:boolean;incremental?:boolean;native?:'paired'|'changed';reuse?:boolean;alias?:boolean;badTest?:boolean;
+  otherFile?:boolean;incremental?:boolean;native?:'paired'|'changed'|'progress'|'only'|'conflict';reuse?:boolean;alias?:boolean;badTest?:boolean;
   changeScript?:boolean;omit?:number;noDiff?:boolean;noCommand?:boolean;review?:string;duringReview?:()=>void
 }={}) {
   const dir=mkdtempSync(join(tmpdir(),'d34-'))
@@ -79,7 +79,11 @@ function fixture(t:TestContext,options:{
         const command={type:'commandExecution',command:'node --test export.test.js',cwd:run.cwd,id:'check'}
         port.notice('item/started',{item:{...command,command:options.native==='changed'?'git status':command.command}})
         port.notice('item/completed',{item:{...command,status:'completed',aggregatedOutput:'全部通过',exitCode:0}})
-        port.notice('item/completed',{item:{type:'agentMessage',id:'answer',text:'[PASS]\n电话在第三列'}})
+        if(options.native==='progress'||options.native==='only'||options.native==='conflict')
+          port.notice('item/completed',{item:{type:'agentMessage',id:'report',phase:'commentary',
+            text:options.native==='progress'?'正在验证电话位置':'[PASS]\n仅为过程消息'}})
+        if(options.native!=='only')port.notice('item/completed',{item:{type:'agentMessage',id:'answer',phase:'final_answer',
+          text:options.native==='conflict'?'[FAIL]\n电话缺失':'[PASS]\n电话在第三列'}})
         port.end('completed')
         const failure=await result
         if(failure)throw failure
@@ -517,4 +521,21 @@ test('D04 用户退回已提交版本后，原文件重存和整版通过不能�
   const view=await h.read()
   assert.equal(view.editions[0].stage,'returned')
   assert.equal(view.editions[1].stage,'blocked')
+})
+
+for(const native of ['progress','only','conflict'] as const)test('D04 协议回放 · Codex 过程与终态 '+native,async t=>{
+  const h=fixture(t,{native})
+  await h.independent()
+  await h.develop()
+  const view=await h.read()
+  const [edition]=view.editions
+  if(native==='progress') {
+    assert.equal(edition.stage,'ready',edition.reason)
+    assert.equal(edition.test?.text,'[PASS]\n电话在第三列')
+    const pending=await h.act(view,{op:'submit'})
+    assert.ok((await h.act(pending.edition!,{op:'accept'})).accepted)
+  } else {
+    assert.equal(edition.stage,'blocked')
+    assert.ok((await h.act(view,{op:'submit'})).error)
+  }
 })

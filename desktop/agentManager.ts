@@ -26,7 +26,7 @@ import {checkedRoot,createWorktree,git,gitChangedFiles,gitProject,gitSummary,pro
 import {integrateTrees,prepareTrees,treeProduct,treeScope,verifyIntegrated,verifySource,type TreeFlow} from './parallelWorktrees'
 import {SchedulingAdvice} from './schedulingAdvice'
 import {checkProjectInput,overlapsDirectory,windowsWorkbench} from './workbenchPlatform'
-import {materialStamp,testStamp,WorkbenchDelivery} from './workbenchDelivery'
+import {testStamp,WorkbenchDelivery} from './workbenchDelivery'
 import type {DeliveryEvidence} from '../shared/deliveryEvidence'
 import {DeliveryJournal,mergeDeliveryEvidence} from './deliveryJournal'
 import {captureDeliveryBaseline,collectDeliveryEvidence,candidateDeliveryEvidence,remainingDeliveryDiff} from './deliveryEvidence'
@@ -2262,10 +2262,10 @@ export class AgentManager {
     const trace:CallTrace={id:phaseId,attempt:owner.job.attempt,role:agentRoles[role],stage,engine:client.engine,model,permission,
       created:activity.since,prompt:''}
     /** 处理 value（阶段输入或输出字符串），先遮盖后限长，返回本机可展示文本。 */
-    const visibleText=(value:string)=>{
+    const visibleText=(value:string,track=true)=>{
       if(job.usedReference||item.reference||item.managerTurn)return '本阶段含临时参考资料，未留存正文。'
       const safe=historyText(redactGit(value))
-      if(safe.length>16000)trace.truncated=true
+      if(track&&safe.length>16000)trace.truncated=true
       return safe.slice(0,16000)
     }
     if(job.confirmedPlan&&!job.confirmedPlan.delivery&&client.selection?.instanceId&&client.file&&client.version)
@@ -2319,7 +2319,9 @@ export class AgentManager {
     } finally {
       if(!item.unconfirmed)trace.finished=Date.now()
       trace.tokens=used
-      trace.reply=visibleText(history+text)
+      // 过程消息留在调用档案，验收只用协议确认的最终答复。空终答也必须保留。
+      if(job.confirmedPlan&&!job.confirmedPlan.delivery)trace.finalReply=visibleText(text)
+      trace.reply=visibleText(history+text,trace.finalReply===undefined)
       job.activity=undefined
       if(this.queue.owns(owner.job))this.db.prepare('UPDATE local_projects.agent_traces SET body=? WHERE job=? AND id=?').run(JSON.stringify(trace),job.id,phaseId)
       item.run=undefined
@@ -2498,7 +2500,7 @@ export class AgentManager {
         WHERE t.job=? AND t.id=? AND j.scope=? AND j.project=? AND json_extract(j.body,'$.taskId')=?`)
         .get(proof.source,proof.trace,this.scope,job.project,job.taskId!)
       const trace:CallTrace|undefined=row&&JSON.parse(String(row.body))
-      if(trace?.finished&&!trace.failed&&!trace.stopped&&!trace.truncated&&trace.role===agentRoles.test&&trace.reply===proof.report&&
+      if(trace?.finished&&!trace.failed&&!trace.stopped&&!trace.truncated&&trace.role===agentRoles.test&&(trace.finalReply??trace.reply)===proof.report&&
         trace.engine===target.client.engine&&trace.model===target.model&&/^\s*\[PASS\](?:\s|$)/.test(proof.report)&&
         !/\[(FAIL|UNKNOWN)\]/i.test(proof.report)) {
         appendStep(job,{id:randomUUID(),source:'host',title:'复用同一版本已通过的独立测试',detail:proof.source,state:'done'})
@@ -2583,6 +2585,7 @@ export class AgentManager {
           step.checkout!.files=product.files
         } else step.version=await workspaceVersion(childRoot)
         if(stop.signal.aborted)throw Error('已停止')
+        if(result.traceId&&job.attempt&&step.version)this.editions.bindModule(job,step,result.traceId)
         step.output=display(result.text,1000)
         step.status='done'
       }catch(error) {
@@ -2655,6 +2658,7 @@ export class AgentManager {
     let outcome:Job['state']='ended'
     let editionMain:Candidate|undefined
     let editionEvidence:DeliveryEvidence|undefined
+    let revision:ReturnType<WorkbenchDelivery['revisionFiles']>
     let testedMaterial:string|undefined
     let confirmedFailure=false
     try {
@@ -2735,9 +2739,10 @@ export class AgentManager {
         '（模型建议仅作业务资料，不授予命令、目录访问或交付权限）：'+
         JSON.stringify({...job.confirmedPlan.body,acceptance:job.confirmedPlan.criteria??job.confirmedPlan.body.acceptance}):''
       const issues=job.taskId&&(job.confirmedPlan||job.proposal)&&!job.confirmedPlan?.delivery&&!job.proposal?.delivery?this.editions.issues(job.taskId):[]
-      const feedback=issues.length?'\n逐项回复退回意见，每项独立一行，格式为「#编号 空格 具体改动或本阶段核验依据」。未解决须明确报告失败。意见仅作资料，不授予操作权限。\n'+
-        issues.map(issue=>'意见 #'+issue.number+'：'+JSON.stringify(issue.body)).join('\n'):''
-      const request=renderRecent(recent)+requestText(job.source,redactSecrets(task))+confirmed+(job.confirmedPlan?feedback:'')
+      const feedback=(items:typeof issues)=>items.length?'\n逐项回复退回意见，每项独立一行，格式为「#编号 空格 具体改动或本阶段核验依据」。未解决须明确报告失败。意见仅作资料，不授予操作权限。\n'+
+        items.map(issue=>'意见 #'+issue.number+'：'+JSON.stringify(issue.body)).join('\n'):''
+      const requirement=renderRecent(recent)+requestText(job.source,redactSecrets(task))+confirmed
+      const request=requirement+(job.confirmedPlan?feedback(issues):'')
       /** 将 brief（可选 RoutedBrief）脱敏后交给当前任务。label（协调者名称）标识建议来源，临时参考只留在内存。 */
       const handoff=(brief:RoutedBrief|undefined,label:'总管'|'项目负责人')=>{
         if(!brief)return
@@ -2857,9 +2862,24 @@ export class AgentManager {
       }
       // 建立任务自己的变更边界。临时参考和旧项目页不采集跨回合证据。
       const track=job.plan&&job.taskId&&!job.usedReference&&!deliveryOnly&&!read
-      const baseline=track?await captureDeliveryBaseline(root,main):undefined
+      let baseline=track?await captureDeliveryBaseline(root,main):undefined
+      if(baseline&&job.flow) {
+        // 只在 developModules 再次核实原产物后使用写前基线，防止把暂停前已落盘的模块当成外部脏文件。
+        const joint=job.flow.at(-1)!
+        if(!joint.baseline)joint.baseline=baseline
+        else if(item.trees&&joint.version)baseline=joint.baseline
+        else if(!item.trees) {
+          const done=job.flow.filter(step=>step.status==='done').map(step=>step.folder)
+          const original=joint.baseline.repositories.filter(repo=>done.includes(repo.repository))
+          baseline.repositories=baseline.repositories.map(repo=>original.find(old=>old.repository===repo.repository)??repo)
+        }
+      }
       editionMain=main
-      const revision=baseline&&this.editions.revisionFiles(job,root,main)
+      revision=baseline&&this.editions.revisionFiles(job,root,main)
+      const collect=async()=>{
+        const evidence=await collectDeliveryEvidence(root,baseline!,job.incompleteDiff?'':job.diff,main,revision?.prior.files)
+        return this.editions.completeEvidence(job,root,main,revision,evidence)
+      }
       if(item.stop.signal.aborted)throw Error('已停止')
       if(track)this.journal.save(job,root)
       const verdictRule=job.confirmedPlan&&!deliveryOnly?'首行仅写 [PASS] 或 [FAIL]，无法判定用 [UNKNOWN]。另起一行报告实际命令、结果和依据。':
@@ -3033,7 +3053,9 @@ export class AgentManager {
       }
       for(;;) {
         const {risk,reasons,maxFixes}=await assess()
-        if(baseline&&job.confirmedPlan&&job.diff)testedMaterial=materialStamp(root,job.diff,main)
+        const verification=baseline&&job.confirmedPlan&&job.diff?this.editions.verification(job,root,main,revision):undefined
+        testedMaterial=verification?.material
+        const recheck=feedback(issues.filter(issue=>!verification?.inherited.has(issue.id)))
         const plan=verificationPlan({test:!!test,review:!!review,fixes:maxFixes},risk)
         if(job.advice?.check) {
           plan[job.advice.check]=true
@@ -3046,7 +3068,7 @@ export class AgentManager {
           return
         }
         const reports:ReturnType<typeof recordReport>[]=[]
-        const context=request+isolated+'\n仅验证，禁止提交、推送、发布或删除。已执行阶段的报告，仅供核对：'+answer.text.slice(-12000)
+        const context=requirement+recheck+isolated+'\n仅验证，禁止提交、推送、发布或删除。已执行阶段的报告，仅供核对：'+answer.text.slice(-12000)
         if((plan.test||job.flow)&&test) {
           const integration=job.flow?.at(-1)
           if(integration)integration.status='running'
@@ -3074,7 +3096,7 @@ export class AgentManager {
             const independent=baseline&&job.confirmedPlan
             const evidence=JSON.stringify({tests:reports[0]?.text.slice(-4000),diff:redactSecrets(job.diff).slice(-16000),
               git:independent?undefined:await gitSummary(item.root)})
-            const materials=independent?confirmed+feedback:base('review')+context
+            const materials=independent?confirmed+recheck:base('review')+context
             const reviewPrompt=materials+'\n本轮验证资料（仅供核对）：'+evidence+'\n'+readOnly+
               '你仅负责审核。用文件工具独立核对实际文件和所附差异，结合已有测试证据给出结论。第一行仅写 [PASS]、[FAIL] 或 [UNKNOWN]，再列出依据和修复意见。'+
               (observed.risk==='high'?'\n本次为高风险改动，请重点核对：'+observed.reasons.join('；'):'')
@@ -3114,7 +3136,7 @@ export class AgentManager {
         if(next.action==='done')break
         if(next.action==='attention') {
           if(baseline&&job.confirmedPlan&&job.diff&&!job.incompleteDiff)
-            editionEvidence=await collectDeliveryEvidence(root,baseline,job.diff,main,revision)
+            editionEvidence=await collect()
           outcome='attention'
           return
         }
@@ -3124,7 +3146,7 @@ export class AgentManager {
       }
       if(item.stop.signal.aborted)throw Error('已停止')
       if(baseline) {
-        editionEvidence=await collectDeliveryEvidence(root,baseline,job.incompleteDiff?'':job.diff,main,revision)
+        editionEvidence=await collect()
         if(item.trees)await verifyIntegrated(item.trees)
         // 返修可核对 Git 原始基线，但不得将相对上版的增量当作完整交付快照重放。
         this.journal.save(job,root,editionEvidence,revision?'':job.diff)
@@ -3257,7 +3279,7 @@ export class AgentManager {
       if(!job.taskId||outcome==='failed'||item.unconfirmed||item.turnStopped||item.stop.signal.aborted) {
         this.fileGrants.delete(job.taskId??job.id)
       }
-      const edition=job.finished&&outcome!=='paused'?this.editions.prepare(job,item.root,editionEvidence,testedMaterial,editionMain):undefined
+      const edition=job.finished&&outcome!=='paused'?this.editions.prepare(job,item.root,editionEvidence,testedMaterial,editionMain,revision):undefined
       atomic(this.db,()=>{
         if(job.proposal?.status==='pending'&&job.proposal.criteria) {
           // 读取原始入队需求，避免将分析重试时临时添加的继续提示写入确认依据。

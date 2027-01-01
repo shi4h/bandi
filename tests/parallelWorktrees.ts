@@ -270,12 +270,12 @@ test('D02 D01 确认后按 E05 恢复名额，D05 只能在获准的联测树提
 })
 
 /** 双模块共用开发路由。只提供 Codex 开发、测试和 Antigravity 只读审核所需的合成回合。 */
-function deliveryProject(t:TestContext,split=false,extraFile=false) {
+function deliveryProject(t:TestContext,split=false,extraFile=false,retry=false) {
   const codex={engine:'Codex' as const,model:''},agy={engine:'Antigravity' as const,model:''}
   const started=new Set<string>()
   return project(t,async run=>{
     const {prompt,cwd}=run
-    const feedback=prompt.includes('意见 #1：')?'\n#1 核对前端登录提示\n#2 核对后端登录提示':''
+    const feedback=[...prompt.matchAll(/意见 #(\d+)：/g)].map(match=>'\n#'+match[1]+' 核对登录提示').join('')
     if(prompt.includes('你仅负责审核')) {
       assert.equal(run.permission,'read')
       assert.equal(run.client.engine,'Antigravity')
@@ -283,11 +283,16 @@ function deliveryProject(t:TestContext,split=false,extraFile=false) {
       return run.text('[PASS]\n已独立核对前后端代码与联测结果'+feedback)
     }
     if(prompt.includes('运行相关测试')) {
+      if(retry) {
+        retry=false
+        return run.text('[UNKNOWN] 联测未完成')
+      }
       const step={id:'login',title:'node --test login.test.mjs'}
       const version=commandVersion(step.title,cwd,cwd)
       assert.ok(version)
       const decision=await run.ask({title:'执行登录联测',detail:step.title,options:['拒绝','允许一次']},undefined,
         {current:()=>commandVersion(step.title,cwd,cwd)===version})
+      if(run.signal.aborted)throw Object.assign(Error('联测已核停'),{code:'TURN_STOPPED'})
       assert.equal(decision,'允许一次')
       run.step({...step,state:'active',commandStarted:true})
       const detail=execFileSync(process.execPath,['--test','login.test.mjs'],{cwd,encoding:'utf8',
@@ -306,13 +311,16 @@ function deliveryProject(t:TestContext,split=false,extraFile=false) {
     } else {
       assert.ok(feedback)
       // 返修回执相对上一版，实际 Git 提交相对原始 HEAD。
-      const patch=['web','api'].map(name=>{
+      const partial=prompt.includes('意见 #4：')||prompt.includes('只调整后端')
+      const patch=(partial?['api']:['web','api']).map(name=>{
         const path=name+'/login.ts'
         const before=git(cwd,'hash-object',path)
-        writeFileSync(join(cwd,path),name+' 登录提示\n')
+        const text=readFileSync(join(cwd,path),'utf8').trimEnd()
+        const updated=text+'提示'
+        writeFileSync(join(cwd,path),updated+'\n')
         const after=git(cwd,'hash-object',path)
         return ['diff --git a/'+path+' b/'+path,'index '+before+'..'+after+' 100644',
-          '--- a/'+path,'+++ b/'+path,'@@ -1 +1 @@','-'+name+' 登录','+'+name+' 登录提示',''].join('\n')
+          '--- a/'+path,'+++ b/'+path,'@@ -1 +1 @@','-'+text,'+'+updated,''].join('\n')
       })
       run.diff(patch.join(''))
     }
@@ -320,11 +328,18 @@ function deliveryProject(t:TestContext,split=false,extraFile=false) {
   },{development:codex,test:split?agy:codex,review:agy},extraFile?'联测登录':'前端登录；后端登录')
 }
 
-async function handoff(t:TestContext,split=false) {
-  const host=await deliveryProject(t,split)
+async function handoff(t:TestContext,split=false,retry=false) {
+  const host=await deliveryProject(t,split,false,retry)
   const {plan,send,row,deliver}=host
   await createTrees(t,host)
   assert.ok((await permission(t,host,/整合/)).answer().accepted)
+  if(retry) {
+    await host.idle()
+    const prior=row()
+    assert.equal(prior.state,'attention',prior.error)
+    const next=send({kind:'control',action:'retry',job:prior.id})
+    assert.ok(next.accepted,next.error)
+  }
   async function verify() {
     assert.ok((await permission(t,host,/执行登录联测/)).answer().accepted)
     await host.idle()
@@ -691,4 +706,108 @@ test('D02 复核逐个模块真实文件，不能借 Git 属性转换把不同�
   await t.waitFor(()=>assert.ok(host.row().finished||host.row().approvals.length),{timeout:8000})
   assert.equal(host.row().state,'failed')
   assert.match(host.row().flow![0].failure!,/内容|转换/)
+})
+
+for(const mode of ['按原版签收','来源丢失','原模块版本变化'])test('D04 联测重试沿用已核实模块，'+mode,async t=>{
+  const h=await handoff(t,false,true)
+  const view=h.edition()
+  const [old,current]=view.editions
+  assert.equal(current.stage,'ready',current.reason)
+  assert.notEqual(old.attempt,current.attempt)
+  assert.equal(h.calls.filter(run=>run.prompt.includes('当前子步骤')).length,2)
+  assert.deepEqual(current.files,old.files)
+  assert.equal(current.modules?.length,2)
+  assert.ok(current.modules.every(source=>source.job===old.job&&source.attempt===old.attempt))
+  assert.deepEqual(current.modules,old.modules)
+  const pending=h.edition(view,{op:'submit'})
+  if(mode!=='按原版签收') {
+    if(mode==='来源丢失')h.db.prepare('DELETE FROM local_projects.agent_traces WHERE job=? AND id=?').run(old.job,old.execution!.trace)
+    else h.db.prepare("UPDATE local_projects.jobs SET body=json_set(body,'$.flow[0].version','changed') WHERE id=?").run(old.job)
+    assert.ok(h.decide(pending,{op:'accept'}).error)
+    assert.equal(h.edition().editions.at(-1)?.stage,'stale')
+  } else assert.equal(h.edition(pending,{op:'accept'}).editions.at(-1)?.stage,'accepted')
+})
+
+for(const lost of [false,true])test('D04 只返修后端，仅继承明确关联的核销，'+(lost?'丢失原复核':'前端件改变'),async t=>{
+  const h=await handoff(t)
+  h.edition(h.edition(),{op:'return',reasons:['前端提示','后端提示','核实联测']})
+  await h.repair()
+  await h.verify()
+  let view=h.edition()
+  const second=view.editions[1]
+  assert.equal(second.stage,'ready',second.reason)
+  for(const [index,issue] of second.issues.entries()) {
+    const decision={op:'resolve' as const,issue:issue.id,criterion:second.criteria[index%2].id,note:'已按条件核对登录提示'}
+    assert.ok(h.decide(view,{...decision,files:['other.ts']}).error)
+    const files=index===2?undefined:[index===0?'web/login.ts':'api/login.ts']
+    view=h.edition(view,{...decision,files})
+  }
+  const returned=h.edition(view,{op:'return',reasons:['完善后端提示']})
+  await h.repair()
+  await h.verify()
+  view=h.edition()
+  const third=view.editions[2]
+  assert.equal(third.stage,'ready',third.reason)
+  assert.deepEqual(view.editions[1],returned.editions[1])
+  const front=second.files.find(file=>file.path==='web/login.ts')!
+  assert.deepEqual(third.files.find(file=>file.path===front.path),front)
+  assert.equal(third.issues[0].resolution?.test,second.test?.trace)
+  assert.equal(third.issues[0].resolution?.criterion,'v3-1')
+  for(const run of h.calls.slice(-2)) {
+    assert.doesNotMatch(run.prompt,/意见 #1：/)
+    assert.match(run.prompt,/意见 #2：/)
+    assert.match(run.prompt,/意见 #3：/)
+  }
+  for(const issue of third.issues.slice(1)) {
+    assert.ok(h.decide(view,{op:'submit'}).error)
+    assert.ok(!issue.resolution&&issue.reply&&issue.test&&issue.review)
+    view=h.edition(view,{op:'resolve',issue:issue.id,criterion:third.criteria[1].id,note:'联测已复核'})
+  }
+  const pending=h.edition(view,{op:'submit'})
+  if(lost)h.db.prepare('DELETE FROM local_projects.agent_traces WHERE job=? AND id=?').run(second.job,second.review!.trace)
+  else writeFileSync(join(h.row().cwd,front.path),'前端另有修改')
+  assert.ok(h.decide(pending,{op:'accept'}).error)
+  assert.equal(h.edition().editions.at(-1)?.stage,'stale')
+})
+
+test('D03 双文件退回只调整后端也能按完整版本签收',async t=>{
+  const h=await handoff(t)
+  const one=h.edition()
+  h.edition(one,{op:'return',reasons:['只调整后端']})
+  await h.repair()
+  await h.verify()
+  const view=h.edition()
+  const second=view.editions[1]
+  assert.equal(second.stage,'ready',second.reason)
+  assert.equal(second.files.length,2)
+  const checked=h.edition(view,{op:'resolve',issue:second.issues[0].id,criterion:second.criteria[1].id,note:'后端提示已确认'})
+  const pending=h.edition(checked,{op:'submit'})
+  assert.equal(h.edition(pending,{op:'accept'}).editions[1].stage,'accepted')
+  const delivered=await h.deliver(await h.preview())
+  assert.equal(delivered.gitCommit?.results[0].files,2,delivered.error)
+  const audit=await h.deliver({kind:'audit',project:h.plan.project,taskId:h.plan.taskId!,latest:second.job})
+  assert.equal(audit.audit?.state,'verified',audit.audit?.reason??audit.error)
+})
+
+test('D04 联测暂停再继续核对开发尝试和写前基线',async t=>{
+  const host=await deliveryProject(t)
+  await createTrees(t,host)
+  assert.ok((await permission(t,host,/整合/)).answer().accepted)
+  const {job}=await permission(t,host,/执行登录联测/)
+  assert.ok(host.send({kind:'control',action:'pause',job:job.id}).accepted)
+  await host.idle()
+  assert.equal(host.row().state,'paused')
+  assert.ok(host.send({kind:'control',action:'resume',job:job.id}).accepted)
+  assert.ok((await permission(t,host,/执行登录联测/)).answer().accepted)
+  await host.idle()
+  const next=host.row()
+  assert.equal(next.state,'ended',next.error)
+  assert.equal(next.id,job.id)
+  assert.notEqual(next.attempt,job.attempt)
+  const reply=host.send({kind:'edition',project:job.project,taskId:job.taskId!,latest:job.id,action:{op:'read'}})
+  const edition=reply.edition!.editions[0]
+  assert.equal(edition.stage,'ready',edition.reason)
+  assert.equal(edition.files.length,2)
+  assert.ok(edition.modules?.every(source=>source.attempt===job.attempt&&source.job===job.id))
+  assert.equal(host.calls.filter(run=>run.prompt.includes('当前子步骤')).length,2)
 })
