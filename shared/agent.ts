@@ -100,7 +100,7 @@ export const retryableStates=['failed','stopped','attention','cancelled']
 export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';command?:boolean}
 export type AssignmentEvidence={taskId:string;latest:string;goal:string;scope:string;criteria:PlanCriterion[];version:number;
   permission:AgentPolicy['permission'];status:ProposalRecord['status'];edition?:{version:number;stage:WorkbenchEdition['stage'];
-    execution?:string;test?:string;review?:string;command?:string;reason?:string;files:number;unresolved:number}}
+    execution?:string;test?:string;review?:string;command?:string;reason?:string;files:number;unresolved?:number}}
 export type Assignment={evidence?:AssignmentEvidence;delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;projectRevision?:number;
   id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
 export type LedgerTask={index:number;id:string;title:string;status:string;closed:boolean;goal?:string;phase:string;
@@ -119,7 +119,7 @@ export function historyText(text:string):string {
 export type CallTrace={clientIdentity?:{instance:string;program:string};id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
   dependencies?:{from:string;to:string;label:string;version:string;attempt:string;trace:string}[];
   reviewSnapshot?:string;reviewReads?:{file:string;blob:string}[];
-  finalReply?:string;attempt?:string;closedAt?:number;closeReason?:string;
+  finalReply?:string;attempt?:string;closedAt?:number;closeReason?:string;posted?:boolean;
   stage:string;permission:AgentPolicy['permission'];failed?:boolean;stopped?:boolean;truncated?:boolean;tokens?:number}
 export type Job={authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
   replies?:ReplySection[];elapsedMs?:number;runningSince?:number;hasTrace?:boolean;

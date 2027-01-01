@@ -555,6 +555,26 @@ test('E01 · 总管累计上限和只读权限随本次勾选发送，下一次�
   assert.equal(next.managerScope,undefined)
 })
 
+test('E01 · 总管无预算快速直跑，派发仍携带按需确认上限',async()=>{
+  await open('unique')
+  await page.evaluate(()=>localStorage.setItem('oncue.composer.fastMode','true'))
+  await open('unique')
+  try {
+    await button('快速直跑').waitFor()
+    await turnOptions()
+    await page.getByLabel('执行项目',{exact:true}).selectOption('manager')
+    await page.getByLabel('派发权限上限').selectOption('ask')
+    await page.getByRole('checkbox',{name:'client',exact:true}).check()
+    await page.keyboard.press('Escape')
+    await send('总管，安排新增登录')
+    const command=await lastCommand()
+    assert.equal(command.project,'manager')
+    assert.equal(command.plan,undefined)
+    assert.equal(command.callLimit,undefined)
+    assert.equal(command.permission,'ask')
+  } finally {await page.evaluate(()=>localStorage.removeItem('oncue.composer.fastMode'))}
+})
+
 test('A01 · 总管单次勾选、撤回与切换执行项目，固定进度查询只走本地',async()=>{
   await open('unique')
   const target=page.getByLabel('执行项目',{exact:true})

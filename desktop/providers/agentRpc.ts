@@ -35,7 +35,7 @@ export function rpcFailure(error:unknown,quota?:(value:Quota)=>void):Error {
 
 /** 启动 client（已检测客户端），参数 args（string[]）由宿主固定，cwd（项目目录）由服务复核。
  * receive（协议事件回调）处理通知和反向请求。返回单进程 RPC 通道，失败会终止所有在途等待。 */
-export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver,quota?:(value:Quota)=>void) {
+export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver,quota?:(value:Quota)=>void,posted?:()=>void) {
   const acp=client.engine!=='Codex'
   const {child,exited,stop:terminate}=(()=>{
     try {return startCli(client,args,cwd)}catch {throw channelError(false,'spawn')}
@@ -98,7 +98,8 @@ export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver
   function send(frame:Payload) {
     if(closed)return
     try {child.stdin.write(JSON.stringify(acp?{jsonrpc:'2.0',...frame}:frame)+'\n')}
-    catch {void close()}
+    catch {void close();return}
+    return true
   }
   /** 按编号匹配应答。readline 可在同一数据块内连读多行，onResult 在下一条通知前同步核对归属。 */
   function call(method:string,params:Payload,onResult?:(result:Payload)=>void):Promise<Payload> {
@@ -111,8 +112,10 @@ export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver
         if(reply.error!=null||owner in params&&owner in reply&&reply[owner]!==params[owner])throw Error()
         onResult?.(reply)
       }})
-      if(method==='turn/start'||method==='thread/compact/start'||method==='session/prompt')submitted=true
-      send({id,method,params})
+      const starts=method==='turn/start'||method==='thread/compact/start'||method==='session/prompt'
+      if(starts)submitted=true
+      // submitted 计时在写入前。只有 write 返回后才能确认已投递，背压也表示已入管道。
+      if(send({id,method,params})&&starts)posted?.()
     })
   }
   lines.on('line',line=>{

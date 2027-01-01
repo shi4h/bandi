@@ -19,7 +19,7 @@ type CommandApproval={current:()=>boolean}
 export type TurnStage='spawn'|'pipe'|'initialized'|'configured'|'session'|'model'|'submitted'|'started'|'ended'
 export type AgentRun={client:Client;cwd:string;model:string;permission:AgentPolicy['permission'];mcp:boolean;manager?:boolean;evidenceOnly?:boolean;
   reviewRead?:(location:string,blob:string)=>void;
-  mark?:(stage:TurnStage)=>void;quota?:(value:Quota)=>void;canSubmit?:()=>boolean;
+  mark?:(stage:TurnStage)=>void;posted?:()=>void;quota?:(value:Quota)=>void;canSubmit?:()=>boolean;
   prompt:string;session?:string;signal:AbortSignal;valid:()=>boolean;canResume?:()=>boolean;sessionReady:(id:string)=>void;
   text:(s:string,history?:string)=>void;step:(step:Step)=>void;diff:(diff:string)=>void;tokens:(tokens:number,contextTokens?:number)=>void;
   ask:(approval:Omit<Approval,'id'|'fileScope'|'command'>,checkFiles?:()=>boolean,command?:CommandApproval)=>Promise<string>;steer?:(text:string)=>Promise<void>}
@@ -317,7 +317,7 @@ async function codexTurn(run:AgentRun) {
         run.step(step)
       }
     }
-  },run.quota)
+  },run.quota,run.posted)
   run.mark?.('pipe')
   /** 中断只绑定当前回合。客户端无响应时回收此进程组。 */
   function stop() {
@@ -571,7 +571,7 @@ async function acpTurn(run:AgentRun) {
       run.step({id,title:String(update.title??''),detail:update.content?JSON.stringify(update.content).slice(0,10000):'',
         ...(refused&&{commandWriteDenied:true}),state:refused||status==='failed'?'failed':finished?'done':'active'})
     }
-  },run.quota)
+  },run.quota,run.posted)
   run.mark?.('pipe')
   /** ACP 中断发给当前会话，超时回收。 */
   function stop() {

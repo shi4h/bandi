@@ -36,7 +36,8 @@ export function GoalEvidence({value,open}:{value:AssignmentEvidence;open:()=>voi
     <p>目标　{value.goal}</p><p>范围　{value.scope}</p>
     <b>验收条件</b>{value.criteria.map(item=><p key={item.id}>{item.id}　{item.text}</p>)}
     {edition&&<>
-      <p>成果 v{edition.version} · {editionStatus[edition.stage]} · {edition.files} 个文件 · {edition.unresolved} 项待核销</p>
+      <p>成果 v{edition.version} · {editionStatus[edition.stage]} · {edition.files} 个文件
+        {edition.unresolved!==undefined&&<> · {edition.unresolved} 项待核销</>}</p>
       <p>本版回执　开发 {edition.execution?.slice(0,8)??'缺失'} · 测试 {edition.test?.slice(0,8)??'缺失'} · 独审 {edition.review?.slice(0,8)??'缺失'}</p>
       {edition.command&&<p>测试命令　<code>{edition.command}</code></p>}
       {edition.reason&&<p>{edition.reason}</p>}
