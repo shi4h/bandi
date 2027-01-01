@@ -863,6 +863,9 @@ export class AgentManager {
     if(this.closed||!this.records.personalDefault)throw Error('工作台服务未就绪。')
     const root=this.checkout(state,cmd.project,cmd.tree)
     checkedRoot(root)
+    // 重新扫描会核销上次中断的提交，不能抢写进行中的逐仓回执。
+    if([...this.deliveries.keys()].some(other=>other.identity===root.identity||overlapsDirectory(other.path,root.path)))
+      throw Error('当前目录正在交付，请等待结束后重新扫描。')
     const {job,version,edition}=this.deliveryTask(cmd)
     const {taskFiles,suggestedMessage}=this.gitTask(cmd)
     const verify=()=>{

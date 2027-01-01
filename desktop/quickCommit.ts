@@ -8,7 +8,7 @@ import type {AgentCommand,GitCommitRepoResult,GitCommitResult,GitFileChange,GitI
 import {checkedRoot,git,gitProject} from './agentWorkspace'
 import {workbenchGit} from './workbenchGit'
 import {digest} from './checkoutGitScope'
-import type {DeliveryJournal} from './deliveryJournal'
+import type {CommitIntent,DeliveryJournal} from './deliveryJournal'
 import type {WorkbenchEdition} from '../shared/workbenchDelivery'
 import {deliveryIdentity} from './deliveryEvidence'
 import {deliveryMetadata} from './deliveryPreparation'
@@ -51,26 +51,25 @@ export function discoverGitRepos(root:Candidate):{repo:string;candidate:Candidat
 
 /** 在 root（已核实的 Candidate）执行宿主生成的 args（string[]），timeout 为毫秒数，返回 Git 标准输出。
  * 开发启动器使用临时 HOME。仅将宿主核实的 home（可选 string）交给 Git 自行加载用户身份与凭据。 */
-async function deliveryGit(root:Candidate,home:string|undefined,args:string[],timeout=30000) {
+async function deliveryGit(root:Candidate,home:string|undefined,args:string[],timeout=30000,action?:string) {
   const cwd=checkedRoot(root)
   if(!lstatSync(join(cwd,'.git'),{throwIfNoEntry:false}))throw Error('目标不是有效的 Git 仓库。')
   const tool=workbenchGit(true,home)
   const {stdout}=await execute(tool.file,['--no-optional-locks','--literal-pathspecs','-c','color.ui=false','-c','user.useConfigOnly=true',...args],{
     cwd,windowsHide:true,timeout,maxBuffer:2*1024*1024,
-    env:{...tool.env,GIT_TERMINAL_PROMPT:'0',LC_ALL:'C'}
+    env:{...tool.env,GIT_TERMINAL_PROMPT:'0',LC_ALL:'C',GIT_REFLOG_ACTION:action}
   })
   tool.verify()
   checkedRoot(root)
   return stdout.trimEnd()
 }
 
-/** 只认一笔普通提交。跟踪引用已追平时只允许查回执，绝不据此回推。 */
+/** 只认一笔普通提交。跟踪引用偏离直接父提交时只允许查回执，绝不据此回推。 */
 async function pendingCommit(candidate:Candidate,checkout:Checkout):Promise<GitRepoSummary['pendingPush']> {
   const range=await git(candidate,['rev-list','-1','--parents',checkout.head]).catch(()=>'')
   const [head,parent,...extra]=range.split(/\s+/)
   if(!parent||extra.length||head!==checkout.head)return
-  const verifyOnly=checkout.upstreamHead===head
-  if(!verifyOnly&&checkout.upstreamHead!==parent)return
+  const verifyOnly=checkout.upstreamHead!==parent
   const raw=await git(candidate,['diff','--no-renames','--name-only','-z',parent,head,'--'],true).catch(()=>'')
   const paths=raw.split('\0').filter(Boolean)
   if(paths.length)return verifyOnly?{head,paths,verifyOnly}:{head,paths}
@@ -90,7 +89,8 @@ async function checkoutVersion(candidate:Candidate,main?:Candidate,home?:string)
   const upstreamHead=tracking?await git(candidate,['rev-parse','--verify',tracking]).catch(()=>''):''
   const destination=remote?await deliveryGit(candidate,home,['remote','get-url','--push','--all','--',remote]).catch(()=>''):''
   const identity=digest(JSON.stringify([candidate.identity,metadata.identity,objects.identity,ref,tracking,remote,target,destination]))
-  return {identity,material:deliveryIdentity(candidate,objects.identity),branch,head,upstreamHead,remote,target,destination:/[\r\n]/.test(destination)?'':destination}
+  return {identity,material:deliveryIdentity(candidate,objects.identity),branch,head,tracking,upstreamHead,remote,target,
+    destination:/[\r\n]/.test(destination)?'':destination}
 }
 
 type Checkout=Awaited<ReturnType<typeof checkoutVersion>>
@@ -133,7 +133,8 @@ async function verifyPreview(preview:GitPreview,repo:string,candidate:Candidate,
   const saved=preview.repos.get(repo)
   if(!saved||paths.some(path=>!saved.versions.has(path)))throw Error(stale)
   const current=await checkoutVersion(candidate,preview.main,preview.home)
-  if(current.identity!==saved.checkout.identity||current.head!==saved.checkout.head||current.upstreamHead!==saved.checkout.upstreamHead)throw Error(stale)
+  if(current.identity!==saved.checkout.identity||current.material!==saved.checkout.material||
+    current.head!==saved.checkout.head||current.upstreamHead!==saved.checkout.upstreamHead)throw Error(stale)
   if(paths.length) {
     const versions=await fileVersions(candidate,paths)
     if(paths.some(path=>versions.get(path)?.stamp!==saved.versions.get(path)?.stamp))throw Error(stale)
@@ -146,6 +147,52 @@ async function verifyPreview(preview:GitPreview,repo:string,candidate:Candidate,
   }
   preview.verify()
   return current
+}
+
+/** 核对原提交而非之后又编辑过的工作区。签收版还须与封存基线和完整文件集一致。 */
+async function verifyReceipt(repo:string,candidate:Candidate,preview:GitPreview,checkout:Checkout) {
+  const receipt=preview.journal.receipts.get(repo)
+  if(!receipt||!checkout.head||receipt.identity!==checkout.identity||receipt.result.branch!==checkout.branch||
+    receipt.result.editionId!==preview.edition?.id)throw Error(stale)
+  const {intent,paths,result}=receipt
+  const sealed=preview.edition?.files.filter(file=>file.repository===repo)
+  if(!intent&&!sealed)return // 旧本地回执仍走原提交号、单亲和路径校验
+  const parent=intent?.parent??sealed?.[0]?.head
+  const objects=intent?new Map(intent.objects):new Map(sealed?.map(file=>[file.path,'100644 '+file.after]))
+  if(parent===undefined||!objects.size||objects.size!==result.files||paths.length!==objects.size||
+    paths.some(path=>!objects.has(path))||new Set(paths).size!==objects.size)throw Error(stale)
+  if(sealed&&(sealed.length!==objects.size||sealed.some(file=>file.identity!==checkout.material||file.branch!==checkout.branch||
+    file.head!==parent||objects.get(file.path)!=='100644 '+file.after)))throw Error(stale)
+  if(intent) {
+    if(intent.material!==checkout.material||intent.objects.length!==objects.size)throw Error(stale)
+    if(intent.state==='committing') {
+      const log=await git(candidate,['reflog','show','-1','--format=%H %gs','refs/heads/'+checkout.branch])
+      if(!intent.action||!log.startsWith(checkout.head+' '+intent.action+': '))throw Error(stale)
+    } else if(intent.state!=='verified'||intent.commit!==checkout.head)throw Error(stale)
+  }
+  await verifyCommittedFiles(candidate,parent,objects,checkout.head)
+}
+
+/** 重开只补本地凭据。证据不足时保留原意图，不能仅凭说明、分支或路径相同认领。 */
+async function recoverCommit(repo:string,candidate:Candidate,preview:GitPreview,checkout:Checkout) {
+  const receipt=preview.journal.receipts.get(repo)
+  const intent=receipt?.intent
+  if(!receipt||intent?.state!=='committing'||checkout.head===intent.parent)return
+  try {
+    await verifyLocalCommit(repo,candidate,preview,checkout)
+  } catch {return}
+  preview.verify()
+  const result={...receipt.result,commit:checkout.head}
+  if(intent.push)result.warning='已在本地提交，推送结果待核实。'
+  else delete result.warning
+  preview.journal.save(receipt.identity,result,receipt.paths,{...intent,state:'verified',commit:checkout.head})
+}
+
+/** 正常返回和中断恢复使用相同证据。核验期间发生切换也不写入已核实的回执。 */
+async function verifyLocalCommit(repo:string,candidate:Candidate,preview:GitPreview,checkout:Checkout) {
+  await verifyReceipt(repo,candidate,preview,checkout)
+  const now=await checkoutVersion(candidate,preview.main,preview.home)
+  if(now.identity!==checkout.identity||now.head!==checkout.head||now.material!==checkout.material)throw Error(stale)
 }
 
 /** 读取 repo（仓库相对名 string）下 candidate（Candidate）的分支与改动，taskFiles（Set<string>）为任务文件。
@@ -188,9 +235,9 @@ async function inspectRepo(repo:string,candidate:Candidate,preview:GitPreview,ch
   })
 
   const branch=await git(candidate,['symbolic-ref','--short','HEAD']).catch(()=>git(candidate,['rev-parse','--short','HEAD'])).catch(()=>'HEAD')
-  const upstream=await git(candidate,['rev-parse','--abbrev-ref','--symbolic-full-name','@{upstream}']).catch(()=>'')
+  const upstream=await git(candidate,['rev-parse','--abbrev-ref','--symbolic-full-name','@{upstream}']).catch(()=>checkout.tracking)
   let ahead=0,behind=0
-  if(upstream) {
+  if(checkout.upstreamHead) {
     const counts=await git(candidate,['rev-list','--left-right','--count','HEAD...@{upstream}']).catch(()=>'')
     const [a,b]=counts.trim().split(/\s+/).map(Number)
     if(Number.isFinite(a))ahead=a
@@ -198,19 +245,13 @@ async function inspectRepo(repo:string,candidate:Candidate,preview:GitPreview,ch
   }
   // 文件名只用于预选。仅推送必须有本任务核验过的完整提交号、检出身份和非空路径清单。
   const receipt=preview.journal.receipts.get(repo)
-  const pending=upstream&&!behind&&ahead<=1&&!conflicts&&receipt?.identity===checkout.identity&&!receipt.result.pushed&&
+  const pending=upstream&&!conflicts&&receipt?.identity===checkout.identity&&!receipt.result.pushed&&
     receipt.result.branch===checkout.branch&&receipt.result.commit===checkout.head&&receipt.paths.length&&
     receipt.result.files===receipt.paths.length?await pendingCommit(candidate,checkout):undefined
   let pendingPush=pending&&receipt&&pending.head===receipt.result.commit&&pending.paths.length===receipt.paths.length&&
     pending.paths.every(path=>receipt.paths.includes(path))?pending:undefined
-  if(pendingPush&&preview.edition) {
-    const sealed=preview.edition.files.filter(file=>file.repository===repo)
-    const objects=new Map(sealed.map(file=>[file.path,'100644 '+file.after]))
-    // 补推时工作区可能已经有后续编辑，只从实际提交重新核对本版全部对象。
-    try {
-      if(!sealed.length||sealed.some(file=>file.identity!==checkout.material||file.branch!==branch||file.head!==sealed[0].head))throw Error(stale)
-      await verifyCommittedFiles(candidate,sealed[0].head,objects,pendingPush.head)
-    } catch {pendingPush=undefined}
+  if(pendingPush) {
+    try {await verifyReceipt(repo,candidate,preview,checkout)} catch {pendingPush=undefined}
   }
   if(!files.length&&!conflicts&&!pendingPush)return undefined
   return {repo,branch,upstream:upstream||undefined,ahead,behind,conflicts,files,pendingPush}
@@ -224,6 +265,7 @@ export async function inspectTaskGit(root:Candidate,taskFiles:Set<string>,contex
     const files=context.edition?.files.filter(file=>file.repository===repo)
     if(files&&!files.length)return
     const checkout=await checkoutVersion(candidate,context.main,context.home)
+    await recoverCommit(repo,candidate,preview,checkout)
     const summary=await inspectRepo(repo,candidate,preview,checkout,taskFiles)
     if(!summary)return
     if(files) {
@@ -273,15 +315,15 @@ async function remoteHead(candidate:Candidate,home:string|undefined,{destination
 
 /** 已达只补回执。仅当真实远端和预览上游均为唯一直接父提交时，才可快进一笔。 */
 async function pushCommit(candidate:Candidate,row:GitCommitRepoResult,preview:GitPreview):Promise<GitCommitRepoResult> {
-  const saved=preview.repos.get(row.repo)!.checkout
+  const {checkout:saved,pendingPush}=preview.repos.get(row.repo)!
   const {remote,target,upstreamHead}=saved
-  if(!upstreamHead||!remote||!target.startsWith('refs/heads/'))
+  if((!upstreamHead&&!pendingPush?.verifyOnly)||!remote||!target.startsWith('refs/heads/'))
     return {...row,warning:'缺少上游，已保留本地提交。请核对完整历史和目标后，在 Git 客户端设置上游并手动推送。'}
   if(!saved.destination)return {...row,warning:'无法确认唯一推送地址，请核对远端设置后重新扫描。'}
   try {
     const verify=async(afterPush=false)=>{
       const current=await checkoutVersion(candidate,preview.main,preview.home)
-      if(current.identity!==saved.identity||current.head!==row.commit)throw Error(stale)
+      if(current.identity!==saved.identity||current.material!==saved.material||current.head!==row.commit)throw Error(stale)
       if(current.upstreamHead!==upstreamHead&&!(afterPush&&current.upstreamHead===row.commit))throw Error(stale)
       preview.verify()
       preview.journal.verify(row.repo)
@@ -293,12 +335,13 @@ async function pushCommit(candidate:Candidate,row:GitCommitRepoResult,preview:Gi
       await verify()
       return {...row,pushed:true,reconciled:true}
     }
-    if(actual!==upstreamHead||await git(candidate,['rev-list','-1','--parents',row.commit])!==row.commit+' '+upstreamHead)
+    if(pendingPush?.verifyOnly||actual!==upstreamHead||
+      await git(candidate,['rev-list','-1','--parents',row.commit])!==row.commit+' '+upstreamHead)
       return {...row,warning:'远端、上游或提交历史已变化，请核对后重新扫描。'}
     await verify()
-    // 远端比较并交换只接受已核实的直接父提交，因而只能快进一笔。固定对象号并禁用附带发布。
-    await deliveryGit(candidate,preview.home,['push','--no-follow-tags','--recurse-submodules=no',
-      '--force-with-lease='+target+':'+upstreamHead,'--',remote,row.commit+':'+target],45000)
+    // 固定对象号和唯一目标，保留 Git 的快进检查，禁用附带发布。
+    await deliveryGit(candidate,preview.home,['push','--no-force','--no-follow-tags','--recurse-submodules=no',
+      '--',remote,row.commit+':'+target],45000)
     const confirmed=await remoteHead(candidate,preview.home,saved).catch(()=>undefined)
     if(confirmed!==row.commit)return {...row,warning:'推送后未核实目标提交，请核对远端分支后重新扫描。'}
     await verify(true)
@@ -319,13 +362,15 @@ export async function pushExistingCommit(root:Candidate,cmd:Extract<AgentCommand
   if(shown?.head!==cmd.head||current?.pendingPush?.head!==cmd.head||current.pendingPush.verifyOnly!==shown.verifyOnly||
     current.upstream!==cmd.upstream||current.branch!==cmd.branch)
     throw Error('待推送提交、上游或冲突状态已变化，请重新扫描。')
-  const sourceJob=preview.journal.receipts.get(cmd.repo)!.result.sourceJob
+  const receipt=preview.journal.receipts.get(cmd.repo)!
+  const sourceJob=receipt.result.sourceJob
+  const intent=receipt.intent&&{...receipt.intent,push:true}
   const row={repo:cmd.repo,branch:cmd.branch,commit:cmd.head,files:current.pendingPush.paths.length,pushed:false,sourceJob,
     ...(preview.edition&&{editionId:preview.edition.id})}
-  preview.journal.save(checkout.identity,{...row,warning:'已在本地提交，推送结果待核实。'},current.pendingPush.paths)
+  preview.journal.save(checkout.identity,{...row,warning:'已在本地提交，推送结果待核实。'},current.pendingPush.paths,intent)
   try {
     const result=await pushCommit(candidate,row,preview)
-    preview.journal.save(checkout.identity,result,current.pendingPush.paths)
+    preview.journal.save(checkout.identity,result,current.pendingPush.paths,intent)
     return {results:[result]}
   } finally {
     // 即便引用未变、回执落盘失败，这次核实或补推的确认也已用过。
@@ -360,33 +405,53 @@ export async function executeQuickCommit(root:Candidate,options:{
   }
 
   for(const [repo,paths] of grouped) {
-    await verifyPreview(preview,repo,repoMap.get(repo)!,paths)
-    const previous=preview.journal.receipts.get(repo)?.result
-    if(previous?.warning&&preview.repos.get(repo)?.pendingPush)
-      throw Error('该仓库还有待核实的推送，请先核实远端结果或取消勾选该仓库。')
+    const checkout=await verifyPreview(preview,repo,repoMap.get(repo)!,paths)
+    const previous=preview.journal.receipts.get(repo)
+    if(!previous)continue
+    const {intent,result}=previous
+    if(intent?.state==='failed') {
+      const versions=preview.repos.get(repo)!.versions
+      const selected=new Set(paths)
+      if(checkout.identity!==previous.identity||checkout.material!==intent.material||checkout.head!==intent.parent||
+        intent.objects.length!==selected.size||intent.objects.some(([path,object])=>!selected.delete(path)||versions.get(path)?.object!==object))
+        throw Error('重试前请核对原仓库、分支、父提交和本次失败的全部文件版本。')
+    }
+    const unresolved=intent?intent.state==='committing'||(intent.state==='verified'&&intent.push&&!result.pushed)
+      :!result.pushed&&(!result.commit||!!result.warning)
+    if(unresolved)
+      throw Error('该仓库还有待核实的交付，请先核实原提交或取消勾选该仓库。')
   }
+  // 一旦开始逐仓交付，就消费本次确认。失败或回执落盘中断后也须重新预览。
+  const confirmed={...preview,repos:new Map(preview.repos)}
+  for(const repo of grouped.keys())preview.repos.delete(repo)
   const results:GitCommitRepoResult[]=[]
   for(const [repo,paths] of grouped) {
     const candidate=repoMap.get(repo)!
-    const saved=preview.repos.get(repo)!
+    const saved=confirmed.repos.get(repo)!
     const {checkout}=saved
-    let verified=false
-    const save=(row:GitCommitRepoResult)=>preview.journal.save(checkout.identity,row,verified?paths:[])
-    let row:GitCommitRepoResult={repo,branch:checkout.branch,commit:'',files:paths.length,pushed:false,sourceJob:preview.journal.job,
-      ...(preview.edition&&{editionId:preview.edition.id})}
+    const intent:CommitIntent={action:'oncue-'+randomUUID(),parent:checkout.head,material:checkout.material,
+      objects:paths.map(path=>[path,saved.versions.get(path)!.object]),push:options.push&&!!checkout.remote,state:'committing'}
+    const save=(result:GitCommitRepoResult)=>confirmed.journal.save(checkout.identity,result,paths,{...intent})
+    let row:GitCommitRepoResult={repo,branch:checkout.branch,commit:'',files:paths.length,pushed:false,sourceJob:confirmed.journal.job,
+      ...(confirmed.edition&&{editionId:confirmed.edition.id})}
+    const untracked=await verifySelection(candidate,repo,paths,confirmed)
     save({...row,warning:'提交结果待核实，请检查本地历史。'})
     try {
-      const commit=await commitSelected(candidate,repo,paths,options.message,preview)
-      row={...row,commit}
-      const objects=new Map(paths.map(path=>[path,saved.versions.get(path)!.object]))
-      await verifyCommittedFiles(candidate,checkout.head,objects,commit)
-      verified=true
+      await commitSelected(candidate,paths,untracked,options.message,confirmed.home,intent.action)
+      const current=await checkoutVersion(candidate,confirmed.main,confirmed.home)
+      await verifyLocalCommit(repo,candidate,confirmed,current)
+      row={...row,commit:current.head}
+      intent.state='verified'
+      intent.commit=current.head
     } catch(error) {
+      const current=await checkoutVersion(candidate,confirmed.main,confirmed.home).catch(()=>undefined)
+      if(current?.identity===checkout.identity&&current.head===checkout.head&&current.material===checkout.material&&
+        error instanceof Error&&'code' in error&&typeof error.code==='number'&&error.code>0)intent.state='failed'
       row.warning='提交失败或结果待核实：'+cleanGitError(error)
     }
-    if(verified&&options.push) {
+    if(intent.state==='verified'&&options.push) {
       save({...row,warning:'已在本地提交，推送结果待核实。'})
-      row=await pushCommit(candidate,row,preview)
+      row=await pushCommit(candidate,row,confirmed)
     }
     save(row)
     results.push(row)
@@ -410,8 +475,8 @@ async function verifyCommittedFiles(candidate:Candidate,parent:string,objects:Ma
   if(remaining.size)throw Error(stale)
 }
 
-/** 逐仓再核对，保留无关暂存项。仅撤销这次为新文件创建的 intent-to-add。 */
-async function commitSelected(candidate:Candidate,repo:string,paths:string[],message:string,preview:GitPreview) {
+/** 逐仓再核对。预检失败时还没有提交意图，不占用该仓的回执。 */
+async function verifySelection(candidate:Candidate,repo:string,paths:string[],preview:GitPreview) {
   const status=await git(candidate,['status','--porcelain=v1','-z','--no-renames','-uall'],true)
   const untracked:string[]=[]
   for(const row of status.split('\0').filter(Boolean)) {
@@ -420,12 +485,16 @@ async function commitSelected(candidate:Candidate,repo:string,paths:string[],mes
     if(code==='??'&&paths.includes(row.slice(3)))untracked.push(row.slice(3))
   }
   await verifyPreview(preview,repo,candidate,paths)
-  if(untracked.length)await deliveryGit(candidate,preview.home,['add','-N','--',...untracked])
+  return untracked
+}
+
+/** 保留无关暂存项。仅撤销这次为新文件创建的 intent-to-add。 */
+async function commitSelected(candidate:Candidate,paths:string[],untracked:string[],message:string,home:string|undefined,action:string) {
+  if(untracked.length)await deliveryGit(candidate,home,['add','-N','--',...untracked])
   try {
-    await deliveryGit(candidate,preview.home,['commit','--only','-m',message,'--',...paths])
+    await deliveryGit(candidate,home,['commit','--only','-m',message,'--',...paths],30000,action)
   } catch(error) {
-    if(untracked.length)await deliveryGit(candidate,preview.home,['reset','--',...untracked]).catch(()=>void 0)
+    if(untracked.length)await deliveryGit(candidate,home,['reset','--',...untracked]).catch(()=>void 0)
     throw error
   }
-  return git(candidate,['rev-parse','HEAD'])
 }

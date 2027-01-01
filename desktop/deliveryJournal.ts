@@ -4,6 +4,12 @@ import type {GitCommitRepoResult,Job} from '../shared/agent'
 import {deliveryEvidence,type DeliveryAudit,type DeliveryEvidence} from '../shared/deliveryEvidence'
 import type {Candidate} from '../shared/projectIndex'
 import {reconcileDelivery} from './deliveryEvidence'
+import {atomic} from './queueRecords'
+
+/** 仅存在宿主的提交意图。操作编号写入本机 reflog，不进入提交正文或推送内容。 */
+export type CommitIntent={action:string;parent:string;material:string;objects:[string,string][];push:boolean;
+  state:'committing'|'failed'|'verified';commit?:string}
+type QuickReceipt={identity:string;result:GitCommitRepoResult;paths:string[];intent?:CommitIntent}
 
 /** 只在宿主保存对象指纹。按来源回合关联，清除对话时一并清理，界面仅获得脱敏核验结果。 */
 export class DeliveryJournal {
@@ -13,18 +19,20 @@ export class DeliveryJournal {
       job TEXT PRIMARY KEY, identity TEXT NOT NULL, evidence TEXT, snapshot TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS local_projects.quick_receipts(
         job TEXT NOT NULL,root TEXT NOT NULL,repo TEXT NOT NULL,identity TEXT NOT NULL,result TEXT NOT NULL,paths TEXT NOT NULL,
-        PRIMARY KEY(job,root,repo));
+        intent TEXT,PRIMARY KEY(job,root,repo));
       CREATE TRIGGER IF NOT EXISTS local_projects.delete_quick_receipts AFTER DELETE ON jobs BEGIN
         DELETE FROM quick_receipts WHERE job=OLD.id;
       END;
       CREATE TRIGGER IF NOT EXISTS local_projects.delete_delivery_evidence AFTER DELETE ON jobs BEGIN
         DELETE FROM delivery_evidence WHERE job=OLD.id;
       END;`)
+    if(!db.prepare('PRAGMA local_projects.table_info(quick_receipts)').all().some(row=>row.name==='intent'))
+      db.exec('ALTER TABLE local_projects.quick_receipts ADD COLUMN intent TEXT')
   }
 
   /** 同任务续聊沿用逐仓最近回执。新提交关联当前回合，核实和补推写回原提交回合。 */
   quick(job:string,root:Candidate,editionId?:string) {
-    const query=this.db.prepare(`SELECT r.job,r.repo,r.identity,r.result,r.paths FROM local_projects.quick_receipts r
+    const query=this.db.prepare(`SELECT r.job,r.repo,r.identity,r.result,r.paths,r.intent FROM local_projects.quick_receipts r
       JOIN local_projects.jobs j ON j.id=r.job
       JOIN local_projects.jobs current ON current.scope=j.scope AND current.project=j.project AND j.seq<=current.seq
       WHERE current.id=? AND r.root=? AND j.scope=? AND (? IS NULL OR r.repo=?)
@@ -32,14 +40,15 @@ export class DeliveryJournal {
         AND json_extract(j.body,'$.tree') IS json_extract(current.body,'$.tree')
       ORDER BY j.seq,r.rowid`)
     const read=(repo:string|null=null)=>{
-      const entries=new Map<string,{identity:string;result:GitCommitRepoResult;paths:string[]}>()
+      const entries=new Map<string,QuickReceipt>()
       for(const row of query.all(job,root.identity,this.scope,repo,repo)) {
         const result=JSON.parse(String(row.result)) as GitCommitRepoResult
         result.sourceJob??=String(row.job) // A05 旧记录以原表主键为准
         if(result.sourceJob!==row.job||result.repo!==row.repo)throw Error('交付回执与来源回合或仓库不符，请核对。')
         if(editionId&&result.sourceJob!==job)continue
         if(editionId&&result.editionId!==editionId)throw Error('交付回执与签收版本不符，请核对。')
-        entries.set(result.repo,{identity:String(row.identity),result,paths:JSON.parse(String(row.paths)) as string[]})
+        const intent=row.intent?JSON.parse(String(row.intent)) as CommitIntent:undefined
+        entries.set(result.repo,{identity:String(row.identity),result,paths:JSON.parse(String(row.paths)),intent})
       }
       return entries
     }
@@ -47,12 +56,14 @@ export class DeliveryJournal {
     const verify=(repo:string)=>{
       if(!isDeepStrictEqual(read(repo).get(repo),receipts.get(repo)))throw Error('交付回执已变化，请重新扫描。')
     }
-    const save=(identity:string,result:GitCommitRepoResult,paths:string[])=>{
-      verify(result.repo)
-      this.db.prepare(`INSERT INTO local_projects.quick_receipts(job,root,repo,identity,result,paths) VALUES(?,?,?,?,?,?)
-        ON CONFLICT(job,root,repo) DO UPDATE SET identity=excluded.identity,result=excluded.result,paths=excluded.paths`)
-        .run(result.sourceJob??job,root.identity,result.repo,identity,JSON.stringify(result),JSON.stringify(paths))
-      receipts.set(result.repo,{identity,result,paths})
+    const save=(identity:string,result:GitCommitRepoResult,paths:string[],intent?:CommitIntent)=>{
+      atomic(this.db,()=>{
+        verify(result.repo)
+        this.db.prepare(`INSERT INTO local_projects.quick_receipts(job,root,repo,identity,result,paths,intent) VALUES(?,?,?,?,?,?,?)
+          ON CONFLICT(job,root,repo) DO UPDATE SET identity=excluded.identity,result=excluded.result,paths=excluded.paths,intent=excluded.intent`)
+          .run(result.sourceJob??job,root.identity,result.repo,identity,JSON.stringify(result),JSON.stringify(paths),intent?JSON.stringify(intent):null)
+      })
+      receipts.set(result.repo,{identity,result,paths,intent})
     }
     return {job,receipts,save,verify}
   }

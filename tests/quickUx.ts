@@ -591,7 +591,7 @@ test('A05 首仓已推、次仓提交失败、末仓推送失败，重开只补�
   }
 })
 
-test('D01 D05 双仓部分交付重开后重复确认不重放，补推仍指向同一执行回合和方案条件',async t=>{
+async function acceptedPair(t:TestContext) {
   const {dir,projectPath,project,startDraft,send,request,waitIdle,reopen,records}=setup(t,async run=>{
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({goal:'验证码登录',logic:'更新入口',scope:'两个仓库',acceptance:'构建通过'}))
     if(run.prompt.includes('本轮职责：主力开发')) {
@@ -629,6 +629,36 @@ test('D01 D05 双仓部分交付重开后重复确认不重放，补推仍指向
   assert.equal((await waitIdle()).tasks![0].status,'待验收')
   assert.ok(send({...task,action:{op:'accept',edition,stamp:pending.edition.stamp}}).accepted)
   const files=[first,second].map(({repo})=>({repo,path:'app.ts'}))
+  return {first,second,files,edition,execution,target,confirm,proposal,records,request,reopen,send,waitIdle}
+}
+
+test('D05 已签收双仓次仓提交号落盘中断，重开只核实本版次仓并显式补推',async t=>{
+  const {first,second,files,edition,execution,target,records,request,reopen}=await acceptedPair(t)
+  loseLocalReceipt(records,'two')
+  const scan=async()=>(await request({kind:'gitInspect',...target})).gitInspect!
+  const cmd={kind:'gitCommit' as const,...target,preview:(await scan()).preview,message:'更新登录入口',push:true,files}
+  assert.ok((await request(cmd)).error)
+  const head=second.git('rev-parse','HEAD')
+  assert.equal(gitSync(first.origin,['rev-parse','HEAD']),first.git('rev-parse','HEAD'))
+  assert.equal(gitSync(second.origin,['rev-parse','HEAD']),second.git('rev-parse','HEAD^'))
+  await reopen()
+  const retry=await scan()
+  assert.deepEqual(retry.receipts?.map(row=>[row.repo,row.editionId,row.sourceJob,row.pushed]),
+    [['one',edition,execution.target,true],['two',edition,execution.target,false]])
+  assert.deepEqual(retry.repos.map(row=>row.repo),['two'])
+  const [repo]=retry.repos
+  assert.deepEqual(repo.pendingPush,{head,paths:['app.ts']})
+  assert.equal(gitSync(second.origin,['rev-parse','HEAD']),second.git('rev-parse','HEAD^'))
+  const row=(await request({kind:'gitPush',...target,preview:retry.preview,repo:repo.repo,branch:repo.branch,
+    upstream:repo.upstream!,head})).gitCommit!.results[0]
+  assert.equal(row.editionId,edition)
+  assert.equal(row.pushed,true)
+  assert.equal(gitSync(second.origin,['rev-parse','HEAD']),head)
+  for(const child of [first,second])assert.equal(child.git('rev-list','--count','HEAD'),'2')
+})
+
+test('D01 D05 双仓部分交付重开后重复确认不重放，补推仍指向同一执行回合和方案条件',async t=>{
+  const {first,second,files,edition,execution,target,confirm,proposal,records,request,reopen,send,waitIdle}=await acceptedPair(t)
   const reject=join(second.origin,'hooks/pre-receive')
   writeFileSync(reject,'#!/bin/sh\nexit 1\n',{mode:0o700})
   const scan=(await request({kind:'gitInspect',...target})).gitInspect!
@@ -708,6 +738,150 @@ async function recoveryRepo(t:TestContext) {
   }
   return {...session,...child,task,parent,inspect,commit,retry,count}
 }
+
+/** 模拟 Git 已创建提交、首份带提交号的结果尚未持久化时工作台退出。 */
+function loseLocalReceipt(records:Records,repo:'one'|'two'='one') {
+  records.db.exec("CREATE TEMP TRIGGER lose_local BEFORE INSERT ON local_projects.quick_receipts "+
+    "WHEN NEW.repo='"+repo+"' AND json_extract(NEW.result,'$.commit')<>'' BEGIN SELECT RAISE(ABORT,'lost local receipt'); END;")
+}
+
+test('D05 已知失败重开只重试原检出、原父提交和原文件版本，旧确认不可重放',async t=>{
+  const {local,project,task,request,git,parent,reopen,inspect,commit,count}=await recoveryRepo(t)
+  const reject=join(local,'.git/hooks/pre-commit')
+  writeFileSync(reject,'#!/bin/sh\nexit 1\n',{mode:0o700})
+  const cmd={kind:'gitCommit' as const,project,taskId:task.id,preview:(await inspect()).preview,
+    files:[{repo:'one',path:'app.ts'}],message:'更新入口',push:true}
+  const failed=(await request(cmd)).gitCommit!.results[0]
+  assert.ok(!failed.commit&&failed.warning)
+  rmSync(reject)
+  assert.ok((await request(cmd)).error,'不得重放旧确认')
+  await reopen()
+  const branch=git('branch','--show-current')
+  git('switch','-c','elsewhere')
+  assert.ok((await commit(false)).error,'更换检出')
+  git('switch',branch)
+  git('commit','--allow-empty','-m','external')
+  assert.ok((await commit(false)).error,'父提交变化')
+  git('reset','--soft',parent)
+  writeFileSync(join(local,'app.ts'),'unreviewed')
+  assert.ok((await commit(false)).error,'同路径不同内容')
+  assert.deepEqual((await inspect()).receipts,[failed])
+  assert.equal(count(),0)
+  writeFileSync(join(local,'app.ts'),'change')
+  assert.equal((await commit(true)).gitCommit?.results[0].pushed,true)
+  assert.equal(count(),1)
+})
+
+test('D05 正在提交时并发扫描不能抢先核销本地意图',async t=>{
+  const {local,project,task,request,inspect,count}=await recoveryRepo(t)
+  const target={project,taskId:task.id}
+  const ready=join(local,'.git/ready')
+  const done=join(local,'.git/done')
+  writeFileSync(join(local,'.git/hooks/post-commit'),[
+    '#!/bin/sh','touch .git/ready','i=0',
+    'while test ! -f .git/done && test $i -lt 100; do sleep 0.05; i=$((i+1)); done'
+  ].join('\n'),{mode:0o700})
+  const work=request({kind:'gitCommit',...target,preview:(await inspect()).preview,push:true,
+    files:[{repo:'one',path:'app.ts'}],message:'更新入口'})
+  for(let i=0;i<100&&!existsSync(ready);i++)await new Promise(resolve=>setTimeout(resolve,40))
+  const concurrent=await request({kind:'gitInspect',...target})
+  writeFileSync(done,'')
+  const reply=await work
+  assert.ok(existsSync(ready))
+  assert.equal(reply.gitCommit?.results[0].pushed,true,reply.error)
+  assert.equal(count(),1)
+  assert.ok(concurrent.error||!concurrent.gitInspect?.receipts?.[0].commit)
+})
+
+test('D05 旧表无意图列，重开保留原回执，缺提交号不得按同名文件认领或覆盖',async t=>{
+  const {records,git,local,reopen,inspect,commit,count}=await recoveryRepo(t)
+  assert.ok((await commit(false)).gitCommit?.results[0].commit)
+  records.db.exec("ALTER TABLE local_projects.quick_receipts DROP COLUMN intent; "+
+    "UPDATE local_projects.quick_receipts SET paths='[]',result=json_set(result,'$.commit','','$.warning','提交结果待核实')")
+  await reopen()
+  const scan=await inspect()
+  assert.equal(scan.receipts?.[0].commit,'')
+  assert.ok(!scan.repos.some(row=>row.pendingPush))
+  writeFileSync(join(local,'app.ts'),'later')
+  assert.match((await commit(false)).error??'',/核实/)
+  assert.equal(git('rev-list','--count','HEAD'),'2')
+  assert.equal(count(),0)
+})
+
+test('D05 本地提交号落盘前中断，重开按原意图核实，仅确认后补推该笔',async t=>{
+  const {records,origin,git,parent,task,local,request,reopen,commit,inspect,retry,count}=await recoveryRepo(t)
+  loseLocalReceipt(records)
+  assert.ok((await commit(true)).error)
+  const head=git('rev-parse','HEAD')
+  assert.notEqual(head,parent)
+  assert.equal(git('log','-1','--format=%s'),'更新入口')
+  assert.equal(count(),0)
+  writeFileSync(join(local,'app.ts'),'later')
+  await reopen()
+  const scan=await inspect()
+  assert.equal(scan.receipts?.[0].commit,head)
+  assert.equal(scan.receipts[0].sourceJob,task.latest)
+  assert.equal(scan.receipts[0].pushed,false)
+  assert.deepEqual(scan.repos[0].pendingPush,{head,paths:['app.ts']})
+  assert.match((await commit(false)).error??'',/核实/)
+  await reopen()
+  const push=await retry()
+  assert.equal(gitSync(origin,['rev-parse','HEAD']),parent)
+  assert.equal(count(),0)
+  const row=(await request(push)).gitCommit!.results[0]
+  assert.equal(row.commit,head)
+  assert.equal(row.pushed,true)
+  assert.equal(count(),1)
+  assert.equal(gitSync(origin,['rev-parse','HEAD']),head)
+  assert.equal(git('rev-list','--count','HEAD'),'2')
+  assert.equal(readFileSync(join(local,'app.ts'),'utf8'),'later')
+})
+
+test('D05 提交钩子同父同树替换 HEAD，不能把外部提交当作原操作推送',async t=>{
+  const {local,git,parent,origin,commit,inspect,count,reopen}=await recoveryRepo(t)
+  writeFileSync(join(local,'.git/hooks/post-commit'),[
+    '#!/bin/sh',
+    'other=$(git commit-tree HEAD^{tree} -p HEAD^ -m external)',
+    'git update-ref -m external HEAD "$other" HEAD'
+  ].join('\n'),{mode:0o700})
+  const row=(await commit(true)).gitCommit!.results[0]
+  assert.equal(git('log','-1','--format=%s'),'external')
+  assert.equal(row.commit,'')
+  assert.equal(row.pushed,false)
+  await reopen()
+  assert.ok(!(await inspect()).repos.some(row=>row.pendingPush))
+  assert.equal(gitSync(origin,['rev-parse','HEAD']),parent)
+  assert.equal(count(),0)
+})
+
+test('D05 同名同父但内容不同的外部提交不能借改号回执补推',async t=>{
+  const {records,local,git,parent,commit,reopen,inspect,count}=await recoveryRepo(t)
+  assert.ok((await commit(false)).gitCommit?.results[0].commit)
+  git('reset','--soft',parent)
+  writeFileSync(join(local,'app.ts'),'unreviewed')
+  git('commit','-am','更新入口')
+  records.db.prepare("UPDATE local_projects.quick_receipts SET result=json_set(result,'$.commit',?)").run(git('rev-parse','HEAD'))
+  await reopen()
+  assert.ok(!(await inspect()).repos.some(row=>row.pendingPush))
+  assert.equal(count(),0)
+})
+
+test('D05 中断后同父同树的外部提交不能认领原意图，也不能追加覆盖',async t=>{
+  const {records,local,git,parent,commit,reopen,inspect,count}=await recoveryRepo(t)
+  loseLocalReceipt(records)
+  assert.ok((await commit(false)).error)
+  const original=git('rev-parse','HEAD')
+  const external=git('commit-tree','HEAD^{tree}','-p',parent,'-m','更新入口','-m','外部重建')
+  git('update-ref','-m','external','HEAD',external,original)
+  await reopen()
+  const scan=await inspect()
+  assert.equal(scan.receipts?.[0].commit,'')
+  assert.ok(!scan.repos.some(row=>row.pendingPush))
+  writeFileSync(join(local,'app.ts'),'later')
+  assert.match((await commit(false)).error??'',/核实/)
+  assert.equal(git('rev-parse','HEAD'),external)
+  assert.equal(count(),0)
+})
 
 test('D05 远端已达但最终回执写入失败，重开核实只补回执，不再推送或签收',async t=>{
   const {records,origin,git,task,request,reopen,waitIdle,commit,inspect,retry,count}=await recoveryRepo(t)
@@ -822,6 +996,66 @@ test('D05 预览后源回执失效或推送地址换绑时不得补推',async t=
   assert.ok((await request(fresh)).error,'失去来源凭据后应拒绝旧预览')
   assert.equal(count(),0)
   for(const bare of [origin,other])assert.equal(gitSync(bare,['rev-parse','HEAD']),parent)
+})
+
+test('D05 跟踪引用漂移后仅可核实，重开后不能用新提交覆盖未核实回执',async t=>{
+  const {origin,local,git,parent,request,commit,retry,count,inspect,reopen}=await recoveryRepo(t)
+  const reject=join(origin,'hooks/pre-receive')
+  writeFileSync(reject,'#!/bin/sh\nexit 1\n',{mode:0o700})
+  const row=(await commit(true)).gitCommit!.results[0]
+  assert.ok(row.commit&&row.warning&&!row.pushed)
+  rmSync(reject)
+  const tracking=git('rev-parse','--symbolic-full-name','@{upstream}')
+  const other=git('commit-tree','HEAD^{tree}','-p',parent,'-m','分叉')
+  git('update-ref',tracking,other,parent)
+  writeFileSync(join(local,'app.ts'),'later')
+  await reopen()
+  assert.match((await commit(false)).error??'',/核实/)
+  assert.deepEqual((await inspect()).receipts,[row])
+  assert.equal(git('rev-parse','HEAD'),row.commit)
+  assert.deepEqual((await inspect()).repos[0].pendingPush,{head:row.commit,paths:['app.ts'],verifyOnly:true})
+  const verify=await retry()
+  assert.equal((await request(verify)).gitCommit?.results[0].pushed,false)
+  assert.equal(gitSync(origin,['rev-parse','HEAD']),parent)
+  assert.equal(count(),1)
+  git('update-ref',tracking,parent,other)
+  assert.ok((await request(verify)).error)
+  assert.equal((await request(await retry())).gitCommit?.results[0].pushed,true)
+  assert.equal(count(),2)
+  assert.equal(gitSync(origin,['rev-parse','HEAD']),row.commit)
+})
+
+test('D05 跟踪引用分叉时也可核实远端已达，仅补回执',async t=>{
+  const {records,origin,git,parent,commit,reopen,request,retry,count,inspect}=await recoveryRepo(t)
+  loseLocalReceipt(records)
+  assert.ok((await commit(true)).error)
+  const head=git('rev-parse','HEAD')
+  const branch=git('symbolic-ref','HEAD')
+  gitSync(origin,['fetch',git('rev-parse','--show-toplevel'),'HEAD:'+branch])
+  const other=git('commit-tree','HEAD^{tree}','-p',parent,'-m','分叉')
+  git('update-ref',git('rev-parse','--symbolic-full-name','@{upstream}'),other,parent)
+  await reopen()
+  assert.equal((await inspect()).repos[0]?.pendingPush?.verifyOnly,true)
+  const row=(await request(await retry())).gitCommit!.results[0]
+  assert.equal(row.pushed,true)
+  assert.equal(row.reconciled,true)
+  assert.equal(row.commit,head)
+  assert.equal(git('rev-parse','@{upstream}'),other)
+  assert.equal(count(),0)
+})
+
+test('D05 仅本地跟踪引用丢失仍可核实已达，禁止自动重建跟踪引用',async t=>{
+  const {records,request,git,commit,reopen,retry,inspect,count}=await recoveryRepo(t)
+  records.db.exec("CREATE TEMP TRIGGER lose_pushed BEFORE INSERT ON local_projects.quick_receipts "+
+    "WHEN json_extract(NEW.result,'$.pushed')=1 BEGIN SELECT RAISE(ABORT,'lost receipt'); END;")
+  assert.ok((await commit(true)).error)
+  const tracking=git('rev-parse','--symbolic-full-name','@{upstream}')
+  git('update-ref','-d',tracking)
+  await reopen()
+  assert.equal((await inspect()).repos[0]?.pendingPush?.verifyOnly,true)
+  assert.equal((await request(await retry())).gitCommit?.results[0].reconciled,true)
+  assert.equal(git('for-each-ref',tracking),'')
+  assert.equal(count(),1)
 })
 
 test('D05 同仓追加提交不能覆盖待核实回执，其他仓仍可独立提交',async t=>{
