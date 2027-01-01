@@ -791,7 +791,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     <TaskList expanded tasks={tasks} names={choices} open={openTask}/>
   </main></>
   if(board!=='chat'&&!d.project)return <>{commands}{navigation}
-    <TaskBoard key={board} view={board} tasks={tasks} jobs={jobs} names={choices} running={view?.running} held={view?.held}
+    <TaskBoard key={board} view={board} tasks={tasks} jobs={jobs} names={choices} running={view?.running} held={view?.held} concurrency={view?.concurrency}
       theme={theme} toggleTheme={toggleTheme} tools={tools} onEngines={onEngines??(()=>onTeam?.())}
       project={boardProject} onProject={setBoardProject}
       open={openTask} locate={(job,approval)=>{resume(job);setDestination({job,approval})}} perform={perform}
@@ -864,7 +864,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           <span>{header}</span>{changedPermission&&<small>{permissions[effective]}</small>}<ChevronDown size={12}/>
         </button>:<span className="tag">{d.project?'项目智能体':'总管'}</span>}
       </div>
-      <div className="row"><BoardTools running={view?.running} held={view?.held} theme={theme} toggleTheme={toggleTheme} tools={tools} onEngines={onEngines??(()=>onTeam?.())}/>{!d.project&&<button className="topAction row" onClick={createTask}>＋ 新任务</button>}
+      <div className="row"><BoardTools perform={d.project?undefined:perform} running={view?.running} held={view?.held} concurrency={view?.concurrency} theme={theme} toggleTheme={toggleTheme} tools={tools} onEngines={onEngines??(()=>onTeam?.())}/>{!d.project&&<button className="topAction row" onClick={createTask}>＋ 新任务</button>}
         <button className="boardIcon" aria-label="命令面板" title="搜索项目、任务或命令 (⌘K)" onClick={()=>showPalette(true)}><Search size={16}/></button>
         {selected&&<button className="topAction row" onClick={()=>setConfig(true)} disabled={!policy}><Settings2/>项目设置</button>}
         {collapsed&&<button className="restoreInspector row topAction" aria-label="展开任务检查栏" aria-controls="task-inspector" aria-expanded={false}

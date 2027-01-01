@@ -11,6 +11,7 @@ import {matches} from '../shared/view'
 import {DatabaseSync} from 'node:sqlite'
 import {clip,display,redactGit,redactJobRisk,redactSecrets} from '../desktop/redaction'
 import {Records} from '../desktop/records'
+import {AdaptiveConcurrency} from '../desktop/adaptiveConcurrency'
 import {AgentManager,requestsDelivery} from '../desktop/agentManager'
 import {classifyRisk,filesFromDiff,verificationPlan} from '../shared/risk'
 import {authorization,parseAuthorization,renderAuthorization} from '../shared/authorization'
@@ -306,6 +307,8 @@ test('OnCue 绑定视图隔离项目，客户端缺失保留草稿，移除解�
   const send=(command:AgentCommand)=>channel.handle({...view,op:'agent',command,requestId:randomUUID()})
   assert.equal(send({kind:'list'}).error,'SCOPE_DENIED')
   channel.handle({...view,op:'view.subscribe',requestId:randomUUID()})
+  assert.match(send({kind:'concurrency',limit:1,expected:8}).agent!.error!,/主会话/)
+  assert.equal(send({kind:'list'}).agent!.view!.concurrency!.limit,8)
   assert.equal(send({kind:'file',project,path:'README.md'}).agent?.file,'first')
   assert.ok(send({kind:'file',project,path:'../second/README.md'}).agent?.error)
   assert.ok(send({kind:'file',project,tree:randomUUID(),path:'README.md'}).agent?.error)
@@ -594,10 +597,13 @@ function agentFixture(t:TestContext,turn:(run:AgentRun)=>Promise<void>) {
   const generation=randomUUID()
   const client=(engine:AgentRun['client']['engine'])=>({engine,file:join(dir,engine),version:'1.0',env:{},
     selection:{instanceId:engine,generation},current:()=>true})
+  // 多工作树撤销同时需要两位执行者和一位路由，固定模拟账户与机器读数。
+  const capacity=new AdaptiveConcurrency(()=>({cores:8,availableMiB:8192,load:0}))
+  capacity.observe({engine:'Codex',model:''},{remaining:80,account:true})
   const manager=new AgentManager(records,client,async run=>{
     await turn(run)
     if(run.signal.aborted)throw Object.assign(Error('模拟客户端已核停'),{code:'TURN_STOPPED'})
-  })
+  },capacity)
   t.after(async()=>{await manager.close();records.db.close();fs.rmSync(dir,{recursive:true,force:true})})
   const send=(cmd:AgentCommand)=>manager.handle(records.locate(),cmd,randomUUID())
   /** 写入 question（string 合成需求），按 permission（可选本轮权限）通过主会话真实受理，返回回合 UUID。 */

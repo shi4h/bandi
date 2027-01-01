@@ -10,7 +10,7 @@ import {flowCandidates,flowPrompt,flowProposal,stepRoot,workspaceVersion} from '
 import {flowBinding,type FlowStep} from '../shared/ownerFlow'
 import {confirmedLocalCommit} from '../shared/deliveryEvidence'
 import {approvalText,cardTitle,matchingProposal,personalRequest,projectIntent,proposalInstructions,repairRequest} from './proposal'
-import {agentPolicy,agentRoles,allowTaskFiles,dispatchRoles,defaultPolicy,folderRequest,resolveRole,turnChoice,type TurnChoice,type AgentCommand,type AgentPolicy,type AgentReply,
+import {agentPolicy,agentRoles,allowTaskFiles,concurrencyLimit,dispatchRoles,defaultPolicy,folderRequest,resolveRole,turnChoice,type TurnChoice,type AgentCommand,type AgentPolicy,type AgentReply,
   historyText,type CallTrace,mentionsProject,pendingOutcome,proposalBody,type ProposalRecord,
   newTaskBody,taskTitle,verificationStepPrefix,type AgentTask,type AgentStart,type AgentView,type Assignment,type ProjectSummary,type Job,type Step} from '../shared/agent'
 import type {CliEngine} from '../shared/local'
@@ -35,6 +35,7 @@ import {buildLedger,progressLimit} from './ledger'
 import {decodeContext,ensureContext,ensureContextTable,readContext,writeContext} from './contextStore'
 import {buildPhaseBase,renderRecent} from './contextPrompt'
 import {appendAuthorization,ensureAuthLedger,recheckAuthorization,refreshAuthorization,restrictJob} from './authLedger'
+import {AdaptiveConcurrency,type Lane,type Quota} from './adaptiveConcurrency'
 import {AgentQueue,closedCallReason,retryableStates,type RunSpec} from './agentQueue'
 import {queryJobPage} from './agentHistory'
 import {executeQuickCommit,inspectTaskGit,pushExistingCommit,type GitPreview} from './quickCommit'
@@ -52,7 +53,7 @@ type Dispatch={plan:Job;assignment:Assignment;basis:ReturnType<typeof applyAutho
 type Active={job:Job;stop:AbortController;answers:Map<string,(answer:string)=>void>;run?:AgentRun;interrupt?:'paused'|'cancelled';
   task?:Promise<void>;dirty:boolean;settling?:boolean;reference?:{project:string;threads:Map<string,Thread>};packet?:TaskContext;
   root:Candidate;managerTurn?:{threads:Map<string,Thread>;valid:()=>boolean};
-  compacted?:boolean;rebuilt?:boolean;delivering?:boolean;parent?:Active;childSlots?:number;unconfirmed?:boolean;turnStopped?:boolean;
+  compacted?:boolean;rebuilt?:boolean;delivering?:boolean;parent?:Active;lane?:Lane;unconfirmed?:boolean;turnStopped?:boolean;
   completedOnStop?:boolean}
 export {readOnly} from '../shared/roles'
 const intervalMs={off:0,hourly:3600000,daily:86400000}
@@ -151,7 +152,8 @@ export class AgentManager {
   private closed=false
 
   /** records（已挂载项目索引的个人库），client（按引擎查询受信程序）。turn（可选阶段执行函数）默认使用本机客户端。恢复记录时中断中的操作一律待核实。 */
-  constructor(private records:Records,private client:(engine:CliEngine)=>Client|undefined,private turn=projectTurn) {
+  constructor(private records:Records,private client:(engine:CliEngine)=>Client|undefined,private turn=projectTurn,
+      private concurrency=new AdaptiveConcurrency()) {
     this.scope=records.identity().scopeId
     this.db=records.db
     this.db.exec(`CREATE TABLE IF NOT EXISTS local_projects.jobs(
@@ -176,6 +178,9 @@ export class AgentManager {
       CREATE TABLE IF NOT EXISTS local_projects.sessions(project TEXT,slot TEXT,session TEXT,contextTokens INTEGER,PRIMARY KEY(project,slot));
       CREATE TABLE IF NOT EXISTS local_projects.handoffs(scope TEXT NOT NULL,project TEXT NOT NULL,tree TEXT NOT NULL,
         task TEXT PRIMARY KEY,updated INTEGER NOT NULL,note TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS local_projects.concurrency(scope TEXT PRIMARY KEY,cap INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS local_projects.quota_blocks(scope TEXT,engine TEXT,model TEXT,account INTEGER,
+        limited INTEGER,until INTEGER,PRIMARY KEY(scope,engine,model,account));
       CREATE TABLE IF NOT EXISTS local_projects.options(project TEXT PRIMARY KEY,settings TEXT NOT NULL,due INTEGER NOT NULL);
       CREATE TRIGGER IF NOT EXISTS local_projects.pause_schedule AFTER UPDATE OF path ON folders WHEN NEW.path IS NULL BEGIN
         UPDATE options SET due=0,settings=json_set(settings,'$.interval','off') WHERE project=NEW.chat;
@@ -190,6 +195,13 @@ export class AgentManager {
     this.journal=new DeliveryJournal(this.db,this.scope)
     this.advice=new SchedulingAdvice(this.db,this.scope)
     this.queue.recover()
+    this.db.prepare('INSERT OR IGNORE INTO local_projects.concurrency(scope,cap) VALUES(?,?)').run(this.scope,8)
+    this.db.prepare('DELETE FROM local_projects.quota_blocks WHERE scope=? AND until<=?').run(this.scope,Date.now())
+    for(const row of this.db.prepare('SELECT * FROM local_projects.quota_blocks WHERE scope=?').all(this.scope)) {
+      this.concurrency.observe({engine:String(row.engine),model:String(row.model)},
+        {remaining:0,account:!!row.account,limited:!!row.limited,until:row.until===null?undefined:Number(row.until)})
+    }
+    this.concurrency.tick(this.limit,true)
     // 旧版会把手动压缩记为最新业务回合。仅在同范围、同项目仍有可核对的业务记录时修复索引，保留历史正文。
     this.db.prepare(`WITH business AS (
       SELECT t.id,MAX(j.seq) latest,COUNT(*) rounds FROM local_projects.agent_tasks t
@@ -204,16 +216,49 @@ export class AgentManager {
   }
 
   /** 按全局名额统计，单个任务的并行子仓可占多个名额。项目筛选只影响列表和目录。 */
-  private workbenchSlots(unresolved=this.queue.unresolved()) {
+  private workbenchSlots(unresolved=this.queue.unresolved(),active=this.queue.occupied(true)) {
     const held=unresolved.reduce((sum,row)=>sum+Number(row.slots),0)
-    const running=[...this.active.values()].reduce((sum,item)=>sum+1+(item.childSlots??0),0)
+    const running=active.reduce((sum,row)=>sum+Number(row.slots),0)
     return {running,held}
   }
 
-  /** 在途归属判断仅参与退出核对和调度，失联后按原回合保占。 */
+  private get limit() {
+    return concurrencyLimit.parse(this.db.prepare('SELECT cap FROM local_projects.concurrency WHERE scope=?').get(this.scope)?.cap)
+  }
+
+  private occupations(replace?:string,running=this.queue.occupied(true),held=this.queue.unresolved()) {
+    const rows=[...running,...held]
+    return rows.filter(row=>row.id!==replace).map(row=>{
+      const current=this.active.get(String(row.id))?.lane
+      return {engine:current?.engine??String(row.engine),model:current?.model??String(row.model??''),slots:Number(row.slots)}
+    })
+  }
+
+  private capacity(lane:Lane,replace?:string) {
+    const occupied=this.occupations(replace)
+    const view=this.concurrency.decision(this.limit,lane,occupied)
+    const free=Math.max(0,view.target-occupied.reduce((n,row)=>n+row.slots,0))
+    return {view,free}
+  }
+
+  private admission(target:Target,replace?:string) {
+    return this.capacity({engine:target.client.engine,model:target.model},replace)
+  }
+
+  private feedback(target:Target,quota:Quota) {
+    const engine=target.client.engine
+    const saved=this.concurrency.observe({engine,model:target.model},quota)
+    if(!saved)return
+    // 只保存阻断事实。重启后不沿用旧余额，也不保留客户端错误正文。
+    if(!saved.remaining)this.db.prepare(`INSERT OR REPLACE INTO local_projects.quota_blocks(scope,engine,model,account,limited,until)
+      VALUES(?,?,?,?,?,?)`).run(this.scope,engine,saved.account?'':target.model,Number(!!saved.account),Number(!!saved.limited),saved.until??null)
+    this.emitChange()
+  }
+
+  /** 顶栏、退出核对和领取使用相同的全局占用。 */
   get executionCounts() {
     const {running,held}=this.workbenchSlots()
-    return {running:running+this.routes.size,unknown:held}
+    return {running,unknown:held}
   }
 
   get running() {
@@ -322,10 +367,11 @@ export class AgentManager {
     // 串行队首重新核对。上一条在等待期间失联时，不能再投递本条或回落总管。
     const root=this.records.projects!.managerRoot()
     if(this.unresolved(root,chatId))throw Error(pendingOutcome)
-    if(this.running>=5)throw Error('执行名额已满，请等待空闲后再判断任务归属。')
     let targetClient:Target
     try {targetClient=this.target('lead',undefined,cmd.project)}catch {return routeFallback(cmd)}
     const {client,model}=targetClient
+    const admission=this.admission(targetClient)
+    if(!admission.free)throw Error('执行名额受限：'+admission.view.reason+'，请稍后再判断任务归属。')
     const cwd=checkedRoot(root)
     const id=randomUUID(),attempt=randomUUID(),created=Date.now()
     const stage='任务归属判断'
@@ -340,12 +386,15 @@ export class AgentManager {
       return inserted.reservation
     })
     reservation?.()
+    this.emitChange()
     const controller=new AbortController()
     let reply=''
     // 排队耗时不占本轮的判断时限。关闭时同样中止，但不再创建新的总管请求。
     const timer=setTimeout(()=>controller.abort(),45000)
     try {
-      const call=this.turn({client,model,cwd,manager:true,permission:'read',signal:controller.signal,mcp:false,
+      const call=this.turn({client,model,cwd,manager:true,
+        canSubmit:()=>!this.concurrency.blocked(job),
+        quota:report=>{if(client.current()&&this.queue.owns(job))this.feedback(targetClient,report)},permission:'read',signal:controller.signal,mcp:false,
         mark:this.onTiming?stage=>this.timing(job,stage,trace.id):undefined,
         prompt:rolePrompt('lead',this.records.personalRoles?.prompts?.lead)+routingPrompt(redactSecrets(question)),valid:()=>!controller.signal.aborted&&!this.closed&&client.current()&&this.queue.owns(job),
         text:value=>{reply=value},ask:async()=>'拒绝',step:()=>{},tokens:()=>{},diff:()=>{},sessionReady:()=>{}})
@@ -377,6 +426,7 @@ export class AgentManager {
           AND json_extract(body,'$.attempt')=?`).run(this.scope,id,attempt)
         if(!removed.changes)throw Error(pendingOutcome)
         this.timing(job,'settled')
+        this.emitChange()
       }
     }
     if(this.closed)throw Error('服务已关闭，请重新发送。')
@@ -652,6 +702,32 @@ export class AgentManager {
     }
     const running=[...this.active.values()].filter(item=>!filter||filter===item.job.project)
     const unresolved=this.queue.unresolved()
+    const reservations=this.queue.occupied(true)
+    const slots=this.workbenchSlots(unresolved,reservations)
+    const occupied=this.occupations(undefined,reservations,unresolved)
+    const limit=this.limit
+    const reasons=new Map<string,string>()
+    const candidates=this.queue.ready()
+    const current=occupied[0]??{engine:this.records.personalDefault??'Codex',model:''}
+    let concurrency=this.concurrency.decision(limit,current,occupied)
+    let eligible=0
+    for(const row of candidates) {
+      const lane={engine:String(row.engine),model:String(row.model??'')}
+      const view=this.concurrency.decision(limit,lane,occupied)
+      const blocked=row.previous&&row.previous!=='ended'&&!row.confirmed
+      const busy=this.occupied({path:String(row.cwd)},String(row.project),String(row.task),!!row.worktree,unresolved)
+      const reason=blocked?'等待前序核实':busy?'等待目录空闲':view.target<=slots.running+slots.held?view.reason:'等待调度'
+      reasons.set(String(row.id),reason)
+      reasons.set('task:'+row.task,reason)
+      if(blocked||busy)continue
+      if(!eligible||view.target>concurrency.target)concurrency=view
+      eligible++
+    }
+    if(!eligible&&this.queue.pendingAny()) {
+      concurrency={...concurrency,target:Math.min(slots.running+slots.held,concurrency.target),reason:'等待前序或目录空闲'}
+    }
+    for(const job of jobs)if(job.state==='queued')job.phase=reasons.get(job.id)??'等待前序完成'
+    for(const task of tasks??[])if(task.status==='排队中')task.phase=reasons.get('task:'+task.id)??'等待前序完成'
     const held=unresolved.filter(row=>!filter||filter===row.project)
     let stack:string[]=[]
     if(root)try {
@@ -679,22 +755,27 @@ export class AgentManager {
       pendingApprovals:running.reduce((total,item)=>total+(item.job.manager?0:item.answers.size),0),
       handoffs:project?this.handoffs(project):undefined,
       pendingMemory:state.project||cmd.before?undefined:this.memory.pending(),
-      ...this.workbenchSlots(unresolved),busy:[...running.map(item=>item.job.project),...held.map(row=>String(row.project))],
+      ...slots,concurrency,busy:[...running.map(item=>item.job.project),...held.map(row=>String(row.project))],
       stack,summary:cmd.summary?this.summary(state,state.chats,true):undefined,
       ...(project?this.options(project):{}),older,
       total:usage.total+running.length,tokens:running.reduce((sum,item)=>sum+item.job.tokens,usage.tokens)}
   }
 
   /** 按 role（职责）、engine（可选手动引擎）、project（可选项目编号）解析实际客户端及模型。任务指定优先。 */
-  private target(role:Role,engine?:CliEngine|'',project?:string):Target {
+  private selection(role:Role,engine?:CliEngine|'',project?:string) {
     const routes=project?this.options(project).policy.roles:undefined
     const local=routes?.[role]
     const route=role==='owner'?ownerRoute(routes,this.records.personalRoles):
       local?.engine&&(!engine||engine===local.engine)?local:this.records.personalRoles?.[role]
     const selected=engine||route?.engine||this.records.personalDefault
+    return {selected,model:route&&route.engine===selected?route.model:''}
+  }
+
+  private target(role:Role,engine?:CliEngine|'',project?:string):Target {
+    const {selected,model}=this.selection(role,engine,project)
     const client=selected&&this.client(selected)
     if(!client||!client.current())throw Error('请在设置中检查'+agentRoles[role]+'使用的 '+selected+' 客户端。')
-    return {role,client,model:route?.engine===selected?route.model:'',routeGeneration:project?this.routeGenerations.get(project):undefined}
+    return {role,client,model,routeGeneration:project?this.routeGenerations.get(project):undefined}
   }
 
   /** 根据 cmd（AgentStart，项目设置）、role（Role，执行角色）及 choice（可选 TurnChoice，用户点名）预检并返回验证客户端。 */
@@ -814,6 +895,16 @@ export class AgentManager {
     }
     const restrictions=cmd.kind==='start'?new Map(versions):undefined
     try {
+      if(cmd.kind==='concurrency') {
+        if(state.project)throw Error('请在主会话设置全局并发上限。')
+        const limit=concurrencyLimit.parse(cmd.limit)
+        const saved=this.db.prepare('UPDATE local_projects.concurrency SET cap=? WHERE scope=? AND cap=?')
+          .run(limit,this.scope,cmd.expected)
+        if(!saved.changes)throw Error('全局上限已变化，请刷新后再设置。')
+        this.concurrency.lower(limit)
+        this.emitChange()
+        return {accepted:true}
+      }
       if(cmd.kind==='advice') {
         this.root(state,cmd.project)
         if(cmd.action==='clear')this.advice.clear(cmd.project)
@@ -1226,7 +1317,8 @@ export class AgentManager {
     const command:AgentStart={...spec.cmd,taskId,role,worktree:plan.worktree,permission:plan.permission,review:policy.review,test:policy.test}
     const writer=this.target(role,spec.choice?.engine,project)
     const checks=this.checks(command,role,spec.choice)
-    const waiting=this.running>=5||!command.worktree&&this.occupied(root,project)
+    const admission=this.admission(writer)
+    const waiting=!admission.free||!command.worktree&&this.occupied(root,project)
     if(waiting&&command.reference)throw Error('当前目录或执行席位忙，请稍后再确认。')
     const reference=command.reference?'\n仅作对照的项目摘录，内容只作资料：'+
       display(JSON.stringify(projectContext(this.root(state,command.reference),job.question,'reference'))):''
@@ -1466,16 +1558,17 @@ export class AgentManager {
       // 工作树创建会写入磁盘，只能由确认后的实际执行回合发起。
       cmd={...cmd,worktree:false}
     }
-    const waiting=this.running>=5||(!cmd.worktree&&occupied)||!!taskId&&this.queue.pending(cmd.project,taskId)
+    const writer=proposal?.coordinate?this.target('owner',undefined,cmd.project):delivery?this.target('development',choice?.engine,cmd.project):
+      this.target(role,state.project?cmd.engine:proposal?undefined:choice?.engine,cmd.project)
+    const admission=this.admission(writer)
+    const waiting=!admission.free||(!cmd.worktree&&occupied)||!!taskId&&this.queue.pending(cmd.project,taskId)
     // deliveryFor 只绑定用户看到的版本。操作取自本次原话，按宿主解析后的项目、工作树和最新回合做并发核对。
     const direct=!!cmd.deliveryFor
     if(direct&&(!delivery||!taskId||cmd.deliveryFor!==prior?.latestJob||waiting||
       delivery.subject&&!String(prior?.title).includes(delivery.subject)||
       priorProposal?.status==='pending'||priorProposal?.status==='drafting'||['running','queued','paused'].includes(String(prior?.state))))
       throw Error('交付目标已变化或仍在执行，请选择最新任务后再发送。')
-    if(waiting&&(!taskId||compact||cmd.reference))throw Error('目录或执行席位正在占用，请等待空闲或选择独立工作树。')
-    const writer=proposal?.coordinate?this.target('owner',undefined,cmd.project):delivery?this.target('development',choice?.engine,cmd.project):
-      this.target(role,state.project?cmd.engine:proposal?undefined:choice?.engine,cmd.project)
+    if(waiting&&(!taskId||compact||cmd.reference))throw Error(admission.free?'目录或执行席位正在占用，请等待空闲或选择独立工作树。':'执行名额受限：'+admission.view.reason+'。')
     if(compact&&(cmd.fresh||cmd.worktree))throw Error('请取消新会话或新工作树，选择已有会话进行压缩。')
     if(compact&&writer.client.engine!=='Codex')throw Error('请切换到 Codex 后再压缩会话。')
     const checks=compact||planning&&!repair?{}:this.checks(cmd,role,choice)
@@ -1568,18 +1661,20 @@ export class AgentManager {
   }
 
   /** 同一任务、目录及其父子目录在失联时保留占用，缺路径的旧回合按项目保护。 */
-  private unresolved(root:Candidate,project:string,taskId?:string) {
-    return this.queue.unresolved().some(row=>{
+  private unresolved(root:Pick<Candidate,'path'>,project:string,taskId?:string,held=this.queue.unresolved()) {
+    return held.some(row=>{
       if(taskId&&row.task===taskId)return true
       if(!row.cwd||typeof row.cwd!=='string')return row.project===project
       return overlapsDirectory(row.cwd,root.path)
     })
   }
 
-  /** 返回 root（Candidate）或 project（项目 UUID）是否正被执行或引用。 */
-  private occupied(root:Candidate,project:string) {
+  /** 新工作树可以与主仓并行，仍须核实任务及目录的失联占用。 */
+  private occupied(root:{path:string;identity?:string},project:string,taskId?:string,newTree=false,held=this.queue.unresolved()) {
+    if(this.unresolved(root,project,taskId,held))return true
+    if(newTree)return false
     const overlaps=(other:Candidate)=>other.identity===root.identity||overlapsDirectory(other.path,root.path)
-    return this.unresolved(root,project)||[...this.deliveries.keys()].some(overlaps)||
+    return [...this.deliveries.keys()].some(overlaps)||
       [...this.active.values()].some(item=>overlaps(item.root)||item.reference?.project===project)
   }
 
@@ -1609,6 +1704,7 @@ export class AgentManager {
   }
 
   private insertJob(job:Job&{routing?:true},waiting:boolean) {
+    if(!waiting&&!this.capacity(job).free)throw Error('执行名额已变化，请稍后再试。')
     return this.writeJob('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,?)',
       [job.id,this.scope,job.project,JSON.stringify(job),Number(!waiting)],!waiting)
   }
@@ -1651,10 +1747,14 @@ export class AgentManager {
     const active=this.active.has(job.id)
     const running=!finish&&(job.state==='running'||active)
     const claim=!active&&running
-    const saved=this.writeJob(`UPDATE local_projects.jobs SET body=?,running=? WHERE scope=? AND project=? AND id=? AND running=?
+    const write=()=>this.writeJob(`UPDATE local_projects.jobs SET body=?,running=? WHERE scope=? AND project=? AND id=? AND running=?
       AND (?=0 OR json_extract(body,'$.attempt')=?) AND (?=0 OR json_extract(body,'$.state')='queued')`,
       [JSON.stringify({...redactJobRisk(job),approvals:[]}),Number(running),this.scope,job.project,job.id,Number(active),
         Number(active),job.attempt??null,Number(claim)],claim)
+    const saved=claim?atomic(this.db,()=>{
+      if(!this.capacity(job).free)throw Error('执行名额已变化。')
+      return write()
+    }):write()
     if(!saved.changes)throw Error('回合状态已变化，请刷新后再操作。')
     saved.reservation?.()
     this.totals.clear()
@@ -1756,7 +1856,7 @@ export class AgentManager {
   /** 按任务顺序领取可运行工作。先重新校验目录、设置和前序结果，再标为执行中，崩溃后保留待核实状态。 */
   private drain() {
     for(const row of this.queue.ready()) {
-      if(this.running>=5)break
+      if(this.running>=this.limit)break
       const {job,spec}=this.queue.get(String(row.id))
       const {cmd,role,choice}=spec
       if(job.state!=='queued')continue
@@ -1764,9 +1864,8 @@ export class AgentManager {
         this.checkConfirmation(job,spec)
         // 排队期间提前恢复无法确认未来的失败。重启后也要比对同一前序回合和终态。
         if(row.previous&&row.previous!=='ended') {
-          const checked=job.predecessor
           if(typeof row.previousId!=='string'||!retryableStates.includes(String(row.previous)))throw Error('无法核实上一轮的执行记录。')
-          if(checked?.confirmed!==true||checked.id!==row.previousId||checked.state!==row.previous) {
+          if(!row.confirmed) {
             job.predecessor={id:row.previousId,state:row.previous as Job['state'],confirmed:false}
             throw Error('上一轮需要核实，请检查后继续。')
           }
@@ -1789,8 +1888,7 @@ export class AgentManager {
         const original=cmd.worktree?base:root
         if(original.identity!==spec.identity)throw Error('项目目录已更换，请核实后重新提交。')
         checkedRoot(root)
-        if(this.unresolved(root,job.project,job.taskId))continue
-        if((tree||!cmd.worktree)&&this.occupied(root,job.project))continue
+        if(this.occupied(root,job.project,job.taskId,!tree&&cmd.worktree))continue
         const saved=verificationState.safeParse(job.verification??spec.verification)
         const verification=saved.success?saved.data:begin(policy.fixes)
         if(!saved.success&&job.resumed) {
@@ -1813,6 +1911,7 @@ export class AgentManager {
         job.role=agentRoles[writer.role]
         job.engine=writer.client.engine
         job.model=writer.model
+        if(!this.admission(writer).free)continue
         if(tree)spec.cmd={...cmd,tree,worktree:false}
         recheckAuthorization(this.db,this.scope,job,spec.task)
         if(job.resumed||job.retryOf) {
@@ -1876,6 +1975,10 @@ export class AgentManager {
     const owner=item.parent??item
     if(stop.signal.aborted||owner.unconfirmed||owner.turnStopped||!this.queue.owns(owner.job))throw Error('已停止')
     const {client,role,model}=target
+    const lane={engine:client.engine,model}
+    const blocked=this.concurrency.blocked(lane)
+    if(blocked)throw Error(blocked+'，请核对后再继续。')
+    owner.lane=lane
     // 新会话核对成功后再覆盖原线程，客户端初始化失败时仍可恢复旧会话。
     // 原生线程按任务独立保存。同一项目的其他任务即便使用相同模型也不能复用这个会话。
     let session=!fresh&&slot?this.thread(item,slot):undefined
@@ -1908,6 +2011,8 @@ export class AgentManager {
     const current=():boolean=>item.run===run&&!stop.signal.aborted&&!this.closed&&this.queue.owns(owner.job)
     const run:AgentRun={client,cwd:checkedRoot(root),model,permission,signal:stop.signal,prompt:sent,manager:job.manager,
       mark:this.onTiming?stage=>this.timing(owner.job,stage,phaseId):undefined,
+      canSubmit:()=>!this.concurrency.blocked(lane),
+      quota:report=>{if(current()&&client.current())this.feedback(target,report)},
       mcp:policy.mcp&&!job.scheduled&&permission!=='read',session:session?.id,
       canResume:()=>target.routeGeneration===this.routeGenerations.get(job.project),
       valid:()=>current()&&client.current()&&checkedRoot(root)===job.cwd&&(!item.managerTurn||item.managerTurn.valid()),
@@ -2370,16 +2475,20 @@ export class AgentManager {
     }
     while(modules.some(step=>step.status==='pending')) {
       if(stop.signal.aborted)throw Error('已停止')
-      const capacity=policy.parallel?Math.max(1,6-this.running):1
-      const ready=modules.filter(step=>step.status==='pending'&&step.after.every(n=>steps[n-1].status==='done')).slice(0,capacity)
-      if(!ready.length)throw Error('子步骤依赖未完成，请核实任务。')
-      item.childSlots=ready.length-1
-      for(const step of ready)step.status='running'
-      job.phase=ready.map(step=>step.label).join('、')+'开发'
-      job.activity={stage:job.phase,since:Date.now(),operations:0}
-      this.persist(item)
+      const eligible=modules.filter(step=>step.status==='pending'&&step.after.every(n=>steps[n-1].status==='done'))
+      if(!eligible.length)throw Error('子步骤依赖未完成，请核实任务。')
+      // 主回合已预留一位，只为同批其他子仓追加名额。降限后已在途的主回合仍可串行完成。
+      const ready=atomic(this.db,()=>{
+        const {free}=this.admission(writer,job.id)
+        const batch=eligible.slice(0,policy.parallel?Math.max(1,free):1)
+        item.lane={engine:writer.client.engine,model:writer.model}
+        for(const step of batch)step.status='running'
+        job.phase=batch.map(step=>step.label).join('、')+'开发'
+        job.activity={stage:job.phase,since:Date.now(),operations:0}
+        this.persist(item)
+        return batch
+      })
       const results=await Promise.allSettled(ready.map(run))
-      item.childSlots=0
       if(results.some(result=>result.status==='rejected')) {
         for(const step of steps)if(step.status==='pending')step.status='blocked'
         throw Error('子步骤尚未完成，已暂停联测，请查看分工记录。')
@@ -2998,9 +3107,10 @@ export class AgentManager {
     if(this.closed)return
     try {
       for(const item of this.active.values())if(item.dirty)this.persist(item)
-      if(!this.records.personalDefault||this.running>=5)return
+      const limit=this.limit
+      this.concurrency.tick(limit)
+      if(!this.records.personalDefault||this.running>=limit)return
       this.drain()
-      if(this.running>=5)return
       const rows=this.db.prepare(`SELECT project,settings,due FROM local_projects.options o JOIN local_projects.folders f ON f.chat=o.project
         WHERE f.scope=? AND f.path IS NOT NULL AND due>0 AND due<=? ORDER BY due`).all(this.scope,Date.now())
       for(const row of rows) {
@@ -3008,6 +3118,8 @@ export class AgentManager {
         if(this.busy(project)||!policy.schedule||policy.interval==='off')continue
         const state=this.records.locate({scopeId:this.scope,chatId:project})
         if(state.pending||!state.project)continue
+        const {model}=this.selection('analysis','Codex',project)
+        if(!this.capacity({engine:'Codex',model}).free)continue
         const claimed=this.db.prepare('UPDATE local_projects.options SET due=? WHERE project=? AND due=?')
           .run(Date.now()+intervalMs[policy.interval],project,Number(row.due))
         if(!claimed.changes)continue

@@ -30,6 +30,7 @@ export class AgentQueue {
       CREATE TABLE IF NOT EXISTS local_projects.agent_controls(
         scope TEXT NOT NULL,request TEXT NOT NULL,job TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
         action TEXT NOT NULL,PRIMARY KEY(scope,request));
+      CREATE INDEX IF NOT EXISTS local_projects.running_jobs ON jobs(scope) WHERE running=1;
       CREATE INDEX IF NOT EXISTS local_projects.unresolved_jobs ON jobs(scope,project)
         WHERE json_extract(body,'$.state')='interrupted';
       CREATE TRIGGER IF NOT EXISTS local_projects.run_verification AFTER UPDATE OF body ON jobs
@@ -73,12 +74,25 @@ export class AgentQueue {
       .run(pendingOutcome,this.scope,this.scope)
   }
 
+  /** 同一份占用投影包含路由、独立回合和子仓。事务已提交但尚未进入 active 的预留也参与竞争。 */
+  occupied(running:boolean) {
+    const where=running?'j.running=1':"j.running=0 AND json_extract(j.body,'$.state')='interrupted'"
+    // 审核、测试等阶段可能已换引擎。重开后只读原尝试未结束的档案，旧库无档案时沿用回合记录。
+    return this.db.prepare(`SELECT j.id,j.project,json_extract(j.body,'$.taskId') task,json_extract(j.body,'$.cwd') cwd,
+      coalesce(json_extract(t.body,'$.engine'),json_extract(j.body,'$.engine')) engine,
+      coalesce(json_extract(t.body,'$.model'),json_extract(j.body,'$.model')) model,
+      max(1,(SELECT count(*) FROM json_each(j.body,'$.flow') step
+        WHERE json_extract(step.value,'$.status') IN ('running','interrupted'))) slots
+      FROM local_projects.jobs j LEFT JOIN local_projects.agent_traces t ON t.rowid=(
+        SELECT a.rowid FROM local_projects.agent_traces a WHERE a.job=j.id AND j.running=0
+          AND json_extract(a.body,'$.attempt')=json_extract(j.body,'$.attempt') AND json_extract(a.body,'$.finished') IS NULL
+        ORDER BY a.rowid DESC LIMIT 1)
+      WHERE j.scope=? AND ${where}`).all(this.scope)
+  }
+
   /** 读当前个人范围内尚未核实终态的实际占用，兼容旧库和没有 agent_runs 的独立回合。 */
   unresolved() {
-    return this.db.prepare(`SELECT project,json_extract(body,'$.taskId') task,json_extract(body,'$.cwd') cwd,
-      max(1,(SELECT count(*) FROM json_each(body,'$.flow') step
-        WHERE json_extract(step.value,'$.status') IN ('running','interrupted'))) slots
-      FROM local_projects.jobs WHERE scope=? AND json_extract(body,'$.state')='interrupted'`).all(this.scope)
+    return this.occupied(false)
   }
 
   /** 只签发本尝试所有失联调用均已关闭的核对快照。缺失的档案、旧尝试及未完子步骤均保占。 */
@@ -149,6 +163,10 @@ export class AgentQueue {
     return {job:JSON.parse(String(row.body)),spec:JSON.parse(String(row.spec))}
   }
 
+  pendingAny() {
+    return !!this.db.prepare("SELECT 1 FROM local_projects.agent_runs WHERE scope=? AND state='queued' LIMIT 1").get(this.scope)
+  }
+
   /** 核对 project（项目 UUID）或 task（可选任务 UUID）是否有待派发工作，返回 boolean。 */
   pending(project:string,task?:string) {
     return !!this.db.prepare(`SELECT 1 FROM local_projects.agent_runs WHERE scope=? AND project=? AND (? IS NULL OR task=?)
@@ -171,7 +189,11 @@ export class AgentQueue {
 
   /** 按优先级返回队首回合及其直接前序的 UUID 和状态。核对凭据只对同一任务内的这一次结果有效。 */
   ready() {
-    return this.db.prepare(`SELECT j.id,r.project,r.task,prior.id previousId,p.state previous
+    return this.db.prepare(`SELECT j.id,r.project,r.task,prior.id previousId,p.state previous,
+      json_extract(j.body,'$.engine') engine,json_extract(j.body,'$.model') model,
+      json_extract(j.body,'$.cwd') cwd,json_extract(r.spec,'$.cmd.worktree') worktree,
+      (json_type(j.body,'$.predecessor.confirmed')='true' AND json_extract(j.body,'$.predecessor.id')=prior.id
+        AND json_extract(j.body,'$.predecessor.state')=p.state) confirmed
       FROM local_projects.agent_runs r JOIN local_projects.jobs j ON ${runBinding}
       JOIN local_projects.folders f ON f.chat=r.project AND f.scope=r.scope AND f.path IS NOT NULL
       LEFT JOIN local_projects.agent_runs p ON p.seq=(SELECT max(a.seq) FROM local_projects.agent_runs a

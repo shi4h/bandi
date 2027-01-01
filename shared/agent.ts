@@ -35,8 +35,11 @@ export const proposalBody=z.strictObject({goal:advice,logic:advice,scope:advice,
 export type ProposalBody=z.infer<typeof proposalBody>
 export type ProposalRecord={version:number;status:'drafting'|'pending'|'confirmed'|'superseded'|'cancelled';
   role:'development'|'docs'|'test';permission:AgentPolicy['permission'];worktree:boolean;body?:ProposalBody;execution?:string;delivery?:DeliveryRequest;coordinate?:boolean}
+export const concurrencyLimit=z.int().min(1).max(64)
+export type ConcurrencyView={engine:string;limit:number;target:number;reason:string;quota:string}
 export const agentCommand=z.discriminatedUnion('kind',[
   memoryCommand,
+  z.strictObject({kind:z.literal('concurrency'),limit:concurrencyLimit,expected:concurrencyLimit}),
   z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional(),
     history:z.literal(true).optional(),query:z.string().trim().max(120).optional(),status:z.enum(['all','failed','running','ended']).optional()}),
   z.strictObject({kind:z.literal('finish'),project,taskId:job,latest:job,closed:z.boolean()}),
@@ -124,7 +127,7 @@ export type AgentTask={id:string;project:string;title:string;consultation?:boole
   proposal?:boolean;
   role?:string;engine?:string;added?:number;removed?:number;
   status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
-export type AgentView={jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
+export type AgentView={concurrency?:ConcurrencyView;jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
   fileGrants?:Record<string,string>;
   pendingMemory?:Record<string,number>;running?:number;held?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
 export type GitFileChange={repo:string;path:string;status:'M'|'A'|'D'|'?'|'U';added?:number;removed?:number;fromTask:boolean;scratch:boolean;staged:boolean}

@@ -10,6 +10,7 @@ import {constants} from 'node:sqlite'
 import {test,type TestContext} from 'node:test'
 import {setImmediate as tick} from 'node:timers/promises'
 import {Worker} from 'node:worker_threads'
+import {AdaptiveConcurrency} from '../desktop/adaptiveConcurrency'
 import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
 import {exitImpact} from '../desktop/exitImpact'
@@ -44,7 +45,7 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
     const project=projectId??projects.add(scopeId,botId,cwd)
     const selection=mode==='holdResume'?{instanceId:engine,generation:randomUUID()}:undefined
     const manager=records.agents=new AgentManager(records,name=>({engine:name,file:join(dir,'fixture.exe'),
-      env:{},version:'1.0',selection,current:()=>true}))
+      env:{},version:'1.0',selection,current:()=>true}),undefined,new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192})))
     const channel=new Channel(records)
     const binding={scopeId,chatId:records.locate().chatId,viewId:randomUUID()}
     const view=()=>({...binding,revision:records.locate().revision,requestId:randomUUID()})
@@ -112,6 +113,61 @@ function workbench(t:TestContext,engine:Engine,mode:Start='auto') {
     replay:(request:ReturnType<typeof submit>)=>host.channel.handle(request)}
 }
 
+test('E05 写入预留后、进入活动表前重入，最后一个名额只给首次领取',async t=>{
+  const w=workbench(t,'Codex')
+  assert.ok(w.send({kind:'concurrency',limit:1,expected:8}).accepted)
+  let observed=0,refusal:string|undefined
+  w.manager.onTiming=event=>{
+    if(event.stage!=='reserved'||observed)return
+    observed=w.manager.running
+    refusal=w.replay(w.startRequest('manager')).agent?.error
+  }
+  w.submit()
+  await w.submitted()
+  assert.equal(observed,1)
+  assert.match(refusal!,/全局上限/)
+  w.checkSlots(1,0)
+  assert.equal(w.peers.length,1)
+})
+
+test('E05 Codex 窗口按较少余额收缩，耗尽后新任务不预留、不投递',async t=>{
+  const w=workbench(t,'Codex')
+  const job=w.submit().requestId
+  const port=await w.submitted()
+  const read=()=>w.list().concurrency!
+  assert.equal(read().quota,'额度未知')
+  port.send({method:'account/rateLimits/updated',params:{rateLimits:{primary:{usedPercent:40},secondary:{usedPercent:95}}}})
+  await t.waitFor(()=>assert.equal(read().quota,'窗口剩余 5%'))
+  assert.equal(read().target,1)
+  port.notice('turn/completed',{turn:{id:'turn',status:'failed',error:{codexErrorInfo:'usageLimitExceeded'}}})
+  await w.wait(job,'failed')
+  assert.equal(read().target,0)
+  assert.equal(read().reason,'额度耗尽')
+  const next=w.submit(w.project,{fresh:true}).requestId
+  assert.equal(w.row(next).phase,'额度耗尽')
+  assert.equal(w.row(next).attempt,undefined)
+  await w.reopen()
+  assert.equal(read().target,0)
+  assert.equal(w.row(next).phase,'额度耗尽')
+  assert.equal(w.peers.length,1)
+})
+
+test('E05 ACP 429 保留原尝试且阻止同模型新增投递',async t=>{
+  const w=workbench(t,'Antigravity')
+  const job=w.submit().requestId
+  const port=await w.submitted()
+  port.send({id:port.prompts[0],error:{code:429,message:'敏感错误正文'}})
+  await w.wait(job,'interrupted')
+  w.checkSlots(0,1)
+  assert.equal(w.list().concurrency!.quota,'模型限流')
+  await w.reopen()
+  w.checkSlots(0,1)
+  assert.equal(w.list().concurrency!.quota,'模型限流')
+  assert.doesNotMatch(JSON.stringify(w.list()),/敏感错误正文/)
+  assert.match(w.replay(w.startRequest('manager')).agent!.error!,/模型限流/)
+  assert.equal(w.peers.length,1)
+})
+
 test('B05 退出确认 · 断管保占只计待核实，与活动总管分列，重开仍须确认',async t=>{
   const w=workbench(t,'Codex')
   const edits={personal:0,organization:0,plan:0,document:0,queue:0,decision:0,reply:0,submitting:0}
@@ -178,6 +234,7 @@ test('B 集成 · 归属判断仅在失联后展示原记录，重开核停不�
   const response=w.route()
   const port=await w.submitted(1)
   const before=w.list().jobs.map(row=>row.id)
+  w.checkSlots(1,0)
   assert.equal(w.impact().running,1)
   assert.equal(w.impact().unknown,0)
   port.end('unexpected')

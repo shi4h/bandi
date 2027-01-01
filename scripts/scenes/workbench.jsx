@@ -326,6 +326,7 @@ function Workbench() {
     }
     if(command.kind==='list'&&window.holdList)return {error:'列表暂不可用'}
     if(command.kind==='list')return {view:{
+      concurrency:{engine:'Codex',target:window.cap??7,limit:window.cap??8,reason:'等待持续空闲，逐步扩容',quota:'额度未知'},
       running:jobs.filter(job=>job.state==='running').length,
       held:jobs.filter(job=>job.state==='interrupted').length,
       older:scene==='reconfirm'||scene==='history'?10:undefined,
@@ -336,6 +337,7 @@ function Workbench() {
       pendingApprovals:scene==='notice'?3:undefined
     }}
     window.commands.push(command)
+    if(command.kind==='concurrency')window.cap=command.limit
     if(scene==='closedProcess'&&command.kind==='confirmStopped')Object.assign(first,{state:'stopped',phase:'已人工核停'})
     if(scene==='fileApproval'&&command.kind==='answer'&&command.approval==='edit') {
       first.approvals=[]

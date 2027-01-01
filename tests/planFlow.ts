@@ -9,6 +9,7 @@ import {test,type TestContext} from 'node:test'
 import {directory} from '../desktop/projectIndex'
 import {checkedDependencies} from '../shared/ownerFlow'
 import {prepareDelivery} from '../desktop/deliveryPreparation'
+import {AdaptiveConcurrency} from '../desktop/adaptiveConcurrency'
 import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
 import {exitImpact} from '../desktop/exitImpact'
@@ -21,7 +22,8 @@ const content={goal:'新增登录入口',logic:'输入手机号，核对验证�
 
 /** 用 t（TestContext）隔离项目、数据库、通道和模拟执行器。reply（可选异步函数）只替换客户端答复。
  * 返回主会话入口、状态查询、重启和等待接口。用例完成时清除本例目录。 */
-function fixture(t:TestContext,reply?:(run:AgentRun)=>Promise<void>) {
+function fixture(t:TestContext,reply?:(run:AgentRun)=>Promise<void>,
+    policy=new AdaptiveConcurrency(()=>({cores:16,load:0,availableMiB:16384}))) {
   const dir=mkdtempSync(join(tmpdir(),'proposal-'))
   const records=new Records(dir)
   const {scopeId,botId}=records.identity()
@@ -44,7 +46,7 @@ function fixture(t:TestContext,reply?:(run:AgentRun)=>Promise<void>) {
       if(reply)return reply(run)
       if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
       run.text('[PASS] 已核对隔离样本')
-    })
+    },policy)
   }
   let manager=open()
   const channel=new Channel(records)
@@ -1723,11 +1725,165 @@ test('V12 P08 只接受本轮编号，拒绝缺失、重复、自指、环、孤
     assert.throws(()=>checkedDependencies(choice,3))
 })
 
+test('E05 六路竞争、降限保留在途，压力缓解后只补一个，重开沿用全局上限',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const sample={cores:16,load:0,availableMiB:16384}
+  const policy=new AdaptiveConcurrency(()=>sample)
+  const {submit,send,records,dir,project,other,calls,row,restart}=fixture(t,async run=>{
+    run.quota?.({account:true,remaining:80})
+    await run.ask({title:'核对',detail:'等待核对',options:['拒绝']})
+    run.text('完成')
+  },policy)
+  const {scopeId,botId}=records.identity()
+  const projects=[project,other]
+  for(let i=2;i<8;i++) {
+    const path=join(dir,'parallel'+i)
+    mkdirSync(path)
+    projects.push(records.projects!.add(scopeId,botId,path))
+  }
+  const list=()=>send({kind:'list'}).view!
+  const start=(project:string)=>submit('检查入口',{project,plan:undefined,infer:false,fresh:true,permission:'read',review:false,test:false})
+  assert.ok(send({kind:'concurrency',limit:6,expected:8}).accepted)
+  const first=await start(project)
+  await t.waitFor(()=>assert.equal(calls.length,1))
+  const jobs=[first,...await Promise.all(projects.slice(1).map(start))].map(reply=>{
+    assert.ok(reply.accepted,reply.error)
+    return reply.target!
+  })
+  await t.waitFor(()=>assert.equal(calls.length,2))
+  assert.equal(list().concurrency!.target,2)
+  for(let i=1;i<=8;i++) {
+    t.mock.timers.tick(1000)
+    assert.equal(list().running,2+Math.floor(i/2))
+  }
+  await t.waitFor(()=>assert.equal(calls.length,6))
+  assert.equal(new Set(calls.map(run=>run.cwd)).size,6)
+  assert.equal(list().running,6)
+  assert.equal(row(jobs[6]).phase,'全局上限')
+  assert.equal(row(jobs[7]).attempt,undefined)
+  assert.ok(send({kind:'concurrency',limit:2,expected:6}).accepted)
+  assert.match(send({kind:'concurrency',limit:8,expected:6}).error!,/变化/)
+  assert.equal(list().concurrency!.target,2)
+  assert.equal(list().running,6)
+  assert.ok(calls.every(run=>!run.signal.aborted))
+  const finish=async(job:string)=>{
+    assert.ok(send({kind:'answer',job,approval:row(job).approvals[0].id,value:'拒绝'}).accepted)
+    await t.waitFor(()=>assert.equal(row(job).state,'ended'))
+  }
+  await Promise.all(jobs.slice(0,4).map(finish))
+  t.mock.timers.tick(1000)
+  assert.equal(calls.length,6)
+  sample.load=1
+  await Promise.all(jobs.slice(4,6).map(finish))
+  t.mock.timers.tick(1000)
+  assert.equal(list().concurrency!.target,0)
+  assert.match(row(jobs[6]).phase,/CPU/)
+  sample.load=0
+  t.mock.timers.tick(1000)
+  assert.equal(calls.length,6)
+  t.mock.timers.tick(1000)
+  await t.waitFor(()=>assert.equal(calls.length,7))
+  assert.equal(list().running,1)
+  assert.equal(row(jobs[7]).state,'queued')
+  await finish(jobs[6])
+  await restart()
+  assert.equal(list().concurrency!.limit,2)
+  t.mock.timers.tick(1000)
+  await t.waitFor(()=>assert.equal(calls.length,8))
+  await finish(jobs[7])
+  assert.equal(new Set(calls.map(run=>run.cwd)).size,8)
+})
+
+test('E05 未获额度窗口时同一引擎的第三路保持排队',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const {submit,send,project,other,dir,records,row,calls}=fixture(t,async run=>{
+    await run.ask({title:'核对',detail:'等待',options:['拒绝']})
+  })
+  const {scopeId,botId}=records.identity()
+  const path=join(dir,'third')
+  mkdirSync(path)
+  const third=records.projects!.add(scopeId,botId,path)
+  const start=(project:string)=>submit('检查入口',{project,plan:undefined,infer:false,fresh:true,permission:'read',review:false,test:false})
+  const [a,b,c]=await Promise.all([project,other,third].map(start))
+  await t.waitFor(()=>assert.equal(calls.length,2))
+  t.mock.timers.tick(5000)
+  const view=send({kind:'list'}).view!
+  assert.equal(view.running,2)
+  assert.equal(view.concurrency!.quota,'额度未知')
+  assert.equal(row(c.target).phase,'额度未知')
+  assert.equal(row(c.target).attempt,undefined)
+  assert.ok(a.accepted&&b.accepted&&c.accepted)
+  assert.equal(calls.length,2)
+})
+
+test('E05 定时检查受实际模型限流约束，解锁后只领取一次',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  let now=1000
+  const policy=new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192}),()=>now)
+  const {records,project,calls,send,idle}=fixture(t,undefined,policy)
+  const route={engine:'Codex' as const,model:'check'}
+  const settings={...defaultPolicy,roles:{analysis:route},interval:'daily' as const,schedule:'检查入口'}
+  assert.ok(send({kind:'save',project,policy:settings}).accepted)
+  records.db.prepare('UPDATE local_projects.options SET due=1 WHERE project=?').run(project)
+  policy.observe(route,{remaining:0,limited:true,until:2000})
+  t.mock.timers.tick(4000)
+  assert.equal(calls.length,0)
+  assert.equal(send({kind:'list',project}).view!.next,1)
+  now=2000
+  t.mock.timers.tick(4000)
+  await idle()
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].model,'check')
+  assert.equal(calls[0].permission,'read')
+})
+
+test('E05 跨引擎阶段失联重开按在途引擎保占，沿用审批与目录边界',async t=>{
+  const {submit,send,row,project,restart}=fixture(t,async run=>{
+    if(run.client.engine==='Gemini')throw Object.assign(Error('模拟断管'),{code:'OUTCOME_UNKNOWN',reason:'pipe'})
+    run.text('ONCUE_ROLE=analysis')
+  })
+  const roles={analysis:{engine:'Gemini' as const,model:'check'}}
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
+  const id=(await submit('检查入口',{plan:undefined,infer:false,permission:'read'})).target!
+  await t.waitFor(()=>assert.equal(row(id).state,'interrupted'))
+  await restart()
+  const view=send({kind:'list'}).view!
+  assert.equal(view.held,1)
+  assert.equal(view.running,0)
+  assert.equal(view.concurrency!.engine,'Gemini')
+  assert.equal(row(id).approvals.length,0)
+})
+
+test('E05 同任务只领取已解锁的队首，重复轮询不复投',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const {submit,send,row,calls}=fixture(t,async run=>{
+    await run.ask({title:'核对',detail:'等待',options:['拒绝']})
+    run.text('完成')
+  })
+  const options={plan:undefined,infer:false,permission:'read' as const,review:false,test:false}
+  const a=(await submit('检查入口',options)).target!
+  await t.waitFor(()=>assert.equal(row(a).approvals.length,1))
+  const b=(await submit('继续核对',{...options,taskId:a})).target!
+  t.mock.timers.tick(3000)
+  assert.equal(calls.length,1)
+  assert.equal(row(b).phase,'等待前序完成')
+  assert.equal(send({kind:'list'}).view!.concurrency!.target,1)
+  assert.ok(send({kind:'answer',job:a,approval:row(a).approvals[0].id,value:'拒绝'}).accepted)
+  await t.waitFor(()=>assert.equal(row(a).state,'ended'))
+  t.mock.timers.tick(3000)
+  await t.waitFor(()=>assert.equal(row(b).approvals.length,1))
+  assert.equal(calls.length,2)
+  assert.notEqual(row(a).attempt,row(b).attempt)
+})
+
 test('B05 跨目录失联保留名额，四个活动目录占满余量，第六个排队到空出名额',async t=>{
+  const policy=new AdaptiveConcurrency(()=>({cores:16,load:0,availableMiB:8192}))
+  policy.observe({engine:'Codex',model:''},{account:true,remaining:80})
   const {submit,row,send,records,dir,project,other,calls}=fixture(t,async run=>{
     if(run.cwd===join(dir,'ayt'))throw Object.assign(Error('离线样本'),{code:'OUTCOME_UNKNOWN',reason:'pipe'})
     await run.ask({title:'核对',detail:'等待核对',options:['拒绝']})
-  })
+  },policy)
+  assert.ok(send({kind:'concurrency',limit:5,expected:8}).accepted)
   const {scopeId,botId}=records.identity()
   const projects=[project,other]
   for(const name of ['third','fourth','fifth','sixth']) {
@@ -1792,7 +1948,7 @@ test('B02 并行子仓同时失联，重开保留两个占用，联测不启动'
   assert.equal(calls,2)
 })
 
-for(const mode of ['并行','顺序','上游失败','暂停重启'])test('V12 P08 前后端独立子仓与联测共用一张主卡 · '+mode,async t=>{
+for(const mode of ['并行','顺序','单名额','上游失败','暂停重启'])test('V12 P08 前后端独立子仓与联测共用一张主卡 · '+mode,async t=>{
   let active=0,peak=0,tests=0,backend=0,frontend=0
   const {submit,row,idle,send,dir,restart}=fixture(t,async run=>{
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(mode==='顺序'?{...content,steps:[{number:1,after:[]},{number:2,after:[1]},{number:3,after:[2]}]}:content))
@@ -1813,6 +1969,7 @@ for(const mode of ['并行','顺序','上游失败','暂停重启'])test('V12 P0
     run.text('[PASS] 已核对')
   })
   pairedModules(dir)
+  if(mode==='单名额')assert.ok(send({kind:'concurrency',limit:1,expected:8}).accepted)
   await submit('前端和后端新增登录功能')
   await idle()
   const plan=row()
@@ -1829,7 +1986,7 @@ for(const mode of ['并行','顺序','上游失败','暂停重启'])test('V12 P0
     await t.waitFor(()=>assert.equal(row().state,'ended',row().error),{timeout:8000})
   }
   await idle()
-  assert.equal(peak,mode==='顺序'?1:2)
+  assert.equal(peak,mode==='顺序'||mode==='单名额'?1:2)
   assert.equal(frontend,1)
   assert.equal(send({kind:'list'}).view!.tasks!.length,1)
   if(mode==='上游失败') {

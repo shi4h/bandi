@@ -5,11 +5,128 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test,type TestContext} from 'node:test'
 import {setImmediate as flush} from 'node:timers/promises'
+import {resourceSampler} from '../desktop/workbenchResources'
+import {AdaptiveConcurrency} from '../desktop/adaptiveConcurrency'
 import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
 import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
-import type {AgentCommand} from '../shared/agent'
+import {agentCommand,type AgentCommand} from '../shared/agent'
+
+const codex={engine:'Codex',model:'m'}
+const heavy={engine:'Antigravity',model:''}
+
+test('E05 持久化命令只接受有效整数上限和旧值',()=>{
+  for(const value of [0,-1,2.5,65,NaN,Infinity,'4',null]) {
+    assert.equal(agentCommand.safeParse({kind:'concurrency',limit:value,expected:8}).success,false)
+    assert.equal(agentCommand.safeParse({kind:'concurrency',limit:4,expected:value}).success,false)
+  }
+  assert.ok(agentCommand.safeParse({kind:'concurrency',limit:64,expected:1}).success)
+})
+
+test('E05 可用内存与引擎成本分别约束目标，已预留的混合引擎也扣除成本',()=>{
+  const sample={cores:16,load:0,availableMiB:2048}
+  const control=new AdaptiveConcurrency(()=>sample)
+  for(const lane of [codex,heavy])control.observe(lane,{remaining:90})
+  control.tick(12,true)
+  assert.equal(control.decision(12,codex,[]).target,6)
+  assert.equal(control.decision(12,heavy,[]).target,2)
+  assert.equal(control.decision(12,codex,[{...heavy,slots:2}]).target,3)
+  sample.availableMiB=512
+  control.tick(12)
+  assert.equal(control.decision(12,codex,[]).target,0)
+  sample.availableMiB=16384
+  for(let i=1;i<=14;i++) {
+    control.tick(12)
+    assert.equal(control.decision(12,codex,[]).target,Math.floor(i/2))
+  }
+})
+
+test('E05 CPU 独立降载，单帧恢复不放行，连续空闲逐步补位',()=>{
+  const data={cores:8,load:0.75,availableMiB:16384}
+  const control=new AdaptiveConcurrency(()=>data)
+  control.observe(codex,{remaining:85})
+  control.tick(8,true)
+  assert.equal(control.decision(8,codex,[]).target,2)
+  for(const [load,target] of [[1,0],[0,0],[1,0],[0,0],[0,1],[0,1],[0,2]]) {
+    data.load=load
+    control.tick(8)
+    for(let i=0;i<10;i++)assert.equal(control.decision(8,codex,[]).target,target)
+  }
+})
+
+test('E05 额度未知、低余额、模型限流、账户耗尽与窗口重置独立生效',()=>{
+  let now=1000
+  const control=new AdaptiveConcurrency(()=>({cores:16,load:0,availableMiB:16384}),()=>now)
+  control.tick(8,true)
+  const read=()=>control.decision(8,codex,[])
+  assert.equal(read().quota,'额度未知')
+  assert.equal(read().target,2)
+  control.observe(codex,{remaining:80})
+  for(let i=1;i<=12;i++) {
+    control.tick(8)
+    assert.equal(read().target,2+Math.floor(i/2))
+  }
+  assert.equal(read().target,8)
+  control.observe(codex,{remaining:8})
+  assert.equal(read().target,1)
+  control.observe(codex,{remaining:0,limited:true,until:2000})
+  assert.equal(read().target,0)
+  assert.equal(read().reason,'模型限流')
+  assert.equal(control.decision(8,{...codex,model:'other'},[]).target,2)
+  now=2000
+  for(const target of [0,1,1,2]) {
+    control.tick(8)
+    assert.equal(read().target,target)
+  }
+  assert.equal(read().target,2)
+  control.observe(codex,{remaining:0,account:true,until:3000})
+  control.observe(codex,{remaining:90,account:true,until:3000})
+  assert.equal(read().reason,'额度耗尽')
+  assert.equal(control.decision(8,{...codex,model:'other'},[]).target,0)
+  assert.equal(control.decision(8,heavy,[]).target,2)
+  now=3000
+  assert.equal(read().quota,'额度未知')
+})
+
+test('E05 耗尽沿用已知重置点，迟到的限流和余额不能提前解锁',()=>{
+  let now=1000
+  const control=new AdaptiveConcurrency(()=>({cores:16,load:0,availableMiB:16384}),()=>now)
+  control.tick(8,true)
+  control.observe(codex,{remaining:2,until:6000,account:true})
+  assert.equal(control.observe(codex,{remaining:0})?.until,6000)
+  control.observe(codex,{remaining:0,limited:true,until:3000})
+  control.observe(codex,{remaining:90})
+  now=4000
+  assert.equal(control.blocked(codex),'额度耗尽')
+  now=6000
+  assert.equal(control.blocked(codex),undefined)
+  for(let i=0;i<4;i++)control.tick(8)
+  assert.equal(control.decision(8,codex,[]).target,2)
+})
+
+test('E05 Windows 使用帧间忙时，Mac 使用核均负载，采集失败、无增量及其他系统降级',()=>{
+  let idle=100
+  const processors=()=>[{model:'fixture',speed:1,times:{idle,user:idle/2,sys:idle/2,nice:0,irq:0}}]
+  const memory=()=>1024*1048576
+  const windows=resourceSampler('win32',processors,memory,()=>assert.fail('禁止使用 Windows loadavg'))
+  assert.equal(windows().load,undefined)
+  idle=200
+  assert.equal(windows().load,0.5)
+  assert.equal(windows().load,undefined)
+  idle=10
+  assert.equal(windows().load,undefined)
+  assert.deepEqual(resourceSampler('darwin',processors,memory,()=>0.3)(),{cores:1,availableMiB:1024,load:0.3})
+  const missing=()=>{throw Error('不可用')}
+  for(const sample of [resourceSampler('darwin',missing,memory),resourceSampler('win32',processors,missing),
+    resourceSampler('linux',processors,memory),()=>({load:NaN,cores:0,availableMiB:Infinity})]) {
+    const control=new AdaptiveConcurrency(sample)
+    control.tick(8,true)
+    const view=control.decision(8,codex,[])
+    assert.equal(view.target,1)
+    assert.match(view.reason,/缺失/)
+  }
+})
 
 const engines=['Antigravity','Antigravity','Codex','Codex','Antigravity','Codex','Antigravity','Codex'] as const
 
@@ -31,6 +148,9 @@ async function replay(t:TestContext,durations:number[],urgent=false) {
   const order:number[]=[]
   const pending=new Map<number,()=>void>()
   const reserved:{job:string;attempt:string}[]=[]
+  // C08 是旧五位队列的同口径对照，显式提供充足资源和窗口，再设置历史上限。
+  const policy=new AdaptiveConcurrency(()=>({availableMiB:16384,cores:16,load:0}))
+  for(const engine of engines)policy.observe({engine,model:''},{remaining:90,account:true})
   const manager=records.agents=new AgentManager(records,engine=>({engine,file:'',env:{},version:'1.0',current:()=>true}),async run=>{
     const i=paths.indexOf(run.cwd)
     assert.equal(run.client.engine,engines[i])
@@ -42,7 +162,7 @@ async function replay(t:TestContext,durations:number[],urgent=false) {
       run.signal.addEventListener('abort',()=>resolve(),{once:true})
     })
     run.text('已核对')
-  })
+  },policy)
   manager.onTiming=event=>{
     if(event.stage==='reserved')reserved.push({job:event.job,attempt:event.attempt})
   }
@@ -57,6 +177,7 @@ async function replay(t:TestContext,durations:number[],urgent=false) {
   try {
     assert.ok(channel.handle({...view(),op:'view.subscribe'}).snapshot)
     const list=()=>send({kind:'list'}).view!
+    assert.ok(send({kind:'concurrency',limit:5,expected:list().concurrency!.limit}).accepted)
     const jobs=ids.map((project,i)=>{
       if(i===4) {
         const four=list()

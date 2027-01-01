@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {ArrowLeft,Check,CheckCheck,ChevronRight,CircleCheck,CircleDashed,Clock3,Columns3,Inbox,List,Menu,Moon,Pause,Play,Plus,Search,Sun} from 'lucide-react'
-import type {AgentCommand,AgentTask,Approval,Job} from '../shared/agent'
+import {concurrencyLimit,type ConcurrencyView,type AgentCommand,type AgentTask,type Approval,type Job} from '../shared/agent'
 import {cliEngines,type ToolSettings} from '../shared/local'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {boardTasks,projectTone,taskElapsed,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
@@ -11,18 +11,16 @@ import type {ThemeMode} from './themeMode'
 import './taskBoard.css'
 
 export type {BoardView} from './boardTasks'
-type Tools={running?:number;held?:number;theme?:ThemeMode;toggleTheme?:()=>void;tools?:ToolSettings;onEngines?:()=>void}
+type Tools={running?:number;held?:number;concurrency?:ConcurrencyView;perform?:(command:AgentCommand)=>Promise<boolean>
+  theme?:ThemeMode;toggleTheme?:()=>void;tools?:ToolSettings;onEngines?:()=>void}
 type Props=Tools&{
   view:Exclude<BoardView,'chat'>;tasks:AgentTask[];jobs:Job[];names:ReturnType<typeof projectChoices>
   project?:string;onProject:(project:string)=>void;open:(task:AgentTask)=>void;locate:(job:Job,approval:Approval)=>void
-  perform?:(command:AgentCommand)=>Promise<boolean>
   onChat:()=>void;create:()=>void;showNav:()=>void;notice?:ReactNode;children?:ReactNode
 }
 const views={board:'项目看板',members:'成员队列',pending:'待我确认'}
 const columns={待执行:CircleDashed,执行中:Clock3,待确认:Inbox,已完成:CircleCheck}
 const motionKey='oncue.motion.reduced'
-// 与宿主 AgentManager 的全局并发上限一致，项目筛选只影响任务行。
-const capacity=5
 
 /** 读取本机精简动效偏好，返回 boolean。系统的减少动态效果设置始终由 CSS 优先执行。 */
 function readReduced() {
@@ -30,8 +28,10 @@ function readReduced() {
 }
 
 /** 顶栏分别展示全局运行中和待核实保留的名额。 */
-export function BoardTools({running,held=0,theme,toggleTheme,tools,onEngines}:Tools) {
+export function BoardTools({running,held=0,concurrency,perform,theme,toggleTheme,tools,onEngines}:Tools) {
   const active=running??0
+  const [saving,setSaving]=useState(false)
+  const occupied=active+held
   const [reduced,setReduced]=useState(readReduced)
   const motionLabel=reduced?'启用动效':'精简动效'
   const themeLabel=theme==='light'?'切换深色':'切换浅色'
@@ -51,11 +51,32 @@ export function BoardTools({running,held=0,theme,toggleTheme,tools,onEngines}:To
       title={healthTitle} onClick={onEngines}>
       <i className="healthDot" aria-hidden="true"/><span>{healthLabel}</span>
     </button>}
-    <span className="boardCapacity row" title={held?'待核实的回合仍占用执行名额和目录':'全部项目的运行名额'}>
-      <span className="boardMeter" aria-hidden="true">{Array.from({length:capacity},(_,i)=>
-        <i key={i} data-active={i<active} data-held={i>=active&&i<active+held}/>)}</span>
-      {running??'–'} / {capacity} 运行中{held>0&&' · '+held+' 待核实'}
-    </span>
+    <button type="button" className="boardCapacity row" popoverTarget="workbench-capacity" disabled={!concurrency}
+      title={perform?'查看全局占用与调度原因，设置并发上限':'查看全局占用与调度原因'}>
+      <span className="boardMeter" aria-hidden="true">{Array.from({length:Math.min(8,Math.max(occupied,concurrency?.target??0))},(_,i)=>
+        <i key={i} data-active={i<active} data-held={i>=active&&i<occupied}/>)}</span>
+      占用 {running===undefined?'–':occupied} / 目标 {concurrency?.target??'–'}{held>0&&' · '+held+' 待核实'}
+    </button>
+    {concurrency&&<form id="workbench-capacity" popover="auto" className="capacitySettings" key={concurrency.limit}
+      onSubmit={async event=>{
+        event.preventDefault()
+        const form=event.currentTarget
+        const limit=Number(new FormData(form).get('limit'))
+        if(!perform||saving||!concurrencyLimit.safeParse(limit).success)return
+        setSaving(true)
+        try {
+          if(await perform({kind:'concurrency',expected:concurrency.limit,limit})&&form.matches(':popover-open'))form.hidePopover()
+        }finally {setSaving(false)}
+      }}>
+      <strong>全部项目 · 自适应并发</strong>
+      <p>运行中 {active} · 待核实 {held} · 当前目标 {concurrency.target}</p>
+      <p>{[...new Set([concurrency.engine,concurrency.reason,concurrency.quota])].join(' · ')}</p>
+      {perform?<><label>全局并发上限 <input name="limit" type="number" required min={concurrencyLimit.minValue!} max={concurrencyLimit.maxValue!}
+        defaultValue={concurrency.limit}/></label>
+      <p>调低后等待在途回合结束再补位。</p>
+      <button className="btn primary" disabled={saving}>保存上限</button></>:
+        <p>全局上限 {concurrency.limit} · 请在主会话设置</p>}
+    </form>}
     <button className="boardIcon" aria-label={motionLabel} title={motionLabel} onClick={toggleMotion}>{reduced?<Play/>:<Pause/>}</button>
     {toggleTheme&&<button className="boardIcon" aria-label={themeLabel} title={themeLabel} onClick={toggleTheme}>
       {theme==='light'?<Moon/>:<Sun/>}</button>}
@@ -304,7 +325,7 @@ export function TaskBoard(props:Props) {
       <h2>{views[view]}</h2>
       <label className="boardSearch row"><Search/><input ref={searchInput} aria-label="搜索任务" placeholder="搜索任务或成员（按 / 聚焦）" type="search" value={search}
         onChange={event=>setSearch(event.target.value)}/></label>
-      <BoardTools running={props.running} held={props.held} theme={props.theme} toggleTheme={props.toggleTheme} tools={props.tools} onEngines={props.onEngines}/>
+      <BoardTools concurrency={props.concurrency} perform={props.perform} running={props.running} held={props.held} theme={props.theme} toggleTheme={props.toggleTheme} tools={props.tools} onEngines={props.onEngines}/>
       <button className="btn primary boardCreate" aria-label="新建任务" onClick={create}><Plus/><span>新建任务</span></button>
     </header>
     {props.notice}

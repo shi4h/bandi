@@ -5,6 +5,7 @@ import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {syncBuiltinESMExports} from 'node:module'
 import path,{join} from 'node:path'
 import {test,type TestContext} from 'node:test'
+import {AdaptiveConcurrency} from '../desktop/adaptiveConcurrency'
 import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
 import {LocalProjects} from '../desktop/localProjects'
@@ -149,7 +150,9 @@ function workbench(t:TestContext,waits:Waits={session:60,first:80},mode:Mode='no
       selection=instanceId?{instanceId,generation:randomUUID()}:undefined
     }
     select('cli-Antigravity')
-    const manager=records.agents??=new AgentManager(records,name=>name===engine?{engine,file,version,env,selection,current:()=>current}:undefined)
+    const capacity=new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192}))
+    const manager=records.agents??=new AgentManager(records,name=>name===engine?{engine,file,version,env,selection,current:()=>current}:undefined,
+      undefined,capacity)
     manager.onTiming=event=>events.push(event)
     const channel=new Channel(records)
     const binding={scopeId,chatId:records.locate().chatId,viewId:randomUUID()}

@@ -4,6 +4,7 @@ import {permittedWorkspaceEdit,workspaceEditVersion} from '../checkoutFiles'
 import {commandScopeNote,commandVersion} from '../safeCommands'
 import {validCodexThread} from '../workbenchPlatform'
 import {historyText,type AgentPolicy,type Approval,type Step} from '../../shared/agent'
+import type {Quota} from '../adaptiveConcurrency'
 import type {Client} from './cliSession'
 import {agentRpc,channelError,ContextFullError,type Payload} from './agentRpc'
 
@@ -15,7 +16,7 @@ const managerNote='你是 OnCue 总管。直接回答用户、协调项目和跟
 type CommandApproval={current:()=>boolean}
 export type TurnStage='spawn'|'pipe'|'initialized'|'configured'|'session'|'model'|'submitted'|'started'|'ended'
 export type AgentRun={client:Client;cwd:string;model:string;permission:AgentPolicy['permission'];mcp:boolean;manager?:boolean;
-  mark?:(stage:TurnStage)=>void;
+  mark?:(stage:TurnStage)=>void;quota?:(value:Quota)=>void;canSubmit?:()=>boolean;
   prompt:string;session?:string;signal:AbortSignal;valid:()=>boolean;canResume?:()=>boolean;sessionReady:(id:string)=>void;
   text:(s:string,history?:string)=>void;step:(step:Step)=>void;diff:(diff:string)=>void;tokens:(tokens:number,contextTokens?:number)=>void;
   ask:(approval:Omit<Approval,'id'|'fileScope'|'command'>,checkFiles?:()=>boolean,command?:CommandApproval)=>Promise<string>;steer?:(text:string)=>Promise<void>}
@@ -170,6 +171,22 @@ function checkResume(run:AgentRun) {
   if(run.session&&(!run.valid()||run.canResume?.()===false))throw channelError(false,'protocol')
 }
 
+// 只读取客户端的账户窗口通知，百分比不能折算成剩余调用次数。
+const rateWindow=z.object({usedPercent:z.number().min(0).max(100),resetsAt:z.int().positive().nullish()})
+function accountQuota(raw:unknown):Quota|undefined {
+  const limits=record.safeParse(raw).data
+  const windows=[limits?.primary,limits?.secondary].flatMap(value=>{
+    const parsed=rateWindow.safeParse(value)
+    return parsed.success&&(!parsed.data.resetsAt||parsed.data.resetsAt*1000>Date.now())?[parsed.data]:[]
+  })
+  const worst=windows.sort((a,b)=>b.usedPercent-a.usedPercent||(b.resetsAt??Infinity)-(a.resetsAt??Infinity))[0]
+  if(worst)return {account:true,remaining:100-worst.usedPercent,until:worst.resetsAt?worst.resetsAt*1000:undefined}
+}
+
+function checkQuota(run:AgentRun) {
+  if(run.canSubmit&&!run.canSubmit())throw Object.assign(Error('模型额度或限流已变化，本轮未发送。'),{code:'CLI_START'})
+}
+
 /** 在任务的真实目录运行一次 Codex 回合。run（AgentRun）含会话、权限和宿主回调，返回 Promise<void>。
  * 复用持久线程，恢复失败时由用户决定是否新开，终止后等待子进程退出。 */
 async function codexTurn(run:AgentRun) {
@@ -194,6 +211,11 @@ async function codexTurn(run:AgentRun) {
   if(run.manager)args.push('--disable','shell_tool','--disable','multi_agent','--disable','multi_agent_v2')
   run.mark?.('spawn')
   const rpc=agentRpc(run.client,args,run.cwd,(method,p,request)=>{
+    if(!request&&method==='account/rateLimits/updated'&&!run.signal.aborted&&run.valid()) {
+      const quota=accountQuota(p.rateLimits)
+      if(quota)run.quota?.(quota)
+      return
+    }
     if(!submitted||p.threadId!==session)return
     if(!run.signal.aborted&&!run.valid())throw Error()
     // 开始通知可先到，但普通回合必须由本次启动应答确认。压缩请求只返回空对象。
@@ -217,7 +239,11 @@ async function codexTurn(run:AgentRun) {
       if(ended.status==='completed'&&ended.error!=null)throw Error()
       // 原始错误可能包含请求头或服务器地址，仅按协议错误类型给出可操作的说明。
       const code=record.safeParse(ended.error).data?.codexErrorInfo
-      if(code==='usageLimitExceeded')failureReason='Codex 额度已用完，请检查账户额度。'
+      if(code==='usageLimitExceeded') {
+        run.quota?.({remaining:0})
+        failureReason='Codex 额度已用完，请检查账户额度。'
+      }
+      if(code==='rateLimitExceeded')run.quota?.({remaining:0,limited:true,until:Date.now()+60000})
       if(code==='unauthorized')failureReason='Codex 登录失效，请在本机客户端重新登录。'
       if(code==='contextWindowExceeded')failureReason=new ContextFullError('Codex 上下文已满，请发送 /compact 或选择新会话。')
       started=false
@@ -281,7 +307,7 @@ async function codexTurn(run:AgentRun) {
         run.step(step)
       }
     }
-  })
+  },run.quota)
   run.mark?.('pipe')
   /** 中断只绑定当前回合。客户端无响应时回收此进程组。 */
   function stop() {
@@ -322,6 +348,7 @@ async function codexTurn(run:AgentRun) {
     run.mark?.('session')
     run.sessionReady(session)
     checkResume(run)
+    checkQuota(run)
     submitted=true
     if(compact) {
       await rpc.call('thread/compact/start',{threadId:session},()=>{started=true})
@@ -339,6 +366,7 @@ async function codexTurn(run:AgentRun) {
       })
       run.steer=async text=>{
         if(!run.valid()||!started)throw Error('回合已结束')
+        checkQuota(run)
         let accepted=false
         await rpc.call('turn/steer',{threadId:session,expectedTurnId:turn,input:input(text)},reply=>{
           accepted=started&&reply.turnId===turn&&run.valid()
@@ -497,7 +525,7 @@ async function acpTurn(run:AgentRun) {
       run.step({id,title:String(update.title??''),detail:update.content?JSON.stringify(update.content).slice(0,10000):'',
         ...(refused&&{commandWriteDenied:true}),state:refused||status==='failed'?'failed':finished?'done':'active'})
     }
-  })
+  },run.quota)
   run.mark?.('pipe')
   /** ACP 中断发给当前会话，超时回收。 */
   function stop() {
@@ -532,6 +560,7 @@ async function acpTurn(run:AgentRun) {
     if(!run.valid())throw channelError(false,'protocol')
     if(caps.loadSession===true)run.sessionReady(session)
     checkResume(run)
+    checkQuota(run)
     listening=true
     rpc.progress()
     const note=run.manager?managerNote:policyNote+(read?'本轮只读，请优先使用内置目录和文件读取工具。命令未获许可时改用文件工具。':'')

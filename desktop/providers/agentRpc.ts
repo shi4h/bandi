@@ -1,6 +1,7 @@
 import {createInterface} from 'node:readline'
 import {z} from 'zod'
 import type {Client} from './cliSession'
+import type {Quota} from '../adaptiveConcurrency'
 import {startCli} from './cliProcess'
 
 export type Payload=Record<string,unknown>
@@ -19,11 +20,14 @@ export function channelError(submitted:boolean,reason:'protocol'|'spawn'|'pipe'|
 }
 
 /** 将 error（unknown 客户端 RPC 错误）转成固定文案的 Error，仅白名单结构化超窗码允许恢复。 */
-export function rpcFailure(error:unknown):Error {
+export function rpcFailure(error:unknown,quota?:(value:Quota)=>void):Error {
   const fields=z.record(z.string(),z.unknown())
   const payload=fields.safeParse(error).data
   const data=fields.safeParse(payload?.data).data
   const codes=[payload?.code,data?.code,data?.type,data?.codexErrorInfo]
+  if(codes.some(code=>code==='usageLimitExceeded'||code==='insufficient_quota'))quota?.({remaining:0})
+  else if(codes.some(code=>code===429||code==='rate_limit_exceeded'||code==='rateLimitExceeded'))
+    quota?.({remaining:0,limited:true,until:Date.now()+60000})
   if(codes.some(code=>code==='contextWindowExceeded'||code==='context_length_exceeded'||code==='context_window_exceeded'))
     return new ContextFullError('客户端上下文已满，请压缩或选择新会话。')
   return Error('客户端拒绝请求，请核对登录、模型、权限或新建会话。')
@@ -31,7 +35,7 @@ export function rpcFailure(error:unknown):Error {
 
 /** 启动 client（已检测客户端），参数 args（string[]）由宿主固定，cwd（项目目录）由服务复核。
  * receive（协议事件回调）处理通知和反向请求。返回单进程 RPC 通道，失败会终止所有在途等待。 */
-export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver) {
+export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver,quota?:(value:Quota)=>void) {
   const acp=client.engine!=='Codex'
   const {child,exited,stop:terminate}=(()=>{
     try {return startCli(client,args,cwd)}catch {throw channelError(false,'spawn')}
@@ -138,7 +142,7 @@ export function agentRpc(client:Client,args:string[],cwd:string,receive:Receiver
       if(!waiter)return
       if(params!==undefined||(error===undefined)===(result===undefined))throw Error()
       if(error!==undefined) {
-        const rejection=rpcFailure(z.object({code:z.int()}).passthrough().parse(error))
+        const rejection=rpcFailure(z.object({code:z.int()}).passthrough().parse(error),quota)
         // 追加和中断的拒绝只属于控制请求，原回合仍须等待自己的终态。
         if(waiter.method==='turn/interrupt'||waiter.method==='turn/steer')waiter.reject(rejection)
         else close(!submitted&&rejection instanceof ContextFullError?rejection:channelError(submitted,'rejected'))
