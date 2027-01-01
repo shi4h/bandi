@@ -2,7 +2,7 @@ import {useEffect,useId,useRef,useState} from 'react'
 import {Check,Ellipsis,History,Square} from 'lucide-react'
 import {parseDeliveryRequest} from '../shared/authorization'
 import {policyPending} from '../shared/policy'
-import {agentRoles,pendingOutcome,retryableStates,type AgentCommand,type Approval,type Job} from '../shared/agent'
+import {agentRoles,pendingOutcome,retryableStates,type AgentCommand,type AgentTask,type Approval,type Job} from '../shared/agent'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {CodeBlock,MessageBody} from './MessageBody'
 import {formatElapsed,stageOwner} from './boardTasks'
@@ -136,6 +136,7 @@ export function RunActivity({job}:{job:Job}) {
 }
 
 type TaskRowProps={
+  edition?:AgentTask['edition'];inspectEdition?:()=>void
   job:Job;latest:boolean;fileGrant?:string;names:ReturnType<typeof projectChoices>
   file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;control:(action:JobControl)=>void;history:()=>void
   perform:(command:AgentCommand)=>Promise<boolean>;manage:(project:string,job?:string)=>void;openSource:(project:string,task:string)=>void
@@ -155,7 +156,7 @@ function confirmedLabel(job:Job) {
 }
 
 /** 展示 job（Job），采用三层降噪：精简抬头、核心结论/决策卡、折叠技术明细。 */
-export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish}:TaskRowProps) {
+export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish,edition,inspectEdition}:TaskRowProps) {
   const menuId=useId()
   const menuRef=useRef<HTMLDivElement>(null)
   const project=names.get(job.project)
@@ -168,7 +169,8 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
   const showPause=canReplay&&(running||job.state==='queued')
   const showRaise=canReplay&&job.state==='queued'
   const showCancel=canReplay&&['paused','queued'].includes(job.state)
-  const showRetry=canReplay&&!running&&!oldDelivery&&!deliveryStopped(job)&&(!job.confirmedPlan?.delivery||latest&&!job.deliveryRequest)&&
+  const showRetry=canReplay&&edition!=='returned'&&!(edition==='blocked'&&job.verification?.checks.review==='fail')&&
+    !running&&!oldDelivery&&!deliveryStopped(job)&&(!job.confirmedPlan?.delivery||latest&&!job.deliveryRequest)&&
     retryableStates.includes(job.state)
   const hasSecondary=showPause||showRaise||(showCancel&&job.phase!==policyPending)
   // 已确认的纯交付占位卡不含执行正文和步骤，收敛成极简一行避免占据整屏对话空间。
@@ -221,7 +223,7 @@ export function TaskRow({job,latest,fileGrant,names,file,answer,stop,retry,resum
       </section>}
       {!running&&job.state!=='queued'&&job.audit&&!(job.audit.state==='unknown'&&(!job.deliveryRequest||deliveryStopped(job)))&&<DeliveryFacts job={job}/>}
       {writeDenied&&<p className="warm" role="alert">回合结束，但 Antigravity 命令写入被拒。请检查产物。需要编辑文件时，可另行明确申请项目内文件工具。</p>}
-      {!unresolved&&(job.confirmedPlan||job.repair)&&job.finished?<TaskReport job={job} file={file} resume={resume} writeDenied={writeDenied}
+      {!unresolved&&(job.confirmedPlan||job.repair)&&job.finished?<TaskReport job={job} edition={edition} inspectEdition={inspectEdition} file={file} resume={resume} writeDenied={writeDenied}
         inspectDiff={job.diff?inspectDiff:undefined} commit={commit} finish={finish}
         retry={latest&&job.replayable?()=>perform({kind:'control',job:job.id,action:'retry'}):undefined}/>:
         job.output&&!job.proposal?.body&&<MessageBody text={job.output} file={job.manager?undefined:file}/>}

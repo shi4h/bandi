@@ -1,6 +1,7 @@
 import {lstatSync} from 'node:fs'
 import {join} from 'node:path'
 import {deliveryBaseline,deliveryEvidence,type DeliveryAudit,type DeliveryBaseline,type DeliveryEvidence,type RepositoryAudit} from '../shared/deliveryEvidence'
+import type {EditionFile} from '../shared/workbenchDelivery'
 import type {Candidate} from '../shared/projectIndex'
 import {documentPath} from '../shared/risk'
 import {checkedRoot,git,gitProject} from './agentWorkspace'
@@ -102,7 +103,7 @@ async function workingBlobs(repo:Candidate,copy:Candidate,files:{path:string}[])
 
 /** 对 copy（隔离 Candidate）内 base（完整提交号 string）和 rows（Change[] 增量）读取逐文件旧对象。
  * working（string[]）为原始工作区对象，candidate（boolean）允许与已隔离的目标对象不同。返回逐路径指纹。 */
-async function fingerprints(copy:Candidate,base:string,rows:Change[],working:string[],candidate:boolean) {
+async function fingerprints(copy:Candidate,base:string,rows:Change[],working:string[],candidate:boolean,previous?:EditionFile[]) {
   const tree=await git(copy,['--literal-pathspecs','ls-tree','-z',base,'--',...rows.map(row=>row.path)])
   const original=new Map<string,string>()
   for(const entry of tree.split('\0').filter(Boolean)) {
@@ -111,7 +112,9 @@ async function fingerprints(copy:Candidate,base:string,rows:Change[],working:str
     original.set(match[2],match[1])
   }
   return rows.map((row,index)=>{
-    const before=original.get(row.path)??empty
+    // 仅同卡返修传入已封存且写前复验的上版对象，兼容上版增量及完整 HEAD 补丁。
+    const prior=previous?.find(file=>file.path===row.path)
+    const before=prior?.after.startsWith(row.before)?prior.after:original.get(row.path)??empty
     const blob=candidate?row.blob:working[index]
     if(before===blob||!before.startsWith(row.before)||!blob.startsWith(row.blob))throw Error(unsafe)
     return {path:row.path,before:before===empty?'':'100644 '+before,after:'100644 '+blob,
@@ -120,8 +123,9 @@ async function fingerprints(copy:Candidate,base:string,rows:Change[],working:str
 }
 
 /** 在 root（Candidate）执行开发后，核对 baseline（DeliveryBaseline）和 diff（本轮实际补丁 string）。
- * main（可选 Candidate）指定所属主仓。返回 Promise<DeliveryEvidence>，无补丁或原有改动均不自动认领。 */
-export async function collectDeliveryEvidence(root:Candidate,baseline:DeliveryBaseline,diff:string,main?:Candidate):Promise<DeliveryEvidence> {
+ * main 指定所属主仓。previous 仅用于交付版本复验，Git 提交对账始终使用原始基线。 */
+export async function collectDeliveryEvidence(root:Candidate,baseline:DeliveryBaseline,diff:string,main?:Candidate,
+  previous?:EditionFile[]):Promise<DeliveryEvidence> {
   try {
     const prior=deliveryBaseline.parse(baseline)
     if(prior.root!==root.identity)throw Error(changed)
@@ -140,9 +144,11 @@ export async function collectDeliveryEvidence(root:Candidate,baseline:DeliveryBa
     for(const [name,rows] of groups)repositories.push(await inspect(root,name,main,async(current,repo,copy)=>{
       const start=prior.repositories.find(row=>row.repository===name)
       if(!start||start.identity!==current.identity||start.head!==current.head||start.branch!==current.branch)throw Error(changed)
-      if(rows.some(row=>!allowed(row.path)||start.dirty.includes(digest(row.path))))throw Error(unsafe)
+      const priorFiles=previous?.filter(file=>file.repository===name&&file.identity===current.identity&&
+        file.branch===current.branch&&file.head===current.head)
+      if(rows.some(row=>!allowed(row.path)||start.dirty.includes(digest(row.path))&&!priorFiles?.some(file=>file.path===row.path)))throw Error(unsafe)
       const blobs=await workingBlobs(repo,copy,rows)
-      const files=await fingerprints(copy,current.head,rows,blobs,false)
+      const files=await fingerprints(copy,current.head,rows,blobs,false,priorFiles)
       // 使用真实对象号反向应用整份补丁，不能仅凭客户端给出的路径或 index 头认领内容。
       const expanded=rows.map((row,i)=>({...row,before:files[i].before.slice(7)||empty,blob:blobs[i]}))
       await verifyPatch(copy,repo,expanded,single?1:2)

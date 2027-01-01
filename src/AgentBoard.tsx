@@ -22,6 +22,7 @@ import type {ThemeMode} from './themeMode'
 import {Inspector,type InspectorTab,type TerminalAccess} from './Inspector'
 import {TaskRow,jobStates as states} from './TaskRow'
 import {ProjectSettingsDialog} from './ProjectSettingsDialog'
+import {EditionDialog} from './EditionDialog'
 import {DeliverDialog} from './DeliverDialog'
 import type {RenderNav} from './WorkspaceNav'
 import logo from './logo.svg'
@@ -163,6 +164,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const [config,setConfig]=useState(false)
   const [merge,changeMerge]=useState(readMerge)
   const [fastMode,setFastMode]=useState(readFastMode)
+  const [editionTarget,setEditionTarget]=useState<AgentTask>()
   const [deliverTarget,setDeliverTarget]=useState<{task:AgentTask;push:boolean;request?:string}>()
   const [toasts,setToasts]=useState<TaskToast[]>([])
   const seenTasks=useRef<Map<string,string>|null>(null)
@@ -918,10 +920,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             if(result.view){follow.current=false;setBefore(result.view.older);setOlder([...result.view.jobs,...older])}
           }}>加载更早记录</button>}
           {jobs.map(job=>{
-            const task=tasks.find(row=>row.latest===job.id&&!row.closed&&!row.active&&!row.pending)
+            const latest=tasks.find(row=>row.latest===job.id&&!row.active&&!row.pending)
+            const task=latest?.closed?undefined:latest
             const canCommit=!!task&&canSelectFiles(task,job)
-            const canFinish=!!task&&!task.consultation&&!task.proposal
+            const canFinish=!!task&&!task.edition&&!task.consultation&&!task.proposal
             return <TaskRow key={job.id} names={choices} job={job}
+              edition={latest?.edition??(job.diff&&job.finished?'history':undefined)} inspectEdition={latest?.edition?()=>setEditionTarget(latest):undefined}
               latest={!!task} file={path=>void file(job.project,path,job)}
               perform={perform} manage={manage} openSource={openSource} fileGrant={view?.fileGrants?.[job.id]}
               inspectDiff={job.diff?()=>{resume(job);openInspector('差异')}:undefined}
@@ -970,7 +974,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           {currentTask?<><i className="repoDot" style={{background:projectTone(currentTask.project)}}/><strong title={currentTask.title}>{currentTitle.length>24?currentTitle.slice(0,24)+'…':currentTitle}</strong><span className="taskStatusTag">{currentTask.consultation?'咨询':currentTask.status}</span>
             {!active&&canSelectFiles(currentTask,currentJob)&&
               <button className="link" title="选择要提交的文件，保留当前草稿" onClick={()=>selectFiles(currentTask,currentJob)}>提交代码</button>}
-            {currentTask.status!=='待核实'&&!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
+            {currentTask.edition&&!active&&!currentTask.pending&&<button className="link" onClick={()=>setEditionTarget(currentTask)}>核对交付版本</button>}
+            {!currentTask.edition&&currentTask.status!=='待核实'&&!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
               if(await perform({kind:'finish',project:currentTask.project,taskId:currentTask.id,latest:currentTask.latest,closed:!currentTask.closed})) {
                 if(currentTask.closed)openTask(currentTask)
                 else openTask()
@@ -1090,6 +1095,13 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
         <button type="button" className="center" aria-label="关闭通知" onClick={()=>setToasts(prev=>prev.filter(row=>row.id!==item.id))}><X size={14}/></button>
       </div>)}
     </div>}
+    {editionTarget&&<EditionDialog task={editionTarget} agent={cmd=>w.agent(cmd)}
+      close={()=>{setEditionTarget(undefined);reload(n=>n+1)}}
+      repair={()=>{
+        openTask(editionTarget)
+        setFastMode(false)
+        fill('修改原方案范围内的交付内容，逐条返修退回意见并重新测试和审核')
+      }}/>}
     {deliverTarget&&<DeliverDialog task={deliverTarget.task} initialPush={deliverTarget.push}
       projectName={localName(deliverTarget.task.project,choices.get(deliverTarget.task.project)?.title??'项目')}
       hasDraft={!!draft.body.trim()&&!deliverTarget.request}

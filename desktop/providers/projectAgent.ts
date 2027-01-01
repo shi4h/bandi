@@ -301,6 +301,13 @@ async function codexTurn(run:AgentRun) {
       if(done&&item.type==='agentMessage')messages.complete(item)
       const step=toolStep(item,done)
       if(step) {
+        // 仅同一回合、编号、目录及完整命令的成对事件可以提供测试回执。
+        if(item.type==='commandExecution'&&item.cwd===run.cwd&&item.command===step.title) {
+          const start=tools.get(step.id)?.command
+          if(!done)step.commandStarted=true
+          else if(start?.text===step.title&&start.cwd===item.cwd&&start.turn===turn&&
+            item.status==='completed'&&Number.isInteger(item.exitCode))step.exitCode=Number(item.exitCode)
+        }
         if(done)tools.delete(step.id)
         else tools.set(step.id,{step,paths:editPaths(item),
           command:item.type==='commandExecution'?{text:item.command,cwd:item.cwd,turn:p.turnId}:undefined})

@@ -1,0 +1,520 @@
+import {createElement} from 'react'
+import {renderToStaticMarkup} from 'react-dom/server'
+import {TaskReport} from '../src/TaskReport'
+import assert from 'node:assert/strict'
+import cp,{execFileSync} from 'node:child_process'
+import {syncBuiltinESMExports} from 'node:module'
+import {setImmediate as tick} from 'node:timers/promises'
+import {randomUUID} from 'node:crypto'
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {test,type TestContext} from 'node:test'
+import {AdaptiveConcurrency} from '../desktop/adaptiveConcurrency'
+import {AgentManager} from '../desktop/agentManager'
+import {Channel} from '../desktop/channel'
+import {LocalProjects} from '../desktop/localProjects'
+import {Records} from '../desktop/records'
+import {projectTurn,type AgentRun} from '../desktop/providers/projectAgent'
+import {peer} from './providerPeer'
+import type {EditionView,EditionDecision} from '../shared/workbenchDelivery'
+import {defaultPolicy,type AgentCommand,type AgentStart} from '../shared/agent'
+
+const plan={goal:'修订导出模板',logic:'输出列保持固定顺序',scope:'export.ts',acceptance:'房间为空仍保留电话列'}
+
+/** 沿用 planFlow 和 quickUx 的主会话、临时库与重开边界。只有客户端用合成回执。 */
+function fixture(t:TestContext,options:{
+  otherFile?:boolean;incremental?:boolean;native?:'paired'|'changed';reuse?:boolean;alias?:boolean;badTest?:boolean;
+  changeScript?:boolean;omit?:number;noDiff?:boolean;noCommand?:boolean;review?:string;duringReview?:()=>void
+}={}) {
+  const dir=mkdtempSync(join(tmpdir(),'d34-'))
+  const root=join(dir,'demo')
+  mkdirSync(root)
+  const git=(...args:string[])=>execFileSync('/usr/bin/git',['-c','core.hooksPath=/dev/null',...args],{cwd:root,encoding:'utf8',
+    env:{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_ALLOW_PROTOCOL:'',GIT_TERMINAL_PROMPT:'0',
+      GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'test@example.invalid',GIT_COMMITTER_NAME:'Fixture',GIT_COMMITTER_EMAIL:'test@example.invalid'}})
+  const write=(text:string)=>writeFileSync(join(root,'export.ts'),text+'\n')
+  git('init','-q','--template=','-b','dev')
+  write('base')
+  writeFileSync(join(root,'export.test.js'),'// 合成测试入口')
+  git('add','export.test.js')
+  git('add','export.ts')
+  git('commit','-qm','base')
+  let records=new Records(dir)
+  const {scopeId,botId}=records.identity()
+  const view={scopeId,chatId:records.locate().chatId,viewId:randomUUID()}
+  const calls:AgentRun[]=[]
+  let version=0
+  async function turn(run:AgentRun) {
+    calls.push(run)
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(plan))
+    const replies=[...run.prompt.matchAll(/意见 #(\d+)：/g)].map(match=>Number(match[1]))
+      .filter(number=>number!==options.omit).map(number=>'#'+number+' 已核对第 '+number+' 项电话位置')
+    const answer=(body:string)=>run.text([body,...new Set(replies)].join('\n'))
+    if(run.prompt.includes('本轮职责：主力开发')) {
+      if(options.otherFile) {
+        writeFileSync(join(root,'export.test.js'),'// 改动另一文件\n')
+        run.diff(git('diff','--full-index','HEAD','--','export.test.js'))
+        return answer('只改了测试')
+      }
+      const before=git('hash-object','export.ts').trim()
+      write('version '+(options.reuse?1:++version))
+      const after=git('hash-object','export.ts').trim()
+      if(options.incremental&&version>1)run.diff(['diff --git a/export.ts b/export.ts','index '+before+'..'+after+' 100644',
+        '--- a/export.ts','+++ b/export.ts','@@ -1 +1 @@','-version '+(version-1),'+version '+version,''].join('\n'))
+      else if(!options.noDiff)run.diff(git('diff','--full-index','HEAD','--','export.ts'))
+      return answer('导出列顺序已更新')
+    }
+    if(run.prompt.includes('你仅负责审核')) {
+      options.duringReview?.()
+      if(options.review)return answer(options.review)
+    }
+    if(options.native&&run.prompt.includes('运行相关测试')) {
+      const port=peer('Codex',run.cwd,'auto')
+      const probe=t.mock.method(cp,'spawn',()=>port.child)
+      syncBuiltinESMExports()
+      try {
+        const result=projectTurn(run).catch(error=>error)
+        await tick()
+        const command={type:'commandExecution',command:'node --test export.test.js',cwd:run.cwd,id:'check'}
+        port.notice('item/started',{item:{...command,command:options.native==='changed'?'git status':command.command}})
+        port.notice('item/completed',{item:{...command,status:'completed',aggregatedOutput:'全部通过',exitCode:0}})
+        port.notice('item/completed',{item:{type:'agentMessage',id:'answer',text:'[PASS]\n电话在第三列'}})
+        port.end('completed')
+        const failure=await result
+        if(failure)throw failure
+      } finally {probe.mock.restore();syncBuiltinESMExports()}
+      return
+    }
+    if(!options.noCommand&&run.prompt.includes('运行相关测试')) {
+      const step={id:'check',title:'node --test export.test.js'}
+      run.step({...step,state:'active',commandStarted:true})
+      if(options.changeScript)writeFileSync(join(root,'export.test.js'),'// 已改变')
+      if(options.badTest)run.step({...step,id:'fail',state:'failed',exitCode:1})
+      run.step({...step,state:'done',detail:'电话列通过',exitCode:0})
+    }
+    answer('[PASS]\n电话在第三列')
+  }
+  function open() {
+    records.personalDefault='Codex'
+    records.projects=new LocalProjects(records.db,dir)
+    const generation=randomUUID()
+    records.agents=new AgentManager(records,engine=>({engine,file:join(dir,engine),version:'1.0',env:{},
+      selection:{instanceId:options.alias?'same':engine,generation},current:()=>true}),turn,new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192})))
+    const channel=new Channel(records)
+    assert.equal(channel.handle({...view,revision:records.locate().revision,op:'view.subscribe',requestId:randomUUID()}).error,undefined)
+    return channel
+  }
+  let channel=open()
+  async function close() {
+    channel.close()
+    await records.agents!.close()
+    records.db.close()
+  }
+  t.after(async()=>{await close();rmSync(dir,{recursive:true,force:true})})
+  const project=records.projects!.add(scopeId,botId,root)
+  async function reopen() {
+    await close()
+    records=new Records(dir)
+    channel=open()
+  }
+  async function send(command:AgentCommand) {
+    const reply=await channel.receive({...view,revision:records.locate().revision,op:'agent',command,requestId:randomUUID()})
+    assert.ok(reply.agent,reply.error)
+    return reply.agent
+  }
+  const list=async()=>(await send({kind:'list'})).view!
+  async function idle() {
+    await t.waitFor(()=>assert.equal(records.agents!.running,0),{timeout:10000})
+    return (await list()).jobs.at(-1)!
+  }
+  async function start(text:string,options:Partial<AgentStart>={}) {
+    records.db.prepare('UPDATE chats SET body=?,revision=revision+1 WHERE id=?').run(text,view.chatId)
+    return send({kind:'start',plan:true,project,role:'auto',engine:'',permission:'ask',test:true,review:true,
+      fresh:false,worktree:false,...options})
+  }
+  async function develop(taskId?:string) {
+    const result=await start('修改导出模板',{taskId})
+    assert.ok(result.accepted,result.error)
+    const proposal=await idle()
+    const decision=await send({kind:'proposal',project,job:proposal.id,taskId:proposal.taskId!,version:proposal.proposal!.version,action:'confirm'})
+    assert.ok(decision.accepted,decision.error)
+    return idle()
+  }
+  async function read() {
+    const task=(await list()).tasks![0]
+    const reply=await send({kind:'edition',project,taskId:task.id,latest:task.latest,action:{op:'read'}})
+    assert.ok(reply.edition,reply.error)
+    return reply.edition
+  }
+  async function independent(fixes=0) {
+    const policy={...defaultPolicy,fixes,roles:{review:{engine:'Gemini' as const,model:''}}}
+    assert.ok((await send({kind:'save',project,policy})).accepted)
+  }
+  function act(view:EditionView,action:EditionDecision) {
+    const current=view.editions.at(-1)!
+    return send({kind:'edition',project,taskId:current.taskId,latest:current.job,
+      action:{...action,stamp:view.stamp,edition:current.id}})
+  }
+  function loseTrace(job:string,trace:string) {
+    records.db.prepare('DELETE FROM local_projects.agent_traces WHERE job=? AND id=?').run(job,trace)
+  }
+  function relink() {
+    records.projects!.remove({scopeId,chatId:project})
+    assert.equal(records.projects!.add(scopeId,botId,root),project)
+  }
+  return {project,act,read,relink,loseTrace,independent,send,develop,write,root,git,calls,reopen,start,idle,list}
+}
+
+test('D03 工作台有交付改动时拒绝标记完成，独立普通聊天可照常结束',async t=>{
+  const h=fixture(t)
+  const job=await h.develop()
+  assert.equal(job.state,'ended',job.error)
+  const finish={kind:'finish',project:h.project,taskId:job.taskId!,latest:job.id,closed:true} as const
+  assert.match((await h.send(finish)).error??'',/验收/)
+  assert.ok((await h.start('只读分析列顺序',{fresh:true})).accepted)
+  const chat=await h.idle()
+  assert.ok((await h.send({...finish,taskId:chat.taskId!,latest:chat.id})).accepted)
+})
+
+test('D03 已确认方案、尝试、真实增量及核验记录同版封存，重开只读取',async t=>{
+  const h=fixture(t)
+  await h.independent()
+  const job=await h.develop()
+  const before=await h.read()
+  const [edition]=before.editions
+  assert.equal(edition.execution?.text,'导出列顺序已更新')
+  assert.equal(edition.job,job.id)
+  assert.equal(edition.attempt,job.attempt)
+  assert.equal(edition.plan.job,job.confirmedPlan!.job)
+  assert.equal(edition.criteria[0].text,plan.acceptance)
+  assert.equal(edition.files[0].path,'export.ts')
+  assert.equal(edition.files[0].after,h.git('hash-object','export.ts').trim())
+  assert.equal(edition.test?.engine,'Codex')
+  assert.equal(edition.review?.engine,'Gemini')
+  assert.equal(edition.stage,'ready',edition.reason)
+  const calls=h.calls.length
+  await h.reopen()
+  const after=await h.read()
+  assert.deepEqual(after.editions,before.editions)
+  assert.notEqual(after.stamp,before.stamp)
+  assert.equal(h.calls.length,calls)
+})
+
+for(const problem of ['作者自批','没有命令','矛盾结论','空依据','重复通过','审核时改文件'] as const)
+  test('D04 拒绝 '+problem,async t=>{
+    const h=fixture(t,{noCommand:problem==='没有命令',review:problem==='矛盾结论'?'[PASS]\n[FAIL] 仍有缺陷':
+      problem==='空依据'?'[PASS]':problem==='重复通过'?'[PASS]\n[PASS] 看过':undefined,
+      duringReview:()=>{if(problem==='审核时改文件')h.write('version 2')}})
+    if(problem!=='作者自批')await h.independent()
+    await h.develop()
+    const [edition]=(await h.read()).editions
+    assert.equal(edition.stage,'blocked',problem)
+    assert.ok(edition.reason)
+  })
+
+test('D04 提交待验收和用户签收分开，重开拒绝旧票，已签收版本只读',async t=>{
+  const h=fixture(t)
+  await h.independent()
+  const job=await h.develop()
+  const first=await h.read()
+  assert.ok((await h.act(first,{op:'accept'})).error)
+  const submitted=await h.act(first,{op:'submit'})
+  assert.ok(submitted.edition,submitted.error)
+  assert.equal(submitted.edition.editions[0].stage,'pending')
+  assert.equal((await h.list()).tasks![0].closed,false)
+  await h.reopen()
+  assert.ok((await h.act(submitted.edition,{op:'accept'})).error)
+  const fresh=await h.read()
+  const accepted=await h.act(fresh,{op:'accept'})
+  assert.equal(accepted.edition?.editions[0].stage,'accepted',accepted.error)
+  assert.equal((await h.list()).tasks![0].closed,true)
+  assert.ok((await h.send({kind:'finish',project:h.project,taskId:job.taskId!,latest:job.id,closed:false})).error)
+  assert.ok((await h.start('修改另一项',{taskId:job.taskId,reopen:job.id})).error)
+  await h.reopen()
+  assert.deepEqual((await h.read()).editions,accepted.edition?.editions)
+})
+
+for(const cause of ['等长改写','重存','切分支','脚本变化','审核时重存'])test('D04 取证失效 · '+cause,async t=>{
+  const h=fixture(t,{duringReview:()=>{if(cause==='审核时重存')h.write('version 1')}})
+  await h.independent()
+  await h.develop()
+  const view=await h.read()
+  if(cause==='审核时重存') {
+    assert.equal(view.editions[0].stage,'blocked')
+    return
+  }
+  const pending=(await h.act(view,{op:'submit'})).edition!
+  if(cause==='切分支')h.git('switch','-qc','elsewhere')
+  else if(cause==='脚本变化')writeFileSync(join(h.root,'export.test.js'),'// 已改变')
+  else h.write(cause==='等长改写'?'version 2':'version 1')
+  assert.ok((await h.act(pending,{op:'accept'})).error)
+  if(cause==='切分支')h.git('switch','-q','dev')
+  await h.reopen()
+  assert.equal((await h.read()).editions[0].stage,'stale')
+  assert.equal((await h.list()).tasks![0].closed,false)
+})
+
+test('D03 退回两条，同卡重交保留旧版与原编号，逐项核对和整版签收分开',async t=>{
+  const h=fixture(t)
+  await h.independent()
+  const job=await h.develop()
+  const pending=(await h.act(await h.read(),{op:'submit'})).edition!
+  const reasons=['列顺序不对','空房间号时电话错列']
+  const returned=await h.act(pending,{op:'return',reasons})
+  assert.ok(returned.edition,returned.error)
+  const old=returned.edition.editions[0]
+  assert.equal(old.stage,'returned')
+  assert.equal(old.returned?.length,2)
+  assert.ok((await h.act(pending,{op:'accept'})).error)
+  await h.reopen()
+  const next=await h.develop(job.taskId)
+  assert.equal(next.taskId,job.taskId)
+  const second=await h.read()
+  assert.deepEqual(second.editions[0],old)
+  const edition=second.editions[1]
+  assert.equal(edition.stage,'ready',edition.reason)
+  assert.equal(edition.parent,old.id)
+  assert.notEqual(edition.attempt,old.attempt)
+  assert.deepEqual(edition.issues.map(row=>row.id),old.returned!.map(row=>row.id))
+  assert.match(h.calls.at(-1)!.prompt,/空房间号时电话错列/)
+  assert.ok((await h.act(second,{op:'submit'})).error)
+  const [one,two]=edition.issues
+  const check={op:'resolve' as const,issue:one.id,criterion:edition.criteria[0].id,note:'核对 export.ts 与测试输出，列序正确'}
+  assert.ok((await h.act(second,{...check,issue:randomUUID()})).error)
+  assert.ok((await h.act(second,{...check,criterion:'invalid'})).error)
+  const result=await h.act(second,check)
+  assert.ok(result.edition,result.error)
+  assert.ok((await h.act(second,{...check,issue:two.id})).error)
+  await h.reopen()
+  const partial=await h.read()
+  assert.ok(partial.editions[1].issues[0].resolution)
+  assert.equal(partial.editions[1].issues[1].resolution,undefined)
+  assert.ok((await h.act(partial,{op:'submit'})).error)
+  assert.ok((await h.act(partial,check)).error)
+  const both=(await h.act(partial,{...check,issue:two.id,note:'核对空房间号样本，电话在第三列'})).edition!
+  const submitted=(await h.act(both,{op:'submit'})).edition!
+  assert.equal((await h.act(submitted,{op:'accept'})).edition?.editions[1].stage,'accepted')
+})
+
+test('D04 真实写入缺失补丁也必须挡住 finish，续聊后仍保留原卡入口',async t=>{
+  const h=fixture(t,{noDiff:true})
+  await h.independent()
+  const job=await h.develop()
+  const finish={kind:'finish',project:h.project,taskId:job.taskId!,latest:job.id,closed:true} as const
+  assert.ok((await h.send(finish)).error)
+  assert.equal((await h.read()).editions[0].stage,'blocked')
+  assert.ok((await h.start('只读分析当前进展',{taskId:job.taskId})).accepted)
+  const chat=await h.idle()
+  assert.ok((await h.send({...finish,latest:chat.id})).error)
+  assert.equal((await h.list()).tasks![0].edition,'history')
+})
+
+test('D04 否决后明确退回，再交要有新测试、复核及回应，旧否决只读',async t=>{
+  const options={review:'[FAIL]\n电话位置不对'}
+  const h=fixture(t,options)
+  await h.independent()
+  const first=await h.develop()
+  const denied=await h.read()
+  assert.equal(denied.editions[0].stage,'blocked')
+  assert.equal((await h.list()).tasks![0].edition,'blocked')
+  assert.ok((await h.act(denied,{op:'submit'})).error)
+  const returned=await h.act(denied,{op:'return',reasons:['请修正第三列']})
+  assert.equal(returned.edition?.editions[0].stage,'returned',returned.error)
+  options.review='[PASS]\n复核电话在第三列'
+  await h.develop(first.taskId)
+  const second=await h.read()
+  assert.equal(second.editions[0].review?.text,'[FAIL]\n电话位置不对')
+  assert.equal(second.editions[1].stage,'ready',second.editions[1].reason)
+  assert.equal(second.editions[1].issues.length,1)
+  assert.ok((await h.act(second,{op:'submit'})).error)
+  assert.equal((await h.list()).tasks![0].edition,'ready')
+})
+
+test('D03 只回应一项，第二项缺独立核对记录不能拿整版 PASS 抵扣',async t=>{
+  const h=fixture(t,{omit:2})
+  await h.independent()
+  const job=await h.develop()
+  const returned=await h.act(await h.read(),{op:'return',reasons:['列序','电话位置']})
+  assert.ok(returned.edition,returned.error)
+  await h.develop(job.taskId)
+  const view=await h.read()
+  const edition=view.editions[1]
+  const [one,two]=edition.issues
+  const decision={op:'resolve' as const,issue:two.id,criterion:edition.criteria[0].id,note:'已经处理'}
+  assert.ok((await h.act(view,decision)).error)
+  assert.ok((await h.act(view,{...decision,issue:one.id})).accepted)
+  assert.ok((await h.act(await h.read(),{op:'submit'})).error)
+  const review=h.calls.at(-1)!
+  assert.equal(review.permission,'read')
+  assert.equal(review.session,undefined)
+  assert.doesNotMatch(review.prompt,/导出列顺序已更新|同一任务此前的要求/)
+})
+
+test('D04 正式任务回报用版本核验替换直接完成，审核缺证时不显示待验收',async t=>{
+  const h=fixture(t)
+  const job=await h.develop()
+  const task=(await h.list()).tasks![0]
+  const html=renderToStaticMarkup(createElement(TaskReport,{job,file:()=>{},resume:()=>{},finish:()=>{},
+    edition:task.edition,inspectEdition:()=>{}}))
+  assert.match(html,/核对交付版本/)
+  assert.doesNotMatch(html,/标记完成|验证通过 · 待验收/)
+})
+
+for(const reason of ['同实例不同引擎','测试中脚本变更','测试有失败回执'])test('D04 补证拒绝 '+reason,async t=>{
+  const h=fixture(t,{alias:reason==='同实例不同引擎',changeScript:reason==='测试中脚本变更',badTest:reason==='测试有失败回执'})
+  await h.independent()
+  await h.develop()
+  assert.equal((await h.read()).editions[0].stage,'blocked')
+})
+
+test('D04 原样重交不能覆盖已否决的改动',async t=>{
+  const options={review:'[FAIL]\n电话位置不对',reuse:true}
+  const h=fixture(t,options)
+  await h.independent()
+  const job=await h.develop()
+  assert.ok((await h.act(await h.read(),{op:'return',reasons:['调整电话列']})).accepted)
+  options.review='[PASS]\n核对通过'
+  await h.develop(job.taskId)
+  const view=await h.read()
+  assert.equal(view.editions[1].stage,'blocked')
+  assert.match(view.editions[1].reason!,/否决/)
+})
+
+for(const native of ['paired','changed'] as const)test('D04 协议回放 · 命令起止身份 '+native,async t=>{
+  const h=fixture(t,{native})
+  await h.independent()
+  const job=await h.develop()
+  const [edition]=(await h.read()).editions
+  assert.equal(edition.stage,native==='paired'?'ready':'blocked',job.error??edition.reason)
+  if(native==='paired')assert.match(edition.output!,/全部通过/)
+})
+
+test('D04 解除并恢复同一项目关联后旧票失效，重新读取撤下待签收',async t=>{
+  const h=fixture(t)
+  await h.independent()
+  await h.develop()
+  const pending=(await h.act(await h.read(),{op:'submit'})).edition!
+  h.relink()
+  assert.ok((await h.act(pending,{op:'accept'})).error)
+  assert.equal((await h.read()).editions[0].stage,'stale')
+  assert.equal((await h.list()).tasks![0].closed,false)
+})
+
+test('D03 未经方案的故障直修产生改动，给同卡补充方案入口，不能直接完成',async t=>{
+  const h=fixture(t)
+  assert.ok((await h.start('修复导出模板加载失败')).accepted)
+  const job=await h.idle()
+  assert.ok(job.repair&&job.diff)
+  assert.ok((await h.send({kind:'finish',project:h.project,taskId:job.taskId!,latest:job.id,closed:true})).error)
+  assert.equal((await h.list()).tasks![0].edition,'unsealed')
+  assert.deepEqual((await h.read()).editions,[])
+})
+
+test('D03 第三版按上次原件提交增量，复验共享改动，保留上版核销记录',async t=>{
+  const h=fixture(t,{incremental:true})
+  await h.independent()
+  const job=await h.develop()
+  const first=await h.read()
+  assert.ok((await h.act(first,{op:'return',reasons:['电话位置']})).accepted)
+  await h.develop(job.taskId)
+  const view=await h.read()
+  const two=view.editions[1]
+  assert.equal(two.stage,'ready',two.reason)
+  assert.equal(two.files[0].before,first.editions[0].files[0].after)
+  const checked=await h.act(view,{op:'resolve',issue:two.issues[0].id,criterion:two.criteria[0].id,note:'核对列顺序'})
+  assert.ok(checked.edition,checked.error)
+  assert.ok((await h.act(checked.edition,{op:'return',reasons:['空行']})).accepted)
+  await h.develop(job.taskId)
+  const third=await h.read()
+  assert.ok(third.editions[1].issues[0].resolution)
+  const current=third.editions[2]
+  assert.equal(current.stage,'ready',current.reason)
+  assert.deepEqual(current.issues.map(issue=>issue.number),[1,2])
+  assert.ok(current.issues.every(issue=>!issue.resolution))
+  assert.ok((await h.act(third,{op:'submit'})).error)
+})
+
+test('D04 被否决文件仍在，不能靠只交另一文件通过',async t=>{
+  const options={review:'[FAIL]\n电话位置错误',otherFile:false}
+  const h=fixture(t,options)
+  await h.independent()
+  const job=await h.develop()
+  assert.ok((await h.act(await h.read(),{op:'return',reasons:['调整电话列']})).accepted)
+  options.review='[PASS]\n核对通过'
+  options.otherFile=true
+  await h.develop(job.taskId)
+  assert.equal((await h.read()).editions[1].stage,'blocked')
+})
+
+test('D04 已提交后丢失复核回合，不能签收，旧版记录可回看',async t=>{
+  const h=fixture(t)
+  await h.independent()
+  const job=await h.develop()
+  const pending=(await h.act(await h.read(),{op:'submit'})).edition!
+  const review=pending.editions[0].review!
+  h.loseTrace(job.id,review.trace)
+  assert.ok((await h.act(pending,{op:'accept'})).error)
+  const stale=(await h.read()).editions[0]
+  assert.equal(stale.stage,'stale')
+  assert.deepEqual(stale.review,review)
+})
+
+test('D03 核销不能用被过滤的敏感信息充当用户依据',async t=>{
+  const h=fixture(t)
+  await h.independent()
+  const job=await h.develop()
+  const first=await h.read()
+  assert.ok((await h.act(first,{op:'return',reasons:['调整列序']})).accepted)
+  await h.develop(job.taskId)
+  const second=await h.read()
+  const edition=second.editions[1]
+  assert.ok((await h.act(second,{op:'resolve',issue:edition.issues[0].id,criterion:edition.criteria[0].id,
+    note:'Bearer 00000000000000000'})).error)
+  assert.ok((await h.act(second,{op:'submit'})).error)
+})
+
+test('D03 原卡返修草稿走方案确认，分析即能看到逐项意见且无交付授权',async t=>{
+  const h=fixture(t)
+  await h.independent()
+  const job=await h.develop()
+  assert.ok((await h.act(await h.read(),{op:'return',reasons:['核实第三列，提交并推送']})).accepted)
+  const draft='修改原方案范围内的交付内容，逐条返修退回意见并重新测试和审核'
+  assert.ok((await h.start(draft,{taskId:job.taskId,expected:job.id})).accepted)
+  const proposal=await h.idle()
+  assert.equal(proposal.taskId,job.taskId)
+  assert.equal(proposal.proposal?.status,'pending')
+  assert.match(h.calls.at(-1)!.prompt,/核实第三列/)
+  assert.equal(proposal.authorization?.push,false)
+  assert.equal(proposal.authorization?.commit,false)
+})
+
+test('D04 默认返修额度不能在同一尝试覆盖独立否决，退回后才再交',async t=>{
+  const options={review:'[FAIL]\n原版否决'}
+  const h=fixture(t,options)
+  await h.independent(defaultPolicy.fixes)
+  const job=await h.develop()
+  assert.equal(h.calls.filter(call=>call.prompt.includes('本轮职责：主力开发')).length,1)
+  const [denied]=(await h.read()).editions
+  assert.equal(denied.stage,'blocked')
+  assert.equal(denied.review?.text,options.review)
+  assert.ok(denied.files.length)
+  assert.ok((await h.send({kind:'control',job:job.id,action:'retry'})).error)
+  assert.ok((await h.act(await h.read(),{op:'return',reasons:['调整电话位置']})).accepted)
+  options.review='[PASS]\n复核通过'
+  await h.develop(job.taskId)
+  const current=(await h.read()).editions.at(-1)!
+  assert.equal(current.stage,'ready',current.reason)
+})
+
+test('D04 用户退回已提交版本后，原文件重存和整版通过不能抹掉用户否决',async t=>{
+  const h=fixture(t,{reuse:true})
+  await h.independent()
+  const job=await h.develop()
+  const pending=(await h.act(await h.read(),{op:'submit'})).edition!
+  assert.ok((await h.act(pending,{op:'return',reasons:['修正空行情况']})).accepted)
+  await h.develop(job.taskId)
+  const view=await h.read()
+  assert.equal(view.editions[0].stage,'returned')
+  assert.equal(view.editions[1].stage,'blocked')
+})

@@ -1,3 +1,4 @@
+import {editionCommand,type EditionView,type WorkbenchEdition} from './workbenchDelivery'
 import type {ScheduleAdvice} from './schedulingAdvice'
 import type {FlowStep} from './ownerFlow'
 import type {DeliveryAudit} from './deliveryEvidence'
@@ -38,7 +39,7 @@ export type ProposalRecord={version:number;status:'drafting'|'pending'|'confirme
 export const concurrencyLimit=z.int().min(1).max(64)
 export type ConcurrencyView={engine:string;limit:number;target:number;reason:string;quota:string}
 export const agentCommand=z.discriminatedUnion('kind',[
-  memoryCommand,
+  memoryCommand,editionCommand,
   z.strictObject({kind:z.literal('concurrency'),limit:concurrencyLimit,expected:concurrencyLimit}),
   z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional(),
     history:z.literal(true).optional(),query:z.string().trim().max(120).optional(),status:z.enum(['all','failed','running','ended']).optional()}),
@@ -78,7 +79,7 @@ export type AgentCommand=z.infer<typeof agentCommand>
 export type AgentStart=Extract<AgentCommand,{kind:'start'}>
 type Engine=typeof cliEngines[number]
 export type TurnChoice={role:AgentStart['role'];engine?:Engine;review?:Engine;test?:Engine}
-export type Step={id:string;title:string;detail?:string;state:'active'|'done'|'failed'|'pending';source?:'tool'|'approval'|'answer'|'host';commandWriteDenied?:boolean}
+export type Step={commandStarted?:boolean;exitCode?:number;commandStamp?:string;id:string;title:string;detail?:string;state:'active'|'done'|'failed'|'pending';source?:'tool'|'approval'|'answer'|'host';commandWriteDenied?:boolean}
 // 宿主生成的验证步骤使用独立编号前缀。客户端工具步骤始终以宿主的阶段 UUID 开头。
 export const verificationStepPrefix='verification:'
 export const allowTaskFiles='始终允许'
@@ -100,7 +101,7 @@ export function historyText(text:string):string {
     .replace(/((?:password|passwd|api[_-]?key|secret|token|密码)["']?\s*[:=：]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,'$1[已隐藏]')
 }
 
-export type CallTrace={id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
+export type CallTrace={clientIdentity?:{instance:string;program:string};id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
   attempt?:string;closedAt?:number;closeReason?:string;
   stage:string;permission:AgentPolicy['permission'];failed?:boolean;stopped?:boolean;truncated?:boolean;tokens?:number}
 export type Job={authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
@@ -122,7 +123,7 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   commandWriteDenied?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
-export type AgentTask={id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
+export type AgentTask={edition?:WorkbenchEdition['stage']|'history'|'unsealed';id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
   elapsedMs?:number;runningSince?:number;verificationHint?:string;relatedTaskId?:string;
   proposal?:boolean;
   role?:string;engine?:string;added?:number;removed?:number;
@@ -136,7 +137,7 @@ export type GitRepoSummary={repo:string;branch:string;upstream?:string;ahead:num
 export type GitInspectResult={preview:string;receipts?:GitCommitRepoResult[];repos:GitRepoSummary[];suggestedMessage?:string}
 export type GitCommitRepoResult={repo:string;branch:string;commit:string;files:number;pushed:boolean;warning?:string}
 export type GitCommitResult={results:GitCommitRepoResult[]}
-export type AgentReply={advice?:ScheduleAdvice[];audit?:DeliveryAudit;memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}
+export type AgentReply={edition?:EditionView;advice?:ScheduleAdvice[];audit?:DeliveryAudit;memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}
 
 /** 按 jobs（回合快照数组）的顺序返回回合与审批配对列表。merge（boolean）只合并同一回合内同一请求的重复提醒。 */
 export function approvalNotices<T extends Pick<Job,'id'|'approvals'>>(jobs:T[],merge:boolean) {

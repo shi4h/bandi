@@ -298,6 +298,9 @@ html[data-theme="dark"] .page:has(>.macWindow){
 .taskToast small{display:block;font-size:12px;color:var(--ink-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .taskToast .btn{font-size:12px;padding:5px 10px;flex:none}
 .deliverDialog{width:min(540px,94vw)}
+.editionDialog{overflow-wrap:anywhere}
+.editionDialog .deliverSummary p{white-space:pre-wrap}
+.editionDialog textarea,.editionDialog select{display:block;width:100%;padding:8px;background:var(--bg-canvas);border:1px solid var(--line);border-radius:6px}
 .deliverSummary{padding:11px 13px;border-radius:10px;background:var(--bg-card-subtle);border:1px solid var(--line);margin:10px 0;display:grid;gap:4px}
 .deliverSummary p{margin:0;font-size:13.5px;color:var(--ink);font-weight:500}
 .deliverSummary small{color:var(--ink-secondary);font-size:12px}
