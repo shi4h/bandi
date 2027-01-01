@@ -104,6 +104,7 @@ export function historyText(text:string):string {
 }
 
 export type CallTrace={clientIdentity?:{instance:string;program:string};id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
+  reviewSnapshot?:string;reviewReads?:{file:string;blob:string}[];
   finalReply?:string;attempt?:string;closedAt?:number;closeReason?:string;
   stage:string;permission:AgentPolicy['permission'];failed?:boolean;stopped?:boolean;truncated?:boolean;tokens?:number}
 export type Job={authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
