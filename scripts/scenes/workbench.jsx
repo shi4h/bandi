@@ -274,12 +274,13 @@ window.bandi={tools:true,onMenuCommand:listener=>{
   return ()=>delete window.menu
 }}
 window.commands=[]
-if(scene==='reviewOnly') {
+if(scene==='reviewOnly'||scene==='contextBoard') {
   const listeners=new Set()
   window.bandi.onAgentChange=listener=>{listeners.add(listener);return ()=>listeners.delete(listener)}
+  window.notifyChange=()=>{for(const listener of listeners)listener()}
   window.withdrawPeer=()=>{
     window.revoked=true
-    for(const listener of listeners)listener()
+    window.notifyChange()
   }
 }
 if(scene==='personal'){
@@ -409,6 +410,10 @@ function Workbench() {
       if(action.op==='grant')grants[taskId]=action.mode
       const mode=grants[taskId]??'none'
       const boardAccess={mode,stamp:taskId+mode,source,canWrite:true}
+      if(action.op==='inspect'&&window.holdInspect) {
+        window.holdInspect=false
+        await new Promise(resolve=>{window.releaseInspect=resolve})
+      }
       if(action.op==='grant'||action.op==='inspect')return {boardAccess}
       const versions=window.versions??=[]
       if(action.op==='history')return {boardAccess,boardHistory:versions}

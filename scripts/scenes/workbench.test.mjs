@@ -1900,3 +1900,39 @@ test('E03 读取途中撤销，迟到正文不能重新打开看板',async()=>{
   assert.doesNotMatch(await dialog.innerText(),/受限来源/)
   assert.equal(await dialog.getByLabel('记录内容').count(),0)
 })
+
+test('E03 重载末次核权期间收到撤权通知，迟到的读写许可不能恢复原文和编辑入口',async()=>{
+  await open('contextBoard')
+  await button('项目看板').click()
+  await page.getByLabel('筛选项目').selectOption('proj')
+  await button('共享上下文').click()
+  const dialog=page.getByRole('dialog',{name:'共享上下文'})
+  await dialog.getByLabel('授权任务').selectOption('task0')
+  await button('允许读写').click()
+  await dialog.getByLabel('记录内容').fill('旧版受限发现')
+  await button('发布记录').click()
+  await button('修订').waitFor()
+  await page.evaluate(()=>{window.holdRead=true})
+  await button('重新加载').click()
+  await page.waitForFunction(()=>!!window.releaseRead)
+  await page.evaluate(()=>{
+    window.holdRead=false
+    window.holdInspect=true
+    window.releaseRead()
+  })
+  await page.waitForFunction(()=>!!window.releaseInspect)
+  await page.evaluate(()=>{
+    window.grants.task0='none'
+    window.notifyChange()
+    window.releaseInspect()
+  })
+  await dialog.locator('button:enabled',{hasText:'重新加载'}).waitFor()
+  assert.doesNotMatch(await dialog.innerText(),/旧版受限发现/)
+  assert.equal(await dialog.getByLabel('记录内容').count(),0)
+  await button('允许只读').click()
+  await dialog.getByText('旧版受限发现',{exact:true}).waitFor()
+  assert.equal(await dialog.getByLabel('记录内容').count(),0)
+  await page.evaluate(()=>{window.grants.task0='none';window.notifyChange()})
+  await button('允许只读').waitFor()
+  assert.doesNotMatch(await dialog.innerText(),/旧版受限发现/)
+})

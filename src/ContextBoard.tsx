@@ -62,7 +62,8 @@ function Entry({item,tasks}:{item:BoardEntry;tasks:AgentTask[]}) {
 }
 
 function BoardPanel({workspace,tasks,target}:{workspace:Workspace;tasks:AgentTask[];target:BoardScope}) {
-  const [grant,setGrant]=useState<BoardGrant>()
+  const [grant,showGrant]=useState<BoardGrant>()
+  const stamp=useRef<string|undefined>(undefined)
   const [board,setBoard]=useState<ContextBoardView>()
   const [history,setHistory]=useState<BoardEntry[]>()
   const [editing,edit]=useState<BoardEntry>()
@@ -71,10 +72,16 @@ function BoardPanel({workspace,tasks,target}:{workspace:Workspace;tasks:AgentTas
   const [busy,wait]=useState(false)
   const [error,fail]=useState('')
   const sequence=useRef(0)
+  const change=useRef(0)
   const latest=useRef(workspace)
   latest.current=workspace
   useExitDrafts('decision',()=>Number(!!body.trim()))
 
+  function setGrant(access?:BoardGrant) {
+    // 通知可能先于下一次渲染到达，监听器需立即看到本次核权结果。
+    stamp.current=access?.stamp
+    showGrant(access)
+  }
   function reset(item?:BoardEntry) {
     edit(item)
     setBody(item?.body??'')
@@ -83,6 +90,7 @@ function BoardPanel({workspace,tasks,target}:{workspace:Workspace;tasks:AgentTas
   }
   async function request(action:BoardAction) {
     const ticket=++sequence.current
+    let observed=change.current
     const send=(action:BoardAction)=>latest.current.agent({kind:'contextBoard',...target,action})
     wait(true)
     fail('')
@@ -98,11 +106,16 @@ function BoardPanel({workspace,tasks,target}:{workspace:Workspace;tasks:AgentTas
       result=await send({op:'read',stamp:access.stamp})
       if(sequence.current!==ticket)return
     }
-    // 正文在途时其他窗口可能已经撤权。展示前按原任务回查授权代次。
-    if(result.contextBoard||result.boardHistory) {
-      const current=await send({op:'inspect'})
-      if(sequence.current!==ticket)return
-      if(!current.boardAccess||current.boardAccess.mode==='none'||current.boardAccess.stamp!==result.boardAccess?.stamp) {
+    // 复核答复也可能晚于撤权通知。只重查许可，不重放写入或授权。
+    const hasContent=result.contextBoard||result.boardHistory
+    if(hasContent||observed!==change.current) {
+      let current
+      do {
+        observed=change.current
+        current=await send({op:'inspect'})
+        if(sequence.current!==ticket)return
+      } while(observed!==change.current)
+      if(!current.boardAccess||(hasContent&&current.boardAccess.mode==='none')||current.boardAccess.stamp!==result.boardAccess?.stamp) {
         result={boardAccess:current.boardAccess,error:current.error||'授权已变化，请重新核对。'}
       }
     }
@@ -121,17 +134,14 @@ function BoardPanel({workspace,tasks,target}:{workspace:Workspace;tasks:AgentTas
       setBoard(result.contextBoard)
     }
   }
+  // 重载清空许可时仍接收通知。外部更新不能替正在编辑的草稿换成新版本号。
   useLayoutEffect(()=>{
-    void request({op:'inspect'})
-    return ()=>{sequence.current++}
-  },[])
-  // 只核对许可。外部更新不能替正在编辑的草稿换成新版本号。
-  useLayoutEffect(()=>{
-    if(!grant)return
-    let active=true
     async function verify() {
+      const revision=++change.current
+      if(!stamp.current)return
+      const ticket=sequence.current
       const result=await latest.current.agent({kind:'contextBoard',...target,action:{op:'inspect'}})
-      if(!active||result.boardAccess?.stamp===grant?.stamp)return
+      if(ticket!==sequence.current||revision!==change.current||result.boardAccess?.stamp===stamp.current)return
       sequence.current++
       reset()
       setBoard(undefined)
@@ -141,8 +151,9 @@ function BoardPanel({workspace,tasks,target}:{workspace:Workspace;tasks:AgentTas
     }
     const off=window.bandi.onAgentChange?.(verify)
     window.addEventListener('focus',verify)
-    return ()=>{active=false;off?.();window.removeEventListener('focus',verify)}
-  },[grant])
+    void request({op:'inspect'})
+    return ()=>{sequence.current++;off?.();window.removeEventListener('focus',verify)}
+  },[])
   return <>
     {error&&<p role="alert">{error}</p>}
     <div className="row">
