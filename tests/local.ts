@@ -162,6 +162,9 @@ test('OnCue 持久队列重启保留未领取工作，加急不得越过同任�
     const row=records.db.prepare('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,?)')
       .run(job.id,scopeId,project,JSON.stringify(job),Number(state==='running'))
     queue.add(row.lastInsertRowid,job,{cmd,task:job.question,role:'lead',settings:'fixture',identity:'demo'})
+    records.db.prepare(`INSERT INTO local_projects.agent_tasks(id,scope,project,tree,title,latest,state) VALUES(?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET latest=excluded.latest,state=excluded.state,rounds=rounds+1`)
+      .run(taskId,scopeId,project,'',job.question,row.lastInsertRowid,state)
     return job
   }
   const task=randomUUID(),paused=enqueue(task,'paused'),later=enqueue(task,'queued')

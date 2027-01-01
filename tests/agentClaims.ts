@@ -375,6 +375,28 @@ test('E02 总管已派只读工作重开后若项目解绑再关联，旧分工�
   assert.equal(calls.length,2)
 })
 
+test('E02 任务主记录丢失后撤下领取票，旧票和自动调度都不能启动孤立回合',async t=>{
+  const {start,send,row,project,records,calls}=desk(t,async run=>{
+    await run.ask({title:'等待',detail:'核对',options:['拒绝']})
+    run.text('已核对')
+  })
+  const first=start('@Codex 分析入口')
+  await t.waitFor(()=>assert.equal(row(first).approvals.length,1))
+  const next=start('继续分析',{taskId:first})
+  assert.ok(send({kind:'answer',job:first,approval:row(first).approvals[0].id,value:'拒绝'}).accepted)
+  await t.waitFor(()=>assert.equal(row(first).state,'ended'))
+  const query={kind:'offers',project,role:'analysis'} as const
+  const [offer]=send(query).offers!
+  assert.equal(offer.job,next)
+  records.db.prepare('DELETE FROM local_projects.agent_tasks WHERE id=?').run(first)
+  assert.deepEqual(send(query).offers,[])
+  assert.ok(send({kind:'claim',offer}).error)
+  t.mock.timers.tick(3000)
+  assert.equal(row(next).state,'queued')
+  assert.equal(row(next).attempt,undefined)
+  assert.equal(calls.length,1)
+})
+
 test('E02 前序的队列索引缺失时不能把后继当作首轮领取',async t=>{
   const {start,send,row,project,records,calls}=desk(t,async run=>{
     await run.ask({title:'等待',detail:'核对',options:['拒绝']})
