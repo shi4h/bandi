@@ -316,9 +316,17 @@ export class AgentManager {
   /** 立即换席、等位唤醒和客户端握手后均按受理时的分工和执行授权复验。 */
   private handoffCurrent(job:Pick<Job,'project'|'policySnapshot'>,target:Target) {
     try {
-      if(!target.client.current()||target.routeGeneration!==this.routeGenerations.get(job.project))return false
+      if(!target.client.current()||target.routeGeneration!==this.routeGeneration(job.project,target.role))return false
       const policy=this.options(job.project).policy
-      return !policyDifferences(job.policySnapshot,executionPolicySnapshot(policy,this.records)).length
+      const before=job.policySnapshot
+      if(!before)return true
+      const now=executionPolicySnapshot(policy,this.records)
+      // 只核对本阶段的分工。显式选择默认客户端与沿用默认等价。
+      const route=before.personalRoles[target.role]
+      const next=now.personalRoles[target.role]
+      if((route?.engine||before.personalDefault)!==(next?.engine||now.personalDefault)||
+        (route?.model??'')!==(next?.model??''))return false
+      return !policyDifferences({...before,personalRoles:now.personalRoles,personalDefault:now.personalDefault},now).length
     } catch {return false}
   }
 
@@ -941,11 +949,16 @@ export class AgentManager {
     return {selected,model:route&&route.engine===selected?route.model:''}
   }
 
+  /** 总管和负责人按项目分派；专员只因自己的路由轮换而失效，切回也不复用旧调用。 */
+  private routeGeneration(project:string,role:Role) {
+    return this.routeGenerations.get(role==='lead'||role==='owner'?project:project+':'+role)
+  }
+
   private target(role:Role,engine?:CliEngine|'',project?:string):Target {
     const {selected,model}=this.selection(role,engine,project)
     const client=selected&&this.client(selected)
     if(!client||!client.current())throw Error('请在设置中检查'+agentRoles[role]+'使用的 '+selected+' 客户端。')
-    return {role,client,model,routeGeneration:project?this.routeGenerations.get(project):undefined}
+    return {role,client,model,routeGeneration:project?this.routeGeneration(project,role):undefined}
   }
 
   /** 根据 cmd（AgentStart，项目设置）、role（Role，执行角色）及 choice（可选 TurnChoice，用户点名）预检并返回验证客户端。 */
@@ -1296,7 +1309,14 @@ export class AgentManager {
         this.db.prepare('INSERT OR REPLACE INTO local_projects.options(project,settings,due) VALUES(?,?,?)')
           .run(cmd.project,JSON.stringify(cmd.policy),period?Date.now()+period:0)
         const routeChanged=JSON.stringify(before.roles)!==JSON.stringify(cmd.policy.roles)
-        if(routeChanged)this.routeGenerations.set(cmd.project,randomUUID())
+        if(routeChanged) {
+          this.routeGenerations.set(cmd.project,randomUUID())
+          for(const role of dispatchRoles) {
+            const previous=before.roles?.[role],next=cmd.policy.roles?.[role]
+            if(previous?.engine!==next?.engine||previous?.model!==next?.model)
+              this.routeGenerations.set(cmd.project+':'+role,randomUUID())
+          }
+        }
         if(routeChanged||previous!==cmd.policy.permission||before.test!==cmd.policy.test||before.mcp!==cmd.policy.mcp)this.emitChange()
         if(previous!==cmd.policy.permission)this.clearFileGrants(cmd.project)
         const tightened=previous==='edit'&&cmd.policy.permission!=='edit'||previous==='ask'&&cmd.policy.permission==='read'||
@@ -2453,7 +2473,7 @@ export class AgentManager {
     const sent=input+peer
     const receiving=!!recipient?.after.length||!!peer
     const handoff=!!owner.lane||receiving
-    const routeCurrent=()=>target.routeGeneration===this.routeGenerations.get(job.project)
+    const routeCurrent=()=>target.routeGeneration===this.routeGeneration(job.project,role)
     let refused=false
     const stillAssigned=(sending=false)=>{
       const current=owner.job

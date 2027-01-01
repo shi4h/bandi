@@ -2036,6 +2036,54 @@ test('E05 同一模型换角色，CPU 高负载使目标降到零时等待两帧
   assert.equal(row(id).state,'ended')
 })
 
+test('E05 总管已交给开发后改派无关项目成员，原开发与验证仍可完成',async t=>{
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
+    if(run.prompt.includes('本轮职责：主力开发')) {
+      const roles={lead:{engine:'Gemini' as const,model:'other'}}
+      assert.ok(h.send({kind:'save',project:h.project,policy:{...defaultPolicy,roles}}).accepted)
+    }
+    run.text('[PASS] 已处理')
+  })
+  const job=(await h.submit('修复登录验证码加载失败',{plan:undefined,infer:false})).target!
+  await h.idle()
+  assert.equal(h.row(job).state,'ended')
+  assert.deepEqual(h.send({kind:'trace',job}).traces!.map(trace=>trace.role),['总管','主力开发','测试验证','代码审核'])
+})
+
+for(const change of ['改派总管','改派开发','撤销写权限'])test('E05 开发中撤销推送 · '+change,async t=>{
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
+    if(run.prompt.includes('本轮职责：主力开发')&&!run.prompt.includes('用户本轮明确授权的操作'))
+      await run.ask({title:'核对',detail:'等待',options:['拒绝']})
+    run.text('[PASS] 已处理')
+  })
+  const job=(await h.submit('修复入口并提交并推送',{plan:undefined,infer:false})).target!
+  await t.waitFor(()=>assert.equal(h.row(job).approvals.length,1))
+  const {taskId,approvals,authorization}=h.row(job)
+  assert.equal(authorization?.push,true)
+  const member={engine:'Codex' as const,model:'other'}
+  const policy={...defaultPolicy}
+  if(change==='撤销写权限')policy.permission='read'
+  else policy.roles=change==='改派总管'?{lead:member}:{development:member}
+  assert.ok(h.send({kind:'save',project:h.project,policy}).accepted)
+  assert.ok((await h.submit('别推了',{taskId,infer:false,plan:undefined})).accepted)
+  assert.ok(h.send({kind:'answer',job,approval:approvals[0].id,value:'拒绝'}).accepted)
+  await h.idle()
+  const result=h.row(job)
+  assert.equal(result.authorization?.push,false)
+  assert.equal(result.authorization?.commit,true)
+  if(change==='改派总管') {
+    assert.equal(result.state,'ended')
+    assert.equal(result.deliveryRequest?.actions,'提交(commit)')
+    assert.ok(h.calls.at(-1)!.prompt.includes('用户本轮明确授权的操作：提交(commit)。'))
+  } else {
+    assert.equal(result.state,'failed')
+    assert.equal(result.deliveryRequest,undefined)
+    assert.equal(h.calls.length,2)
+  }
+})
+
 test('E05 开发期间改派测试成员，立即有席也不能启动原测试或改投新成员',async t=>{
   const h=fixture(t,async run=>{
     if(run.prompt.includes('本轮职责：主力开发')) {
