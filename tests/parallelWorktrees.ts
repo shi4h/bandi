@@ -23,7 +23,8 @@ function git(cwd:string,...args:string[]) {
 }
 
 /** 沿用 planFlow 的主会话和资源夹具。Git 仅操作本例新仓，客户端接收宿主签发的实际目录。 */
-async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:AgentPolicy['roles'],acceptance='联测登录') {
+async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:AgentPolicy['roles'],acceptance='联测登录',
+    {task='前端和后端并行开发新增登录功能',scope='前端和后端'}={}) {
   const parent=realpathSync.native(tmpdir())
   const dir=mkdtempSync(join(process.platform==='darwin'&&parent.startsWith('/private/')?process.cwd():parent,'d02-'))
   const root=join(dir,'sample')
@@ -56,14 +57,19 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:
   const calls:AgentRun[]=[]
   const sample={cores:16,load:0,availableMiB:16384}
   const generation=randomUUID()
-  const manager=records.agents=new AgentManager(records,engine=>roles&&engine!=='Codex'&&engine!=='Antigravity'?undefined:({engine,file:join(dir,engine),version:'1',env:{},
+  const open=()=>records.agents=new AgentManager(records,engine=>roles&&engine!=='Codex'&&engine!=='Antigravity'?undefined:({engine,file:join(dir,engine),version:'1',env:{},
     selection:{instanceId:'cli-'+engine,generation},current:()=>true}),async run=>{
     calls.push(run)
-    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({goal:'新增登录',logic:'前端输入后端核实',scope:'前端和后端',
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({goal:'新增登录',logic:'前端输入后端核实',scope,
       acceptance}))
     if(turn)return turn(run)
     run.text('[PASS] 已核对')
   },new AdaptiveConcurrency(()=>sample))
+  let manager=open()
+  async function restart() {
+    await manager.close()
+    manager=open()
+  }
   const channel=new Channel(records)
   const view={scopeId,chatId:records.locate().chatId,viewId:randomUUID()}
   const request=()=>({...view,revision:records.locate().revision,requestId:randomUUID()})
@@ -82,7 +88,7 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:
   const row=()=>send({kind:'list'}).view!.jobs.at(-1)!
   const idle=()=>t.waitFor(()=>assert.equal(manager.running,0),{timeout:10000})
   if(roles)assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
-  records.db.prepare('UPDATE chats SET body=?,revision=revision+1 WHERE id=?').run('前端和后端并行开发新增登录功能',view.chatId)
+  records.db.prepare('UPDATE chats SET body=?,revision=revision+1 WHERE id=?').run(task,view.chatId)
   const response=await channel.receive({...request(),op:'agent',command:{kind:'start',plan:true,project,role:'auto',engine:'',
     permission:'ask',test:true,review:true,fresh:false,worktree:true}})
   assert.ok(response.agent?.accepted,response.agent?.error??response.error)
@@ -119,8 +125,30 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:
     const result=send({kind:'proposal',project,job:draft.id,taskId:taskId!,version:draft.proposal.version,action:'confirm'})
     assert.ok(result.accepted,result.error)
   }
-  return {plan,root,head,calls,send,row,idle,confirm,enter,deliver,repair,sample,db:records.db}
+  return {plan,root,head,calls,send,row,idle,confirm,enter,deliver,repair,sample,restart,db:records.db}
 }
+
+for(const input of [
+  {task:'前端新增登录页面，调用既有后端接口'},
+  {scope:'前端新增登录页面，调用既有后端接口'},
+  {scope:'仅修改前端登录页'}
+])test('D02 调用既有服务不派发后端开发 · '+JSON.stringify(input),async t=>{
+  const host=await project(t,async run=>{
+    if(run.permission==='ask'&&!run.prompt.includes('运行相关测试'))writeFileSync(join(run.cwd,'web/login.ts'),'login\n')
+    run.text('[PASS] 登录页面已核对')
+  },undefined,undefined,input)
+  assert.equal(host.plan.flow,undefined)
+  host.confirm()
+  await host.idle()
+  assert.equal(host.row().state,'ended',host.row().error)
+  assert.equal(git(host.root,'worktree','list','--porcelain').match(/^worktree /gm)?.length,2)
+  assert.equal(readFileSync(join(host.row().cwd,'api/login.ts'),'utf8'),'base\n')
+})
+
+test('D02 显式并行开发允许方案按页面和接口逐项列出范围',async t=>{
+  const {plan}=await project(t,undefined,undefined,undefined,{scope:'前端登录页面、后端登录接口'})
+  assert.deepEqual(plan.flow?.map(step=>step.folder),['web','api',undefined])
+})
 
 test('D02 只读方案绑定同仓模块与原提交，确认前没有新工作树',async t=>{
   const {plan,root,head,calls}=await project(t)
@@ -519,7 +547,11 @@ for(const kind of ['越界','伪完成','分支替换','拒写'])test('D02 阻�
   const host=await project(t,async run=>{
     if(basename(run.cwd)!=='web')return develop(run)
     if(kind==='越界')writeFileSync(join(dirname(run.cwd),'api/login.ts'),'out\n')
-    if(kind==='分支替换')git(run.cwd,'switch','-qc','other')
+    if(kind==='分支替换') {
+      // 本例验证两路已经并行后的换件，避免与另一模块的启动前复验竞速。
+      await t.waitFor(()=>assert.ok(host.calls.some(call=>basename(call.cwd)==='api')))
+      git(run.cwd,'switch','-qc','other')
+    }
     if(kind==='拒写') {
       writeFileSync(join(run.cwd,'login.ts'),'partial\n')
       await run.ask({title:'允许修改文件？',detail:'修改 ../api/login.ts',options:['拒绝','允许一次']},()=>false)
@@ -582,6 +614,8 @@ test('D02 联测未知后重试只复核同版整合结果，禁止重复写入'
   assert.ok(answer().accepted)
   await host.idle()
   assert.equal(host.row().state,'attention')
+  const first=host.row()
+  await host.restart()
   const retry=host.send({kind:'control',action:'retry',job:job.id})
   assert.ok(retry.accepted,retry.error)
   await t.waitFor(()=>assert.ok(host.row().finished||host.row().approvals.length),{timeout:10000})
@@ -590,6 +624,61 @@ test('D02 联测未知后重试只复核同版整合结果，禁止重复写入'
   assert.equal(tests,2)
   assert.equal(result.cwd,job.cwd)
   assert.equal(host.calls.filter(run=>run.prompt.includes('当前子步骤')).length,2)
+  const traces=host.send({kind:'trace',job:first.id}).traces!
+  assert.notEqual(result.attempt,first.attempt)
+  for(const step of result.flow!.slice(0,-1)) {
+    const original=first.flow!.find(row=>row.id===step.id)!
+    const receipt=step.receipt
+    assert.ok(receipt,step.label+'缺少开发回执')
+    assert.deepEqual(receipt,original.receipt)
+    assert.equal(receipt.job,first.id)
+    assert.equal(receipt.attempt,first.attempt)
+    assert.equal(receipt.version,step.version)
+    const trace=traces.find(row=>row.id===receipt.trace)!
+    assert.equal(trace.attempt,receipt.attempt)
+    assert.equal(trace.reply,step.output)
+    assert.ok(trace.finished)
+    assert.ok(trace.stage.endsWith(step.folder!))
+  }
+  assert.ok(host.send({kind:'trace',job:result.id}).traces!.every(trace=>trace.role!==result.role))
+})
+
+test('D02 整合拒绝后重开重试复用已登记模块，重新申请整合',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const host=await project(t,develop)
+  await createTrees(t,host)
+  const prior=await permission(t,host,/整合/)
+  assert.ok(prior.answer('拒绝').accepted)
+  await host.idle()
+  await host.restart()
+  assert.ok(host.send({kind:'control',action:'retry',job:prior.job.id}).accepted)
+  t.mock.timers.tick(1000)
+  const next=await permission(t,host,/整合/)
+  assert.notEqual(prior.request.id,next.request.id)
+  assert.equal(next.job.cwd,prior.job.cwd)
+  assert.equal(host.calls.length,3)
+  assert.ok(next.answer('拒绝').accepted)
+  await host.idle()
+})
+
+test('D02 模块复用必须回查原尝试，原回执改写后禁止沿用完成标记',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const host=await project(t,develop)
+  await createTrees(t,host)
+  const {answer,job}=await permission(t,host,/整合/)
+  assert.ok(answer('拒绝').accepted)
+  await host.idle()
+  const receipt=job.flow![0].receipt!
+  // 只在本例隔离库模拟原始调用档案损坏。通过重试入口观察能否进入整合。
+  host.db.prepare("UPDATE local_projects.agent_traces SET body=json_set(body,'$.reply','别的回执') WHERE job=? AND id=?")
+    .run(receipt.job,receipt.trace)
+  assert.ok(host.send({kind:'control',action:'retry',job:job.id}).accepted)
+  t.mock.timers.tick(1000)
+  await t.waitFor(()=>assert.ok(host.row().finished||host.row().approvals.length),{timeout:8000})
+  assert.equal(host.row().state,'failed')
+  assert.match(host.row().error!,/前端.*回执/)
+  assert.equal(host.row().approvals.length,0)
+  assert.equal(host.calls.length,3)
 })
 
 test('D02 建树等待期间原模块被替换，禁止提前派发',async t=>{
@@ -620,6 +709,151 @@ test('D02 联测树处于未结束合并时停止整合，不覆盖冲突现场'
   assert.equal(host.row().state,'failed')
   assert.equal(git(job.cwd,'status','--porcelain'),'')
   assert.equal(readFileSync(marker,'utf8'),host.head+'\n')
+})
+
+test('D02 单席切换到下一模块前复验上一棵树，分支变化时停止派发',async t=>{
+  const host=await project(t,async run=>{
+    if(basename(run.cwd)==='web') {
+      git(run.cwd,'switch','-qc','other')
+      return run.text('已完成')
+    }
+    return develop(run)
+  })
+  assert.ok(host.send({kind:'concurrency',limit:1,expected:8}).accepted)
+  await createTrees(t,host)
+  await host.idle()
+  assert.equal(host.row().state,'failed')
+  assert.equal(host.row().flow![1].status,'blocked')
+  assert.equal(host.calls.length,2)
+})
+
+test('D02 同一回合暂停重开，已完成模块保留旧尝试，新模块使用新尝试',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  let paused=false
+  const host=await project(t,async run=>{
+    if(!paused&&basename(run.cwd)==='api') {
+      paused=true
+      await new Promise<void>(resolve=>run.signal.addEventListener('abort',()=>resolve(),{once:true}))
+      throw Object.assign(Error('已核停'),{code:'TURN_STOPPED'})
+    }
+    return develop(run)
+  })
+  await createTrees(t,host)
+  await t.waitFor(()=>assert.ok(paused&&host.row().flow![0].status==='done'),{timeout:6000})
+  const first=host.row()
+  assert.ok(host.send({kind:'control',job:first.id,action:'pause'}).accepted)
+  await host.idle()
+  await host.restart()
+  assert.ok(host.send({kind:'control',job:first.id,action:'resume'}).accepted)
+  t.mock.timers.tick(1000)
+  const {job,answer}=await permission(t,host,/整合/)
+  assert.equal(job.id,first.id)
+  assert.notEqual(job.attempt,first.attempt)
+  const [web,api]=job.flow!
+  assert.equal(web.receipt!.attempt,first.attempt)
+  assert.equal(api.receipt!.attempt,job.attempt)
+  assert.equal(host.calls.filter(run=>basename(run.cwd)==='web').length,1)
+  assert.ok(answer().accepted)
+  await host.idle()
+  assert.equal(host.row().state,'ended',host.row().error)
+})
+
+for(const target of ['api',''])test('D02 并行中另一项目进入子树只能等待，释放后才调度 · '+(target||'树根'),async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const host=await project(t,develop)
+  await createTrees(t,host)
+  const {job,answer}=await permission(t,host,/整合/)
+  const path=join(job.flow![1].checkout!.path,target)
+  const other=host.enter(path)
+  assert.ok(other.accepted,other.error)
+  const pending=()=>host.send({kind:'list'}).view!.jobs.find(row=>row.id===other.target)!
+  t.mock.timers.tick(1000)
+  assert.equal(pending().phase,'等待目录空闲')
+  assert.equal(host.calls.length,3)
+  assert.ok(answer('拒绝').accepted)
+  await host.idle()
+  t.mock.timers.tick(1000)
+  await host.idle()
+  assert.equal(pending().state,'ended')
+  assert.equal(host.calls.at(-1)!.cwd,path)
+  assert.equal(git(host.root,'worktree','list','--porcelain').match(/^worktree /gm)?.length,4)
+})
+
+test('D02 建树时父目录已有执行占用，不能借新工作树豁免并行写入',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const host=await project(t,async run=>{
+    await new Promise<void>(resolve=>run.signal.addEventListener('abort',()=>resolve(),{once:true}))
+    throw Object.assign(Error('核停'),{code:'TURN_STOPPED'})
+  })
+  const other=host.enter(dirname(host.root))
+  assert.ok(other.accepted,other.error)
+  const id=host.confirm()!
+  const current=()=>host.send({kind:'list',taskId:host.plan.taskId}).view!.jobs.find(job=>job.id===id)!
+  if(current().approvals.length)assert.ok(host.send({kind:'answer',job:id,approval:current().approvals[0].id,value:'允许一次'}).accepted)
+  await t.waitFor(()=>assert.ok(current().finished||current().approvals.length||current().state==='queued'))
+  assert.equal(git(host.root,'worktree','list','--porcelain').match(/^worktree /gm)?.length,1)
+  assert.match(current().error??current().phase,/占用|目录空闲/)
+})
+
+test('D02 重开领取前核验每棵子树，分支切换不能消耗新尝试',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const host=await project(t,develop)
+  const id=host.confirm()!
+  for(const title of [/创建联测/,/创建前端/])assert.ok((await permission(t,host,title)).answer().accepted)
+  const {job}=await permission(t,host,/创建后端/)
+  assert.ok(host.send({kind:'control',job:id,action:'pause'}).accepted)
+  await host.idle()
+  await host.restart()
+  assert.ok(host.send({kind:'control',job:id,action:'resume'}).accepted)
+  git(job.flow![0].checkout!.path,'switch','-qc','another')
+  t.mock.timers.tick(1000)
+  assert.equal(host.row().state,'paused')
+  assert.equal(host.row().attempt,job.attempt)
+  assert.match(host.row().error!,/前端.*变化/)
+  assert.equal(host.calls.length,1)
+})
+
+for(const held of [false,true])test('D02 重开后恢复先等子树解除'+(held?'失联保占':'在途占用'),async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  let release=()=>{}
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  const host=await project(t,async run=>{
+    if(held)throw Error('OUTCOME_UNKNOWN')
+    run.signal.addEventListener('abort',release,{once:true})
+    await gate
+    run.text('查看完成')
+  })
+  const id=host.confirm()!
+  for(const title of [/创建联测/,/创建前端/])assert.ok((await permission(t,host,title)).answer().accepted)
+  const {job}=await permission(t,host,/创建后端/)
+  const path=join(job.flow![0].checkout!.path,'web')
+  assert.ok(host.send({kind:'control',job:id,action:'pause'}).accepted)
+  await host.idle()
+  assert.equal(host.row().state,'paused')
+  await host.restart()
+  const external=host.enter(path)
+  assert.ok(external.accepted,external.error)
+  if(held) {
+    await t.waitFor(()=>assert.equal(host.row().state,'interrupted'))
+    await host.restart()
+  }
+  const current=()=>host.send({kind:'list',taskId:job.taskId}).view!.jobs.find(row=>row.id===id)!
+  const resume=host.send({kind:'control',job:id,action:'resume'})
+  assert.ok(resume.accepted,resume.error)
+  host.sample.load=1
+  t.mock.timers.tick(1000)
+  host.sample.load=0
+  for(let i=0;i<4;i++)t.mock.timers.tick(1000)
+  release()
+  assert.equal(current().state,'queued')
+  assert.equal(current().phase,'等待目录空闲')
+  assert.equal(current().approvals.length,0)
+  if(held)return
+  await host.idle()
+  t.mock.timers.tick(1000)
+  await t.waitFor(()=>assert.match(current().approvals[0]?.title??'',/创建后端/))
+  assert.ok(host.send({kind:'answer',job:id,approval:current().approvals[0].id,value:'拒绝'}).accepted)
+  await host.idle()
 })
 
 test('D02 失联子工作树单独登记为项目仍受目录互斥保护',async t=>{

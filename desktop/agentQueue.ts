@@ -19,6 +19,11 @@ const runBinding=`r.seq=j.seq AND r.scope=j.scope AND r.project=j.project
   AND json_extract(j.body,'$.project')=r.project AND json_extract(r.spec,'$.cmd.project')=r.project
   AND r.state=CASE WHEN j.running=1 THEN 'running' ELSE json_extract(j.body,'$.state') END`
 
+// 只投影已登记目录。排队、已领取待启动、运行及失联共享同一份路径清单。
+const treePaths=`CASE WHEN json_type(j.body,'$.flow')='array' THEN
+  (SELECT json_group_array(json_extract(step.value,'$.checkout.path')) FROM json_each(j.body,'$.flow') step
+    WHERE json_type(step.value,'$.checkout.path')='text') END trees`
+
 /** 任务下的每轮工作只使用一个持久编号。排队项仅存宿主已核验的参数，原生会话、许可和进程均在领取后重新建立。 */
 export class AgentQueue {
   /** db（已挂载项目索引的 DatabaseSync），scope（个人范围 UUID）。首次打开时为已有任务补充队列能力。 */
@@ -80,8 +85,7 @@ export class AgentQueue {
     const where=running?'j.running=1':"j.running=0 AND json_extract(j.body,'$.state')='interrupted'"
     // 审核、测试等阶段可能已换引擎。重开后只读原尝试未结束的档案，旧库无档案时沿用回合记录。
     return this.db.prepare(`SELECT j.id,j.project,json_extract(j.body,'$.taskId') task,json_extract(j.body,'$.cwd') cwd,
-      CASE WHEN j.running=0 THEN (SELECT json_group_array(json_extract(step.value,'$.checkout.path'))
-        FROM json_each(j.body,'$.flow') step WHERE json_type(step.value,'$.checkout.path')='text') END trees,
+      ${treePaths},
       coalesce(json_extract(t.body,'$.engine'),json_extract(j.body,'$.engine')) engine,
       coalesce(json_extract(t.body,'$.model'),json_extract(j.body,'$.model')) model,
       max(1,(SELECT count(*) FROM json_each(j.body,'$.flow') step
@@ -194,7 +198,7 @@ export class AgentQueue {
   ready() {
     return this.db.prepare(`SELECT j.id,r.project,r.task,prior.id previousId,p.state previous,
       json_extract(j.body,'$.engine') engine,json_extract(j.body,'$.model') model,
-      json_extract(j.body,'$.cwd') cwd,json_extract(r.spec,'$.cmd.worktree') worktree,
+      json_extract(j.body,'$.cwd') cwd,json_extract(r.spec,'$.cmd.worktree') worktree,${treePaths},
       (json_type(j.body,'$.predecessor.confirmed')='true' AND json_extract(j.body,'$.predecessor.id')=prior.id
         AND json_extract(j.body,'$.predecessor.state')=p.state) confirmed
       FROM local_projects.agent_runs r JOIN local_projects.jobs j ON ${runBinding}

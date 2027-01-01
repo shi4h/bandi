@@ -1,9 +1,10 @@
 import {randomUUID} from 'node:crypto'
 import {lstatSync} from 'node:fs'
 import {join} from 'node:path'
-import {proposalBody} from '../shared/agent'
+import type {DatabaseSync} from 'node:sqlite'
+import {proposalBody,type CallTrace,type Job} from '../shared/agent'
 import {z} from 'zod'
-import {checkedDependencies,flowChoice,type FlowStep} from '../shared/ownerFlow'
+import {checkedDependencies,flowChoice,type FlowStep,type ModuleReceipt} from '../shared/ownerFlow'
 import type {Candidate} from '../shared/projectIndex'
 import {checkedRoot,git,gitChangedFiles,gitProject} from './agentWorkspace'
 import {digest,gitScope,linked} from './checkoutGitScope'
@@ -11,6 +12,7 @@ import {queryOptions} from './workbenchGit'
 import {readCheckoutTextSync} from './checkoutFiles'
 import {directory} from './projectIndex'
 import {parseProposal} from './proposal'
+import {fingerprint} from './queueRecords'
 
 const modules=[
   {label:'前端',intent:/前端|\bfrontend\b/i,folders:['frontend','front-end','web','client']},
@@ -19,12 +21,27 @@ const modules=[
   {label:'管理端',intent:/管理端|管理后台/,folders:['admin','console']}
 ]
 
+// 只认并列的开发对象或逐项明确的修改要求。调用已有接口、查阅或联调提及的模块不取得写入分工。
+const moduleList=new RegExp('(?:'+modules.map(item=>item.intent.source).join('|')+')','gi')
+function developmentTargets(text:string,scope=false) {
+  const targets=new Set<string>()
+  if(/不|无须|无需|别|勿|禁止|保持|排除|仅|只|参考|参照|对照|对比|沿用|基于|除外|\b(?:not|only|except|without|ignore|reference)\b/i.test(text))return targets
+  for(const part of text.split(scope?/[、，,。；;\n]/:/[，,。；;\n]/)) {
+    if(/调用|既有|现有|已有|复用|对接|依赖|读取|查询|使用|消费|接入|联调|只读|\b(?:existing|use|call|consume)\b/i.test(part))continue
+    const between=part.split(moduleList).slice(1,-1)
+    if(between.length) {
+      if(!between.every(word=>/^(?:和|与|及|、|\+|&|and)$/i.test(word.trim())))continue
+    } else if(!scope&&!/开发|新增|修改|改造|实现|更新|调整|修复|增加/.test(part))continue
+    for(const item of modules)if(item.intent.test(part))targets.add(item.label)
+  }
+  return targets
+}
+
 /** 在 root（项目 Candidate）下按 task（本轮用户原话）绑定独立子仓或同仓模块。input 为方案回合 UUID。
  * 只使用宿主枚举的首层目录，重名、嵌套、外部 Git 指针或不完整时交给常规执行器串行处理。 */
 export function flowCandidates(root:Candidate,task:string,input:string,worktrees=false):FlowStep[]|undefined {
-  // 只有明确要求共同实施的模块才展开。带排除、范围限定或参考关系的原话交给常规方案分析。
-  if(/不|无须|无需|别|勿|禁止|保持|排除|仅|只|参考|参照|对照|对比|沿用|基于|除外|\b(?:not|only|except|without|ignore|reference)\b/i.test(task))return
-  const requested=modules.filter(item=>item.intent.test(task))
+  const targets=developmentTargets(task)
+  const requested=modules.filter(item=>targets.has(item.label))
   if(requested.length<2||gitProject(root)!==worktrees)return
   const steps:FlowStep[]=[]
   for(const {label,folders} of requested) {
@@ -79,6 +96,11 @@ export function flowProposal(text:string,steps?:FlowStep[]) {
     const {steps:choices,...proposal}=parsed
     const body=parseProposal(JSON.stringify(proposal))
     if(choices)for(const choice of checkedDependencies(choices,steps.length))steps[choice.number-1].after=choice.after
+    // 方案只能收窄用户原话。原独立子仓的旧方案允许仅以功能名描述范围。
+    if(steps.at(-1)?.base||modules.some(item=>item.intent.test(body.scope))) {
+      const targets=developmentTargets(body.scope,true)
+      if(steps.some(step=>step.folder&&!targets.has(step.label)))return {body}
+    }
     return {body,steps}
   }catch {throw Error('方案或子步骤格式无效，请重新分析。')}
 }
@@ -92,6 +114,34 @@ export function stepRoot(root:Candidate,step:FlowStep,moduleIdentity?:string|nul
     if(child.identity!==step.identity||!marker?.isDirectory())throw Error('子仓已更换，请重新核实方案。')
   } else if(marker||moduleIdentity!==null&&child.identity!==moduleIdentity)throw Error('模块目录已更换，请重新核实方案。')
   return child
+}
+
+/** 根据模块原始回合、尝试及调用编号查证完整档案。暂停继续时同一回合会有多个尝试。 */
+function moduleCall(db:DatabaseSync,scope:string,job:Job,step:FlowStep,source:string,id:string) {
+  if(!job.taskId||!job.confirmedPlan||!step.folder||!step.version||step.input!==job.confirmedPlan.job)return
+  const row=db.prepare(`SELECT t.body FROM local_projects.agent_traces t JOIN local_projects.jobs j ON j.id=t.job
+    WHERE t.job=? AND t.id=? AND j.scope=? AND j.project=? AND json_extract(j.body,'$.taskId')=?
+      AND json_extract(j.body,'$.confirmedPlan.job')=? AND json_extract(j.body,'$.confirmedPlan.execution')=?`)
+    .get(source,id,scope,job.project,job.taskId,step.input,job.confirmedPlan.execution)
+  const trace:CallTrace|undefined=row&&JSON.parse(String(row.body))
+  if(!trace?.finished||!trace.reply||!trace.attempt||trace.failed||trace.stopped||trace.truncated||trace.id!==id||
+    trace.role!==job.role||trace.stage!==job.role+' · '+step.folder)return
+  const seal=fingerprint([source,step.input,step.id,step.version,step.output,step.checkout,trace])
+  return {trace,seal}
+}
+
+export function moduleReceipt(db:DatabaseSync,scope:string,job:Job,step:FlowStep,id:string):ModuleReceipt|undefined {
+  const call=moduleCall(db,scope,job,step,job.id,id)
+  if(call&&job.attempt&&call.trace.attempt===job.attempt&&step.version)
+    return {job:job.id,attempt:job.attempt,trace:id,version:step.version,seal:call.seal}
+}
+
+/** 返回原始开发调用（含当时的客户端身份），缺档、截断或绑定不符时不提供复用依据。 */
+export function moduleTrace(db:DatabaseSync,scope:string,job:Job,step:FlowStep):CallTrace|undefined {
+  const receipt=step.receipt
+  if(step.status!=='done'||!receipt||receipt.version!==step.version)return
+  const call=moduleCall(db,scope,job,step,receipt.job,receipt.trace)
+  if(call&&call.trace.attempt===receipt.attempt&&call.seal===receipt.seal)return call.trace
 }
 
 /** 核实 root（Candidate）当前分支、索引和所有可见增量的内容版本，返回 Promise<string | undefined>。
