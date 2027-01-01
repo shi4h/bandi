@@ -6,7 +6,7 @@ import cp,{execFileSync} from 'node:child_process'
 import {syncBuiltinESMExports} from 'node:module'
 import {setImmediate as tick} from 'node:timers/promises'
 import {randomUUID} from 'node:crypto'
-import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test,type TestContext} from 'node:test'
@@ -121,7 +121,7 @@ function fixture(t:TestContext,options:{
   }
   function open() {
     records.personalDefault='Codex'
-    records.projects=new LocalProjects(records.db,dir)
+    records.projects=new LocalProjects(records.db,dir,dir)
     const generation=randomUUID()
     records.agents=new AgentManager(records,engine=>({engine,file:join(dir,engine),version:'1.0',env:{},
       selection:{instanceId:options.alias?'same':engine,generation},current:()=>true}),turn,new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192})))
@@ -187,7 +187,7 @@ function fixture(t:TestContext,options:{
     records.projects!.remove({scopeId,chatId:project})
     assert.equal(records.projects!.add(scopeId,botId,root),project)
   }
-  return {project,act,read,relink,loseTrace,independent,send,develop,write,root,git,calls,reopen,start,idle,list}
+  return {project,act,read,relink,loseTrace,independent,send,develop,write,root,git,calls,reopen,start,idle,list,get db(){return records.db}}
 }
 
 test('D03 工作台有交付改动时拒绝标记完成，独立普通聊天可照常结束',async t=>{
@@ -563,9 +563,10 @@ for(const native of ['progress','only','conflict'] as const)test('D04 协议回�
 const columnScope='export.ts、columns.ts'
 const missingColumn='请补齐遗漏文件 columns.ts'
 
-for(const denied of [false,true])test('D04 同卡只补原方案遗漏文件，旧件不变 · '+(denied?'独立复核指出遗漏':'用户验收指出遗漏'),async t=>{
+async function supplyColumn(t:TestContext,denied:boolean,prepare?:(h:ReturnType<typeof fixture>)=>void) {
   const options={scope:denied?'修改 export.ts，新增 columns.ts':columnScope,review:denied?'[FAIL]\n缺少 columns.ts':undefined,added:undefined as string[]|undefined}
   const h=fixture(t,options)
+  prepare?.(h)
   await h.independent()
   const job=await h.develop()
   const first=await h.read()
@@ -590,6 +591,90 @@ for(const denied of [false,true])test('D04 同卡只补原方案遗漏文件，�
   assert.ok(resolved.edition,resolved.error)
   const pending=(await h.act(resolved.edition,{op:'submit'})).edition!
   assert.ok((await h.act(pending,{op:'accept'})).accepted)
+  return h
+}
+
+for(const denied of [false,true])test('D04 同卡只补原方案遗漏文件，旧件不变 · '+(denied?'独立复核指出遗漏':'用户验收指出遗漏'),async t=>{
+  await supplyColumn(t,denied)
+})
+
+/** 开发前绑定同一临时上游，单独计数 push 调用，避免只比较远端最终提交号漏掉重复推送。 */
+function columnUpstream({git,root}:ReturnType<typeof fixture>) {
+  const bare=join(root,'..','dev.git')
+  execFileSync('/usr/bin/git',['clone','-q','--bare','--no-hardlinks',root,bare],{
+    env:{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_ALLOW_PROTOCOL:'file',GIT_TERMINAL_PROMPT:'0'}})
+  git('config','user.name','Fixture')
+  git('config','user.email','test@example.invalid')
+  git('remote','add','origin',bare)
+  git('update-ref','refs/remotes/origin/dev','HEAD')
+  git('branch','--set-upstream-to=origin/dev')
+  mkdirSync(join(root,'.git/hooks'),{recursive:true})
+  writeFileSync(join(root,'.git/pushes'),'')
+  writeFileSync(join(root,'.git/hooks/pre-push'),'#!/bin/sh\necho push >> .git/pushes\n',{mode:0o700})
+}
+
+for(const lost of [true,false])test('D05 仅补件签收后整版交付 · '+(lost?'远端已达丢回执只查':'拒收后仅补推原提交'),async t=>{
+  const h=await supplyColumn(t,lost,columnUpstream)
+  const {git,root}=h
+  const bare=join(root,'..','dev.git')
+  const remote=()=>git('--git-dir='+bare,'rev-parse','refs/heads/dev').trim()
+  const pushes=()=>readFileSync(join(root,'.git/pushes'),'utf8')
+  const parent=remote()
+  assert.equal(git('rev-list','--count',parent).trim(),'1')
+  const {editions}=await h.read()
+  const [old,accepted]=editions
+  assert.equal(old.stage,'returned')
+  assert.equal(accepted.stage,'accepted')
+  assert.deepEqual(accepted.issues[0].resolution?.files,['columns.ts'])
+  const target={project:h.project,taskId:accepted.taskId}
+  const inspect=async()=>(await h.send({kind:'gitInspect',...target})).gitInspect!
+  const paths=['columns.ts','export.ts']
+  const commit=async(files:string[])=>h.send({kind:'gitCommit',...target,preview:(await inspect()).preview,
+    files:files.map(path=>({repo:'.',path})),message:'补齐导出模板',push:true})
+  assert.match((await commit(['columns.ts'])).error??'',/完整文件/,'不得漏掉沿用的旧件')
+  assert.equal(git('rev-parse','HEAD').trim(),parent)
+  assert.equal(pushes(),'')
+  const reject=join(bare,'hooks/pre-receive')
+  if(lost)h.db.exec('CREATE TEMP TRIGGER lose_push BEFORE INSERT ON local_projects.quick_receipts '+
+    "WHEN json_extract(NEW.result,'$.pushed')=1 BEGIN SELECT RAISE(ABORT,'lost receipt'); END;")
+  else {
+    mkdirSync(join(bare,'hooks'),{recursive:true})
+    writeFileSync(reject,'#!/bin/sh\nexit 1\n',{mode:0o700})
+  }
+  const reply=await commit(paths)
+  if(lost)assert.ok(reply.error)
+  else {
+    assert.equal(reply.gitCommit?.results[0].pushed,false,reply.error)
+    rmSync(reject)
+  }
+  const head=git('rev-parse','HEAD').trim()
+  assert.equal(git('rev-parse','HEAD^').trim(),parent)
+  assert.equal(git('diff','--name-only',parent,head).trim(),paths.join('\n'))
+  for(const file of accepted.files)assert.equal(git('rev-parse',head+':'+file.path).trim(),file.after)
+  await h.reopen()
+  const scan=await inspect()
+  assert.equal(scan.receipts?.[0].pushed,false)
+  assert.equal(scan.receipts?.[0].editionId,accepted.id)
+  assert.equal(scan.receipts?.[0].sourceJob,accepted.job)
+  const [repo]=scan.repos
+  assert.equal(repo.pendingPush?.head,head)
+  assert.deepEqual(repo.pendingPush?.paths,paths)
+  assert.equal(remote(),lost?head:parent)
+  assert.equal(pushes(),'push\n')
+  const push={kind:'gitPush' as const,...target,preview:scan.preview,repo:repo.repo,branch:repo.branch,upstream:repo.upstream!,head}
+  const result=(await h.send(push)).gitCommit!.results[0]
+  assert.equal(result.pushed,true,result.warning)
+  assert.equal(!!result.reconciled,lost)
+  assert.equal(result.commit,head)
+  assert.equal(result.editionId,accepted.id)
+  assert.equal(result.sourceJob,accepted.job)
+  assert.ok((await h.send(push)).error)
+  await h.reopen()
+  assert.deepEqual((await inspect()).receipts,[result])
+  assert.deepEqual((await h.read()).editions,editions)
+  assert.equal(remote(),head)
+  assert.equal(git('rev-parse','HEAD').trim(),head)
+  assert.equal(pushes(),lost?'push\n':'push\npush\n')
 })
 
 for(const scenario of [

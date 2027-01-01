@@ -846,6 +846,24 @@ test('D05 意图宿主仍活跃、缺失进程或历史凭据、存在索引锁�
   assert.equal(count(),0)
 })
 
+test('D05 已进入 committing 后 Git 拒绝且失败回执丢失，HEAD 和日志未变也不释放',async t=>{
+  const {records,local,git,parent,commit,count,inspect,reopen}=await recoveryRepo(t)
+  const hook=join(local,'.git/hooks/pre-commit')
+  writeFileSync(hook,'#!/bin/sh\necho started > .git/started\nexit 1\n',{mode:0o700})
+  records.db.exec('CREATE TEMP TRIGGER lose_failure BEFORE INSERT ON local_projects.quick_receipts '+
+    "WHEN json_extract(NEW.intent,'$.state')='failed' BEGIN SELECT RAISE(ABORT,'lost failure'); END;")
+  const before=git('reflog','show','HEAD')
+  assert.ok((await commit(true)).error)
+  assert.ok(existsSync(join(local,'.git/started')))
+  rmSync(hook)
+  await reopen()
+  assert.equal(git('reflog','show','HEAD'),before)
+  assert.match((await commit(true)).error??'',/核实/)
+  assert.equal((await inspect()).receipts?.[0].commit,'')
+  assert.equal(git('rev-parse','HEAD'),parent)
+  assert.equal(count(),0)
+})
+
 test('D05 已执行后丢回执又被外部回退，原父和文件均相同仍保留待核实',async t=>{
   const {records,git,parent,commit,count,inspect,reopen}=await recoveryRepo(t)
   loseLocalReceipt(records)
