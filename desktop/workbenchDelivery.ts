@@ -557,11 +557,9 @@ export class WorkbenchDelivery {
     return ()=>this.save(original,seal)
   }
 
-  handle(cmd:EditionCommand,job:Job,root:Candidate,main?:Candidate) {
-    const {action,latest,taskId,project}=cmd
-    const snapshot=this.read(cmd)
-    const latestEdition=snapshot.editions.at(-1)
-    if(latestEdition?.job===latest&&(latestEdition.stage==='ready'||latestEdition.stage==='pending'||latestEdition.stage==='blocked')) {
+  /** 只更新本次读出的副本。总管列表与交付入口共用资格判断，持久化换票只在交付入口执行。 */
+  recheck(latestEdition:WorkbenchEdition,job:Job,root:Candidate,main?:Candidate) {
+    if(latestEdition.job===job.id&&(latestEdition.stage==='ready'||latestEdition.stage==='pending'||latestEdition.stage==='blocked')) {
       const blocked=latestEdition.stage==='blocked'
       const command=latestEdition.command
       const traces=this.traces(job)
@@ -570,18 +568,14 @@ export class WorkbenchDelivery {
       const proof=blocked?undefined:this.proof(job,traces,materialStamp(root,job.diff,main,latestEdition.files),command&&testStamp(command,job.cwd))
       if(!blocked&&(proof!==latestEdition.proof||!uncovered||!reviewer||
         !this.retainedIndependent(job,latestEdition.files,latestEdition.version-1,reviewer))) {
-        const prior=fingerprint(latestEdition)
         latestEdition.stage='stale'
         latestEdition.reason='原件或测试依据已变化，请重新执行、测试和独立复核。'
-        this.save(latestEdition,prior)
-        if(action.op!=='read')throw Error(latestEdition.reason)
-        return this.read(cmd)
+        return true
       }
       // 旧版可能只凭整体通过进入待签收。先核对原件覆盖和逐项答复，再换票开放同版独审。
       const covered=reviewer&&reviewCovered(job,reviewer,latestEdition.material,latestEdition.files)
       const evidence=reviewer&&reportEvidence(latestEdition,traces,reviewer)
       if(uncovered&&(uncovered.length||!blocked&&(!covered||!evidence||missingReview(latestEdition.issues)))) {
-        const prior=fingerprint(latestEdition)
         for(const issue of uncovered) {
           delete issue.resolution
           delete issue.review
@@ -589,6 +583,19 @@ export class WorkbenchDelivery {
         delete latestEdition.submittedAt
         latestEdition.stage='blocked'
         latestEdition.reason=!covered||uncovered.length?missingCoverage:!evidence?missingEvidence:incompleteReview
+        return true
+      }
+    }
+    return false
+  }
+
+  handle(cmd:EditionCommand,job:Job,root:Candidate,main?:Candidate) {
+    const {action,latest,taskId,project}=cmd
+    const snapshot=this.read(cmd)
+    const latestEdition=snapshot.editions.at(-1)
+    if(latestEdition?.job===latest) {
+      const prior=fingerprint(latestEdition)
+      if(this.recheck(latestEdition,job,root,main)) {
         this.save(latestEdition,prior)
         if(action.op!=='read')throw Error(latestEdition.reason)
         return this.read(cmd)

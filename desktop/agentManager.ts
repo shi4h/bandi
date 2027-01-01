@@ -257,6 +257,7 @@ export class AgentManager {
     this.journal=new DeliveryJournal(this.db,this.scope)
     this.advice=new SchedulingAdvice(this.db,this.scope)
     this.queue.recover()
+    atomic(this.db,()=>this.budgets.reconcile())
     this.db.prepare('INSERT OR IGNORE INTO local_projects.concurrency(scope,cap) VALUES(?,?)').run(this.scope,8)
     this.db.prepare('DELETE FROM local_projects.quota_blocks WHERE scope=? AND until<=?').run(this.scope,Date.now())
     for(const row of this.db.prepare('SELECT * FROM local_projects.quota_blocks WHERE scope=?').all(this.scope)) {
@@ -509,7 +510,7 @@ export class AgentManager {
     // 先登记执行尝试，崩溃后也走队列恢复。归属判断不复制草稿、候选或模型回答。
     const {reservation,settle}=atomic(this.db,()=>{
       const inserted=this.insertJob({...job,routing:true},false)
-      const settle=this.budgets.reserve(job,trace.id,member)
+      const settle=this.budgets.reserve(job,trace,member)
       this.db.prepare('INSERT INTO local_projects.agent_traces(job,id,body) VALUES(?,?,?)').run(id,trace.id,JSON.stringify(trace))
       return {reservation:inserted.reservation,settle}
     })
@@ -523,7 +524,7 @@ export class AgentManager {
       const call=this.turn({client,model,cwd,manager:true,
         canSubmit:()=>!this.concurrency.blocked(job),
         quota:report=>{if(client.current()&&this.queue.owns(job))this.feedback(targetClient,report)},permission:'read',signal:controller.signal,mcp:false,
-        mark:this.callTiming(job,trace.id,settle),
+        mark:this.callTiming(job,trace.id,settle),posted:()=>settle?.('used'),
         prompt:rolePrompt('lead',this.records.personalRoles?.prompts?.lead)+routingPrompt(redactSecrets(question)),valid:()=>!controller.signal.aborted&&!this.closed&&client.current()&&this.queue.owns(job),
         text:value=>{reply=value},ask:async()=>'拒绝',step:()=>{},tokens:()=>{},diff:()=>{},sessionReady:()=>{}})
       this.routes.set(controller,call)
@@ -826,12 +827,19 @@ export class AgentManager {
       const permission=stored.permission==='edit'||stored.permission==='ask'?stored.permission:'read'
       task.phase=current.approvals.length?'待确认':current.phase
       try {
-        task.evidence=managerEvidence(current,permission,current.confirmedPlan?this.editions.last(member):undefined)
+        const edition=current.confirmedPlan?this.editions.last(member):undefined
+        if(edition?.job===current.id&&edition.attempt===current.attempt&&
+          (edition.stage==='ready'||edition.stage==='pending'||edition.stage==='blocked')) {
+          const checkout=this.checkout(state,current.project,current.tree)
+          if(checkedRoot(checkout)!==current.cwd||current.origin!==state.chatId)throw Error('交付范围已变化。')
+          this.editions.recheck(edition,current,checkout,current.tree?this.root(state,current.project):undefined)
+        }
+        task.evidence=managerEvidence(current,permission,edition)
       } catch {
         task.result='交付版本记录不完整，请核对原任务。'
         continue
       }
-      task.result=display(current.error||(current.proposal?.body?'':current.output),200)
+      task.result=task.evidence?.edition?.reason??display(current.error||(current.proposal?.body?'':current.output),200)
     }
     if(!cmd.before&&!cmd.history)for(const {job} of this.active.values()) {
       if((!filter||filter===job.project)&&(!taskId||taskId===job.taskId)&&!jobs.some(item=>item.id===job.id))jobs.push(job)
@@ -1130,6 +1138,7 @@ export class AgentManager {
           if(!job||job.id!==cmd.job||job.project!==cmd.project||job.state!=='interrupted'||
             !job.attempt||job.attempt!==cmd.attempt||this.active.has(cmd.job))throw Error('原回合已变化，请刷新后重新核对。')
           if(!cmd.review||this.queue.stopReview(job)?.digest!==cmd.review)throw Error('缺少本次执行的退出证据或核对内容已变化，仍保留占用。')
+          this.budgets.reconcile(job.id)
           job.state='stopped'
           job.phase='已人工核停'
           job.finished=Date.now()
@@ -1518,7 +1527,8 @@ export class AgentManager {
     }
     Object.assign(assignment,confirmation)
     const {policy}=this.options(project)
-    return this.start(state,{kind:'start',project,role:'auto',engine:'',permission:plan.planPermission??policy.permission,taskId:assignment.taskId,tree:assignment.tree,
+    // 旧版快速分工没有保存上限，最多按需确认。项目只读限制由 start 再取交集。
+    return this.start(state,{kind:'start',project,role:'auto',engine:'',permission:plan.planPermission??'ask',taskId:assignment.taskId,tree:assignment.tree,
       plan:plan.plan?true:undefined,worktree:false,fresh:false,review:policy.review,test:policy.test},assignment.id,undefined,{plan,assignment,basis})
   }
 
@@ -1692,7 +1702,7 @@ export class AgentManager {
     const parentBudget=dispatch&&this.budgets.check(dispatch.plan.id)
     if(cmd.callLimit!==undefined||parentBudget)cmd={...cmd,plan:true}
     // 总管自身始终只读，跨项目分工另行保留用户本轮选择的权限上限。
-    const planPermission=manager&&cmd.plan?cmd.permission:undefined
+    const planPermission=manager&&(cmd.plan||cmd.permission==='ask')?cmd.permission:undefined
     let managerRoot:Candidate|undefined
     if(manager) {
       if(state.project||!this.records.projects||cmd.worktree||cmd.tree||cmd.reference||scheduled||dispatch)
@@ -2689,12 +2699,13 @@ export class AgentManager {
     }
     const initial=JSON.stringify(trace)
     const settle=atomic(this.db,()=>{
-      const reservation=this.budgets.reserve(owner.job,phaseId)
+      const reservation=this.budgets.reserve(owner.job,trace)
       this.db.prepare('INSERT INTO local_projects.agent_traces(job,id,body) VALUES(?,?,?)').run(job.id,phaseId,initial)
       return reservation
     })
     job.hasTrace=true
     run.mark=this.callTiming(owner.job,phaseId,settle)
+    if(settle)run.posted=()=>settle('used')
     item.run=run
     let returned=false
     try {

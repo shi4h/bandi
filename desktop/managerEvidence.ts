@@ -15,7 +15,7 @@ export function managerEvidence(job:Job,permission:AssignmentEvidence['permissio
     evidence.edition={version:edition.version,stage:edition.stage,reason:edition.reason,files:edition.files.length,
       execution:edition.execution?.trace,test:edition.test?.trace,review:edition.review?.trace,
       command:edition.command&&display(edition.command,200),
-      unresolved:edition.issues.filter(row=>!row.resolution).length+(edition.returned?.length??0)}
+      unresolved:edition.stage==='stale'?undefined:edition.issues.filter(row=>!row.resolution).length+(edition.returned?.length??0)}
   }
   return evidence
 }

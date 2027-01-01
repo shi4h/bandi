@@ -13,6 +13,7 @@ import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
 import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
+import {fingerprint} from '../desktop/queueRecords'
 import type {AgentRun} from '../desktop/providers/projectAgent'
 import {defaultPolicy,type AgentCommand,type AgentStart,type Job} from '../shared/agent'
 
@@ -464,7 +465,8 @@ test('E01 旧任务从显式设置后累计，初次设置不替代方案，隐�
   assert.equal(h.list().tasks![0].budget?.remaining,0)
 })
 
-test('E01 总管汇总本版，测试后用尽不得发起独审，追加后显式只审原版，由用户签收',async t=>{
+for(const change of ['用户签收','原件漂移','测试脚本漂移','旧核销缺证'] as const)
+test('E01 总管汇总本版，测试后用尽不得发起独审，追加后显式只审原版 · '+change,async t=>{
   const h=fixture(t,async run=>{
     if(run.manager)return run.text('分工\n```oncue\n{"tasks":[{"project":1,"request":"新增登录功能"}]}\n```')
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
@@ -519,6 +521,33 @@ test('E01 总管汇总本版，测试后用尽不得发起独审，追加后显�
   assert.equal(h.calls.length,5)
   assert.ok(decide('submit').accepted)
   assert.equal(evidence().stage,'pending')
+  if(change==='旧核销缺证') {
+    const old=read().editions[0]
+    old.issues.push({id:randomUUID(),number:1,from:1,body:'核对登录',resolution:{at:Date.now(),
+      criterion:old.criteria[0].id,note:'旧核销',test:old.test!.trace,review:randomUUID()}})
+    h.db.prepare('UPDATE local_projects.agent_editions SET body=?,seal=? WHERE job=?')
+      .run(JSON.stringify(old),fingerprint(old),job.id)
+    const summary=evidence()
+    assert.equal(summary.stage,'blocked')
+    assert.equal(summary.unresolved,1)
+    const current=read().editions[0]
+    assert.equal(current.stage,summary.stage)
+    assert.equal(current.issues[0].resolution,undefined)
+    return
+  }
+  if(change!=='用户签收') {
+    writeFileSync(join(h.root,change==='原件漂移'?'login.ts':'login.test.js'),'changed\n')
+    const summary=evidence()
+    assert.equal(summary.stage,'stale')
+    assert.match(summary.reason!,/依据已变化/)
+    assert.equal(summary.unresolved,undefined)
+    const original=h.db.prepare('SELECT body FROM local_projects.agent_editions WHERE job=?').get(job.id)!
+    assert.equal(JSON.parse(String(original.body)).stage,'pending')
+    assert.equal(read().editions[0].stage,summary.stage)
+    assert.ok(decide('accept').error)
+    assert.equal(h.calls.length,5)
+    return
+  }
   assert.ok(decide('accept').accepted)
   assert.equal(evidence().stage,'accepted')
   assert.equal(h.list().budgets![lead.id].remaining,0)
@@ -624,4 +653,21 @@ test('E01 从有预算的原卡另提提交范围，保留待确认方案并允�
   assert.equal(h.row().proposal?.status,'pending')
   assert.equal(h.calls.length,1)
   assert.equal(h.list().tasks![0].budget?.remaining,3)
+})
+
+test('E01 总管快速直跑未设预算，按需确认派给自主项目仍须按需确认',async t=>{
+  const h=fixture(t,async run=>{
+    if(run.manager)return run.text('分工\n```oncue\n{"tasks":[{"project":1,"request":"新增登录功能"}]}\n```')
+    run.text(run.prompt.includes('ONCUE_ROLE=')?'ONCUE_ROLE=development':'[PASS] 完成')
+  })
+  assert.ok(h.send({kind:'save',project:h.project,policy:{...defaultPolicy,permission:'edit'}}).accepted)
+  await h.submit('总管，新增登录功能',{project:'manager',permission:'ask',plan:undefined,
+    managerScope:{projects:[{project:h.project,revision:0}],results:false}})
+  await h.idle()
+  const lead=h.row()
+  await h.restart()
+  assert.ok(h.send({kind:'dispatch',job:lead.id,assignment:lead.assignments![0].id}).accepted)
+  await h.idle()
+  assert.ok(h.calls.some(run=>run.permission==='ask'))
+  assert.ok(h.calls.every(run=>run.permission!=='edit'))
 })

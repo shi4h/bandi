@@ -775,3 +775,70 @@ for(const engine of ['Codex','Antigravity'] as const) {
     w.checkSlots(0,0)
   })
 }
+
+for(const engine of ['Codex','Antigravity'] as const)test('E01 · '+engine+' 实投未获启动回执，断管重开核停只扣原调用一次',async t=>{
+  const w=workbench(t,engine,'manual')
+  const job=w.submit('manager',{callLimit:2}).requestId
+  const port=await w.submitted()
+  const counts=()=>{
+    const {used,held,remaining}=w.list().budgets![job]
+    return [used,held,remaining]
+  }
+  const posted=counts()
+  port.child.stdout.end()
+  await w.wait(job,'interrupted')
+  await w.reopen()
+  const row=w.row(job)
+  const confirm={kind:'confirmStopped',project:row.project,job,attempt:row.attempt!,review:row.stopReview!.digest} as const
+  const id=randomUUID()
+  assert.ok(w.send(confirm,id).accepted)
+  await w.reopen()
+  assert.ok(w.send(confirm,id).accepted)
+  assert.deepEqual(counts(),[1,0,1])
+  assert.deepEqual(posted,[1,0,1])
+  assert.equal(w.peers.length,1)
+})
+
+for(const mode of ['manual','reject'] as const)test('E01 · 恢复已留原回执的预留，只结算匹配调用 · '+mode,async t=>{
+  const w=workbench(t,'Codex',mode)
+  const job=w.submit('manager',{callLimit:1}).requestId
+  if(mode==='manual') {
+    const port=await w.submitted()
+    port.send({id:port.prompts[0],error:{code:-1}})
+    await w.wait(job,'interrupted')
+  } else await w.wait(job,'failed')
+  const original=w.row(job)
+  // 模拟已写调用档案，回合仍持有运行位和同号预留时崩溃。旧版只有已投递请求被拒的协议证据。
+  w.db.prepare("UPDATE local_projects.agent_calls SET state='held' WHERE job=?").run(job)
+  w.db.prepare("UPDATE local_projects.jobs SET running=1,body=json_set(body,'$.state','running') WHERE id=?").run(job)
+  if(mode==='manual')w.db.prepare("UPDATE local_projects.agent_traces SET body=json_remove(body,'$.posted') WHERE job=?").run(job)
+  await w.reopen()
+  assert.equal(w.row(job).state,'interrupted')
+  if(mode==='manual') {
+    const check=w.row(job).stopReview!
+    assert.ok(w.send({kind:'confirmStopped',project:original.project,job,attempt:original.attempt!,review:check.digest}).accepted)
+  }
+  await w.reopen()
+  const {used,held,remaining}=w.list().budgets![job]
+  assert.deepEqual([used,held,remaining],mode==='manual'?[1,0,0]:[0,0,1])
+  assert.equal(w.peers.length,1)
+})
+
+test('E01 · 旧档只有退出证据时核停不退款，异号投递证明也不能改写预留',async t=>{
+  const w=workbench(t,'Antigravity','manual')
+  const job=w.submit('manager',{callLimit:1}).requestId
+  const port=await w.submitted()
+  port.child.stdout.end()
+  await w.wait(job,'interrupted')
+  w.db.prepare("UPDATE local_projects.agent_calls SET state='held' WHERE job=?").run(job)
+  w.db.prepare("UPDATE local_projects.agent_traces SET body=json_remove(body,'$.posted') WHERE job=?").run(job)
+  await w.reopen()
+  const row=w.row(job)
+  assert.ok(w.send({kind:'confirmStopped',project:row.project,job,attempt:row.attempt!,review:row.stopReview!.digest}).accepted)
+  w.checkSlots(0,0)
+  assert.equal(w.list().budgets![job].held,1)
+  w.db.prepare("UPDATE local_projects.agent_traces SET body=json_set(body,'$.posted',json('true'),'$.attempt',?) WHERE job=?").run(randomUUID(),job)
+  await w.reopen()
+  const budget=w.list().budgets![job]
+  assert.deepEqual([budget.used,budget.held,budget.remaining],[0,1,0])
+})

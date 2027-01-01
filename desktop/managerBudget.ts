@@ -1,5 +1,5 @@
 import type {DatabaseSync} from 'node:sqlite'
-import type {AgentCommand,CallBudget,Job} from '../shared/agent'
+import type {AgentCommand,CallBudget,CallTrace,Job} from '../shared/agent'
 import {atomic} from './queueRecords'
 
 const noCalls='调用预算已用尽，请追加额度后核对原任务。'
@@ -100,20 +100,44 @@ export class ManagerBudget {
     return budget
   }
 
+  /** 恢复或核停事务内按原回合、尝试及档案编号补账。退出时间和人工核停本身都不能证明投递。 */
+  reconcile(job?:string) {
+    const rows=this.db.prepare(`SELECT c.goal,c.trace,c.job,c.attempt,t.body FROM local_projects.agent_calls c
+      JOIN local_projects.jobs j ON j.id=c.job AND j.scope=? AND j.running=0 AND json_extract(j.body,'$.attempt')=c.attempt
+        AND json_extract(j.body,'$.id')=c.job
+      JOIN local_projects.agent_traces t ON t.job=c.job AND t.id=c.trace
+      WHERE c.state='held' AND (? IS NULL OR c.job=?) AND json_valid(t.body) AND json_extract(t.body,'$.id')=c.trace
+        AND json_extract(t.body,'$.attempt')=c.attempt`).all(this.scope,job??null,job??null)
+    for(const row of rows) {
+      const trace:CallTrace=JSON.parse(String(row.body))
+      const finished=trace.finished!==undefined&&Number.isSafeInteger(trace.finished)&&trace.finished>=trace.created
+      // 旧协议只有原请求被拒、原号核停或成功终态可以反证投递，普通失败不能区分握手失败。
+      const delivered=trace.posted===true||trace.closeReason==='rejected'||finished&&(!trace.failed||trace.stopped)
+      if(delivered&&trace.posted!==false)this.settle(String(row.goal),String(row.job),String(row.attempt),trace.id,'used')
+      else if(!delivered&&trace.posted===false&&finished&&trace.failed===true&&!trace.closedAt&&!trace.closeReason)
+        this.settle(String(row.goal),String(row.job),String(row.attempt),trace.id,'released')
+    }
+  }
+
+  private settle(goal:string,job:string,attempt:string,trace:string,state:'used'|'released') {
+    const result=this.db.prepare("UPDATE local_projects.agent_calls SET state=? WHERE goal=? AND trace=? AND job=? AND attempt=? AND state='held'")
+      .run(state,goal,trace,job,attempt)
+    if(result.changes&&state==='used'&&this.get(goal)?.remaining===0)this.pauseQueued(goal)
+  }
+
   /** 与调用档案一起提交，客户端只能在事务成功后启动。 */
-  reserve(job:Job,trace:string,member=job.taskId??job.id) {
+  reserve(job:Job,trace:CallTrace,member=job.taskId??job.id) {
     const budget=this.check(member)
     if(!budget)return
+    const {id,attempt}=job
+    if(!attempt||trace.attempt!==attempt)throw Error('无法核实本次执行。')
     this.db.prepare("INSERT INTO local_projects.agent_calls VALUES(?,?,?,?,?,'held')")
-      .run(trace,budget.id,budget.revision,job.id,job.attempt!)
+      .run(trace.id,budget.id,budget.revision,id,attempt)
     let settled=false
     return (state:'used'|'released')=>{
       if(settled)return
-      atomic(this.db,()=>{
-        const result=this.db.prepare("UPDATE local_projects.agent_calls SET state=? WHERE trace=? AND job=? AND attempt=? AND state='held'")
-          .run(state,trace,job.id,job.attempt!)
-        if(result.changes&&state==='used'&&this.get(member)?.remaining===0)this.pauseQueued(budget.id)
-      })
+      trace.posted=state==='used'
+      atomic(this.db,()=>this.settle(budget.id,id,attempt,trace.id,state))
       settled=true
     }
   }
