@@ -11,8 +11,10 @@ import {Channel} from '../desktop/channel'
 import {LocalProjects} from '../desktop/localProjects'
 import type {AgentRun} from '../desktop/providers/projectAgent'
 import {Records} from '../desktop/records'
-import type {AgentCommand} from '../shared/agent'
+import {defaultPolicy,type AgentCommand,type AgentPolicy} from '../shared/agent'
+import type {EditionDecision,EditionView} from '../shared/workbenchDelivery'
 import {planCriteria} from '../shared/planCriteria'
+import {commandVersion} from '../desktop/safeCommands'
 
 function git(cwd:string,...args:string[]) {
   return execFileSync('/usr/bin/git',['-c','core.hooksPath=/dev/null',...args],{cwd,encoding:'utf8',
@@ -21,7 +23,7 @@ function git(cwd:string,...args:string[]) {
 }
 
 /** 沿用 planFlow 的主会话和资源夹具。Git 仅操作本例新仓，客户端接收宿主签发的实际目录。 */
-async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>) {
+async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:AgentPolicy['roles'],acceptance='联测登录') {
   const parent=realpathSync.native(tmpdir())
   const dir=mkdtempSync(join(process.platform==='darwin'&&parent.startsWith('/private/')?process.cwd():parent,'d02-'))
   const root=join(dir,'sample')
@@ -32,6 +34,17 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>) {
     writeFileSync(join(root,name,'login.ts'),'base\n')
   }
   writeFileSync(join(root,'.gitattributes'),'web/normalize.ts text eol=lf\n')
+  if(roles) {
+    writeFileSync(join(root,'login.test.mjs'),[
+      "import fs from 'node:fs'",
+      "import {test} from 'node:test'",
+      "test('login modules',()=>{",
+      "  for(const path of ['web','api'])if(!fs.readFileSync(path+'/login.ts','utf8').includes('登录'))throw Error(path)",
+      '})',''
+    ].join('\n'))
+    git(root,'add','login.test.mjs')
+    writeFileSync(join(dir,'.gitconfig'),'[user]\n name = Fixture\n email = fixture@example.invalid\n')
+  }
   git(root,'add','web','api','.gitattributes')
   git(root,'commit','-qm','base')
   const head=git(root,'rev-parse','HEAD')
@@ -42,9 +55,12 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>) {
   const project=projects.add(scopeId,botId,root)
   const calls:AgentRun[]=[]
   const sample={cores:16,load:0,availableMiB:16384}
-  const manager=records.agents=new AgentManager(records,engine=>({engine,file:join(dir,engine),version:'1',env:{},current:()=>true}),async run=>{
+  const generation=randomUUID()
+  const manager=records.agents=new AgentManager(records,engine=>roles&&engine!=='Codex'&&engine!=='Antigravity'?undefined:({engine,file:join(dir,engine),version:'1',env:{},
+    selection:{instanceId:'cli-'+engine,generation},current:()=>true}),async run=>{
     calls.push(run)
-    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({goal:'新增登录',logic:'前端输入后端核实',scope:'前端和后端',acceptance:'联测登录'}))
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({goal:'新增登录',logic:'前端输入后端核实',scope:'前端和后端',
+      acceptance}))
     if(turn)return turn(run)
     run.text('[PASS] 已核对')
   },new AdaptiveConcurrency(()=>sample))
@@ -65,6 +81,7 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>) {
   }
   const row=()=>send({kind:'list'}).view!.jobs.at(-1)!
   const idle=()=>t.waitFor(()=>assert.equal(manager.running,0),{timeout:10000})
+  if(roles)assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
   records.db.prepare('UPDATE chats SET body=?,revision=revision+1 WHERE id=?').run('前端和后端并行开发新增登录功能',view.chatId)
   const response=await channel.receive({...request(),op:'agent',command:{kind:'start',plan:true,project,role:'auto',engine:'',
     permission:'ask',test:true,review:true,fresh:false,worktree:true}})
@@ -82,12 +99,27 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>) {
     records.db.prepare('UPDATE chats SET body=?,revision=revision+1 WHERE id=?').run('查看项目',view.chatId)
     return send({kind:'start',project,role:'analysis',engine:'',permission:'read',test:false,review:false,fresh:true,worktree:false})
   }
-  async function deliver(command:Extract<AgentCommand,{kind:'gitInspect'|'gitCommit'}>) {
+  async function deliver(command:AgentCommand) {
     const result=await channel.receive({...request(),op:'agent',command})
     assert.ok(result.agent,result.error)
     return result.agent
   }
-  return {plan,root,head,calls,send,row,idle,confirm,enter,deliver,sample,db:records.db}
+  async function repair() {
+    const {id,tree,taskId}=row()
+    const body='修改原方案范围内的交付内容，逐条返修退回意见并重新测试和审核'
+    assert.ok(channel.handle({...request(),op:'draft.save',body,engine:'Codex'}).snapshot)
+    const next=await deliver({kind:'start',project,taskId,tree,expected:id,plan:true,role:'auto',engine:'',
+      permission:'ask',test:true,review:true,fresh:false,worktree:false})
+    assert.ok(next.accepted,next.error)
+    await idle()
+    const draft=row()
+    assert.equal(draft.taskId,taskId)
+    assert.equal(draft.tree,tree)
+    assert.equal(draft.proposal?.status,'pending',draft.error)
+    const result=send({kind:'proposal',project,job:draft.id,taskId:taskId!,version:draft.proposal.version,action:'confirm'})
+    assert.ok(result.accepted,result.error)
+  }
+  return {plan,root,head,calls,send,row,idle,confirm,enter,deliver,repair,sample,db:records.db}
 }
 
 test('D02 只读方案绑定同仓模块与原提交，确认前没有新工作树',async t=>{
@@ -182,7 +214,7 @@ async function develop(run:AgentRun) {
 
 test('D02 D01 确认后按 E05 恢复名额，D05 只能在获准的联测树提交并回查原方案',async t=>{
   t.mock.timers.enable({apis:['setInterval']})
-  const host=await project(t,develop)
+  const host=await deliveryProject(t,false,true)
   const {plan,root,head,sample,row,calls,deliver}=host
   sample.load=1
   t.mock.timers.tick(1000)
@@ -195,8 +227,12 @@ test('D02 D01 确认后按 E05 恢复名额，D05 只能在获准的联测树提
   assert.equal(calls.length,1)
   assert.equal(git(root,'worktree','list','--porcelain').match(/^worktree /gm)?.length,1)
   t.mock.timers.tick(1000)
+  // E05 每连续两个空闲采样恢复一席，双模块屏障需要两席。
+  t.mock.timers.tick(1000)
+  t.mock.timers.tick(1000)
   await createTrees(t,host)
   assert.ok((await permission(t,host,/整合/)).answer().accepted)
+  assert.ok((await permission(t,host,/执行登录联测/)).answer().accepted)
   await host.idle()
   const result=row()
   assert.equal(result.state,'ended',result.error)
@@ -207,24 +243,194 @@ test('D02 D01 确认后按 E05 恢复名额，D05 只能在获准的联测树提
   assert.ok(approved.every(path=>path!==root&&dirname(path)!==root))
   assert.ok(calls.slice(1).every(call=>approved.includes(call.cwd)))
   const target={project:plan.project,taskId:plan.taskId!,tree:result.tree}
+  const task={kind:'edition' as const,project:plan.project,taskId:target.taskId,latest:execution!}
+  const first=host.send({...task,action:{op:'read'}}).edition!
+  const edition=first.editions[0].id
+  const pending=host.send({...task,action:{op:'submit',edition,stamp:first.stamp}})
+  assert.ok(pending.edition,pending.error??first.editions[0].reason)
+  assert.ok(host.send({...task,action:{op:'accept',edition,stamp:pending.edition.stamp}}).accepted)
   const inspect={kind:'gitInspect' as const,...target}
   assert.ok((await deliver({...inspect,tree:undefined})).error)
   const scan=await deliver(inspect)
   assert.ok(scan.gitInspect,scan.error)
   const files=scan.gitInspect.repos.flatMap(repo=>repo.files.map(({repo,path})=>({repo,path})))
   assert.deepEqual(files.map(file=>file.path).sort(),['api/login.ts','web/login.ts','web/new file.ts'])
-  writeFileSync(join(dirname(root),'.gitconfig'),'[user]\n name = Fixture\n email = fixture@example.invalid\n')
   const commit={kind:'gitCommit' as const,...target,preview:scan.gitInspect.preview,files,push:false,message:'联测通过'}
   assert.ok((await deliver({...commit,tree:undefined})).error)
   const reply=await deliver(commit)
   assert.ok(reply.gitCommit,reply.error)
   const receipt=reply.gitCommit.results[0]
   assert.equal(receipt.sourceJob,execution)
+  assert.equal(receipt.editionId,edition)
   assert.equal(receipt.commit,git(result.cwd,'rev-parse','HEAD'),receipt.warning)
   assert.equal(receipt.pushed,false)
   assert.deepEqual((await deliver(inspect)).gitInspect?.receipts,[receipt])
   assert.equal(git(root,'rev-parse','HEAD'),head)
   assert.equal(git(root,'status','--porcelain'),'')
+})
+
+/** 双模块共用开发路由。只提供 Codex 开发、测试和 Antigravity 只读审核所需的合成回合。 */
+function deliveryProject(t:TestContext,split=false,extraFile=false) {
+  const codex={engine:'Codex' as const,model:''},agy={engine:'Antigravity' as const,model:''}
+  const started=new Set<string>()
+  return project(t,async run=>{
+    const {prompt,cwd}=run
+    const feedback=prompt.includes('意见 #1：')?'\n#1 核对前端登录提示\n#2 核对后端登录提示':''
+    if(prompt.includes('你仅负责审核')) {
+      assert.equal(run.permission,'read')
+      assert.equal(run.client.engine,'Antigravity')
+      for(const name of ['web','api'])assert.match(readFileSync(join(cwd,name,'login.ts'),'utf8'),/登录/)
+      return run.text('[PASS]\n已独立核对前后端代码与联测结果'+feedback)
+    }
+    if(prompt.includes('运行相关测试')) {
+      const step={id:'login',title:'node --test login.test.mjs'}
+      const version=commandVersion(step.title,cwd,cwd)
+      assert.ok(version)
+      const decision=await run.ask({title:'执行登录联测',detail:step.title,options:['拒绝','允许一次']},undefined,
+        {current:()=>commandVersion(step.title,cwd,cwd)===version})
+      assert.equal(decision,'允许一次')
+      run.step({...step,state:'active',commandStarted:true})
+      const detail=execFileSync(process.execPath,['--test','login.test.mjs'],{cwd,encoding:'utf8',
+        env:{...process.env,NODE_TEST_CONTEXT:undefined}})
+      assert.match(detail,/login modules/)
+      assert.match(detail,/pass 1\b/)
+      run.step({...step,state:'done',detail,exitCode:0})
+      return run.text('[PASS]\n登录联测执行通过'+feedback)
+    }
+    assert.equal(run.client.engine,'Codex')
+    if(prompt.includes('当前子步骤')) {
+      started.add(basename(cwd))
+      await t.waitFor(()=>assert.equal(started.size,2))
+      writeFileSync(join(cwd,'login.ts'),basename(cwd)+' 登录\n')
+      if(extraFile&&basename(cwd)==='web')writeFileSync(join(cwd,'new file.ts'),'new\n')
+    } else {
+      assert.ok(feedback)
+      // 返修回执相对上一版，实际 Git 提交相对原始 HEAD。
+      const patch=['web','api'].map(name=>{
+        const path=name+'/login.ts'
+        const before=git(cwd,'hash-object',path)
+        writeFileSync(join(cwd,path),name+' 登录提示\n')
+        const after=git(cwd,'hash-object',path)
+        return ['diff --git a/'+path+' b/'+path,'index '+before+'..'+after+' 100644',
+          '--- a/'+path,'+++ b/'+path,'@@ -1 +1 @@','-'+name+' 登录','+'+name+' 登录提示',''].join('\n')
+      })
+      run.diff(patch.join(''))
+    }
+    run.text('已修改登录'+feedback)
+  },{development:codex,test:split?agy:codex,review:agy},extraFile?'联测登录':'前端登录；后端登录')
+}
+
+async function handoff(t:TestContext,split=false) {
+  const host=await deliveryProject(t,split)
+  const {plan,send,row,deliver}=host
+  await createTrees(t,host)
+  assert.ok((await permission(t,host,/整合/)).answer().accepted)
+  async function verify() {
+    assert.ok((await permission(t,host,/执行登录联测/)).answer().accepted)
+    await host.idle()
+    assert.equal(row().state,'ended',row().error)
+  }
+  await verify()
+  const target={project:plan.project,taskId:plan.taskId!,tree:row().tree}
+  function decide(view?:EditionView,decision?:EditionDecision) {
+    return send({kind:'edition',project:target.project,taskId:target.taskId,latest:row().id,
+      action:view&&decision?{...decision,edition:view.editions.at(-1)!.id,stamp:view.stamp}:{op:'read'}})
+  }
+  function edition(view?:EditionView,decision?:EditionDecision) {
+    const response=decide(view,decision)
+    assert.ok(response.edition,response.error)
+    return response.edition
+  }
+  async function preview() {
+    const scan=await deliver({kind:'gitInspect',...target})
+    assert.ok(scan.gitInspect,scan.error)
+    return {kind:'gitCommit' as const,...target,message:'交付登录',push:false,preview:scan.gitInspect.preview,
+      files:['api/login.ts','web/login.ts'].map(path=>({repo:'.',path}))}
+  }
+  return {...host,verify,decide,edition,preview,target}
+}
+
+test('D04 同仓并行开发与测试分占两个引擎，测试方自批不能签收',async t=>{
+  const h=await handoff(t,true)
+  const view=h.edition()
+  const [version]=view.editions
+  assert.equal(version.stage,'blocked')
+  assert.match(version.reason??'',/独立/)
+  assert.ok(h.decide(view,{op:'submit'}).error)
+  assert.ok((await h.deliver(await h.preview())).error)
+  assert.ok(h.send({kind:'deliver',project:h.plan.project,taskId:h.target.taskId,latest:version.job,push:false}).error)
+})
+
+test('D04 同仓双树联测退回两条，原卡复验核销签收后按版交付 Git',async t=>{
+  const h=await handoff(t)
+  const one=h.edition()
+  const [original]=one.editions
+  assert.equal(original.stage,'ready',original.reason)
+  assert.deepEqual(original.criteria.map(item=>item.id),['v1-1','v1-2'])
+  assert.equal(original.author,'Codex')
+  assert.equal(original.test?.engine,'Codex')
+  assert.equal(original.review?.engine,'Antigravity')
+  const first=h.edition(one,{op:'submit'})
+  const old=await h.preview()
+  const returned=h.edition(first,{op:'return',reasons:['前端缺登录提示','后端缺登录提示']})
+  assert.ok(h.decide(first,{op:'accept'}).error)
+  assert.ok((await h.deliver(old)).error,'已退回的预览不能继续提交')
+  await h.repair()
+  await h.verify()
+  assert.ok((await h.deliver(old)).error)
+  const second=h.edition()
+  const current=second.editions[1]
+  assert.deepEqual(second.editions[0],returned.editions[0])
+  assert.equal(current.stage,'ready',current.reason)
+  assert.equal(current.parent,original.id)
+  for(const file of current.files)assert.equal(file.before,original.files.find(item=>item.path===file.path)?.after)
+  assert.deepEqual(current.criteria.map(item=>item.id),['v2-1','v2-2'])
+  assert.deepEqual(current.issues.map(issue=>issue.id),returned.editions[0].returned!.map(issue=>issue.id))
+  let view=second
+  for(const [i,issue] of current.issues.entries()) {
+    assert.ok(h.decide(view,{op:'submit'}).error)
+    assert.ok(issue.reply&&issue.test&&issue.review)
+    view=h.edition(view,{op:'resolve',issue:issue.id,criterion:current.criteria[i].id,note:'已核实登录提示及对应测试'})
+  }
+  const pending=h.edition(view,{op:'submit'})
+  const stale=await h.preview()
+  assert.ok((await h.deliver(stale)).error,'待签收版本不能当作签收版交付')
+  assert.ok(h.send({kind:'deliver',project:h.plan.project,taskId:h.target.taskId,latest:current.job,push:false}).error)
+  const accepted=h.edition(pending,{op:'accept'})
+  assert.equal(accepted.editions[1].stage,'accepted')
+  assert.equal(git(h.row().cwd,'rev-parse','HEAD'),h.head)
+  assert.ok(h.decide(pending,{op:'accept'}).error)
+  assert.ok((await h.deliver(stale)).error)
+  assert.ok(h.send({kind:'finish',project:h.plan.project,taskId:h.plan.taskId!,latest:current.job,closed:false}).error)
+  const cwd=h.row().cwd
+  const file=join(cwd,'web/login.ts')
+  const approved=readFileSync(file)
+  writeFileSync(file,'签收后修改\n')
+  assert.ok((await h.deliver(await h.preview())).error)
+  writeFileSync(file,approved)
+  writeFileSync(join(cwd,'unrelated.ts'),'其他改动\n')
+  const commit=await h.preview()
+  assert.ok((await h.deliver({...commit,files:[commit.files[0]]})).error)
+  assert.ok((await h.deliver({...commit,files:[...commit.files,{repo:'.',path:'unrelated.ts'}]})).error)
+  const delivered=await h.deliver(commit)
+  assert.ok(delivered.gitCommit,delivered.error)
+  const [receipt]=delivered.gitCommit.results
+  assert.equal(receipt.sourceJob,current.job)
+  assert.equal(receipt.editionId,current.id)
+  assert.equal(receipt.commit,git(h.row().cwd,'rev-parse','HEAD'),receipt.warning)
+  assert.equal(receipt.pushed,false)
+  const again=await h.deliver({kind:'gitInspect',...h.target})
+  assert.equal(again.gitInspect?.editionVersion,current.version)
+  assert.deepEqual(again.gitInspect?.receipts,[receipt])
+  assert.deepEqual(again.gitInspect?.repos,[])
+  assert.ok((await h.deliver(commit)).error)
+  const audit=await h.deliver({kind:'audit',project:h.plan.project,taskId:h.plan.taskId!,latest:current.job})
+  assert.equal(audit.audit?.state,'verified',audit.audit?.reason??audit.error)
+  assert.equal(audit.audit.repositories[0].commit,receipt.commit)
+  assert.equal(audit.audit.push,'unknown')
+  assert.deepEqual(h.edition().editions,accepted.editions)
+  assert.equal(git(h.root,'status','--porcelain'),'')
+  assert.equal(git(h.root,'rev-parse','HEAD'),h.head)
 })
 
 test('D02 明确许可后仅在联测树整合真实增改，原仓保持原提交，审核看到实物',async t=>{

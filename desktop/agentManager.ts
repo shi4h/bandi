@@ -829,7 +829,11 @@ export class AgentManager {
       JOIN local_projects.jobs j ON j.seq=t.latest AND j.scope=t.scope AND j.project=t.project
       WHERE t.scope=? AND t.project=? AND t.id=? AND t.tree=?`).get(this.scope,cmd.project,cmd.taskId,cmd.tree??'')
     if(!row||row.running||this.queue.pending(cmd.project,cmd.taskId))throw Error('任务或工作树已变化，请重新扫描。')
-    return {job:String(row.id),version:digest(JSON.stringify([cmd.project,cmd.taskId,cmd.tree,row.id,row.closed,row.state,row.revision]))}
+    const edition=this.editions.last(cmd.taskId)
+    if(edition&&cmd.kind!=='gitInspect'&&(edition.stage!=='accepted'||edition.job!==row.id||!row.closed))
+      throw Error('请先核对并签收当前交付版本，再重新扫描。')
+    const version=digest(JSON.stringify([cmd.project,cmd.taskId,cmd.tree,row.id,row.closed,row.state,row.revision,edition]))
+    return {job:String(row.id),version,edition:edition?.stage==='accepted'?edition:undefined}
   }
 
   /** 按 cmd（gitInspect 意图）的项目、工作树与任务，从本机历史返回任务路径集合与建议说明。 */
@@ -859,7 +863,7 @@ export class AgentManager {
     if(this.closed||!this.records.personalDefault)throw Error('工作台服务未就绪。')
     const root=this.checkout(state,cmd.project,cmd.tree)
     checkedRoot(root)
-    const {job,version}=this.deliveryTask(cmd)
+    const {job,version,edition}=this.deliveryTask(cmd)
     const {taskFiles,suggestedMessage}=this.gitTask(cmd)
     const verify=()=>{
       if(this.closed||this.deliveryTask(cmd).version!==version)throw Error('任务已有新进展，请重新扫描。')
@@ -868,7 +872,7 @@ export class AgentManager {
     }
     const {info,preview}=await inspectTaskGit(root,taskFiles,{
       main:cmd.tree?this.root(state,cmd.project):undefined,home:this.records.projects?.home,
-      journal:this.journal.quick(job,root),verify
+      journal:this.journal.quick(job,root,edition?.id),edition,verify
     },suggestedMessage)
     verify()
     this.gitPreview={...preview,task:version}
@@ -1582,6 +1586,7 @@ export class AgentManager {
     let coordination:Job['coordination']
     if(planning) {
       if(delivery&&cmd.permission==='read')throw Error('当前仅允许分析，请核对项目和本轮权限。')
+      if(delivery&&taskId&&this.editions.last(taskId))throw Error('请在签收后从任务卡选择提交代码。')
       if(delivery&&priorProposal?.status==='pending'&&!priorProposal.delivery)throw Error('请先确认或取消当前需求方案，再交付已有改动。')
       const requested=delivery?'development':projectIntent(dispatch?.plan.sourceQuestion??task,root.name,named?.role??'auto')
       const revision=priorProposal?.status==='pending'||priorProposal?.status==='drafting'
@@ -3119,10 +3124,10 @@ export class AgentManager {
       }
       if(item.stop.signal.aborted)throw Error('已停止')
       if(baseline) {
-        const evidence=await collectDeliveryEvidence(root,baseline,job.incompleteDiff?'':job.diff,main)
-        editionEvidence=revision&&evidence.reason?await collectDeliveryEvidence(root,baseline,job.incompleteDiff?'':job.diff,main,revision):evidence
+        editionEvidence=await collectDeliveryEvidence(root,baseline,job.incompleteDiff?'':job.diff,main,revision)
         if(item.trees)await verifyIntegrated(item.trees)
-        this.journal.save(job,root,evidence,job.diff)
+        // 返修可核对 Git 原始基线，但不得将相对上版的增量当作完整交付快照重放。
+        this.journal.save(job,root,editionEvidence,revision?'':job.diff)
         if(item.stop.signal.aborted)throw Error('已停止')
       }
       // 最后一次候选检查也可能遇到并发撤销。等待归属判断后再次核对文件和基线，再同步读取授权。
@@ -3156,6 +3161,11 @@ export class AgentManager {
       if(job.deliveryUnclear) {
         job.output+='\n请核对需要交付的操作，并在新一轮明确提出要求。本轮未自动交付。'
         outcome='attention'
+        return
+      }
+      // 开发方案要在本轮终态封存。提前提交会改变待签收的 HEAD 和索引。
+      if(job.confirmedPlan&&!deliveryOnly&&(job.authorization.commit||job.authorization.push)) {
+        job.output+='\n请先核对交付版本，签收后从任务卡选择提交代码。'
         return
       }
       // 执行、返修和验证期间均可收到撤销。只在调度前读取最新上限。

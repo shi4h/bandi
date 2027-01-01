@@ -140,7 +140,8 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
           <small className="deliverBadge">本地直提 · 0 Token</small>
         </div>
         <p>{task.displayTitle??task.title}</p>
-        <small className="deliverHint">按预览版本提交勾选的整个文件，包含文件内的其他修改。{hasDraft&&'保留输入框草稿。'}</small>
+        <small className="deliverHint">{info?.editionVersion?<>已签收第 {info.editionVersion} 版，请按仓库勾选本版全部文件。</>:
+          '按预览版本提交勾选的整个文件，包含文件内的其他修改。'}{hasDraft&&'保留输入框草稿。'}</small>
       </section>
 
       {!!info?.receipts?.length&&<section className="deliverSummary" aria-label="本任务交付记录">
@@ -150,7 +151,7 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
         </p>)}
       </section>}
       {inspecting?<p className="deliverLoading" role="status">正在扫描本地 Git 改动与分支状态…</p>:
-      !info?.repos.length?<p className="deliverLoading">当前工作区没有检测到未提交的 Git 改动。</p>:
+      !info?.repos.length?<p className="deliverLoading">{info?.editionVersion?'本版没有可提交的改动或可核实的待推送记录。':'当前工作区没有检测到未提交的 Git 改动。'}</p>:
       <div className="deliverRepos col">
         {info.repos.map(repo=>{
           const primary=repo.files.filter(file=>file.fromTask&&!file.scratch)
@@ -227,7 +228,7 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
       {hasBlockingConflict&&<p role="alert" className="warm">请先解决所选仓库的 Git 冲突，或取消勾选该仓库的文件。</p>}
       {error&&<p role="alert" className="warm">{error}</p>}
       <div className="engineDone row">
-        <button type="button" className="link" disabled={busy} onClick={()=>{close();onFillDraft()}}>改用草稿自定义</button>
+        {task.edition!=='accepted'&&<button type="button" className="link" disabled={busy} onClick={()=>{close();onFillDraft()}}>改用草稿自定义</button>}
         <button type="button" className="btn" disabled={busy} onClick={close}>取消</button>
         <button type="button" className="btn primary" disabled={busy||inspecting||!totalSelected||!message.trim()||hasBlockingConflict}
           onClick={()=>void submit()}>

@@ -10,7 +10,8 @@ export type DeliveryBaseline=z.infer<typeof deliveryBaseline>
 
 // 空字符串表示文件不存在，其余值由文件模式和完整 Git 对象号组成。base 可指向已核验的快进基线。
 const fingerprint=z.string().regex(/^(?:100(?:644|755) [a-f0-9]{40})?$/)
-const change=z.strictObject({path:z.string().min(1).max(4096),before:fingerprint,after:fingerprint,working:fingerprint.optional()})
+// 返修的增量补丁从前一版开始，实际 Git 提交仍从已核实的 HEAD 开始。
+const change=z.strictObject({path:z.string().min(1).max(4096),before:fingerprint,headBefore:fingerprint.optional(),after:fingerprint,working:fingerprint.optional()})
 export const deliveryEvidence=snapshot.extend({repositories:z.array(repository.extend({base:objectId,
   files:z.array(change).min(1).max(80)})).max(12)})
 export type DeliveryEvidence=z.infer<typeof deliveryEvidence>

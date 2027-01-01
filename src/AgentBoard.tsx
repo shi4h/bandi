@@ -59,6 +59,7 @@ const commitIntent=/^(?:那|请|帮我|麻烦|直接|就)?\s*(?:只|仅)?提交(
 
 /** 判断 task（AgentTask）能否选择工作区文件，返回 boolean。进行中和执行中断的任务先处理原回合。 */
 function readyForCommit(task:AgentTask) {
+  if(task.edition&&task.edition!=='accepted'&&task.edition!=='unsealed')return false
   return !task.active&&!task.pending&&!task.proposal&&!['待核实','失败','已停止','已取消'].includes(task.status)
 }
 
@@ -66,6 +67,7 @@ function readyForCommit(task:AgentTask) {
  * 快照重叠发生在只读预检，当前回合通常没有增删统计。已撤销、指定分支和已执行的交付不可从旧卡续接。 */
 function canSelectFiles(task:AgentTask,latest?:Job) {
   if(!readyForCommit(task))return false
+  if(task.edition==='accepted')return true
   if(latest&&deliveryStopped(latest)) {
     const target=latest.confirmedPlan?.delivery
     return !task.closed&&latest.deliveryIssue?.kind==='scope'&&!!target?.commit&&!target.branch&&
@@ -276,7 +278,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const active=activeJobs.find(job=>job.project===(manager?d.chatId:selected)&&job.tree===targetTree)
   // 普通交付复用宿主的完整句解析。弹窗仅查询 Git，提交与推送由用户核对分支、文件后另行确认。
   const quickCommitPrompt=!d.project&&!folder&&!reference&&!attachments.length&&!active&&!!currentTask?.latest&&
-    !currentTask.closed&&!currentTask.consultation&&readyForCommit(currentTask)&&(!focus||focused?.id===currentTask.id)&&
+    (!currentTask.closed||currentTask.edition==='accepted')&&!currentTask.consultation&&readyForCommit(currentTask)&&(!focus||focused?.id===currentTask.id)&&
     (delivery?delivery.commit&&!delivery.branch&&!delivery.subject:commitIntent.test(draft.body.trim()))
   const pickCommitTask=quickCommitPrompt&&!focus&&tasks.some(task=>task.project===selected&&!task.consultation&&
     task.id!==currentTask.id&&(!tree||task.tree===tree.tree)&&(!task.closed||task.tree!==currentTask.tree))
@@ -854,7 +856,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const quickConfirmProposal=!!pendingProposalJob&&confirmWords.test(draft.body.trim())
   /** 打开 task（AgentTask）的文件确认窗。若 latest（可选 Job）为受阻回合，沿用仍有效的推送选择。 */
   function selectFiles(task:AgentTask,latest?:Job) {
-    const push=latest&&deliveryStopped(latest)?!!(latest.confirmedPlan?.delivery?.push&&latest.authorization?.push):true
+    const push=task.edition!=='accepted'&&(!latest||!deliveryStopped(latest)||!!(latest.confirmedPlan?.delivery?.push&&latest.authorization?.push))
     setDeliverTarget({task,push})
   }
   return <>

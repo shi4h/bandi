@@ -42,6 +42,12 @@ function locate(root:Candidate,repository:string) {
   return directory(join(checkedRoot(root),repository))
 }
 
+/** 封存与快捷交付共用检出、对象库和 .git 标记的身份。 */
+export function deliveryIdentity(repo:Candidate,store:string) {
+  const marker=lstatSync(join(repo.path,'.git'),{bigint:true})
+  return digest([repo.identity,store,marker.ino,marker.birthtimeNs].join('/'))
+}
+
 /** 在 root（Candidate）的 repository（string 相对仓名）内读取 Git，main（可选 Candidate）只用于工作树归属。
  * read（异步函数）收到固定的检出、只读源仓与隔离副本，返回 Promise<T>。copyIndex（boolean）仅在读取状态时
  * 复制用户索引。操作前后重验分支、对象库及原索引。 */
@@ -52,8 +58,7 @@ async function inspect<T>(root:Candidate,repository:string,main:Candidate|undefi
     verify:()=>{checkedRoot(root);checkedRoot(repo);if(main)checkedRoot(main)},allow:()=>false}
   const scope=gitScope(input)
   if(!scope?.head||scope.branch==='分离头指针'||redactGit(scope.branch)!==scope.branch)throw Error(changed)
-  const marker=lstatSync(join(repo.path,'.git'),{bigint:true})
-  const identity=digest([repo.identity,scope.store,marker.ino,marker.birthtimeNs].join('/'))
+  const identity=deliveryIdentity(repo,scope.store)
   const current={repository,identity,branch:scope.branch,head:scope.head}
   const result=await deliveryCopy(scope.objects,scope.head,copy=>read(current,repo,copy),copyIndex?scope.index:undefined)
   if(gitScope(input)?.identity!==scope.identity)throw Error(changed)
@@ -114,10 +119,12 @@ async function fingerprints(copy:Candidate,base:string,rows:Change[],working:str
   return rows.map((row,index)=>{
     // 仅同卡返修传入已封存且写前复验的上版对象，兼容上版增量及完整 HEAD 补丁。
     const prior=previous?.find(file=>file.path===row.path)
-    const before=prior?.after.startsWith(row.before)?prior.after:original.get(row.path)??empty
+    const head=original.get(row.path)??empty
+    const before=prior?.after.startsWith(row.before)?prior.after:head
     const blob=candidate?row.blob:working[index]
     if(before===blob||!before.startsWith(row.before)||!blob.startsWith(row.blob))throw Error(unsafe)
     return {path:row.path,before:before===empty?'':'100644 '+before,after:'100644 '+blob,
+      ...(head!==before?{headBefore:head===empty?'':'100644 '+head}:{}),
       working:working[index]===blob?undefined:'100644 '+working[index]}
   })
 }
@@ -227,7 +234,7 @@ async function matchingCommit(copy:Candidate,row:Repository,head:string) {
       if(!file)continue
       const before=entry[3]===empty?'':entry[1]+' '+entry[3]
       const after=entry[4]===empty?'':entry[2]+' '+entry[4]
-      if(file.before!==before||file.after!==after)throw Error(unsafe)
+      if((file.headBefore??file.before)!==before||file.after!==after)throw Error(unsafe)
       hits++
     }
     if(!hits)continue

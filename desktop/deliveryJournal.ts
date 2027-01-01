@@ -23,7 +23,7 @@ export class DeliveryJournal {
   }
 
   /** 同任务续聊沿用逐仓最近回执。新提交关联当前回合，核实和补推写回原提交回合。 */
-  quick(job:string,root:Candidate) {
+  quick(job:string,root:Candidate,editionId?:string) {
     const query=this.db.prepare(`SELECT r.job,r.repo,r.identity,r.result,r.paths FROM local_projects.quick_receipts r
       JOIN local_projects.jobs j ON j.id=r.job
       JOIN local_projects.jobs current ON current.scope=j.scope AND current.project=j.project AND j.seq<=current.seq
@@ -37,6 +37,8 @@ export class DeliveryJournal {
         const result=JSON.parse(String(row.result)) as GitCommitRepoResult
         result.sourceJob??=String(row.job) // A05 旧记录以原表主键为准
         if(result.sourceJob!==row.job||result.repo!==row.repo)throw Error('交付回执与来源回合或仓库不符，请核对。')
+        if(editionId&&result.sourceJob!==job)continue
+        if(editionId&&result.editionId!==editionId)throw Error('交付回执与签收版本不符，请核对。')
         entries.set(result.repo,{identity:String(row.identity),result,paths:JSON.parse(String(row.paths)) as string[]})
       }
       return entries

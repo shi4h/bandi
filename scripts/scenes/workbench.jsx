@@ -74,9 +74,13 @@ if(['legacyBlocked','conflict','snapshotConflict','revokedDelivery','staleDelive
   }
 }
 if(['unknownFiles','gitConflict','pendingPush','verifyPush'].includes(scene))Object.assign(tasks[0],{latest:first.id,status:'待验收'})
-if(scene==='closedDelivery'||scene==='audited') {
+if(scene==='closedDelivery'||scene==='audited'||scene==='acceptedDelivery') {
   Object.assign(tasks[0],{closed:true,status:'已完成',phase:'待处理',added:23,removed:4,elapsedMs:65000,latest:first.id})
   Object.assign(first,{state:'attention',origin:'home',hasTrace:true})
+  if(scene==='acceptedDelivery') {
+    Object.assign(tasks[0],{closed:false,status:'待处理',edition:'ready',added:23,removed:0})
+    first.state='ended'
+  }
 }
 if(scene==='deliver') {
   const body={goal:'登录交付',scope:'仅限登录入口',acceptance:'核对提交号',logic:'核对已完成代码'}
@@ -268,6 +272,10 @@ function Workbench() {
     }
     if(command.kind==='gitInspect') {
       window.lastGitScan=command
+      if(scene==='acceptedDelivery')return {gitInspect:{preview:'sealed',editionVersion:2,repos:[{
+        repo:'.',branch:'integration',ahead:0,behind:0,conflicts:0,
+        files:[{repo:'.',path:'login.ts',status:'M',fromTask:true,scratch:false,staged:false}]
+      }]}}
       if(scene==='verifyPush')return {gitInspect:{preview:'verify1',receipts:[
         {repo:'agent',branch:'dev',commit:'a'.repeat(40),files:1,pushed:false,warning:'推送结果待核实。'}],repos:[{
         repo:'agent',branch:'dev',upstream:'origin/dev',ahead:0,behind:0,conflicts:0,files:[],
@@ -343,6 +351,21 @@ function Workbench() {
       pendingApprovals:scene==='notice'?3:undefined
     }}
     window.commands.push(command)
+    if(scene==='acceptedDelivery'&&command.kind==='edition') {
+      const task=tasks[0]
+      const {op,edition,stamp}=command.action
+      const issue={id:'note',number:1,from:1,body:'登录提示',reply:'已修订',test:'通过',review:'通过'}
+      const ticket=()=>task.edition+'-'+(window.resolution?'resolved':'open')
+      if(op!=='read'&&(edition!=='edition2'||stamp!==ticket()))return {error:'旧票'}
+      if(op==='resolve')window.resolution={...command.action,at:2000}
+      if(op==='submit')Object.assign(task,{edition:'pending',status:'待验收'})
+      if(op==='accept')Object.assign(task,{edition:'accepted',closed:true,status:'已完成',added:0})
+      return {edition:{stamp:ticket(),editions:[{
+        job:first.id,id:'edition2',stage:task.edition,version:2,author:'Codex',attempt:'second',
+        plan:{version:2,body:{goal:'登录',scope:'前后端',logic:'核对提示'}},files:[],
+        criteria:[{id:'v2-1',text:'显示登录提示'}],issues:[{...issue,resolution:window.resolution}]
+      }]}}
+    }
     if(command.kind==='concurrency')window.cap=command.limit
     if(scene==='closedProcess'&&command.kind==='confirmStopped')Object.assign(first,{state:'stopped',phase:'已人工核停'})
     if(scene==='fileApproval'&&command.kind==='answer'&&command.approval==='edit') {

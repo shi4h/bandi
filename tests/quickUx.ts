@@ -40,7 +40,9 @@ function setup(t:TestContext,reply?:(run:AgentRun)=>Promise<void>) {
   writeFileSync(outsideFile,'secret outside')
   symlinkSync(outsideFile,join(projectPath,'escape.txt'))
   const project=projects.add(scopeId,botId,projectPath)
-  const connect=()=>records.agents=new AgentManager(records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),async run=>{
+  const generation=randomUUID()
+  const connect=()=>records.agents=new AgentManager(records,engine=>({engine,file:join(dir,engine),version:'1',env:{},
+    selection:{instanceId:engine,generation},current:()=>true}),async run=>{
     if(reply)return reply(run)
     if(run.prompt.includes('拟定需求方案')) {
       run.text(JSON.stringify({goal:'调整按钮',logic:'更新文案',scope:'src/app.ts',acceptance:'构建通过'}))
@@ -590,10 +592,28 @@ test('A05 首仓已推、次仓提交失败、末仓推送失败，重开只补�
 })
 
 test('D01 D05 双仓部分交付重开后重复确认不重放，补推仍指向同一执行回合和方案条件',async t=>{
-  const {dir,projectPath,project,startDraft,send,request,waitIdle,reopen}=setup(t)
+  const {dir,projectPath,project,startDraft,send,request,waitIdle,reopen,records}=setup(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({goal:'验证码登录',logic:'更新入口',scope:'两个仓库',acceptance:'构建通过'}))
+    if(run.prompt.includes('本轮职责：主力开发')) {
+      run.diff([first,second].map(({local,repo,git})=>{
+        writeFileSync(join(local,'app.ts'),'updated')
+        return git('diff','--full-index','--src-prefix=a/'+repo+'/','--dst-prefix=b/'+repo+'/')+'\n'
+      }).join(''))
+      return run.text('已更新两个登录入口')
+    }
+    if(run.prompt.includes('运行相关测试')) {
+      const step={id:'test',title:'node --test app.test.js'}
+      run.step({...step,state:'active',commandStarted:true})
+      run.step({...step,state:'done',detail:'两个入口通过',exitCode:0})
+    }
+    run.text('[PASS]\n核对两个仓库的登录入口通过')
+  })
+  writeFileSync(join(projectPath,'app.test.js'),'// 合成测试回执')
+  const policy={...defaultPolicy,roles:{review:{engine:'Antigravity' as const,model:''}}}
+  assert.ok(send({kind:'save',project,policy}).accepted)
   const first=childRepo(dir,projectPath,'one')
   const second=childRepo(dir,projectPath,'two')
-  const draft=await startDraft('新增验证码登录功能',{permission:'ask'})
+  const draft=await startDraft('新增验证码登录功能',{permission:'ask',test:true,review:true})
   const proposal=(await waitIdle()).jobs.find(job=>job.id===draft.target)!
   assert.equal(proposal.proposal?.status,'pending')
   const target={project,taskId:proposal.taskId!}
@@ -601,17 +621,38 @@ test('D01 D05 双仓部分交付重开后重复确认不重放，补推仍指向
   const execution=send(confirm)
   assert.ok(execution.target,execution.error)
   await waitIdle()
-  const files=[first,second].map(({repo,local})=>{
-    writeFileSync(join(local,'app.ts'),'updated')
-    return {repo,path:'app.ts'}
-  })
+  const task={kind:'edition' as const,...target,latest:execution.target}
+  const view1=send({...task,action:{op:'read'}}).edition!
+  const edition=view1.editions[0].id
+  const pending=send({...task,action:{op:'submit',edition,stamp:view1.stamp}})
+  assert.ok(pending.edition,view1.editions[0].reason??pending.error)
+  assert.equal((await waitIdle()).tasks![0].status,'待验收')
+  assert.ok(send({...task,action:{op:'accept',edition,stamp:pending.edition.stamp}}).accepted)
+  const files=[first,second].map(({repo})=>({repo,path:'app.ts'}))
   const reject=join(second.origin,'hooks/pre-receive')
   writeFileSync(reject,'#!/bin/sh\nexit 1\n',{mode:0o700})
   const scan=(await request({kind:'gitInspect',...target})).gitInspect!
   const commit={kind:'gitCommit' as const,...target,preview:scan.preview,message:'更新登录入口',push:true,files}
   const rows=(await request(commit)).gitCommit!.results
   assert.deepEqual(rows.map(row=>[row.repo,row.sourceJob,row.pushed]),[['one',execution.target,true],['two',execution.target,false]])
+  assert.ok(rows.every(row=>row.editionId===edition))
   rmSync(reject)
+  const changeEdition=records.db.prepare("UPDATE local_projects.quick_receipts SET result=json_set(result,'$.editionId',?) WHERE repo='two'")
+  changeEdition.run(randomUUID())
+  assert.match((await request({kind:'gitInspect',...target})).error??'',/签收版本/)
+  changeEdition.run(edition)
+  // 同一分支和文件名也可能对应未验收的另一笔提交，回执中的提交号不能单独背书。
+  const verified=second.git('rev-parse','HEAD')
+  const parent=second.git('rev-parse','HEAD^')
+  second.git('reset','--soft',parent)
+  writeFileSync(join(second.local,'app.ts'),'unreviewed')
+  second.git('commit','-am','different content')
+  const change=records.db.prepare("UPDATE local_projects.quick_receipts SET result=json_set(result,'$.commit',?) WHERE repo='two'")
+  change.run(second.git('rev-parse','HEAD'))
+  const wrong=(await request({kind:'gitInspect',...target})).gitInspect!
+  assert.ok(!wrong.repos.some(item=>item.pendingPush),'仅能补推签收版的真实提交')
+  second.git('reset','--keep',verified)
+  change.run(verified)
   await reopen()
   assert.equal(send(confirm).target,execution.target)
   assert.ok((await request(commit)).error)
@@ -624,13 +665,15 @@ test('D01 D05 双仓部分交付重开后重复确认不重放，补推仍指向
   const done=(await request(push)).gitCommit!.results[0]
   assert.equal(done.pushed,true)
   assert.equal(done.sourceJob,execution.target)
+  assert.equal(done.editionId,edition)
   assert.ok((await request(push)).error)
   const view=await waitIdle()
   const source=view.jobs.find(job=>job.id===done.sourceJob)!
   assert.equal(source.confirmedPlan?.job,proposal.id)
   assert.equal(source.confirmedPlan?.version,confirm.version)
   assert.deepEqual(planCriteria(source.confirmedPlan),[{id:'v1-1',text:'构建通过'}])
-  assert.equal(view.tasks![0].status,'待验收')
+  assert.equal(view.tasks![0].status,'已完成')
+  assert.equal(view.tasks![0].edition,'accepted')
   assert.deepEqual((await request({kind:'gitInspect',...target})).gitInspect?.receipts,[rows[0],done])
   for(const child of [first,second])assert.equal(gitSync(child.origin,['rev-list','--count','HEAD']),'2')
 })

@@ -85,6 +85,19 @@ function fixture(t:TestContext,reply?:(run:AgentRun)=>Promise<void>,
   async function idle() {await t.waitFor(()=>assert.equal(manager.running,0),{timeout:5000})}
   /** 模拟服务重启，返回 Promise<void>。 */
   async function restart() {await manager.close();manager=open()}
+  /** 复现 D03 之前的隔离库升级。先验证新版回合拒绝旧交付，再恢复缺少封存表的旧库结构。 */
+  async function legacyDelivery() {
+    const job=row()
+    const before=calls.length
+    assert.equal(send({kind:'list'}).view!.tasks![0].edition,'blocked')
+    assert.match((await submit('提交代码',{taskId:job.taskId,deliveryFor:job.id,infer:false})).error??'',/签收/)
+    assert.equal(row().id,job.id)
+    assert.equal(calls.length,before)
+    await manager.close()
+    records.db.exec('DROP TABLE local_projects.agent_editions')
+    manager=open()
+    assert.equal(send({kind:'list'}).view!.tasks![0].edition,'unsealed')
+  }
   /** 走实际异步通道核验 job（任务回合），返回只读交付结果。 */
   async function audit(job:Job) {
     const command:AgentCommand={kind:'audit',project:job.project,taskId:job.taskId!,latest:job.id}
@@ -92,7 +105,7 @@ function fixture(t:TestContext,reply?:(run:AgentRun)=>Promise<void>,
     assert.ok(response.agent,response.error)
     return response.agent
   }
-  return {calls,submit,send,row,idle,restart,project,other,records,dir,audit,unavailable:()=>{available=false}}
+  return {calls,submit,send,row,idle,restart,legacyDelivery,project,other,records,dir,audit,unavailable:()=>{available=false}}
 }
 
 /** 从 job（Job）构造 action（确认或取消）的主会话指令，返回宿主编号及版本。 */
@@ -1107,9 +1120,30 @@ function deliveryRepo(dir:string) {
   return {git,diff,upstream}
 }
 
+test('D04 开发与提交并推送同句，先封存等待签收，不能绕过独立复核',async t=>{
+  const {submit,send,row,idle,calls,dir}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('本轮职责：主力开发')) {
+      writeFileSync(join(run.cwd,'login.ts'),'base\n验证码\n')
+      run.diff(git('diff','--full-index','--','login.ts'))
+    }
+    run.text('[PASS]\n登录功能已实现')
+  })
+  const {git}=deliveryRepo(join(dir,'ayt'))
+  writeFileSync(join(dir,'ayt/login.ts'),'base\n')
+  await submit('修复入口，然后提交并推送')
+  await idle()
+  assert.ok(send(decision(row())).accepted)
+  await idle()
+  assert.ok(row().authorization?.commit&&row().authorization?.push)
+  assert.equal(row().deliveryRequest,undefined)
+  assert.ok(!calls.some(run=>run.prompt.includes('用户本轮明确授权的操作')))
+  assert.equal(send({kind:'list'}).view!.tasks![0].edition,'blocked')
+})
+
 test('自动交付续接 · 原任务明确提交时直接隔离无关暂存项，复核、验证、提交只走一次',async t=>{
   let diff=''
-  const {submit,send,row,idle,calls,dir}=fixture(t,async run=>{
+  const {submit,send,row,idle,calls,dir,legacyDelivery}=fixture(t,async run=>{
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
     if(run.prompt.includes('这是已有改动的交付预检'))return run.text('[ISOLATE]\n暂存区有无关改动')
     if(run.prompt.includes('复核隔离后的候选补丁'))return run.text('[READY]\n已核对任务改动')
@@ -1123,6 +1157,7 @@ test('自动交付续接 · 原任务明确提交时直接隔离无关暂存项�
   send(decision(row()))
   await idle()
   const taskId=row().taskId!,deliveryFor=row().id
+  await legacyDelivery()
   const before=repo.git('status','--porcelain')
   const receipt=await submit('提交代码',{taskId,deliveryFor,infer:false})
   assert.ok(receipt.accepted,receipt.error)
@@ -1589,7 +1624,7 @@ test('V12 P04 咨询不抢交付目标，另一项目同名需求及过期草稿
 })
 
 test('V12 P05 外部提交后核验原任务并抑制重复交付，不消费草稿或改动索引',async t=>{
-  const {submit,send,row,idle,dir,audit,calls,restart,records}=fixture(t,async run=>{
+  const {submit,send,row,idle,dir,audit,calls,restart,records,legacyDelivery}=fixture(t,async run=>{
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
     if(run.prompt.includes('本轮职责：主力开发')) {
       writeFileSync(join(run.cwd,'login.ts'),'base\n验证码\n')
@@ -1607,6 +1642,7 @@ test('V12 P05 外部提交后核验原任务并抑制重复交付，不消费草
   const job=row()
   assert.equal(job.state,'ended',job.error)
   assert.equal((await audit(job)).audit?.state,'pending')
+  await legacyDelivery()
   // 外部工具只提交任务文件，取消测试夹具的无关暂存。
   git('rm','--cached','other.txt')
   git('add','login.ts')
@@ -1653,7 +1689,7 @@ test('V12 P06 两仓只续交未完成仓库，重启、双击与已提交回执
   const repos:ReturnType<typeof deliveryRepo>[]=[]
   const targets=['web','api']
   const deliveries:string[]=[]
-  const {dir,submit,send,row,idle,restart}=fixture(t,async run=>{
+  const {dir,submit,send,row,idle,restart,legacyDelivery}=fixture(t,async run=>{
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
     if(run.prompt.includes('这是已有改动的交付预检')||run.prompt.includes('复核隔离后的候选补丁'))return run.text('[READY]')
     if(run.prompt.includes('用户本轮明确授权的操作')) {
@@ -1686,6 +1722,7 @@ test('V12 P06 两仓只续交未完成仓库，重启、双击与已提交回执
   await idle()
   const job=row()
   assert.equal(job.state,'ended',job.error)
+  await legacyDelivery()
   await submit('提交代码',{taskId:job.taskId,deliveryFor:job.id,infer:false})
   await idle()
   const partial=row()

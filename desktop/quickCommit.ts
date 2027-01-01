@@ -9,6 +9,8 @@ import {checkedRoot,git,gitProject} from './agentWorkspace'
 import {workbenchGit} from './workbenchGit'
 import {digest} from './checkoutGitScope'
 import type {DeliveryJournal} from './deliveryJournal'
+import type {WorkbenchEdition} from '../shared/workbenchDelivery'
+import {deliveryIdentity} from './deliveryEvidence'
 import {deliveryMetadata} from './deliveryPreparation'
 import {unsafePart} from './checkoutFiles'
 import {directory,entries,excludedName} from './projectIndex'
@@ -88,13 +90,13 @@ async function checkoutVersion(candidate:Candidate,main?:Candidate,home?:string)
   const upstreamHead=tracking?await git(candidate,['rev-parse','--verify',tracking]).catch(()=>''):''
   const destination=remote?await deliveryGit(candidate,home,['remote','get-url','--push','--all','--',remote]).catch(()=>''):''
   const identity=digest(JSON.stringify([candidate.identity,metadata.identity,objects.identity,ref,tracking,remote,target,destination]))
-  return {identity,branch,head,upstreamHead,remote,target,destination:/[\r\n]/.test(destination)?'':destination}
+  return {identity,material:deliveryIdentity(candidate,objects.identity),branch,head,upstreamHead,remote,target,destination:/[\r\n]/.test(destination)?'':destination}
 }
 
 type Checkout=Awaited<ReturnType<typeof checkoutVersion>>
 type FileVersion={stamp:string;object:string}
 type PreviewRepo={checkout:Checkout;versions:Map<string,FileVersion>;pendingPush?:GitRepoSummary['pendingPush']}
-type DeliveryContext={home?:string;journal:ReturnType<DeliveryJournal['quick']>;main?:Candidate;verify:()=>void}
+type DeliveryContext={home?:string;journal:ReturnType<DeliveryJournal['quick']>;main?:Candidate;verify:()=>void;edition?:WorkbenchEdition}
 export type GitPreview=DeliveryContext&{id:string;repos:Map<string,PreviewRepo>}
 
 /** 按原始字节核对内容，不运行过滤器。索引只绑定本次涉及的路径，其他暂存文件可独立变化。 */
@@ -135,6 +137,12 @@ async function verifyPreview(preview:GitPreview,repo:string,candidate:Candidate,
   if(paths.length) {
     const versions=await fileVersions(candidate,paths)
     if(paths.some(path=>versions.get(path)?.stamp!==saved.versions.get(path)?.stamp))throw Error(stale)
+    if(preview.edition) {
+      const files=preview.edition.files.filter(file=>file.repository===repo)
+      if(files.length!==paths.length||files.some(file=>file.identity!==current.material||file.branch!==current.branch||
+        file.head!==current.head||versions.get(file.path)?.object!=='100644 '+file.after))
+        throw Error('请按仓库提交已签收版本的完整文件，核对分支、基线与文件内容。')
+    }
   }
   preview.verify()
   return current
@@ -193,8 +201,17 @@ async function inspectRepo(repo:string,candidate:Candidate,preview:GitPreview,ch
   const pending=upstream&&!behind&&ahead<=1&&!conflicts&&receipt?.identity===checkout.identity&&!receipt.result.pushed&&
     receipt.result.branch===checkout.branch&&receipt.result.commit===checkout.head&&receipt.paths.length&&
     receipt.result.files===receipt.paths.length?await pendingCommit(candidate,checkout):undefined
-  const pendingPush=pending&&receipt&&pending.head===receipt.result.commit&&pending.paths.length===receipt.paths.length&&
+  let pendingPush=pending&&receipt&&pending.head===receipt.result.commit&&pending.paths.length===receipt.paths.length&&
     pending.paths.every(path=>receipt.paths.includes(path))?pending:undefined
+  if(pendingPush&&preview.edition) {
+    const sealed=preview.edition.files.filter(file=>file.repository===repo)
+    const objects=new Map(sealed.map(file=>[file.path,'100644 '+file.after]))
+    // 补推时工作区可能已经有后续编辑，只从实际提交重新核对本版全部对象。
+    try {
+      if(!sealed.length||sealed.some(file=>file.identity!==checkout.material||file.branch!==branch||file.head!==sealed[0].head))throw Error(stale)
+      await verifyCommittedFiles(candidate,sealed[0].head,objects,pendingPush.head)
+    } catch {pendingPush=undefined}
+  }
   if(!files.length&&!conflicts&&!pendingPush)return undefined
   return {repo,branch,upstream:upstream||undefined,ahead,behind,conflicts,files,pendingPush}
 }
@@ -204,9 +221,15 @@ export async function inspectTaskGit(root:Candidate,taskFiles:Set<string>,contex
   :Promise<{info:GitInspectResult;preview:GitPreview}> {
   const preview:GitPreview={id:randomUUID(),repos:new Map(),...context}
   const summaries=(await Promise.all(discoverGitRepos(root).map(async({repo,candidate})=>{
+    const files=context.edition?.files.filter(file=>file.repository===repo)
+    if(files&&!files.length)return
     const checkout=await checkoutVersion(candidate,context.main,context.home)
     const summary=await inspectRepo(repo,candidate,preview,checkout,taskFiles)
     if(!summary)return
+    if(files) {
+      summary.files=summary.files.filter(item=>files.some(file=>file.path===item.path))
+      if(!summary.files.length&&!summary.pendingPush&&!summary.conflicts)return
+    }
     if(summary.branch!==checkout.branch)throw Error(stale)
     const versions=await fileVersions(candidate,summary.files.map(file=>file.path))
     preview.repos.set(repo,{checkout,versions,pendingPush:summary.pendingPush})
@@ -220,7 +243,7 @@ export async function inspectTaskGit(root:Candidate,taskFiles:Set<string>,contex
     return aHas-bHas||a.repo.localeCompare(b.repo)
   })
   const receipts=[...context.journal.receipts.values()].map(entry=>entry.result)
-  return {info:{repos:summaries,suggestedMessage,preview:preview.id,receipts},preview}
+  return {info:{repos:summaries,suggestedMessage,preview:preview.id,receipts,editionVersion:context.edition?.version},preview}
 }
 
 /** 提取简洁脱敏的 Git 报错文案。 */
@@ -297,7 +320,8 @@ export async function pushExistingCommit(root:Candidate,cmd:Extract<AgentCommand
     current.upstream!==cmd.upstream||current.branch!==cmd.branch)
     throw Error('待推送提交、上游或冲突状态已变化，请重新扫描。')
   const sourceJob=preview.journal.receipts.get(cmd.repo)!.result.sourceJob
-  const row={repo:cmd.repo,branch:cmd.branch,commit:cmd.head,files:current.pendingPush.paths.length,pushed:false,sourceJob}
+  const row={repo:cmd.repo,branch:cmd.branch,commit:cmd.head,files:current.pendingPush.paths.length,pushed:false,sourceJob,
+    ...(preview.edition&&{editionId:preview.edition.id})}
   preview.journal.save(checkout.identity,{...row,warning:'已在本地提交，推送结果待核实。'},current.pendingPush.paths)
   try {
     const result=await pushCommit(candidate,row,preview)
@@ -348,12 +372,14 @@ export async function executeQuickCommit(root:Candidate,options:{
     const {checkout}=saved
     let verified=false
     const save=(row:GitCommitRepoResult)=>preview.journal.save(checkout.identity,row,verified?paths:[])
-    let row:GitCommitRepoResult={repo,branch:checkout.branch,commit:'',files:paths.length,pushed:false,sourceJob:preview.journal.job}
+    let row:GitCommitRepoResult={repo,branch:checkout.branch,commit:'',files:paths.length,pushed:false,sourceJob:preview.journal.job,
+      ...(preview.edition&&{editionId:preview.edition.id})}
     save({...row,warning:'提交结果待核实，请检查本地历史。'})
     try {
       const commit=await commitSelected(candidate,repo,paths,options.message,preview)
       row={...row,commit}
-      await verifyCommittedFiles(candidate,saved,paths,commit)
+      const objects=new Map(paths.map(path=>[path,saved.versions.get(path)!.object]))
+      await verifyCommittedFiles(candidate,checkout.head,objects,commit)
       verified=true
     } catch(error) {
       row.warning='提交失败或结果待核实：'+cleanGitError(error)
@@ -369,18 +395,17 @@ export async function executeQuickCommit(root:Candidate,options:{
 }
 
 /** 在本地提交和推送之间核实实际对象。钩子、过滤器或外部并发写入改变结果时，只留待核实回执。 */
-async function verifyCommittedFiles(candidate:Candidate,saved:PreviewRepo,paths:string[],commit:string) {
-  const parent=saved.checkout.head
+async function verifyCommittedFiles(candidate:Candidate,parent:string,objects:Map<string,string>,commit:string) {
   const lineage=await git(candidate,['rev-list','-1','--parents',commit])
   if(lineage!==(parent?commit+' '+parent:commit))throw Error(stale)
   const raw=await git(candidate,['diff-tree','--root','-r','--no-commit-id','--no-abbrev','--no-renames','-z',commit,'--'],true)
   const fields=raw.split('\0')
-  const remaining=new Set(paths)
+  const remaining=new Set(objects.keys())
   for(let i=0;i<fields.length-1;i+=2) {
     const [,mode,,blob]=fields[i].split(' ')
     const path=fields[i+1]
     const object=mode==='000000'?'':mode+' '+blob
-    if(!remaining.delete(path)||saved.versions.get(path)?.object!==object)throw Error(stale)
+    if(!remaining.delete(path)||objects.get(path)!==object)throw Error(stale)
   }
   if(remaining.size)throw Error(stale)
 }
