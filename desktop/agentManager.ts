@@ -1530,7 +1530,9 @@ export class AgentManager {
     if(assignment.started)return {accepted:true,target:assignment.id,project:assignment.project}
     const project=assignment.project
     this.managerProject(state,project,assignment.projectRevision)
-    const basis=applyAuthorization(plan.source==='user'?plan.sourceQuestion??'':'')
+    // 旧版快速分工缺少权限记录时无法排除只读选择。只读分工允许撤销，不能授予交付动作。
+    const permission=plan.planPermission??'read'
+    const basis=applyAuthorization(plan.source==='user'?plan.sourceQuestion??'':'',permission==='read')
     const confirmation=deliveryConfirmation(basis.authorization)
     if(exceedsConfirmation(confirmation.deliveryActions,assignment)) {
       // 扩大范围必须让用户看到新卡再点击。更换宿主编号，旧窗口、双击或迟到的旧请求均无法代为确认。
@@ -1540,8 +1542,7 @@ export class AgentManager {
     }
     Object.assign(assignment,confirmation)
     const {policy}=this.options(project)
-    // 旧版快速分工没有保存上限，最多按需确认。项目只读限制由 start 再取交集。
-    return this.start(state,{kind:'start',project,role:'auto',engine:'',permission:plan.planPermission??'ask',taskId:assignment.taskId,tree:assignment.tree,
+    return this.start(state,{kind:'start',project,role:'auto',engine:'',permission,taskId:assignment.taskId,tree:assignment.tree,
       plan:plan.plan?true:undefined,worktree:false,fresh:false,review:policy.review,test:policy.test},assignment.id,undefined,{plan,assignment,basis})
   }
 
@@ -1714,10 +1715,11 @@ export class AgentManager {
     const manager=cmd.project==='manager'
     const parentBudget=dispatch&&this.budgets.check(dispatch.plan.id)
     if(cmd.callLimit!==undefined||parentBudget)cmd={...cmd,plan:true}
-    // 总管自身始终只读，跨项目分工另行保留用户本轮选择的权限上限。
-    const planPermission=manager&&(cmd.plan||cmd.permission==='ask')?cmd.permission:undefined
+    // 总管自身始终只读。快速分工沿用最多按需确认的上限，明确选择只读时进一步收紧。
+    let planPermission:Job['planPermission']
     let managerRoot:Candidate|undefined
     if(manager) {
+      planPermission=!cmd.plan&&cmd.permission==='edit'?'ask':cmd.permission
       if(state.project||!this.records.projects||cmd.worktree||cmd.tree||cmd.reference||scheduled||dispatch)
         throw Error('总管对话只能在主会话发起。')
       this.managerProjects(state,cmd.managerScope)
@@ -3172,7 +3174,7 @@ export class AgentManager {
         const slot=sessionSlot(job,writer)
         const answer=await this.sessionPhase(item,writer,prompt,policy,'read',slot,cmd.fresh)
         if(cmd.managerScope)this.managerProjects(current(),cmd.managerScope)
-        const plan=managerPlan(answer.text,projects,job.source==='user'?redactSecrets(task):undefined)
+        const plan=managerPlan(answer.text,projects,job.source==='user'?redactSecrets(task):undefined,(job.planPermission??'read')==='read')
         job.sourceQuestion=plan.sourceQuestion
         job.output=display((answer.history??'')+plan.output)
         job.replies=undefined // 总管整理后的整份正文替代流式方案，旧偏移已失效。

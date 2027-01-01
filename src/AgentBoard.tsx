@@ -236,7 +236,9 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const overview=!d.project&&/^(?:请|帮我|现在|目前|当前|查看|汇总|列出|列一下|看看|有哪些|所有|全部|各个|一下|在执行的|正在执行的|的|\s)*(?:项目|任务)(?:列表|总览|状态|进度|在执行|在运行|执行情况|有哪些|怎么样|如何|了|呢|吗|[？?。\s])*$/i.test(draft.body)
   // 新订阅可能先于列表返回。移除项目后若继续从旧回合推断最近项目，轮询会不断请求失效的编号。
   const registered=new Set(projects.map(chat=>chat.chatId))
-  const jobs=[...older.filter(row=>!view?.jobs.some(job=>job.id===row.id)),...(view?.jobs??[])]
+  // 推送和轮询只更新首页。更早的派发记录回原任务核对，避免把旧快照当作当前验收结论。
+  const currentIds=new Set(view?.jobs.map(job=>job.id))
+  const jobs=[...older.filter(row=>!currentIds.has(row.id)),...(view?.jobs??[])]
     .filter(row=>row.manager||registered.has(row.project))
   const newest=[...jobs].reverse()
   const last=newest.find(job=>job.origin===d.chatId&&!job.scheduled&&!job.manager)
@@ -950,7 +952,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             const canFinish=!!task&&!job.diff&&!task.edition&&!task.consultation&&!task.proposal
             const budgetOwner=owner??conversations.find(row=>row.id===job.taskId&&row.project===job.project)
             const budgetTarget=!d.project&&budgetOwner?.latest===job.id&&!budgetOwner.closed?budgetOwner.id:undefined
-            return <TaskRow key={job.id} names={choices} job={job}
+            return <TaskRow key={job.id} names={choices} job={job} historical={!currentIds.has(job.id)}
               budgetTarget={budgetTarget} budget={job.manager?view?.budgets?.[job.id]:budgetTarget?budgetOwner?.budget:undefined}
               edition={superseded?'history':latest?.edition} inspectEdition={latest?.edition?()=>setEditionTarget(latest):undefined}
               latest={!!task} file={path=>void file(job.project,path,job)}

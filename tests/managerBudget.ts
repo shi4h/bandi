@@ -655,19 +655,30 @@ test('E01 从有预算的原卡另提提交范围，保留待确认方案并允�
   assert.equal(h.list().tasks![0].budget?.remaining,3)
 })
 
-test('E01 总管快速直跑未设预算，按需确认派给自主项目仍须按需确认',async t=>{
+for(const [input,expected] of [['ask','ask'],['read','read'],['edit','ask'],['旧卡','read']] as const)
+test('E01 总管快速直跑未设预算，重启后派给自主项目仍受原权限约束 · '+input,async t=>{
   const h=fixture(t,async run=>{
     if(run.manager)return run.text('分工\n```oncue\n{"tasks":[{"project":1,"request":"新增登录功能"}]}\n```')
     run.text(run.prompt.includes('ONCUE_ROLE=')?'ONCUE_ROLE=development':'[PASS] 完成')
   })
   assert.ok(h.send({kind:'save',project:h.project,policy:{...defaultPolicy,permission:'edit'}}).accepted)
-  await h.submit('总管，新增登录功能',{project:'manager',permission:'ask',plan:undefined,
+  await h.submit('修复入口并提交并推送',{project:'manager',permission:input==='旧卡'?'ask':input,plan:undefined,
     managerScope:{projects:[{project:h.project,revision:0}],results:false}})
   await h.idle()
   const lead=h.row()
+  if(input==='旧卡')h.db.prepare("UPDATE local_projects.jobs SET body=json_remove(body,'$.planPermission') WHERE id=?").run(lead.id)
   await h.restart()
   assert.ok(h.send({kind:'dispatch',job:lead.id,assignment:lead.assignments![0].id}).accepted)
   await h.idle()
-  assert.ok(h.calls.some(run=>run.permission==='ask'))
-  assert.ok(h.calls.every(run=>run.permission!=='edit'))
+  const development=h.calls.find(run=>run.prompt.includes('本轮职责：主力开发'))
+  assert.equal(development?.permission,expected)
+  assert.ok(h.calls.every(run=>run.permission==='read'||run.permission===expected))
+  if(input!=='旧卡')assert.equal(h.row(lead.id).planPermission,expected)
+  if(input==='read')assert.deepEqual(lead.assignments![0].deliveryActions,[])
+  if(expected==='read') {
+    assert.deepEqual(h.row(lead.id).assignments![0].deliveryActions,[])
+    assert.equal(h.row().authorization?.commit,false)
+    assert.equal(h.row().authorization?.push,false)
+    assert.ok(h.calls.every(run=>!run.prompt.includes('用户本轮明确授权的操作：')))
+  }
 })

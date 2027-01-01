@@ -1184,6 +1184,19 @@ test('V06 · 唯一名称沿用原有标题',async()=>{
   assert.doesNotMatch(await page.locator('.taskExplorer').innerText(),/\/demo|other repo/)
 })
 
+test('E01 · 首页刷新后早期总管卡回原任务核对验收，保留单页刷新',async()=>{
+  await open('olderEvidence')
+  await button('加载更早记录').click()
+  const card=page.locator('.assignment').filter({hasText:'早期登录分工'})
+  await card.waitFor()
+  await page.evaluate(()=>window.withdrawPeer())
+  await page.getByText('原件已变化，请重新验证',{exact:true}).first().waitFor()
+  assert.doesNotMatch(await card.textContent(),/待用户签收|旧核销结论|0 项待核销/)
+  assert.deepEqual(await page.evaluate(()=>window.pages.filter(page=>page.before).map(page=>page.before)),[10])
+  await card.getByRole('button',{name:'到原任务核对最新验收依据'}).click()
+  await page.waitForFunction(()=>window.pages.some(page=>page.taskId==='task0'))
+})
+
 test('W04 · 早期记录中的派发卡扩大授权时，展示新范围并等待第二次确认',async()=>{
   await open('reconfirm')
   await button('加载更早记录').click()
@@ -1195,7 +1208,7 @@ test('W04 · 早期记录中的派发卡扩大授权时，展示新范围并等�
   assert.deepEqual(await page.evaluate(()=>window.commands.map(row=>row.assignment)),['old'])
   await card.locator('button').click()
   assert.deepEqual(await lastCommand(),{kind:'dispatch',job:'plan',assignment:'new'})
-  assert.ok(await card.locator('button').isDisabled())
+  assert.ok(await card.getByRole('button',{name:'已派发'}).isDisabled())
 })
 
 for(const scene of ['projectFollow','projectFollowTree','projectFollowAsk'])

@@ -274,7 +274,11 @@ window.bandi={tools:true,onMenuCommand:listener=>{
   return ()=>delete window.menu
 }}
 window.commands=[]
-if(scene==='reviewOnly'||scene==='contextBoard') {
+if(scene==='olderEvidence') {
+  window.pages=[]
+  Object.assign(tasks[0],{latest:first.id,status:'待验收'})
+}
+if(scene==='reviewOnly'||scene==='contextBoard'||scene==='olderEvidence') {
   const listeners=new Set()
   window.bandi.onAgentChange=listener=>{listeners.add(listener);return ()=>listeners.delete(listener)}
   window.notifyChange=()=>{for(const listener of listeners)listener()}
@@ -372,6 +376,17 @@ function Workbench() {
       {id:'one',role:'主力开发',stage:'故障修复',engine:'Codex',created:1000,finished:1100,prompt:'复现登录故障',reply:'已补充验证'},
       {id:'two',role:'代码审核',stage:'代码审核',engine:'Antigravity',created:1200,finished:1300,prompt:'核对登录行为 token=示例占位符',reply:'收到回执'}
     ]}
+    if(scene==='olderEvidence'&&command.kind==='list') {
+      window.pages.push({before:command.before,taskId:command.taskId})
+      if(command.before) {
+        const evidence={taskId:first.taskId,latest:first.id,version:1,goal:'登录',scope:'入口',criteria:[],status:'confirmed',permission:'ask',
+          edition:{version:1,stage:'pending',files:1,unresolved:0}}
+        const assignment={id:'sent',project:'proj',projectRevision:3,taskId:first.taskId,name:'server',request:'早期登录分工',
+          started:true,phase:'待用户签收',result:'旧核销结论',evidence}
+        return {view:{jobs:[{...last,id:'oldPlan',origin:'home',manager:true,project:'home',taskId:undefined,assignments:[assignment]}],busy:[]}}
+      }
+      if(window.revoked)first.output='原件已变化，请重新验证'
+    }
     if(scene==='history'&&command.kind==='list'&&command.before){
       const old={...first,id:'old',created:42,question:'早期登录要求',replies:undefined,
         output:'历史正文\n\n---\n\n**代码审核 · Codex**\n\n旧审核记录'}
@@ -389,7 +404,7 @@ function Workbench() {
       concurrency:{engine:'Codex',target:window.cap??7,limit:window.cap??8,reason:'等待持续空闲，逐步扩容',quota:'额度未知'},
       running:jobs.filter(job=>job.state==='running').length,
       held:jobs.filter(job=>job.state==='interrupted').length,
-      older:scene==='reconfirm'||scene==='history'?10:undefined,
+      older:scene==='reconfirm'||scene==='history'||scene==='olderEvidence'&&!command.taskId?10:undefined,
       pendingMemory:scene==='unique'?{ref:2}:undefined,
       fileGrants:window.fileGrants,
       project:command.project,taskId:command.taskId,tasks:projectPage?undefined:tasks,conversations,jobs:jobs.filter(job=>!command.taskId||job.taskId===command.taskId),
