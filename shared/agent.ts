@@ -1,5 +1,6 @@
 import type {ScheduleAdvice} from './schedulingAdvice'
 import type {FlowStep} from './ownerFlow'
+import type {PlanCriterion} from './planCriteria'
 import type {DeliveryAudit} from './deliveryEvidence'
 import type {PolicySnapshot} from './policy'
 import {memoryCommand,type MemoryView,type MemoryUse} from './projectMemory'
@@ -34,6 +35,7 @@ const advice=z.string().trim().min(1).max(1200)
 export const proposalBody=z.strictObject({goal:advice,logic:advice,scope:advice,acceptance:advice})
 export type ProposalBody=z.infer<typeof proposalBody>
 export type ProposalRecord={version:number;status:'drafting'|'pending'|'confirmed'|'superseded'|'cancelled';
+  criteria?:PlanCriterion[];
   role:'development'|'docs'|'test';permission:AgentPolicy['permission'];worktree:boolean;body?:ProposalBody;execution?:string;delivery?:DeliveryRequest;coordinate?:boolean}
 export const concurrencyLimit=z.int().min(1).max(64)
 export type ConcurrencyView={engine:string;limit:number;target:number;reason:string;quota:string}
@@ -109,7 +111,7 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   consultation?:boolean;cardTitle?:string;flow?:FlowStep[];
   coordination?:{source:'rule'|'owner';role:typeof dispatchRoles[number]|'owner';reason:string};
   plan?:boolean;planPermission?:AgentPolicy['permission'];proposal?:ProposalRecord;repair?:boolean;
-  confirmedPlan?:{job:string;version:number;body:ProposalBody;execution:string;delivery?:DeliveryRequest};
+  confirmedPlan?:{job:string;version:number;body:ProposalBody;criteria?:PlanCriterion[];execution:string;delivery?:DeliveryRequest};
   memoryUse?:MemoryUse;added?:number;removed?:number;deliveryRequest?:{actions:string;offset:number};
   audit?:DeliveryAudit;advice?:ScheduleAdvice;lastFailure?:string;
   testProof?:{key:string;source:string;trace:string;report:string};

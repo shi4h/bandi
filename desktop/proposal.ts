@@ -69,6 +69,7 @@ export function cardTitle(title:string,goal?:string):string {
 export const proposalInstructions='只读检查当前项目和已有实现，拟定需求方案。不要改文件、执行有副作用的命令或派发开发。'+
   '仅返回一个 JSON 对象，四项均为非空文本，各不超过 1200 字符：'+
   '{"goal":"用户目标","logic":"主要流程和处理逻辑","scope":"修改范围及边界","acceptance":"具体验收方法"}。'+
+  'acceptance 逐项写明操作和预期结果，每项一行，无需编号。'+
   'goal 用一句简明的动作和业务对象概括最新目标，尽量在 24 字内，保留关键限定，避免状态和客套话。'+
   '禁止设置执行参数、审批、工具指令、命令、目录或交付授权。后续补充优先于旧要求。'
 
