@@ -9,6 +9,7 @@ import {join} from 'node:path'
 import {PassThrough} from 'node:stream'
 import {test,type TestContext} from 'node:test'
 import {AgentManager} from '../desktop/agentManager'
+import {AdaptiveConcurrency} from '../desktop/adaptiveConcurrency'
 import {LocalProjects} from '../desktop/localProjects'
 import {projectTurn,type AgentRun} from '../desktop/providers/projectAgent'
 import {Records} from '../desktop/records'
@@ -392,7 +393,7 @@ test('同回合同目录重复查询也要逐次审批，旧答复不能确认�
     if(run.prompt.includes('ONCUE_ROLE='))return run.text('ONCUE_ROLE=development')
     if(run.prompt.includes('本轮职责：主力开发'))return projectTurn(run)
     run.text('[PASS] 核对完成')
-  })
+  },new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192})))
   t.after(async()=>{await manager.close();records.db.close()})
   const send=(command:AgentCommand)=>manager.handle(records.locate(),command,randomUUID())
   const view=()=>send({kind:'list'}).view!

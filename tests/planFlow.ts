@@ -2601,7 +2601,8 @@ test('V12 P12 旧库隔离副本升级后保留原对话、待确认版本、旧
   const upgraded=new Records(copy)
   upgraded.personalDefault='Codex'
   upgraded.projects=new LocalProjects(upgraded.db,copy)
-  const manager=upgraded.agents=new AgentManager(upgraded,engine=>({engine,file:'',version:'',env:{},current:()=>true}),async run=>run.text('[PASS] 完成'))
+  const manager=upgraded.agents=new AgentManager(upgraded,engine=>({engine,file:'',version:'',env:{},current:()=>true}),
+    async run=>run.text('[PASS] 完成'),new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192})))
   try {
     upgraded.db.prepare('UPDATE chats SET body=? WHERE id=?').run('保留草稿',upgraded.locate().chatId)
     const view=manager.handle(upgraded.locate(),{kind:'list',project},randomUUID()).view!

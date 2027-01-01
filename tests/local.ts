@@ -585,6 +585,9 @@ test('CHAT-02 核对不能夹带授权，重复与跨视图请求均不受理执
   store.db.close()
 })
 
+// 重建宿主时也固定本组机器读数，每次新建独立的额度与采样窗口。
+const fixtureCapacity=()=>new AdaptiveConcurrency(()=>({cores:8,availableMiB:8192,load:0}))
+
 /** 用 t（TestContext）托管独立库和目录，以 turn（模拟 AgentRun 异步执行函数）替代客户端，返回任务入口及读库句柄。 */
 function agentFixture(t:TestContext,turn:(run:AgentRun)=>Promise<void>) {
   const dir=fresh(),records=new Records(dir),{scopeId,botId}=records.identity()
@@ -598,7 +601,7 @@ function agentFixture(t:TestContext,turn:(run:AgentRun)=>Promise<void>) {
   const client=(engine:AgentRun['client']['engine'])=>({engine,file:join(dir,engine),version:'1.0',env:{},
     selection:{instanceId:engine,generation},current:()=>true})
   // 多工作树撤销同时需要两位执行者和一位路由，固定模拟账户与机器读数。
-  const capacity=new AdaptiveConcurrency(()=>({cores:8,availableMiB:8192,load:0}))
+  const capacity=fixtureCapacity()
   capacity.observe({engine:'Codex',model:''},{remaining:80,account:true})
   const manager=new AgentManager(records,client,async run=>{
     await turn(run)
@@ -2337,7 +2340,7 @@ test('OnCue 同一绑定重建管理器后仍按线程最近占用压缩，压�
   start('分析页面')
   await t.waitFor(()=>assert.equal(manager.running,0))
   await manager.close()
-  const resumed=new AgentManager(records,client,turn)
+  const resumed=new AgentManager(records,client,turn,fixtureCapacity())
   try {
     for(const text of ['继续分析','补充分析']) {
       records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(text,records.locate().chatId)
@@ -2698,7 +2701,7 @@ for(const stage of ['开发','测试','审核','交付','重试','重启','再�
       await t.waitFor(()=>assert.equal(current().state,'paused'))
       if(stage==='重启') {
         await manager.close()
-        manager=new AgentManager(f.records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),turn)
+        manager=new AgentManager(f.records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),turn,fixtureCapacity())
       }
       assert.ok(send({kind:'control',job,action:'resume'}).accepted)
     }
@@ -3345,7 +3348,7 @@ for(const infer of [true,false])for(const mode of ['正常','缺失','失效','�
     await f.manager.close()
     const {records,scopeId,project}=f
     const manager=records.agents=new AgentManager(records,engine=>engine==='Gemini'&&mode.endsWith('缺失')?undefined:
-      {engine,file:'',version:'',env:{},current:()=>engine!=='Gemini'||mode!=='失效'},turn)
+      {engine,file:'',version:'',env:{},current:()=>engine!=='Gemini'||mode!=='失效'},turn,fixtureCapacity())
     const channel=new Channel(records)
     const chatId=records.locate().chatId
     const draft=(body:string)=>records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(body,chatId)
@@ -3545,7 +3548,7 @@ for(const mode of ['零额度','未知','已耗尽','尚有额度','二次失败
         assert.equal(row().verification?.checks.review,'pending')
         if(mode==='重启') {
           await manager.close()
-          manager=new AgentManager(f.records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),turn)
+          manager=new AgentManager(f.records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),turn,fixtureCapacity())
         }
         assert.ok(send({kind:'control',job,action:'resume'}).accepted)
       }
@@ -3594,7 +3597,7 @@ for(const missing of ['development','review','test','docs','analysis','重启','
     f.records.personalRoles={development:fallback,review:fallback,[unavailable]:{engine:'Gemini',model:'模拟模型'}}
     // 保持宿主角色配置一致，只改变模拟客户端的本机可用性。
     const create=()=>new AgentManager(f.records,engine=>engine==='Gemini'&&!ready?undefined:
-      {engine,file:'',version:'',env:{},current:()=>true},turn)
+      {engine,file:'',version:'',env:{},current:()=>true},turn,fixtureCapacity())
     let manager=create()
     const send=(cmd:AgentCommand)=>manager.handle(f.records.locate(),cmd,randomUUID())
     const row=(id:string)=>send({kind:'list'}).view!.jobs.find(job=>job.id===id)!
@@ -3714,7 +3717,7 @@ for(const mode of ['正常排队','failed','attention','interrupted','cancelled'
     const row=(id:string)=>send({kind:'list'}).view!.jobs.find(job=>job.id===id)!
     const queue=new AgentQueue(f.records.db,f.scopeId)
     const control=(job:string,action:'pause'|'resume'|'cancel')=>assert.ok(send({kind:'control',job,action}).accepted)
-    const create=()=>new AgentManager(f.records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),turn)
+    const create=()=>new AgentManager(f.records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),turn,fixtureCapacity())
     const first=f.start('调整入口')
     try {
       await t.waitFor(()=>assert.equal(row(first).approvals.length,1))
@@ -3872,7 +3875,7 @@ for(const mode of ['对照','第三问暂停','重复暂停','重启','旧回合
           if(mode==='旧回合')f.records.db.prepare("UPDATE local_projects.jobs SET body=json_remove(body,'$.clarificationCount') WHERE id=?").run(job)
           if(mode==='重启') {
             await manager.close()
-            manager=new AgentManager(f.records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),turn)
+            manager=new AgentManager(f.records,engine=>({engine,file:'',version:'',env:{},current:()=>true}),turn,fixtureCapacity())
           }
           assert.ok(send({kind:'control',job,action:'resume'}).accepted)
           const stale=question.id

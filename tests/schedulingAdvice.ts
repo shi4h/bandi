@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test,type TestContext} from 'node:test'
 import {AgentManager} from '../desktop/agentManager'
+import {AdaptiveConcurrency} from '../desktop/adaptiveConcurrency'
 import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
 import {SchedulingAdvice} from '../desktop/schedulingAdvice'
@@ -32,7 +33,7 @@ function fixture(t:TestContext) {
     }
     if(run.prompt.includes('你仅负责审核')&&outcome==='review')return run.text('[FAIL] 未通过')
     run.text('[PASS] 本地样本已核对')
-  })
+  },new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192})))
   t.after(async()=>{await manager.close();records.db.close();rmSync(dir,{recursive:true,force:true})})
   const advice=new SchedulingAdvice(records.db,scopeId)
   const policy:AgentPolicy={...defaultPolicy,fixes:0}
