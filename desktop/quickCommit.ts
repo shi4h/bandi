@@ -9,8 +9,8 @@ import {checkedRoot,git,gitProject} from './agentWorkspace'
 import {workbenchGit} from './workbenchGit'
 import {digest} from './checkoutGitScope'
 import type {CommitIntent,DeliveryJournal} from './deliveryJournal'
-import type {WorkbenchEdition} from '../shared/workbenchDelivery'
-import {deliveryIdentity} from './deliveryEvidence'
+import type {EditionFile,WorkbenchEdition} from '../shared/workbenchDelivery'
+import {deliveryBaseObjects,deliveryIdentity} from './deliveryEvidence'
 import {deliveryMetadata} from './deliveryPreparation'
 import {unsafePart} from './checkoutFiles'
 import {directory,entries,excludedName} from './projectIndex'
@@ -129,6 +129,16 @@ async function fileVersions(candidate:Candidate,paths:string[]) {
   return versions
 }
 
+/** 返修的 before 可指向上版，Git 的写前对象始终取自意图所绑定的父提交。 */
+async function verifyEditionFiles(candidate:Candidate,checkout:Checkout,parent:string,files:EditionFile[],objects:Map<string,string>) {
+  const invalid=Error('请按仓库提交已签收版本的完整文件，核对分支、基线与文件内容。')
+  if(!parent||!files.length||files.length!==objects.size||new Set(files.map(file=>file.path)).size!==objects.size||
+    files.some(file=>file.identity!==checkout.material||
+    file.branch!==checkout.branch||file.head!==parent||objects.get(file.path)!=='100644 '+file.after))throw invalid
+  const original=await deliveryBaseObjects(candidate,parent,[...objects.keys()])
+  if(files.some(file=>(file.headBefore??file.before)!==(original.get(file.path)??'')))throw invalid
+}
+
 async function verifyPreview(preview:GitPreview,repo:string,candidate:Candidate,paths:string[]) {
   const saved=preview.repos.get(repo)
   if(!saved||paths.some(path=>!saved.versions.has(path)))throw Error(stale)
@@ -140,9 +150,7 @@ async function verifyPreview(preview:GitPreview,repo:string,candidate:Candidate,
     if(paths.some(path=>versions.get(path)?.stamp!==saved.versions.get(path)?.stamp))throw Error(stale)
     if(preview.edition) {
       const files=preview.edition.files.filter(file=>file.repository===repo)
-      if(files.length!==paths.length||files.some(file=>file.identity!==current.material||file.branch!==current.branch||
-        file.head!==current.head||versions.get(file.path)?.object!=='100644 '+file.after))
-        throw Error('请按仓库提交已签收版本的完整文件，核对分支、基线与文件内容。')
+      await verifyEditionFiles(candidate,current,current.head,files,new Map(paths.map(path=>[path,versions.get(path)!.object])))
     }
   }
   preview.verify()
@@ -161,8 +169,7 @@ async function verifyReceipt(repo:string,candidate:Candidate,preview:GitPreview,
   const objects=intent?new Map(intent.objects):new Map(sealed?.map(file=>[file.path,'100644 '+file.after]))
   if(parent===undefined||!objects.size||objects.size!==result.files||paths.length!==objects.size||
     paths.some(path=>!objects.has(path))||new Set(paths).size!==objects.size)throw Error(stale)
-  if(sealed&&(sealed.length!==objects.size||sealed.some(file=>file.identity!==checkout.material||file.branch!==checkout.branch||
-    file.head!==parent||objects.get(file.path)!=='100644 '+file.after)))throw Error(stale)
+  if(sealed)await verifyEditionFiles(candidate,checkout,parent,sealed,objects)
   if(intent) {
     if(intent.material!==checkout.material||intent.objects.length!==objects.size)throw Error(stale)
     if(intent.state==='committing') {

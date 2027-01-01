@@ -119,15 +119,16 @@ export function stepRoot(root:Candidate,step:FlowStep,moduleIdentity?:string|nul
 /** 根据模块原始回合、尝试及调用编号查证完整档案。暂停继续时同一回合会有多个尝试。 */
 function moduleCall(db:DatabaseSync,scope:string,job:Job,step:FlowStep,source:string,id:string) {
   if(!job.taskId||!job.confirmedPlan||!step.folder||!step.version||step.input!==job.confirmedPlan.job)return
-  const row=db.prepare(`SELECT t.body FROM local_projects.agent_traces t JOIN local_projects.jobs j ON j.id=t.job
+  const row=db.prepare(`SELECT t.body,j.body AS original FROM local_projects.agent_traces t JOIN local_projects.jobs j ON j.id=t.job
     WHERE t.job=? AND t.id=? AND j.scope=? AND j.project=? AND json_extract(j.body,'$.taskId')=?
       AND json_extract(j.body,'$.confirmedPlan.job')=? AND json_extract(j.body,'$.confirmedPlan.execution')=?`)
     .get(source,id,scope,job.project,job.taskId,step.input,job.confirmedPlan.execution)
-  const trace:CallTrace|undefined=row&&JSON.parse(String(row.body))
+  if(!row)return
+  const trace:CallTrace=JSON.parse(String(row.body))
   if(!trace?.finished||!trace.reply||!trace.attempt||trace.failed||trace.stopped||trace.truncated||trace.id!==id||
     trace.role!==job.role||trace.stage!==job.role+' · '+step.folder)return
   const seal=fingerprint([source,step.input,step.id,step.version,step.output,step.checkout,trace])
-  return {trace,seal}
+  return {trace,seal,original:row.original}
 }
 
 export function moduleReceipt(db:DatabaseSync,scope:string,job:Job,step:FlowStep,id:string):ModuleReceipt|undefined {
@@ -141,7 +142,14 @@ export function moduleTrace(db:DatabaseSync,scope:string,job:Job,step:FlowStep):
   const receipt=step.receipt
   if(step.status!=='done'||!receipt||receipt.version!==step.version)return
   const call=moduleCall(db,scope,job,step,receipt.job,receipt.trace)
-  if(call&&call.trace.attempt===receipt.attempt&&call.seal===receipt.seal)return call.trace
+  if(!call||call.trace.attempt!==receipt.attempt||call.seal!==receipt.seal)return
+  // 复用和签收都回查来源回合。暂停继续可换尝试，原模块仍须指向落盘时的同一份回执。
+  const original:Job=JSON.parse(String(call.original))
+  const completed=original.flow?.find(item=>item.id===step.id)
+  if(original.id!==receipt.job||original.origin!==job.origin||original.tree!==job.tree||original.cwd!==job.cwd||
+    original.commandWriteDenied||completed?.status!=='done'||completed.version!==step.version||completed.input!==step.input||
+    !completed.receipt||fingerprint(completed.receipt)!==fingerprint(receipt))return
+  return call.trace
 }
 
 /** 核实 root（Candidate）当前分支、索引和所有可见增量的内容版本，返回 Promise<string | undefined>。

@@ -106,16 +106,22 @@ async function workingBlobs(repo:Candidate,copy:Candidate,files:{path:string}[])
   return hashes
 }
 
-/** 对 copy（隔离 Candidate）内 base（完整提交号 string）和 rows（Change[] 增量）读取逐文件旧对象。
- * working（string[]）为原始工作区对象，candidate（boolean）允许与已隔离的目标对象不同。返回逐路径指纹。 */
-async function fingerprints(copy:Candidate,base:string,rows:Change[],working:string[],candidate:boolean,previous?:EditionFile[]) {
-  const tree=await git(copy,['--literal-pathspecs','ls-tree','-z',base,'--',...rows.map(row=>row.path)])
+/** 封存、预存提交意图及补推均从固定父提交读取普通文件原件，缺失的路径表示新增。 */
+export async function deliveryBaseObjects(repo:Candidate,base:string,paths:string[]) {
+  const tree=await git(repo,['--literal-pathspecs','ls-tree','-z',base,'--',...paths])
   const original=new Map<string,string>()
   for(const entry of tree.split('\0').filter(Boolean)) {
     const match=/^100644 blob ([a-f0-9]{40})\t(.+)$/.exec(entry)
     if(!match)throw Error(unsafe)
     original.set(match[2],match[1])
   }
+  return original
+}
+
+/** 对 copy（隔离 Candidate）内 base（完整提交号 string）和 rows（Change[] 增量）读取逐文件旧对象。
+ * working（string[]）为原始工作区对象，candidate（boolean）允许与已隔离的目标对象不同。返回逐路径指纹。 */
+async function fingerprints(copy:Candidate,base:string,rows:Change[],working:string[],candidate:boolean,previous?:EditionFile[]) {
+  const original=await deliveryBaseObjects(copy,base,rows.map(row=>row.path))
   return rows.map((row,index)=>{
     // 仅同卡返修传入已封存且写前复验的上版对象，兼容上版增量及完整 HEAD 补丁。
     const prior=previous?.find(file=>file.path===row.path)
