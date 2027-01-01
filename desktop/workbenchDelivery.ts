@@ -13,6 +13,7 @@ import {checkedRoot,gitProject} from './agentWorkspace'
 import {gitScope} from './checkoutGitScope'
 import {workspaceEditVersion} from './checkoutFiles'
 import {deliveryChanges} from './deliveryPreparation'
+import {reviewCovered} from './reviewCoverage'
 import {directory,entries} from './projectIndex'
 import {commandVersion} from './safeCommands'
 import {atomic,fingerprint} from './queueRecords'
@@ -25,6 +26,7 @@ function passed(text:string) {
 }
 
 type Revision={prior:WorkbenchEdition;versions:Map<string,string>}
+const missingCoverage='缺少本次改动的完整文件快照或只读回执，请重新独立审核。'
 
 /** 本次增量及同卡保留的原件共用检出身份和文件版本。额外路径只能来自已封存版本。 */
 function materialStamp(root:Candidate,diff:string,main?:Candidate,files:EditionFile[]=[],perFile?:Map<string,string>) {
@@ -213,6 +215,7 @@ export class WorkbenchDelivery {
       !tester||reviewer.permission!=='read'||authors.some(row=>!independent(reviewer,row))||!independent(reviewer,tester)||
       !this.retainedIndependent(job,files,priorVersion,reviewer)?
         '请选用独立于开发和测试的只读审核客户端重新核验。':
+      !reviewCovered(job,reviewer,before,files)?missingCoverage:
       !passed(review.text)||checks?.review!=='pass'||job.state!=='ended'||!job.verification?.verified||
       traces.indexOf(tester)>=traces.indexOf(reviewer)?'本版未取得有效的独立复核通过依据。':undefined)
     return {blocked,taskId,job:job.id,attempt,plan,criteria:planCriteria(plan),issues,denied,output:receipt?.detail,
@@ -451,13 +454,14 @@ export class WorkbenchDelivery {
         if(action.op!=='read')throw Error(latestEdition.reason)
         return this.read(cmd)
       }
-      // 旧版可能在整体 PASS 但漏答时封为 ready。必须先复验原件，再换票开放同版独审。
-      if(latestEdition.stage==='ready'&&missingReview(latestEdition.issues)) {
+      // 旧版可能只凭整体通过进入待签收。先核对原件覆盖和逐项答复，再换票开放同版独审。
+      const covered=reviewCovered(job,reviewer,latestEdition.material,latestEdition.files)
+      if(!covered||missingReview(latestEdition.issues)) {
         const prior=fingerprint(latestEdition)
         latestEdition.stage='blocked'
-        latestEdition.reason=incompleteReview
+        latestEdition.reason=covered?incompleteReview:missingCoverage
         this.save(latestEdition,prior)
-        if(action.op!=='read')throw Error(incompleteReview)
+        if(action.op!=='read')throw Error(latestEdition.reason)
         return this.read(cmd)
       }
     }

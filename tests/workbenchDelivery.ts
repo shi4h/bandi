@@ -23,8 +23,27 @@ import {defaultPolicy,type AgentCommand,type AgentStart} from '../shared/agent'
 
 const plan={goal:'修订导出模板',logic:'输出列保持固定顺序',scope:'export.ts',acceptance:'房间为空仍保留电话列'}
 
+/** 仅替换 ACP 进程，保留正式只读审批、工具更新和同会话终态。 */
+type ReadEvents=(port:ReturnType<typeof peer>)=>string|void
+async function reviewTurn(t:TestContext,run:AgentRun,events:ReadEvents) {
+  const port=peer('Antigravity',run.cwd,'auto')
+  const probe=t.mock.method(cp,'spawn',()=>port.child)
+  syncBuiltinESMExports()
+  try {
+    const result=projectTurn(run).catch(error=>error)
+    await tick()
+    const text=events(port)??'[PASS]\n已核对电话列位置'
+    await tick()
+    port.update({sessionUpdate:'agent_message_chunk',content:{type:'text',text}})
+    port.end('end_turn')
+    const failure=await result
+    if(failure)throw failure
+  } finally {probe.mock.restore();syncBuiltinESMExports()}
+}
+
 /** 沿用 planFlow 和 quickUx 的主会话、临时库与重开边界。只有客户端用合成回执。 */
 function fixture(t:TestContext,options:{
+  suffix?:string;readEvents?:ReadEvents
   scope?:string;added?:string[];fixColumn?:boolean;fixExport?:boolean;
   otherFile?:boolean;incremental?:boolean;native?:'paired'|'changed'|'progress'|'only'|'conflict';reuse?:boolean;alias?:boolean;badTest?:boolean;
   changeScript?:boolean;omit?:number;omitReview?:number;noDiff?:boolean;noCommand?:boolean;review?:string;duringReview?:()=>void
@@ -35,7 +54,7 @@ function fixture(t:TestContext,options:{
   const git=(...args:string[])=>execFileSync('/usr/bin/git',['-c','core.hooksPath=/dev/null',...args],{cwd:root,encoding:'utf8',
     env:{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_ALLOW_PROTOCOL:'',GIT_TERMINAL_PROMPT:'0',
       GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'test@example.invalid',GIT_COMMITTER_NAME:'Fixture',GIT_COMMITTER_EMAIL:'test@example.invalid'}})
-  const write=(text:string)=>writeFileSync(join(root,'export.ts'),text+'\n')
+  const write=(text:string)=>writeFileSync(join(root,'export.ts'),text+'\n'+(options.suffix??''))
   git('init','-q','--template=','-b','dev')
   write('base')
   writeFileSync(join(root,'export.test.js'),'// 合成测试入口')
@@ -97,6 +116,7 @@ function fixture(t:TestContext,options:{
     }
     if(run.prompt.includes('你仅负责审核')) {
       options.duringReview?.()
+      if(options.readEvents)return reviewTurn(t,run,options.readEvents)
       if(options.review)return answer(options.review)
     }
     if(options.native&&run.prompt.includes('运行相关测试')) {
@@ -182,7 +202,8 @@ function fixture(t:TestContext,options:{
     return reply.edition
   }
   async function independent(fixes=0) {
-    const policy={...defaultPolicy,fixes,roles:{review:{engine:'Gemini' as const,model:''}}}
+    const engine=options.readEvents?'Antigravity' as const:'Gemini' as const
+    const policy={...defaultPolicy,fixes,roles:{review:{engine,model:''}}}
     assert.ok((await send({kind:'save',project,policy})).accepted)
   }
   function act(view:EditionView,action:EditionDecision) {
@@ -246,6 +267,119 @@ for(const problem of ['作者自批','没有命令','矛盾结论','空依据','
     assert.equal(edition.stage,'blocked',problem)
     assert.ok(edition.reason)
   })
+
+const suffix='// 上下文\n'.repeat(5)+'export const phone = 3\n'
+function deniedRead(port:ReturnType<typeof peer>,path:string) {
+  port.send({id:'permission',method:'session/request_permission',params:{sessionId:'offline',
+    toolCall:{toolCallId:'blocked',kind:'read',title:'读取文件',locations:[{path}]},
+    options:[{kind:'reject_once',optionId:'deny',name:'拒绝'}]}})
+}
+
+test('D04 正式独审 · 只有局部补丁，拒读后口头 PASS 不得签收',async t=>{
+  const h=fixture(t,{suffix,readEvents:port=>deniedRead(port,join(h.root,'export.ts'))})
+  await h.independent()
+  const job=await h.develop()
+  assert.ok(job.steps.some(step=>step.state==='failed'&&step.title.includes('未获许可')))
+  assert.doesNotMatch(h.calls.at(-1)!.prompt,/export const phone/)
+  const view=await h.read()
+  assert.equal(view.editions[0].stage,'blocked')
+  assert.equal(job.verification?.checks.review,'unknown')
+  assert.ok(view.canReview,view.reviewBlock)
+  assert.ok((await h.act(view,{op:'submit'})).error)
+})
+
+test('D04 正式独审 · 旧待签收版缺少读取依据，重开撤下签收并可原版复审',async t=>{
+  const h=fixture(t,{suffix})
+  await h.independent()
+  const job=await h.develop()
+  const [edition]=(await h.read()).editions
+  // 模拟旧版已将无读取依据的 PASS 送到待签收。保留原取证、回执与任务绑定。
+  edition.stage='pending'
+  edition.submittedAt=Date.now()
+  delete edition.reason
+  h.db.prepare('UPDATE local_projects.agent_editions SET body=?,seal=? WHERE job=?')
+    .run(JSON.stringify(edition),fingerprint(edition),job.id)
+  await h.reopen()
+  const current=await h.read()
+  assert.equal(current.editions[0].stage,'blocked')
+  assert.ok(current.canReview,current.reviewBlock)
+  assert.ok((await h.act(current,{op:'accept'})).error)
+})
+
+test('D04 正式独审 · 快照已覆盖整份文件，无关工具被拒仍可提交',async t=>{
+  const h=fixture(t,{readEvents:port=>deniedRead(port,join(h.root,'other.ts'))})
+  await h.independent()
+  const job=await h.develop()
+  assert.ok(job.steps.some(step=>step.title.includes('未获许可')))
+  assert.match(h.calls.at(-1)!.prompt,/完整快照.*无需.*读取/)
+  const view=await h.read()
+  assert.equal(view.editions[0].stage,'ready',view.editions[0].reason)
+  const traces=(await h.send({kind:'trace',job:job.id})).traces!
+  const review=traces.find(trace=>trace.id===view.editions[0].review!.trace)!
+  assert.ok(review.reviewSnapshot)
+  assert.equal(review.reviewReads,undefined)
+  assert.ok((await h.act(view,{op:'submit'})).accepted)
+})
+
+for(const cause of ['无内容','异号','其他文件','其他会话','已拒绝','晚于答复','旧版本','矛盾路径'] as const)
+  test('D04 正式独审 · 不能采信读取 '+cause,async t=>{
+    const h=fixture(t,{suffix,readEvents:port=>{
+      const path=join(h.root,'export.ts')
+      const text=cause==='旧版本'?'base\n'+suffix:readFileSync(path,'utf8')
+      const toolCallId=cause==='已拒绝'?'blocked':'source'
+      if(cause==='已拒绝')deniedRead(port,path)
+      if(cause==='晚于答复')port.update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'[PASS]\n已核对'}})
+      port.update({sessionUpdate:'tool_call',toolCallId,kind:'read',title:'查看 export.ts',
+        locations:[{path:cause==='其他文件'?join(h.root,'export.test.js'):path}],
+        rawInput:cause==='矛盾路径'?{AbsolutePath:join(h.root,'other.ts')}:undefined})
+      const update={sessionUpdate:'tool_call_update',toolCallId:cause==='异号'?'another':toolCallId,status:'completed',
+        content:cause==='无内容'?[]:[{type:'content',content:{type:'text',text}}]}
+      if(cause==='其他会话')port.send({method:'session/update',params:{sessionId:'old',update}})
+      else port.update(update)
+      if(cause==='晚于答复')return '电话位置'
+    }})
+    await h.independent()
+    const job=await h.develop()
+    assert.equal(job.verification?.checks.review,'unknown')
+    const view=await h.read()
+    assert.equal(view.editions[0].stage,'blocked')
+    assert.ok((await h.act(view,{op:'submit'})).error)
+  })
+
+test('D04 正式独审 · 重审只认本次同号读取的任务原件，保留无关拒绝',async t=>{
+  let read=false
+  const h=fixture(t,{suffix,readEvents:port=>{
+    if(!read)return
+    deniedRead(port,join(h.root,'other.ts'))
+    const path=join(h.root,'export.ts')
+    port.update({sessionUpdate:'tool_call',toolCallId:'preview',kind:'read',title:'预览',locations:[{path}]})
+    port.update({sessionUpdate:'tool_call_update',toolCallId:'preview',status:'completed',
+      content:[{type:'content',content:{type:'text',text:'// 上下文'}}]})
+    port.update({sessionUpdate:'tool_call',toolCallId:'source',kind:'read',title:'查看',locations:[{path}]})
+    port.update({sessionUpdate:'tool_call_update',toolCallId:'source',status:'completed',
+      content:[{type:'content',content:{type:'text',text:readFileSync(path,'utf8')}}]})
+  }})
+  await h.independent()
+  const job=await h.develop()
+  const before=await h.read()
+  assert.equal(before.editions[0].stage,'blocked')
+  read=true
+  assert.ok((await h.act(before,{op:'review'})).accepted,before.reviewBlock)
+  await h.idle()
+  await h.reopen()
+  const after=await h.read(),edition=after.editions[0]
+  assert.equal(edition.stage,'ready',edition.reason)
+  assert.equal(edition.job,job.id)
+  const reviews=(await h.send({kind:'trace',job:job.id})).traces!.filter(trace=>trace.role==='代码审核')
+  assert.equal(reviews.length,2)
+  assert.equal(reviews[0].reviewReads,undefined)
+  assert.equal(reviews[1].reviewReads?.length,1)
+  assert.equal(reviews[1].reviewReads![0].blob,edition.files[0].after)
+  assert.equal(edition.review!.trace,reviews[1].id)
+  const submitted=await h.act(after,{op:'submit'})
+  assert.ok(submitted.edition,submitted.error)
+  assert.ok((await h.act(submitted.edition,{op:'accept'})).accepted)
+})
 
 test('D04 原版仅重审 · 审核投递前失败后保留原件和测试，显式只读复审再由本人签收',async t=>{
   let reviews=0

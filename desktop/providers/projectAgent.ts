@@ -4,6 +4,7 @@ import {permittedWorkspaceEdit,workspaceEditVersion} from '../checkoutFiles'
 import {commandScopeNote,commandVersion} from '../safeCommands'
 import {validCodexThread} from '../workbenchPlatform'
 import {historyText,type AgentPolicy,type Approval,type Step} from '../../shared/agent'
+import {reviewBlob} from '../reviewCoverage'
 import type {Quota} from '../adaptiveConcurrency'
 import type {Client} from './cliSession'
 import {agentRpc,channelError,ContextFullError,type Payload} from './agentRpc'
@@ -17,6 +18,7 @@ const managerNote='你是 OnCue 总管。直接回答用户、协调项目和跟
 type CommandApproval={current:()=>boolean}
 export type TurnStage='spawn'|'pipe'|'initialized'|'configured'|'session'|'model'|'submitted'|'started'|'ended'
 export type AgentRun={client:Client;cwd:string;model:string;permission:AgentPolicy['permission'];mcp:boolean;manager?:boolean;evidenceOnly?:boolean;
+  reviewRead?:(location:string,blob:string)=>void;
   mark?:(stage:TurnStage)=>void;quota?:(value:Quota)=>void;canSubmit?:()=>boolean;
   prompt:string;session?:string;signal:AbortSignal;valid:()=>boolean;canResume?:()=>boolean;sessionReady:(id:string)=>void;
   text:(s:string,history?:string)=>void;step:(step:Step)=>void;diff:(diff:string)=>void;tokens:(tokens:number,contextTokens?:number)=>void;
@@ -441,6 +443,37 @@ async function acpTurn(run:AgentRun) {
   let session='',answer='',listening=false,denied=false,toolObserved=false
   const antigravity=run.client.engine==='Antigravity'
   const approvedCommands=new Map<string,{finished:boolean;writeDenied:boolean}>()
+  // 只认本会话 read 的唯一文件位置、同号正文和完成回执。拒绝、失败与编号重用均作废。
+  const reads=new Map<string,{path:string;blob?:string;done?:boolean}|null>()
+  function observeRead(id:string,update:Payload) {
+    const locations=update.locations
+    const path=Array.isArray(locations)&&locations.length===1?locations[0]?.path:undefined
+    if(update.sessionUpdate==='tool_call') {
+      if(reads.has(id)||update.kind!=='read'||typeof path!=='string'||!isAbsolute(path))return reads.set(id,null)
+      reads.set(id,{path})
+    }
+    const row=reads.get(id)
+    if(!row)return
+    if(update.kind!==undefined&&update.kind!=='read'||locations!==undefined&&path!==row.path||update.status==='failed')
+      return reads.set(id,null)
+    if(answer.trim()&&(!row.done||!row.blob))return reads.set(id,null)
+    for(const raw of [update.rawInput,update.args]) {
+      if(raw===undefined)continue
+      const input=record.safeParse(raw).data
+      if(!input||['AbsolutePath','Path','path','file_path','filePath'].some(key=>key in input&&input[key]!==row.path))
+        return reads.set(id,null)
+    }
+    if(update.status==='completed')row.done=true
+    const content=update.content
+    if(Array.isArray(content)&&content.length===1&&content[0]?.type==='content') {
+      const part=content[0].content
+      if(part?.type==='text'&&typeof part.text==='string') {
+        const blob=reviewBlob(part.text)
+        if(row.blob&&row.blob!==blob)return reads.set(id,null)
+        row.blob=blob
+      }
+    }
+  }
   // ACP 没有独立启动应答。只认本会话的非空内容、合法工具编号或同号终态。
   let observed=false
   function started() {
@@ -448,6 +481,10 @@ async function acpTurn(run:AgentRun) {
     observed=true
   }
   async function permission(p:Payload) {
+    const call=record.parse(p.toolCall)
+    if(run.reviewRead) {
+      for(const id of [p.toolCallId,call.toolCallId])if(typeof id==='string')reads.set(id,null)
+    }
     const options=z.array(z.object({kind:key,optionId:key,name:z.string()})).parse(p.options)
     // 返回值只有 optionId，重复编号无法保证客户端选择的是单次许可。
     if(new Set(options.map(option=>option.optionId)).size!==options.length||
@@ -456,7 +493,6 @@ async function acpTurn(run:AgentRun) {
       return {outcome:{outcome:'cancelled'}}
     }
     const allow=options.find(o=>o.kind==='allow_once')
-    const call=record.parse(p.toolCall)
     const toolId=call.toolCallId??p.toolCallId
     if(typeof toolId==='string')approvedCommands.delete(toolId)
     if(!read&&allow&&run.valid()) {
@@ -522,6 +558,7 @@ async function acpTurn(run:AgentRun) {
       rpc.progress()
       const status=update.status
       const id=key.parse(update.toolCallId)
+      if(run.reviewRead&&read&&!run.evidenceOnly)observeRead(id,update)
       started()
       const finished=status==='completed'||status==='failed'
       // 同号工具内容和终态可能乱序分包。仅在本次获准调用内汇合两项事实，不缓存原始输出。
@@ -587,7 +624,10 @@ async function acpTurn(run:AgentRun) {
     if(typeof tokens==='number'&&Number.isSafeInteger(tokens)&&tokens>=0)run.tokens(tokens)
     if(result.stopReason==='end_turn'&&run.evidenceOnly&&(denied||toolObserved))
       throw Object.assign(Error('ACP 资料补审出现工具请求，未采信答复。'),{code:'TURN_FAILED'})
-    if(result.stopReason==='end_turn'&&answer.trim())return
+    if(result.stopReason==='end_turn'&&answer.trim()) {
+      for(const row of reads.values())if(row?.done&&row.blob)run.reviewRead?.(row.path,row.blob)
+      return
+    }
     let reason='客户端未返回有效的结束标记。'
     switch(result.stopReason) {
       case 'cancelled':throw Object.assign(Error('ACP 客户端取消了回合。'),{code:'TURN_STOPPED',reason:result.stopReason})
