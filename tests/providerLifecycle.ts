@@ -451,6 +451,30 @@ test('T06 · ACP 同号非空思考片段先于正文时只计一次启动',asyn
 for(const engine of ['Codex','Antigravity'] as const) {
   const stopped=engine==='Codex'?'interrupted':'cancelled'
   const completed=engine==='Codex'?'completed':'end_turn'
+  test('E05 '+engine+' 普通交接握手时改派再切回，旧调用不得投递',async t=>{
+    const w=workbench(t,engine)
+    const policy=w.send({kind:'list',project:w.project}).view!.policy!
+    const changes:boolean[]=[]
+    w.manager.onTiming=event=>{
+      if(event.stage!=='initialized'||w.peers.length!==2)return
+      const roles={analysis:{engine,model:'other'}}
+      for(const value of [{...policy,roles},policy])
+        changes.push(!!w.send({kind:'save',project:w.project,policy:value}).accepted)
+    }
+    const job=w.submit().requestId
+    const lead=await w.submitted()
+    const text='ONCUE_ROLE=analysis'
+    if(engine==='Codex')lead.notice('item/completed',{item:{type:'agentMessage',id:'route',text}})
+    else lead.update({sessionUpdate:'agent_message_chunk',content:{type:'text',text}})
+    lead.end(completed)
+    await t.waitFor(()=>assert.equal(changes.length,2))
+    assert.deepEqual(changes,[true,true])
+    assert.equal(w.peers[1].prompts.length,0)
+    await w.wait(job,'failed')
+    w.checkSlots(0,0)
+    assert.equal(w.peers.length,2)
+  })
+
   test('C07 '+engine+' 等待恢复应答时切换项目路由，原会话不得收到新题',async t=>{
     const w=workbench(t,engine,'holdResume')
     const first=w.submit().requestId

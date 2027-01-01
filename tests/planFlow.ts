@@ -2034,6 +2034,44 @@ test('E05 同一模型换角色，CPU 高负载使目标降到零时等待两帧
   assert.equal(row(id).state,'ended')
 })
 
+test('E05 开发期间改派测试成员，立即有席也不能启动原测试或改投新成员',async t=>{
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('本轮职责：主力开发')) {
+      const roles={test:{engine:'Antigravity' as const,model:'new'}}
+      assert.ok(h.send({kind:'save',project:h.project,policy:{...defaultPolicy,roles}}).accepted)
+    }
+    run.text('[PASS] 已处理')
+  })
+  const roles={test:{engine:'Gemini' as const,model:'old'}}
+  assert.ok(h.send({kind:'save',project:h.project,policy:{...defaultPolicy,roles}}).accepted)
+  const job=(await h.submit('修复登录验证码加载失败')).target!
+  await h.idle()
+  assert.deepEqual(h.calls.map(run=>run.client.engine),['Codex'])
+  assert.deepEqual(h.send({kind:'trace',job}).traces!.map(trace=>trace.role),['主力开发'])
+  assert.equal(h.row(job).state,'failed')
+  assert.match(h.row(job).error!,/角色设置已变化/)
+})
+
+test('E05 普通测试握手期间撤下测试授权，原客户端仍可用也不能投递',async t=>{
+  let allowed:boolean|undefined,valid:boolean|undefined
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('根据改动选择并运行相关测试')) {
+      assert.ok(h.send({kind:'save',project:h.project,policy:{...defaultPolicy,test:false}}).accepted)
+      allowed=run.canSubmit?.()
+      valid=run.valid()
+      if(!allowed)throw Object.assign(Error('本轮未发送'),{code:'CLI_START'})
+    }
+    run.text('[PASS] 已处理')
+  })
+  const job=(await h.submit('修复登录验证码加载失败')).target!
+  await h.idle()
+  assert.equal(allowed,false)
+  assert.equal(valid,false)
+  assert.equal(h.row(job).state,'failed')
+  assert.equal(h.calls.length,2)
+  assert.equal(h.row(job).deliveryRequest,undefined)
+})
+
 test('E05 等候中改变角色绑定，拒绝沿用旧选择或静默换用其他客户端',async t=>{
   t.mock.timers.enable({apis:['setInterval']})
   const policy=new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:1024}))

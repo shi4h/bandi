@@ -313,6 +313,15 @@ export class AgentManager {
     return this.capacity({engine:target.client.engine,model:target.model},replace)
   }
 
+  /** 立即换席、等位唤醒和客户端握手后均按受理时的分工和执行授权复验。 */
+  private handoffCurrent(job:Job,target:Target) {
+    try {
+      if(!target.client.current()||target.routeGeneration!==this.routeGenerations.get(job.project))return false
+      const policy=this.options(job.project).policy
+      return !policyDifferences(job.policySnapshot,executionPolicySnapshot(policy,this.records)).length
+    } catch {return false}
+  }
+
   /** 首阶段已随领取预留。后续阶段即使沿用相同模型也复验资源，不另建尝试或改写用户选择。
    * 同步复验和发布之间不让出事件循环。等候保留目录、前序和全局预留，释放旧引擎以允许反向交接。 */
   private switchLane(item:Active,target:Target) {
@@ -323,8 +332,7 @@ export class AgentManager {
     let goal=member
     const claim=()=>{
       if(stop.signal.aborted||item.unconfirmed||item.turnStopped)throw Error('已停止')
-      if(item.waiting&&(!target.client.current()||target.routeGeneration!==this.routeGenerations.get(job.project)))
-        throw Error('等待期间客户端或角色设置已变化，请重新确认。')
+      if(!this.handoffCurrent(job,target))throw Error('客户端、权限或角色设置已变化，请重新确认。')
       const {free,view}=atomic(this.db,()=>{
         if(!this.queue.owns(job))throw Error('已停止')
         // 等位不预扣次数。首次换席与每次唤醒都先复核共享预算，投递仍按调用档案原子预留。
@@ -2439,15 +2447,16 @@ export class AgentManager {
     const peer=input.length+request.length<=traceLimit?request:''
     const sent=input+peer
     const receiving=!!recipient?.after.length||!!peer
+    const handoff=!!owner.lane||receiving
     const routeCurrent=()=>target.routeGeneration===this.routeGenerations.get(job.project)
     let refused=false
     const stillAssigned=(sending=false)=>{
-      if(!receiving)return true
-      if(refused)return false
       const current=owner.job
+      if(refused||handoff&&!this.handoffCurrent(current,target))return false
+      if(!receiving)return true
       try {
         if(sending&&notice&&owner.trees)verifySource(owner.trees)
-        if(!client.current()||!routeCurrent()||notice&&!notice.current(sending))return false
+        if(notice&&!notice.current(sending))return false
         if(target.peer&&!target.peer.current())return false
         const {spec}=this.queue.get(current.id)
         this.checkConfirmation(current,spec)
@@ -2455,7 +2464,7 @@ export class AgentManager {
           executionPolicySnapshot(this.options(current.project).policy,this.records)).length
       } catch {return false}
     }
-    if(!stillAssigned())throw Error('分工或权限已变化，请重新核实依赖。')
+    if(!stillAssigned())throw Error(receiving?'分工或权限已变化，请重新核实依赖。':'客户端、权限或角色设置已变化，请重新确认。')
     const lane={engine:client.engine,model}
     const blocked=this.concurrency.blocked(lane)
     if(blocked)throw Object.assign(Error(blocked+'，请核对后再继续。'),{code:'CLI_START'})
@@ -2500,7 +2509,8 @@ export class AgentManager {
       quota:report=>{if(current()&&client.current())this.feedback(target,report)},
       mcp:policy.mcp&&!job.scheduled&&permission!=='read',session:session?.id,
       canResume:routeCurrent,
-      valid:()=>current()&&client.current()&&(!receiving||routeCurrent())&&checkedRoot(root)===job.cwd&&(!item.managerTurn||item.managerTurn.valid()),
+      valid:()=>current()&&!refused&&(handoff?this.handoffCurrent(owner.job,target):client.current())&&
+        checkedRoot(root)===job.cwd&&(!item.managerTurn||item.managerTurn.valid()),
       sessionReady:id=>{
         if(!current())return
         if(slot&&session?.id!==id) {
