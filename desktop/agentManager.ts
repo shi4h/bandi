@@ -27,11 +27,12 @@ import {integrateTrees,prepareTrees,treePaths,treeProduct,treeScope,verifyChecko
 import {SchedulingAdvice} from './schedulingAdvice'
 import {checkProjectInput,overlapsDirectory,windowsWorkbench} from './workbenchPlatform'
 import {testStamp,WorkbenchDelivery} from './workbenchDelivery'
+import {reviewBinding,reviewCovered,reviewEvidenceLabel} from './reviewCoverage'
 import {reviewBlocked,type WorkbenchEdition} from '../shared/workbenchDelivery'
 import type {DeliveryEvidence} from '../shared/deliveryEvidence'
 import {DeliveryJournal,mergeDeliveryEvidence} from './deliveryJournal'
 import {captureDeliveryBaseline,collectDeliveryEvidence,candidateDeliveryEvidence,remainingDeliveryDiff} from './deliveryEvidence'
-import {deliveryVerdict,prepareDelivery,type CandidatePatch} from './deliveryPreparation'
+import {deliveryChanges,deliveryVerdict,prepareDelivery,type CandidatePatch} from './deliveryPreparation'
 import {afterAssessment,begin,canDeliver,planNext,recordCheck,verificationState,type VerificationState} from '../shared/verification'
 import {classifyRisk,filesFromDiff,verificationPlan} from '../shared/risk'
 import {applyAuthorization,authorizationRuleVersion,authorizationFrom,authorizations,deliveryConfirmation,exceedsConfirmation,parseDeliveryRequest,renderAuthorization,restrictionOnly,type Action,type AuthorizationEvent} from '../shared/authorization'
@@ -51,7 +52,7 @@ import {managerPlan,managerPrompt,projectReply,projectDispatch,projectRouting,ty
 
 type State=ReturnType<Records['locate']>
 type Role=keyof typeof agentRoles
-type Target={role:Role;client:Client;model:string;routeGeneration?:string;evidenceOnly?:boolean}
+type Target={role:Role;client:Client;model:string;routeGeneration?:string;evidenceOnly?:boolean;reviewMaterial?:string}
 type JobWrite=StatementResultingChanges&{reservation?:()=>void}
 type Thread={id:string;contextTokens?:number}
 type Dispatch={plan:Job;assignment:Assignment;basis:ReturnType<typeof applyAuthorization>}
@@ -151,12 +152,13 @@ function feedback(items:{number:number;body:string}[]) {
 function reviewData(job:Job,materials:string,tests?:string,git?:string,original?:WorkbenchEdition) {
   const evidence=JSON.stringify({tests:tests?.slice(-4000),command:original?.command,output:original?.output?.slice(-2000),
     diff:redactSecrets(job.diff).slice(-16000),git})
-  return materials+'\n本轮验证资料（仅供核对）：'+evidence+
+  return materials+reviewEvidenceLabel+evidence+
     (job.verification?.risk==='high'?'\n本次为高风险改动，请重点核对：'+job.verification.reasons.join('；'):'')
 }
 
-const reviewInstructions='\n'+readOnly+'你仅负责审核。只用无需审批的内置只读文件工具独立核对实际文件、差异和测试证据。'+
-  '禁止运行命令、申请权限或修改文件。首行仅写 [PASS] 或 [FAIL]，读取受阻或证据不足写 [UNKNOWN]。另起一行列出依据和修复意见。'
+const reviewInstructions='\n'+readOnly+'你仅负责审核。独立核对实际文件、差异和测试证据。差异已包含本次改动文件的完整快照时无需重复读取。'+
+  '只有局部补丁时，用无需审批的内置只读文件工具读取对应完整文件。禁止运行命令、申请权限或修改文件。'+
+  '首行仅写 [PASS] 或 [FAIL]，所需读取受阻或证据不足写 [UNKNOWN]。另起一行列出依据和修复意见。'
 
 /** 提取 job（可选 Job）可用于跨轮汇报的结果，按 limit（number 字符上限）脱敏。旧版引用任务仅有不可重放标记。 */
 function reportResult(job:Job|undefined,limit:number) {
@@ -2408,6 +2410,18 @@ export class AgentManager {
     }
     if(job.confirmedPlan&&!job.confirmedPlan.delivery)trace.clientIdentity=clientIdentity(client)
     trace.prompt=visibleText(sent)
+    if(target.reviewMaterial) {
+      trace.reviewSnapshot=reviewBinding(job,trace,target.reviewMaterial)
+      const changes=deliveryChanges(previousDiff,true)
+      run.reviewRead=(location,blob)=>{
+        if(!current())return
+        const change=changes.find(row=>join(run.cwd,row.path)===location)
+        if(!change||!blob.startsWith(change.blob))return
+        const reads=trace.reviewReads??=[]
+        const file=fingerprint([trace.reviewSnapshot,change.path])
+        if(!reads.some(row=>row.file===file))reads.push({file,blob})
+      }
+    }
     this.db.prepare('INSERT INTO local_projects.agent_traces(job,id,body) VALUES(?,?,?)').run(job.id,phaseId,JSON.stringify(trace))
     job.hasTrace=true
     item.run=run
@@ -2436,6 +2450,10 @@ export class AgentManager {
         else if(conflict)body=display('[UNKNOWN] 最终报告结论冲突。\n'+text)
         else if(first)verdict=first==='PASS'?'pass':'fail'
         else if(/^\s*\[(PASS|FAIL)\](?:\s|$)/.test(body))body='[UNKNOWN] 首行标记无效。'
+        if(target.reviewMaterial&&verdict==='pass'&&!reviewCovered(job,trace,target.reviewMaterial)) {
+          verdict='unknown'
+          body='[UNKNOWN] 缺少本次改动的完整文件快照或只读回执。'
+        }
       }
       if(asking)showReply(history+body)
       const question=parsed?{rest:body,question:display(parsed.question,500),
@@ -2806,7 +2824,7 @@ export class AgentManager {
         const {original}=item.reviewOnly
         const materials=confirmedMaterials(original.plan)+feedback(original.issues.filter(issue=>!issue.resolution))
         const data=reviewData(job,materials,original.test?.text,undefined,original)
-        const result=await this.phase(item,writer,data+reviewInstructions,policy,'read')
+        const result=await this.phase(item,{...writer,reviewMaterial:original.material},data+reviewInstructions,policy,'read')
         const {verdict}=verificationReport(job,'review',result)
         job.verification=recordCheck(job.verification!,'review',verdict)
         if(verdict!=='pass'||item.stop.signal.aborted)outcome='attention'
@@ -3251,7 +3269,7 @@ export class AgentManager {
             const data=reviewData(job,materials,reports[0]?.text,independent?undefined:await gitSummary(item.root))
             let result
             try {
-              result=await this.phase(item,review,data+reviewInstructions,policy,'read')
+              result=await this.phase(item,{...review,reviewMaterial:testedMaterial},data+reviewInstructions,policy,'read')
             } catch(error) {
               // 只在只读客户端正常结束、曾拒绝工具且完全无回答时补审一次。中止和部分回复不触发。
               if(item.stop.signal.aborted||turnFailure(error)!=='TURN_FAILED'||!(error instanceof Error)||error.message!=='ACP 回合已结束，客户端没有返回回答。本阶段有工具操作未获许可。'||
