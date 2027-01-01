@@ -16,6 +16,7 @@ import {RoleAvatar} from './RoleAvatar'
 import {deliveryStopped} from './TaskReport'
 import {PersonalDesk,PersonalReceipt,type PersonalResult} from './PersonalDesk'
 import {deskActions,deskIntent,type DeskAction} from '../shared/personalDesk'
+import {ContextBoardButton} from './ContextBoard'
 import {MemoryDialog} from './ProjectMemory'
 import {mentionsProject} from '../shared/agent'
 import type {ThemeMode} from './themeMode'
@@ -798,6 +799,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     <TaskBoard key={board} view={board} tasks={tasks} jobs={jobs} names={choices} running={view?.running} held={view?.held} concurrency={view?.concurrency}
       theme={theme} toggleTheme={toggleTheme} tools={tools} onEngines={onEngines??(()=>onTeam?.())}
       project={boardProject} onProject={setBoardProject}
+      contextBoard={<ContextBoardButton key={boardProject} project={boardProject} tasks={[...tasks,...conversations]} workspace={w}/>}
       open={openTask} locate={(job,approval)=>{resume(job);setDestination({job,approval})}} perform={perform}
       onChat={()=>switchBoard('chat',boardProject)} showNav={()=>showSources(true)}
       create={()=>{beforeNewTask.current=boardProject;switchBoard('chat',boardProject);newSession(true)}}

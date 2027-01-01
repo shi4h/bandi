@@ -1,3 +1,4 @@
+import {contextBoardCommand,type BoardEntry,type BoardGrant,type ContextBoardView} from './contextBoard'
 import {editionCommand,type EditionView,type WorkbenchEdition} from './workbenchDelivery'
 import type {ScheduleAdvice} from './schedulingAdvice'
 import type {FlowStep} from './ownerFlow'
@@ -41,7 +42,7 @@ export type ProposalRecord={version:number;status:'drafting'|'pending'|'confirme
 export const concurrencyLimit=z.int().min(1).max(64)
 export type ConcurrencyView={engine:string;limit:number;target:number;reason:string;quota:string}
 export const agentCommand=z.discriminatedUnion('kind',[
-  memoryCommand,editionCommand,
+  memoryCommand,editionCommand,contextBoardCommand,
   z.strictObject({kind:z.literal('concurrency'),limit:concurrencyLimit,expected:concurrencyLimit}),
   z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional(),
     history:z.literal(true).optional(),query:z.string().trim().max(120).optional(),status:z.enum(['all','failed','running','ended']).optional()}),
@@ -141,7 +142,8 @@ export type GitInspectResult={preview:string;editionVersion?:number;receipts?:Gi
 export type GitCommitRepoResult={repo:string;branch:string;commit:string;files:number;pushed:boolean;warning?:string;
   sourceJob?:string;editionId?:string;reconciled?:boolean}
 export type GitCommitResult={results:GitCommitRepoResult[]}
-export type AgentReply={edition?:EditionView;advice?:ScheduleAdvice[];audit?:DeliveryAudit;memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}
+export type AgentReply={boardAccess?:BoardGrant;contextBoard?:ContextBoardView;boardHistory?:BoardEntry[];
+  edition?:EditionView;advice?:ScheduleAdvice[];audit?:DeliveryAudit;memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}
 
 /** 按 jobs（回合快照数组）的顺序返回回合与审批配对列表。merge（boolean）只合并同一回合内同一请求的重复提醒。 */
 export function approvalNotices<T extends Pick<Job,'id'|'approvals'>>(jobs:T[],merge:boolean) {

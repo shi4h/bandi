@@ -22,6 +22,7 @@ const jobs=tasks.map((task,i)=>({
   steps:[],approvals:[],state:'ended',created:1234+i,role:'主力开发',engine:'Codex',name:chats.find(chat=>chat.chatId===task.project).title
 }))
 const [first,last]=jobs
+if(scene==='contextBoard')tasks.forEach((task,i)=>Object.assign(task,{latest:jobs[i].id,status:'待验收'}))
 if(scene==='unresolved'||scene==='closedProcess') {
   Object.assign(first,{origin:'home',attempt:'attempt0',state:'interrupted',replayable:true,hasTrace:true,phase:'结果待核实'})
   if(scene==='closedProcess')first.stopReview={digest:'a'.repeat(64),calls:[{id:'lost',stage:'核对入口',closedAt:2500}]}
@@ -375,6 +376,20 @@ function Workbench() {
       pendingApprovals:scene==='notice'?3:undefined
     }}
     window.commands.push(command)
+    if(scene==='contextBoard'&&command.kind==='contextBoard') {
+      const {action,taskId,latest,project}=command
+      const source={project,revision:command.revision,taskId,job:latest,role:'主力开发',attempt:'attempt1',grant:1,plan:2,permission:'ask'}
+      const grants=window.grants??={}
+      if(action.op==='grant')grants[taskId]=action.mode
+      const mode=grants[taskId]??'none'
+      const boardAccess={mode,stamp:taskId+mode,source,canWrite:true}
+      if(action.op==='grant'||action.op==='inspect')return {boardAccess}
+      const versions=window.versions??=[]
+      if(action.op==='history')return {boardAccess,boardHistory:versions}
+      if(action.op==='write')versions.unshift({source,kind:action.kind,body:action.body,id:'entry',version:versions.length+1,updated:1000})
+      if(window.holdRead)await new Promise(resolve=>{window.releaseRead=resolve})
+      return {boardAccess,contextBoard:{project,entries:versions.slice(0,1),version:versions.length}}
+    }
     if((scene==='acceptedDelivery'||scene==='reviewOnly')&&command.kind==='edition') {
       const task=tasks[0]
       const {op,edition,stamp}=command.action

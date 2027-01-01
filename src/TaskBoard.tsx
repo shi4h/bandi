@@ -17,7 +17,7 @@ type Tools={running?:number;held?:number;concurrency?:ConcurrencyView;perform?:(
 type Props=Tools&{
   view:Exclude<BoardView,'chat'>;tasks:AgentTask[];jobs:Job[];names:ReturnType<typeof projectChoices>
   project?:string;onProject:(project:string)=>void;open:(task:AgentTask)=>void;locate:(job:Job,approval:Approval)=>void
-  onChat:()=>void;create:()=>void;showNav:()=>void;notice?:ReactNode;children?:ReactNode
+  contextBoard?:ReactNode;onChat:()=>void;create:()=>void;showNav:()=>void;notice?:ReactNode;children?:ReactNode
 }
 const views={board:'项目看板',members:'成员队列',pending:'待我确认'}
 const columns={待执行:CircleDashed,执行中:Clock3,待确认:Inbox,已完成:CircleCheck}
@@ -320,6 +320,7 @@ export function TaskBoard(props:Props) {
         <option value="">所有项目</option>{[...names].map(([id,choice])=><option value={id} key={id}
           aria-label={choice.duplicate?projectLabel(choice):undefined}>{projectLabel(choice)}</option>)}
       </select>
+      {view==='board'&&props.contextBoard}
       {view!=='pending'&&<select aria-label="筛选状态" value={selected} onChange={event=>setStatus(event.target.value)}>
         <option value="">所有状态</option>{allStatuses.map(item=><option key={item}>{item}</option>)}
       </select>}
