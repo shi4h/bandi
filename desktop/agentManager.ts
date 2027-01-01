@@ -314,7 +314,7 @@ export class AgentManager {
   }
 
   /** 立即换席、等位唤醒和客户端握手后均按受理时的分工和执行授权复验。 */
-  private handoffCurrent(job:Job,target:Target) {
+  private handoffCurrent(job:Pick<Job,'project'|'policySnapshot'>,target:Target) {
     try {
       if(!target.client.current()||target.routeGeneration!==this.routeGenerations.get(job.project))return false
       const policy=this.options(job.project).policy
@@ -506,6 +506,9 @@ export class AgentManager {
       return routeFallback(cmd)
     }
     const {client,model}=targetClient
+    // 归属判断的临时回合记在主会话，角色与执行设置来自原项目。
+    const binding={project:cmd.project,policySnapshot:executionPolicySnapshot(this.options(cmd.project).policy,this.records)}
+    const assigned=()=>this.handoffCurrent(binding,targetClient)
     const admission=this.admission(targetClient)
     if(!admission.free)throw Error('执行名额受限：'+admission.view.reason+'，请稍后再判断任务归属。')
     const cwd=checkedRoot(root)
@@ -530,7 +533,7 @@ export class AgentManager {
     const timer=setTimeout(()=>controller.abort(),45000)
     try {
       const call=this.turn({client,model,cwd,manager:true,
-        canSubmit:()=>!this.concurrency.blocked(job),
+        canSubmit:()=>assigned()&&!this.concurrency.blocked(job),
         quota:report=>{if(client.current()&&this.queue.owns(job))this.feedback(targetClient,report)},permission:'read',signal:controller.signal,mcp:false,
         mark:this.callTiming(job,trace.id,settle),posted:()=>settle?.('used'),
         prompt:rolePrompt('lead',this.records.personalRoles?.prompts?.lead)+routingPrompt(redactSecrets(question)),valid:()=>!controller.signal.aborted&&!this.closed&&client.current()&&this.queue.owns(job),
@@ -556,6 +559,7 @@ export class AgentManager {
         throw Error(job.phase+'，请查看原回合。')
       }
       if(this.closed||controller.signal.aborted||failure==='TURN_STOPPED')throw error
+      if(!assigned())throw Error('客户端、权限或角色设置已变化，请重新确认。')
       if(budget)throw Error(choose)
       return routeFallback(cmd)
     } finally {
@@ -571,6 +575,7 @@ export class AgentManager {
     }
     if(this.closed)throw Error('服务已关闭，请重新发送。')
     if(controller.signal.aborted)throw Error('本次判断已中止，请核对任务归属。')
+    if(!assigned())throw Error('客户端、权限或角色设置已变化，请重新确认。')
     const target=reply.length>replyLimit?-2:routingTarget(reply,tasks.length)
     if(budget&&tasks[target-1]?.id!==member)throw Error(choose)
     if(target===-2)throw Error('请从任务中心选择要继续的任务，或点击「＋ 新任务」。')
@@ -2452,7 +2457,8 @@ export class AgentManager {
     let refused=false
     const stillAssigned=(sending=false)=>{
       const current=owner.job
-      if(refused||handoff&&!this.handoffCurrent(current,target))return false
+      // 首阶段已有席位，仍须在握手结束、正文写入前复验受理时的角色与权限。
+      if(refused||(sending||handoff)&&!this.handoffCurrent(current,target))return false
       if(!receiving)return true
       try {
         if(sending&&notice&&owner.trees)verifySource(owner.trees)

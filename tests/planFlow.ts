@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {execFileSync} from 'node:child_process'
+import cp,{execFileSync} from 'node:child_process'
+import {syncBuiltinESMExports} from 'node:module'
 import {mkdirSync,mkdtempSync,readdirSync,renameSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {DatabaseSync,StatementSync} from 'node:sqlite'
@@ -15,7 +16,8 @@ import {Channel} from '../desktop/channel'
 import {exitImpact} from '../desktop/exitImpact'
 import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
-import type {AgentRun} from '../desktop/providers/projectAgent'
+import {projectTurn,type AgentRun} from '../desktop/providers/projectAgent'
+import {peer} from './providerPeer'
 import type {BoardAction} from '../shared/contextBoard'
 import {defaultPolicy,type AgentCommand,type AgentStart,type Job} from '../shared/agent'
 
@@ -2449,6 +2451,67 @@ test('E04 握手期间上游实际文件改版，旧回执不能放行或登记�
   assert.equal(step.receipt,undefined)
   assert.ok(!h.send({kind:'trace',job:id}).traces!.some(trace=>trace.dependencies?.some(note=>note.to===step.id)))
   assert.ok(!h.calls.some(run=>run.prompt.includes('你仅负责审核')))
+})
+
+for(const change of ['改派再恢复','上游改版','撤下测试'] as const)
+test('E04 顺序分工末次握手重核，释放旧预留且不扣追加预算 · '+change,async t=>{
+  const portCalls:number[]=[]
+  const changes:boolean[]=[]
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({...content,
+      steps:[{number:1,after:[]},{number:2,after:[1]},{number:3,after:[2]}]}))
+    if(run.prompt.includes('当前子步骤：前端')) {
+      writeFileSync(join(run.cwd,'login.ts'),'登录页面')
+      return run.text('前端实现完成')
+    }
+    assert.match(run.prompt,/依赖完成通知.*前端/)
+    const port=peer('Codex',run.cwd,'auto')
+    const probe=t.mock.method(cp,'spawn',()=>port.child)
+    syncBuiltinESMExports()
+    try {
+      // 如果退化导致投递，闭合合成管道，避免等候实际协议超时。
+      port.child.stdin.on('data',()=>{if(port.prompts.length)port.child.stdout.end()})
+      await projectTurn(run)
+    } finally {
+      portCalls.push(port.prompts.length)
+      probe.mock.restore()
+      syncBuiltinESMExports()
+    }
+  })
+  pairedModules(h.dir)
+  await h.submit('前端和后端新增登录功能',{callLimit:3,infer:false})
+  await h.idle()
+  const confirm=decision(h.row())
+  const counts=()=>{
+    const budget=h.send({kind:'list'}).view!.tasks!.find(task=>task.id===confirm.taskId)!.budget!
+    return [budget.used,budget.held,budget.remaining]
+  }
+  let held:number[]=[]
+  h.records.agents!.onTiming=event=>{
+    if(event.stage!=='session')return
+    held=counts()
+    const project=h.project
+    changes.push(!!h.send({kind:'budget',project,taskId:confirm.taskId,latest:event.job,revision:1,amount:2}).accepted)
+    if(change==='上游改版')writeFileSync(join(h.dir,'ayt','web','login.ts'),'外部改版')
+    else if(change==='撤下测试')changes.push(!!h.send({kind:'save',project,policy:{...defaultPolicy,test:false}}).accepted)
+    else {
+      const roles={development:{engine:'Antigravity' as const,model:''}}
+      for(const policy of [{...defaultPolicy,roles},defaultPolicy])changes.push(!!h.send({kind:'save',project,policy}).accepted)
+    }
+  }
+  const job=h.send(confirm).target!
+  await h.idle()
+  assert.deepEqual(held,[2,1,0])
+  assert.deepEqual(changes,change==='上游改版'?[true]:change==='撤下测试'?[true,true]:[true,true,true])
+  assert.deepEqual(portCalls,[0])
+  const traces=h.send({kind:'trace',job}).traces!
+  assert.deepEqual(traces.map(trace=>trace.posted),[true,false])
+  assert.ok(traces.every(trace=>!trace.dependencies))
+  assert.equal(h.row(job).flow![1].receipt,undefined)
+  assert.deepEqual(counts(),[2,0,3])
+  await h.restart()
+  assert.deepEqual(counts(),[2,0,3])
+  assert.equal(h.calls.length,3)
 })
 
 test('E04 顺序分工握手期间撤销下游角色，旧调用不再有效，晚到答复不能唤起联测',async t=>{

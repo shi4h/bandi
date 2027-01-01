@@ -222,6 +222,44 @@ test('B 集成 · 总管独立回合协议异常，重开后从主会话核实',
   assert.equal(w.peers.length,1)
 })
 
+for(const posted of [false,true])test('E01 归属判断改派再切回，拒收旧绑定并按写入结算 · '+(posted?'已投递':'握手中'),async t=>{
+  const w=workbench(t,'Codex')
+  const job=w.submit().requestId
+  const first=await w.submitted()
+  first.text()
+  first.end('completed')
+  await w.wait(job,'ended')
+  const project=w.project,taskId=w.row(job).taskId!
+  assert.ok(w.send({kind:'budget',project,taskId,latest:job,revision:0,amount:1}).accepted)
+  const policy=w.send({kind:'list',project}).view!.policy!
+  const changes:boolean[]=[]
+  const reassign=()=>{
+    const roles={lead:{engine:'Codex' as const,model:'other'}}
+    for(const value of [{...policy,roles},policy])changes.push(!!w.send({kind:'save',project,policy:value}).accepted)
+  }
+  if(!posted)w.manager.onTiming=event=>{
+    if(event.stage!=='session')return
+    reassign()
+    const port=w.peers[1]
+    port.child.stdin.on('data',()=>{if(port.prompts.length)port.child.stdout.end()})
+  }
+  const response=w.route()
+  if(posted) {
+    const port=await w.submitted(1)
+    reassign()
+    port.notice('item/completed',{item:{type:'agentMessage',id:'route',text:'{"target":1}'}})
+    port.end('completed')
+  }
+  const result=await response
+  assert.deepEqual(changes,[true,true])
+  assert.deepEqual(w.peers.map(port=>port.prompts.length),[1,Number(posted)])
+  assert.match(result.error!,/角色设置已变化/)
+  await w.reopen()
+  const budget=w.list().tasks!.find(task=>task.id===taskId)!.budget!
+  assert.deepEqual([budget.used,budget.held,budget.remaining],posted?[1,0,0]:[0,0,1])
+  w.checkSlots(0,0)
+})
+
 test('B 集成 · 归属判断仅在失联后展示原记录，重开核停不重发',async t=>{
   const w=workbench(t,'Codex')
   const job=w.submit().requestId
@@ -451,6 +489,31 @@ test('T06 · ACP 同号非空思考片段先于正文时只计一次启动',asyn
 for(const engine of ['Codex','Antigravity'] as const) {
   const stopped=engine==='Codex'?'interrupted':'cancelled'
   const completed=engine==='Codex'?'completed':'end_turn'
+  test('E05 '+engine+' 首次握手改派再恢复，未写入请求且不消耗原预算或追加额度',async t=>{
+    const w=workbench(t,engine)
+    const policy=w.send({kind:'list',project:w.project}).view!.policy!
+    const changes:boolean[]=[]
+    w.manager.onTiming=event=>{
+      if(event.stage!=='initialized')return
+      const roles={analysis:{engine,model:'other'}}
+      for(const value of [{...policy,roles},policy])
+        changes.push(!!w.send({kind:'save',project:w.project,policy:value}).accepted)
+    }
+    const job=w.submit(w.project,{callLimit:1}).requestId
+    await t.waitFor(()=>assert.equal(changes.length,2))
+    assert.deepEqual(changes,[true,true])
+    assert.equal(w.peers[0].prompts.length,0)
+    await w.wait(job,'failed')
+    const taskId=w.row(job).taskId!
+    const budget=()=>w.list().tasks!.find(task=>task.id===taskId)!.budget!
+    assert.deepEqual([budget().used,budget().held,budget().remaining],[0,0,1])
+    assert.ok(w.send({kind:'budget',project:w.project,taskId,latest:job,revision:1,amount:1}).accepted)
+    await w.reopen()
+    assert.deepEqual([budget().used,budget().held,budget().remaining],[0,0,2])
+    assert.equal(w.peers.length,1)
+    w.checkSlots(0,0)
+  })
+
   test('E05 '+engine+' 普通交接握手时改派再切回，旧调用不得投递',async t=>{
     const w=workbench(t,engine)
     const policy=w.send({kind:'list',project:w.project}).view!.policy!
