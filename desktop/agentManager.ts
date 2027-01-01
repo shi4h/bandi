@@ -313,20 +313,24 @@ export class AgentManager {
     return this.capacity({engine:target.client.engine,model:target.model},replace)
   }
 
+  /** 运行回合和依赖接收凭据都按当前职责核对分工，其余执行设置逐项比对。 */
+  private handoffPolicyCurrent(project:string,role:Role,before:Job['policySnapshot']) {
+    const policy=this.options(project).policy
+    if(!before)return true
+    const now=executionPolicySnapshot(policy,this.records)
+    // 显式选择默认客户端与沿用默认等价。
+    const route=before.personalRoles[role]
+    const next=now.personalRoles[role]
+    if((route?.engine||before.personalDefault)!==(next?.engine||now.personalDefault)||
+      (route?.model??'')!==(next?.model??''))return false
+    return !policyDifferences({...before,personalRoles:now.personalRoles,personalDefault:now.personalDefault},now).length
+  }
+
   /** 立即换席、等位唤醒和客户端握手后均按受理时的分工和执行授权复验。 */
   private handoffCurrent(job:Pick<Job,'project'|'policySnapshot'>,target:Target) {
     try {
       if(!target.client.current()||target.routeGeneration!==this.routeGeneration(job.project,target.role))return false
-      const policy=this.options(job.project).policy
-      const before=job.policySnapshot
-      if(!before)return true
-      const now=executionPolicySnapshot(policy,this.records)
-      // 只核对本阶段的分工。显式选择默认客户端与沿用默认等价。
-      const route=before.personalRoles[target.role]
-      const next=now.personalRoles[target.role]
-      if((route?.engine||before.personalDefault)!==(next?.engine||now.personalDefault)||
-        (route?.model??'')!==(next?.model??''))return false
-      return !policyDifferences({...before,personalRoles:now.personalRoles,personalDefault:now.personalDefault},now).length
+      return this.handoffPolicyCurrent(job.project,target.role,job.policySnapshot)
     } catch {return false}
   }
 
@@ -2488,8 +2492,7 @@ export class AgentManager {
         if(target.peer&&!target.peer.current())return false
         const {spec}=this.queue.get(current.id)
         this.checkConfirmation(current,spec)
-        return !!spec.policySnapshot&&!policyDifferences(spec.policySnapshot,
-          executionPolicySnapshot(this.options(current.project).policy,this.records)).length
+        return !!spec.policySnapshot&&this.handoffPolicyCurrent(current.project,role,spec.policySnapshot)
       } catch {return false}
     }
     if(!stillAssigned())throw Error(receiving?'分工或权限已变化，请重新核实依赖。':'客户端、权限或角色设置已变化，请重新确认。')

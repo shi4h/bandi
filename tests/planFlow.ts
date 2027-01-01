@@ -2466,6 +2466,34 @@ test('E04 同尝试联测失败后返修不重复转发旧模块的完成通知'
   assert.equal(tests,2)
 })
 
+test('E04 联测接收依赖时改派无关总管，原测试成员仍能核对两份回执',async t=>{
+  let allowed:boolean|undefined
+  const h=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.prompt.includes('当前子步骤')) {
+      writeFileSync(join(run.cwd,'login.ts'),'登录模块')
+      return run.text('模块已完成')
+    }
+    if(run.prompt.includes('跨子仓联测')) {
+      assert.match(run.prompt,/依赖完成通知/)
+      assert.equal(run.canSubmit?.(),true)
+      const roles={lead:{engine:'Gemini' as const,model:'other'}}
+      assert.ok(h.send({kind:'save',project:h.project,policy:{...defaultPolicy,roles}}).accepted)
+      allowed=run.canSubmit?.()
+    }
+    run.text('[PASS] 已检查')
+  })
+  pairedModules(h.dir)
+  await h.submit('前端和后端新增登录功能')
+  await h.idle()
+  const job=h.send(decision(h.row())).target!
+  await h.idle()
+  assert.equal(allowed,true)
+  assert.equal(h.row(job).flow!.at(-1)!.status,'done')
+  const notes=h.send({kind:'trace',job}).traces!.flatMap(trace=>trace.dependencies??[])
+  assert.deepEqual(notes.map(note=>note.version),h.row(job).flow!.slice(0,2).map(step=>step.version))
+})
+
 for(const [phase,path] of [['后端','login.ts'],['后端','extra.ts'],['联测','login.ts']])
 test('E04 握手期间上游实际文件改版，旧回执不能放行或登记通知 · '+phase+' '+path,async t=>{
   let before:boolean|undefined,allowed:boolean|undefined
