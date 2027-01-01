@@ -65,7 +65,7 @@ type Active={job:Job;stop:AbortController;answers:Map<string,(answer:string)=>vo
   task?:Promise<void>;dirty:boolean;settling?:boolean;reference?:{project:string;threads:Map<string,Thread>};packet?:TaskContext;
   root:Candidate;managerTurn?:{threads:Map<string,Thread>;valid:()=>boolean};
   compacted?:boolean;rebuilt?:boolean;delivering?:boolean;parent?:Active;lane?:Lane;unconfirmed?:boolean;turnStopped?:boolean;
-  waiting?:{lane:Lane;retry:()=>void};
+  waiting?:{lane:Lane;goal:string;retry:(failure?:Error)=>void};
   completedOnStop?:boolean;trees?:TreeFlow;moduleStep?:FlowStep;
   reviewOnly?:{original:WorkbenchEdition;prior:Job;main?:Candidate;trace?:string;paths?:string[]}}
 export {readOnly} from '../shared/roles'
@@ -317,12 +317,16 @@ export class AgentManager {
     if(!item.lane)return
     const {job,stop}=item
     const lane={engine:target.client.engine,model:target.model}
+    const member=job.taskId??job.id
+    let goal=member
     const claim=()=>{
       if(stop.signal.aborted||item.unconfirmed||item.turnStopped)throw Error('已停止')
       if(item.waiting&&(!target.client.current()||target.routeGeneration!==this.routeGenerations.get(job.project)))
         throw Error('等待期间客户端或角色设置已变化，请重新确认。')
       const {free,view}=atomic(this.db,()=>{
         if(!this.queue.owns(job))throw Error('已停止')
+        // 等位不预扣次数。首次换席与每次唤醒都先复核共享预算，投递仍按调用档案原子预留。
+        goal=this.budgets.check(member)?.id??member
         return this.capacity(lane,job.id,true)
       })
       if(free) {
@@ -340,8 +344,9 @@ export class AgentManager {
     if(claim())return
     pauseClock(job)
     return new Promise<void>((resolve,reject)=>{
-      const retry=()=>{
+      const retry=(failure?:Error)=>{
         try {
+          if(failure)throw failure
           if(!claim())return
           job.runningSince=Date.now()
           resolve()
@@ -350,7 +355,7 @@ export class AgentManager {
         }
         item.waiting=undefined
       }
-      item.waiting={lane,retry}
+      item.waiting={lane,goal,retry}
     })
   }
 
@@ -1048,7 +1053,10 @@ export class AgentManager {
       if(cmd.kind==='budget') {
         if(state.project)throw Error('请在主会话设置调用预算。')
         if(cmd.project!==state.chatId)this.root(state,cmd.project)
-        this.budgets.add(cmd)
+        const exhausted=this.budgets.add(cmd)
+        if(exhausted)for(const {waiting} of this.active.values()) {
+          if(waiting?.goal===exhausted.goal)waiting.retry(exhausted.error)
+        }
         this.emitChange()
         return {accepted:true}
       }

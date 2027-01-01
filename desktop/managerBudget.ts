@@ -3,6 +3,7 @@ import type {AgentCommand,CallBudget,Job} from '../shared/agent'
 import {atomic} from './queueRecords'
 
 const noCalls='调用预算已用尽，请追加额度后核对原任务。'
+const exhausted=()=>Object.assign(Error(noCalls),{code:'CLI_START'})
 
 // 同一总管目标可包含多个任务。预留按调用档案编号，不能以外层回合或并发席位代替。
 const totals=`SELECT m.member,m.permission,b.id,b.revision,b.ceiling AS 'limit',
@@ -70,7 +71,7 @@ export class ManagerBudget {
   /** 比较用户看到的回合与额度修订。预留耗尽期间追加也不能代替手动恢复。 */
   add({project,taskId,latest,revision,amount}:Extract<AgentCommand,{kind:'budget'}>) {
     if(!Number.isSafeInteger(amount)||amount<1)throw Error('请输入有效的正整数追加次数。')
-    atomic(this.db,()=>{
+    return atomic(this.db,()=>{
       const current=this.db.prepare(`SELECT json_extract(r.spec,'$.cmd.permission') permission FROM local_projects.agent_tasks t
         JOIN local_projects.jobs j ON j.seq=t.latest LEFT JOIN local_projects.agent_runs r ON r.seq=j.seq
         WHERE t.scope=? AND t.project=? AND t.id=? AND t.closed=0 AND j.id=? AND j.scope=t.scope AND j.project=t.project`)
@@ -80,19 +81,22 @@ export class ManagerBudget {
       const budget=this.get(taskId)
       if(current&&!budget&&revision===0) {
         const permission=current.permission==='ask'||current.permission==='edit'?current.permission:'read'
-        return this.bind(taskId,amount,permission)
+        this.bind(taskId,amount,permission)
+        return
       }
       if(!(current||manager)||!budget||budget.revision!==revision)throw Error('任务或调用预算已变化，请刷新后核对。')
       const ceiling=budget.limit+amount
       if(!Number.isSafeInteger(ceiling))throw Error('调用预算超出可计数范围。')
       if(!budget.remaining)this.pauseQueued(budget.id)
       this.db.prepare('INSERT INTO local_projects.agent_budgets VALUES(?,?,?)').run(budget.id,revision+1,ceiling)
+      // 在途调用保留原许可，尚未取得下一阶段席位的调用与排队项一样需要重新确认。
+      if(!budget.remaining)return {goal:budget.id,error:exhausted()}
     })
   }
 
   check(member:string) {
     const budget=this.get(member)
-    if(budget&&budget.remaining<=0)throw Object.assign(Error(noCalls),{code:'CLI_START'})
+    if(budget&&budget.remaining<=0)throw exhausted()
     return budget
   }
 

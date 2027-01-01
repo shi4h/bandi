@@ -2251,7 +2251,7 @@ for(const changed of [false,true])test('E04 队列认领后共享看板撤权，
   const events:{phase:string;job:string}[]=[]
   h.records.agents!.notify=event=>events.push(event)
   assert.ok(send({kind:'concurrency',expected:8,limit:1}).accepted)
-  const plan=await submit('前端和后端新增登录功能')
+  const plan=await submit('前端和后端新增登录功能',{callLimit:5,infer:false})
   await h.idle()
   const confirm=decision(row(plan.target))
   const blocker=(await submit('@Codex 分析占用样本',{project:h.other,plan:undefined,infer:false,role:'analysis',
@@ -2304,6 +2304,8 @@ for(const changed of [false,true])test('E04 队列认领后共享看板撤权，
     ...(changed?[]:[[back.id,joint.id,receipt.attempt,back.version,back.receipt!.trace]])
   ])
   assert.equal(result.state,changed?'failed':'ended',result.error)
+  const budget=send({kind:'list',members:true}).view!.tasks!.find(task=>task.id===offer.taskId)!.budget!
+  assert.deepEqual([budget.id,budget.used,budget.held],[offer.taskId,changed?3:5,0])
   assert.equal(h.calls.filter(run=>run.prompt.includes('跨子仓联测')).length,changed?0:1)
   if(!changed) {
     const target={kind:'edition',project,taskId:offer.taskId,latest:job} as const

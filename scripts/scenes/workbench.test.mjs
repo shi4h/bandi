@@ -535,6 +535,26 @@ async function turnOptions() {
   await panel.waitFor()
 }
 
+test('E01 · 总管累计上限和只读权限随本次勾选发送，下一次不沿用预算或项目',async()=>{
+  await open('unique')
+  await turnOptions()
+  await page.getByLabel('执行项目',{exact:true}).selectOption('manager')
+  await page.getByLabel('累计调用上限').fill('2')
+  await page.getByLabel('派发权限上限').selectOption('read')
+  await page.getByRole('checkbox',{name:'client',exact:true}).check()
+  await page.keyboard.press('Escape')
+  await send('总管，分析指定项目')
+  const command=await lastCommand()
+  assert.equal(command.project,'manager')
+  assert.equal(command.callLimit,2)
+  assert.equal(command.permission,'read')
+  assert.deepEqual(command.managerScope,{projects:[{project:'ref',revision:7}],results:false})
+  await send('总管，接着说')
+  const next=await lastCommand()
+  assert.equal(next.callLimit,undefined)
+  assert.equal(next.managerScope,undefined)
+})
+
 test('A01 · 总管单次勾选、撤回与切换执行项目，固定进度查询只走本地',async()=>{
   await open('unique')
   const target=page.getByLabel('执行项目',{exact:true})

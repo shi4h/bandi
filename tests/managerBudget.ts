@@ -229,6 +229,170 @@ for(const code of ['TURN_FAILED','CLI_START','OUTCOME_UNKNOWN'] as const)test('E
   assert.equal(h.calls.length,2)
 })
 
+for(const automatic of [false,true])test('E01 同目标最后一席与最后一次调用竞争 · '+(automatic?'自动调度':'成员领取'),async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const gates=new Map<string,()=>void>()
+  const policy=new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192}))
+  const h=fixture(t,async run=>{
+    if(run.manager)return run.text('分工\n```oncue\n{"tasks":[{"project":1,"request":"新增登录"},{"project":2,"request":"新增注册"}]}\n```')
+    await new Promise<void>(resolve=>{
+      gates.set(run.cwd,resolve)
+      run.signal.addEventListener('abort',()=>resolve(),{once:true})
+    })
+    run.mark?.('started')
+    run.text(JSON.stringify(content))
+  },policy)
+  const {send,project,other,row,list,calls}=h
+  assert.ok(send({kind:'concurrency',limit:1,expected:8}).accepted)
+  const request=await h.submit('总管，新增登录注册',{project:'manager',callLimit:2,
+    managerScope:{projects:[{project,revision:0},{project:other,revision:0}],results:false}})
+  await h.idle()
+  const goal=row(request.target)
+  const budget=()=>list().budgets![goal.id]
+  const blocker=await h.submit('新增临时占位任务',{fresh:true})
+  const release=async(job:string)=>{
+    const cwd=row(job).cwd
+    await t.waitFor(()=>assert.ok(gates.has(cwd)))
+    gates.get(cwd)!()
+    gates.delete(cwd)
+    await t.waitFor(()=>assert.equal(row(job).proposal?.status,'pending'))
+  }
+  const [first,last]=goal.assignments!.map(item=>send({kind:'dispatch',job:goal.id,assignment:item.id}).target!)
+  await release(blocker.target!)
+  const tickets=()=>send({kind:'list',members:true}).view!.tasks!.flatMap(task=>task.offer??[])
+  const offers=tickets()
+  assert.equal(offers.length,2)
+  const claim=(job:string)=>send({kind:'claim',offer:offers.find(ticket=>ticket.job===job)!})
+  assert.ok(claim(first).accepted)
+  assert.ok(claim(last).error)
+  await t.waitFor(()=>assert.equal(budget().held,1))
+  assert.equal(budget().remaining,0)
+  assert.ok(send({kind:'concurrency',limit:2,expected:1}).accepted)
+  policy.tick(2)
+  policy.tick(2)
+  if(!automatic) {
+    assert.deepEqual(tickets(),[])
+    assert.ok(claim(last).error)
+  }
+  t.mock.timers.tick(3000)
+  assert.equal(row(last).attempt,undefined)
+  assert.equal(calls.length,3)
+  await release(first)
+  assert.equal(row(last).state,'paused')
+  assert.equal(budget().used,2)
+  assert.ok(send({kind:'budget',project:goal.project,taskId:goal.id,latest:goal.id,revision:1,amount:1}).accepted)
+  t.mock.timers.tick(3000)
+  assert.ok(claim(last).error)
+  assert.equal(row(last).state,'paused')
+  assert.equal(calls.length,3)
+  assert.ok(send({kind:'control',action:'resume',job:last}).accepted)
+  if(automatic)t.mock.timers.tick(2000)
+  else assert.ok(send({kind:'claim',offer:tickets().find(ticket=>ticket.job===last)!}).accepted)
+  await release(last)
+  assert.equal(calls.length,4)
+  assert.ok(calls.every(run=>run.permission==='read'))
+  assert.deepEqual([budget().held,budget().used,budget().remaining],[0,3,0])
+})
+
+test('E01 跨引擎互换最后一席，等待不扣次数、原尝试各启动一次',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const policy=new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192}))
+  const h=fixture(t,async run=>{
+    run.mark?.('started')
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.model==='dev')await run.ask({title:'核对',detail:'等待',options:['拒绝']})
+    run.text('[PASS] 已核对')
+  },policy)
+  const {send,row,project,other}=h
+  assert.ok(send({kind:'concurrency',limit:2,expected:8}).accepted)
+  const plans:Job[]=[]
+  for(const [id,from,to] of [[project,'Codex','Antigravity'],[other,'Antigravity','Codex']] as const) {
+    policy.observe({engine:from,model:''},{account:true,remaining:5})
+    const roles={development:{engine:from,model:'dev'},test:{engine:to,model:'check'}}
+    assert.ok(send({kind:'save',project:id,policy:{...defaultPolicy,roles}}).accepted)
+    const plan=await h.submit('新增登录功能',{project:id,fresh:true,callLimit:3})
+    assert.ok(plan.accepted,plan.error)
+    await h.idle()
+    plans.push(row(plan.target))
+  }
+  const jobs=plans.map(plan=>send(confirm(plan)).target!)
+  const attempts=jobs.map(job=>row(job).attempt)
+  const counts=()=>plans.map(plan=>{
+    const budget=h.list().tasks!.find(task=>task.id===plan.taskId)!.budget!
+    return [budget.used,budget.held,budget.remaining]
+  })
+  const release=(job:string)=>assert.ok(send({kind:'answer',job,approval:row(job).approvals[0].id,value:'拒绝'}).accepted)
+  for(const job of jobs)await t.waitFor(()=>assert.equal(row(job).approvals.length,1))
+  release(jobs[0])
+  await t.waitFor(()=>assert.match(row(jobs[0]).phase,/等待.*Antigravity/))
+  t.mock.timers.tick(3000)
+  assert.deepEqual(counts(),[[2,0,1],[2,0,1]])
+  release(jobs[1])
+  await t.waitFor(()=>assert.equal(h.calls.length,5))
+  t.mock.timers.tick(3000)
+  await h.idle()
+  assert.deepEqual(h.calls.slice(4).map(run=>[run.client.engine,run.model]),[['Codex','check'],['Antigravity','check']])
+  assert.deepEqual(counts(),[[3,0,0],[3,0,0]])
+  assert.deepEqual(jobs.map(job=>row(job).attempt),attempts)
+})
+
+test('E01 已耗尽时换席不挂起，追加后资源恢复也不自动投递',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  let availableMiB=1024
+  const h=fixture(t,undefined,new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB})))
+  const {project,send,row}=h
+  const roles={test:{engine:'Antigravity' as const,model:'check'}}
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
+  await h.submit('新增登录功能',{callLimit:2})
+  await h.idle()
+  const plan=row()
+  const job=send(confirm(plan)).target!
+  await t.waitFor(()=>assert.equal(h.list().tasks![0].budget?.used,2))
+  assert.ok(send({kind:'budget',project,taskId:plan.taskId!,latest:job,revision:1,amount:1}).accepted)
+  availableMiB=8192
+  t.mock.timers.tick(3000)
+  await h.idle()
+  assert.equal(h.calls.length,2)
+  assert.match(row(job).error!,/调用预算/)
+  assert.equal(h.list().tasks![0].budget?.remaining,1)
+})
+
+test('E01 等位期间另一项目取走最后一次，采样前增额也不能唤醒旧调用',async t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  let now=1000
+  const policy=new AdaptiveConcurrency(()=>({cores:8,load:0,availableMiB:8192}),()=>now)
+  const h=fixture(t,async run=>{
+    if(run.manager)return run.text('分工\n```oncue\n{"tasks":[{"project":1,"request":"新增登录"},{"project":2,"request":"新增注册"}]}\n```')
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    run.text('[PASS] 已核对')
+  },policy)
+  const {project,other,send,row}=h
+  const roles={test:{engine:'Antigravity' as const,model:'check'}}
+  policy.observe(roles.test,{remaining:0,until:2000})
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
+  await h.submit('总管，新增登录注册',{project:'manager',callLimit:4,
+    managerScope:{projects:[{project,revision:0},{project:other,revision:0}],results:false}})
+  await h.idle()
+  const goal=row()
+  const dispatch=(index:number)=>send({kind:'dispatch',job:goal.id,assignment:goal.assignments![index].id})
+  const plan=dispatch(0)
+  await h.idle()
+  const job=send(confirm(row(plan.target))).target!
+  await t.waitFor(()=>assert.match(row(job).phase,/等待.*Antigravity/))
+  assert.equal(h.list().budgets![goal.id].remaining,1)
+  const sibling=dispatch(1)
+  assert.ok(sibling.accepted,sibling.error)
+  await t.waitFor(()=>assert.equal(row(sibling.target).proposal?.status,'pending'))
+  assert.equal(h.list().budgets![goal.id].used,4)
+  assert.ok(send({kind:'budget',project:goal.project,latest:goal.id,taskId:goal.id,revision:1,amount:1}).accepted)
+  now=3000
+  t.mock.timers.tick(3000)
+  await h.idle()
+  assert.equal(h.calls.length,4)
+  assert.match(row(job).error!,/调用预算/)
+  assert.equal(h.list().budgets![goal.id].remaining,1)
+})
+
 test('E01 同目标排队不扣次数，最后一次被先行任务取走，重开和增额都不能代用户恢复',async t=>{
   let atLimit:Job['state']|undefined
   let last:string|undefined
