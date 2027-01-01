@@ -1314,6 +1314,21 @@ test('自动交付续接 · 冲突只显示具体决策和重新核对入口，�
   }
 })
 
+test('D05 快捷提交 · 追平后由用户核实远端，只补回执',async()=>{
+  await open('verifyPush')
+  await button('项目看板').click()
+  await page.locator('[data-task="task0"]').click()
+  await send('提交并推送代码')
+  const dialog=page.getByRole('dialog',{name:'快捷交付确认'})
+  await dialog.getByText('src/app.ts').waitFor()
+  assert.equal(await lastCommand(),undefined)
+  assert.equal(await button('仅推送').count(),0)
+  await button('核实远端').click()
+  assert.deepEqual(await lastCommand(),{kind:'gitPush',preview:'verify1',project:'proj',taskId:'task0',tree:undefined,
+    repo:'agent',branch:'dev',upstream:'origin/dev',head:'a'.repeat(40)})
+  await dialog.getByText(/远端已有该提交，已补回执/).waitFor()
+})
+
 test('快捷提交 · 已提交但未推送时可核对文件并仅推送同一提交',async()=>{
   await open('pendingPush')
   await button('项目看板').click()

@@ -132,9 +132,10 @@ export type AgentView={concurrency?:ConcurrencyView;jobs:Job[];tasks?:AgentTask[
   pendingMemory?:Record<string,number>;running?:number;held?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
 export type GitFileChange={repo:string;path:string;status:'M'|'A'|'D'|'?'|'U';added?:number;removed?:number;fromTask:boolean;scratch:boolean;staged:boolean}
 export type GitRepoSummary={repo:string;branch:string;upstream?:string;ahead:number;behind:number;conflicts:number;files:GitFileChange[];
-  pendingPush?:{head:string;paths:string[]}}
+  pendingPush?:{head:string;paths:string[];verifyOnly?:boolean}}
 export type GitInspectResult={preview:string;receipts?:GitCommitRepoResult[];repos:GitRepoSummary[];suggestedMessage?:string}
-export type GitCommitRepoResult={repo:string;branch:string;commit:string;files:number;pushed:boolean;warning?:string}
+export type GitCommitRepoResult={repo:string;branch:string;commit:string;files:number;pushed:boolean;warning?:string;
+  sourceJob?:string;reconciled?:boolean}
 export type GitCommitResult={results:GitCommitRepoResult[]}
 export type AgentReply={advice?:ScheduleAdvice[];audit?:DeliveryAudit;memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}
 

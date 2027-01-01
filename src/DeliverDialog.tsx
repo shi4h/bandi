@@ -126,7 +126,7 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
             {row.repo==='.'?projectName:row.repo} · {row.branch}</b>
           {row.commit&&<code title={row.commit}>{row.commit.slice(0,8)}</code>}
         </div>
-        {row.commit&&<p>本地已提交 {row.files} 个文件{row.pushed?'，已推送至远端':''}。</p>}
+        {row.commit&&<p>本地已提交 {row.files} 个文件{row.reconciled?'，远端已有该提交，已补回执':row.pushed?'，已推送至远端':''}。</p>}
         {row.warning&&<p className="warm">{row.warning}</p>}
       </section>)}
       <div className="engineDone row">
@@ -146,7 +146,7 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
       {!!info?.receipts?.length&&<section className="deliverSummary" aria-label="本任务交付记录">
         <b>本任务交付记录</b>
         {info.receipts.map(row=><p key={row.repo} className={row.warning?'warm':''}>
-          {row.repo==='.'?projectName:row.repo} · {row.branch} {row.commit.slice(0,8)} · {row.warning||(row.pushed?'已推送':'已本地提交')}
+          {row.repo==='.'?projectName:row.repo} · {row.branch} {row.commit.slice(0,8)} · {row.warning||(row.reconciled?'远端已核实':row.pushed?'已推送':'已本地提交')}
         </p>)}
       </section>}
       {inspecting?<p className="deliverLoading" role="status">正在扫描本地 Git 改动与分支状态…</p>:
@@ -169,9 +169,9 @@ export function DeliverDialog({task,projectName,hasDraft,initialPush,agent,onCom
             {repo.pendingPush&&repo.upstream&&<section className="deliverPending">
               <div className="spread"><b>本地已提交 · {repo.pendingPush.head.slice(0,8)}</b>
                 <button type="button" className="btn primary" disabled={busy||!!repo.conflicts}
-                  onClick={()=>void submit(repo)}>{pushingRepo===repo.repo?'正在推送…':'仅推送'}</button>
+                  onClick={()=>void submit(repo)}>{pushingRepo===repo.repo?'正在核实…':repo.pendingPush.verifyOnly?'核实远端':'仅推送'}</button>
               </div>
-              <small>推送到 {repo.upstream}，仅包含以下已提交的文件</small>
+              <small>核实 {repo.upstream}，{repo.pendingPush.verifyOnly?'仅查询并更新回执':'已达只补回执，仍在直接父提交时补推以下改动'}</small>
               {repo.pendingPush.paths.map(path=><code key={path}>{path}</code>)}
             </section>}
             {!!displayPrimary.length&&<div className="deliverFileList">

@@ -73,7 +73,7 @@ if(['legacyBlocked','conflict','snapshotConflict','revokedDelivery','staleDelive
     first.deliveryIssue={kind:'scope',reason:'冲突需要确定业务逻辑：src/login.ts 第 2 段，请说明要保留的行为。'}
   }
 }
-if(['unknownFiles','gitConflict','pendingPush'].includes(scene))Object.assign(tasks[0],{latest:first.id,status:'待验收'})
+if(['unknownFiles','gitConflict','pendingPush','verifyPush'].includes(scene))Object.assign(tasks[0],{latest:first.id,status:'待验收'})
 if(scene==='closedDelivery'||scene==='audited') {
   Object.assign(tasks[0],{closed:true,status:'已完成',phase:'待处理',added:23,removed:4,elapsedMs:65000,latest:first.id})
   Object.assign(first,{state:'attention',origin:'home',hasTrace:true})
@@ -268,6 +268,10 @@ function Workbench() {
     }
     if(command.kind==='gitInspect') {
       window.lastGitScan=command
+      if(scene==='verifyPush')return {gitInspect:{preview:'verify1',receipts:[
+        {repo:'agent',branch:'dev',commit:'a'.repeat(40),files:1,pushed:false,warning:'推送结果待核实。'}],repos:[{
+        repo:'agent',branch:'dev',upstream:'origin/dev',ahead:0,behind:0,conflicts:0,files:[],
+        pendingPush:{head:'a'.repeat(40),paths:['src/app.ts'],verifyOnly:true}}]}}
       if(scene==='pendingPush')return {gitInspect:{preview:'scan1',receipts:[
         {repo:'first',branch:'dev',commit:'c'.repeat(40),files:1,pushed:true},
         {repo:'second',branch:'dev',commit:'',files:1,pushed:false,warning:'提交失败，请检查钩子。'}],repos:[{repo:'agent',branch:'dev',upstream:'origin/dev',
@@ -288,6 +292,8 @@ function Workbench() {
     }
     if(command.kind==='gitPush') {
       window.commands.push(command)
+      if(scene==='verifyPush')return {accepted:true,gitCommit:{results:[{
+        repo:'agent',branch:'dev',commit:command.head,files:1,pushed:true,reconciled:true}]}}
       return {accepted:true,gitCommit:{results:[{repo:'agent',branch:'dev',commit:'aaaaaaaa',files:1,pushed:true}]}}
     }
     if(command.kind==='gitCommit') {
