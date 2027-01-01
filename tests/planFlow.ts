@@ -851,24 +851,51 @@ test('阶段档案按回合读取，保留调用过程、遮盖凭据、排除�
 
 test('只读审核工具受阻且无回答仅补审一次，补审不能直接放行交付',async t=>{
   let reviews=0
-  const {submit,send,row,idle}=fixture(t,async run=>{
+  const {project,submit,send,row,idle}=fixture(t,async run=>{
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
     if(run.prompt.includes('你仅负责审核')) {
+      assert.equal(run.client.engine,'Antigravity')
       assert.equal(run.permission,'read')
       if(++reviews===1)throw Object.assign(Error('ACP 回合已结束，客户端没有返回回答。本阶段有工具操作未获许可。'),{code:'TURN_FAILED'})
       assert.match(run.prompt,/不调用工具/)
     }
     run.text('[PASS] 验证')
   })
+  assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles:{review:{engine:'Antigravity',model:''}}}}).accepted)
   await submit('新增登录功能。提交并推送')
   await idle()
   send(decision(row()))
   await idle()
   assert.equal(reviews,2)
+  const prompts=send({kind:'trace',job:row().id}).traces!.filter(trace=>trace.role==='代码审核').map(trace=>trace.prompt)
+  assert.match(prompts[0],/内置只读文件工具/)
+  assert.match(prompts[0],/证据不足.*\[UNKNOWN\]/)
+  assert.doesNotMatch(prompts[1],/用文件工具|内置只读文件工具/)
+  assert.match(prompts[1],/不调用工具/)
   assert.equal(row().state,'attention')
   assert.equal(row().verification?.checks.review,'unknown')
   assert.equal(row().deliveryRequest,undefined)
   assert.ok(send({kind:'trace',job:row().id}).traces?.some(trace=>trace.failed))
+})
+
+for(const code of ['CLI_START','OUTCOME_UNKNOWN','未分类','NO_PERMIT'])test('D04 资料补审未完成不记成功 · '+code,async t=>{
+  const {submit,send,row,idle}=fixture(t,async run=>{
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify(content))
+    if(run.evidenceOnly)throw Object.assign(Error('离线启动受阻'),{code})
+    if(run.prompt.includes('你仅负责审核'))throw Object.assign(Error('ACP 回合已结束，客户端没有返回回答。本阶段有工具操作未获许可。'),{code:'TURN_FAILED'})
+    run.text('[PASS] 已测试')
+  })
+  await submit('新增登录功能')
+  await idle()
+  send(decision(row()))
+  await t.waitFor(()=>assert.equal(send({kind:'list'}).view!.running,0))
+  const job=row(),known=code==='CLI_START'
+  const step=job.steps.find(step=>step.id==='review-recheck')
+  assert.equal(step?.state,known?'failed':'pending')
+  assert.match(step!.title,known?/未启动/:/待核实/)
+  assert.equal(job.state,known?'failed':'interrupted')
+  assert.equal(send({kind:'list'}).view!.held,known?0:1)
+  if(!known)assert.ok(send({kind:'control',action:'retry',job:job.id}).error)
 })
 
 test('C03 主会话按原范围归组旧交付，列表读库次数不随候选数增长',t=>{

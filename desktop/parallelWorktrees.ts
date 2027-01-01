@@ -27,7 +27,7 @@ export function verifyCheckouts(flow:TreeBinding) {
 }
 
 /** 任一目录失效都使整份分工失效，包括已领过的上游。 */
-export function verifySource(flow:TreeFlow) {
+export function verifySource(flow:TreeBinding&Pick<TreeFlow,'verify'>) {
   const {main,steps}=flow
   const joint=steps.at(-1)!
   const base=joint.base!,current=flowScope(main)

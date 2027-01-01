@@ -1215,6 +1215,30 @@ test('验证码问题的实时阶段显示审核成员、活动时间和操作�
   assert.equal(await card.getAttribute('data-working'),'true')
 })
 
+for(const entry of ['任务回报','当前任务'])test('D04 原卡核对交付版本，仅重审带上当前票据，保留退回入口 · '+entry,async()=>{
+  await open('reviewOnly')
+  const card=page.getByLabel('任务回报')
+  assert.doesNotMatch(await card.innerText(),/重新发起审核/)
+  assert.equal(await button('重试').count(),0)
+  if(entry==='当前任务') {
+    await button('项目看板').click()
+    await page.locator('[data-task="task0"]').click()
+  }
+  await page.getByLabel(entry).getByRole('button',{name:'核对交付版本'}).click()
+  const dialog=page.getByRole('dialog',{name:'核对交付版本'})
+  const review=dialog.getByRole('button',{name:'仅重新独立审核'})
+  await review.waitFor()
+  assert.equal(await button('本人签收').count(),0)
+  await dialog.getByLabel('退回意见').fill('需修改')
+  assert.ok(await review.isDisabled())
+  assert.ok(await button('退回原卡').isEnabled())
+  await dialog.getByLabel('退回意见').fill('')
+  await review.click()
+  await dialog.waitFor({state:'hidden'})
+  assert.deepEqual(await lastCommand(),{kind:'edition',project:'proj',taskId:'task0',latest:'job0',
+    action:{op:'review',edition:'edition2',stamp:'blocked-open'}})
+})
+
 test('D05 签收版无增删统计也可从看板或文字进入本地提交，不重开任务',async()=>{
   await open('acceptedDelivery')
   await button('项目看板').click()

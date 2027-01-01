@@ -11,6 +11,13 @@ export type CommitIntent={action:string;parent:string;material:string;objects:[s
   state:'prepared'|'committing'|'failed'|'verified';commit?:string;ownerPid?:number;upstreamHead?:string;history?:string}
 type QuickReceipt={identity:string;result:GitCommitRepoResult;paths:string[];intent?:CommitIntent}
 
+/** 新签收只替换已结清的历史。准备中断仍需原回合凭据，旧表缺回执按未知处理。 */
+export function pendingDelivery({intent,result}:QuickReceipt) {
+  if(!intent)return !result.pushed&&(!result.commit||!!result.warning)
+  if(intent.state==='failed')return false
+  return intent.state!=='verified'||(intent.push&&!result.pushed)
+}
+
 /** 只在宿主保存对象指纹。按来源回合关联，清除对话时一并清理，界面仅获得脱敏核验结果。 */
 export class DeliveryJournal {
   /** db（DatabaseSync）为本机附加库，scope（string）是当前空间编号。旧回合没有指纹时不推测交付结果。 */
@@ -45,10 +52,13 @@ export class DeliveryJournal {
         const result=JSON.parse(String(row.result)) as GitCommitRepoResult
         result.sourceJob??=String(row.job) // A05 旧记录以原表主键为准
         if(result.sourceJob!==row.job||result.repo!==row.repo)throw Error('交付回执与来源回合或仓库不符，请核对。')
-        if(editionId&&result.sourceJob!==job)continue
-        if(editionId&&result.editionId!==editionId)throw Error('交付回执与签收版本不符，请核对。')
+        if(editionId&&result.sourceJob===job&&result.editionId!==editionId)throw Error('交付回执与签收版本不符，请核对。')
         const intent=row.intent?JSON.parse(String(row.intent)) as CommitIntent:undefined
         entries.set(result.repo,{identity:String(row.identity),result,paths:JSON.parse(String(row.paths)),intent})
+      }
+      // 先取逐仓最后一笔，避免错误地恢复曾被后续明确结果取代的旧意图。
+      if(editionId)for(const [name,entry] of entries) {
+        if(entry.result.sourceJob!==job&&!pendingDelivery(entry))entries.delete(name)
       }
       return entries
     }

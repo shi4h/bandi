@@ -8,7 +8,7 @@ import type {AgentCommand,GitCommitRepoResult,GitCommitResult,GitFileChange,GitI
 import {checkedRoot,git,gitProject} from './agentWorkspace'
 import {workbenchGit} from './workbenchGit'
 import {digest} from './checkoutGitScope'
-import type {CommitIntent,DeliveryJournal} from './deliveryJournal'
+import {pendingDelivery,type CommitIntent,type DeliveryJournal} from './deliveryJournal'
 import type {EditionFile,WorkbenchEdition} from '../shared/workbenchDelivery'
 import {deliveryBaseObjects,deliveryIdentity} from './deliveryEvidence'
 import {deliveryMetadata} from './deliveryPreparation'
@@ -161,7 +161,7 @@ async function verifyPreview(preview:GitPreview,repo:string,candidate:Candidate,
 async function verifyReceipt(repo:string,candidate:Candidate,preview:GitPreview,checkout:Checkout) {
   const receipt=preview.journal.receipts.get(repo)
   if(!receipt||!checkout.head||receipt.identity!==checkout.identity||receipt.result.branch!==checkout.branch||
-    receipt.result.editionId!==preview.edition?.id)throw Error(stale)
+    receipt.result.editionId!==preview.edition?.id||preview.edition&&receipt.result.sourceJob!==preview.edition.job)throw Error(stale)
   const {intent,paths,result}=receipt
   const sealed=preview.edition?.files.filter(file=>file.repository===repo)
   if(!intent&&!sealed)return // 旧本地回执仍走原提交号、单亲和路径校验
@@ -453,9 +453,7 @@ export async function executeQuickCommit(root:Candidate,options:{
         throw Error('重试前请核对原仓库、分支、父提交和本次失败的全部文件版本。')
       continue
     }
-    const unresolved=intent?intent.state!=='verified'||(intent.push&&!result.pushed)
-      :!result.pushed&&(!result.commit||!!result.warning)
-    if(unresolved)
+    if(pendingDelivery(previous))
       throw Error('该仓库还有待核实的交付，请先核实原提交或取消勾选该仓库。')
   }
   // 一旦开始逐仓交付，就消费本次确认。失败或回执落盘中断后也须重新预览。
