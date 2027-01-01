@@ -161,6 +161,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   // 每次手选都有独立身份，即使又选中同一个项目，旧回执也不能消费这次选择。
   const [reference,refer]=useState<{project:string}>()
   const [managerScope,setManagerScope]=useState<AgentStart['managerScope']>()
+  const [callLimit,setCallLimit]=useState('')
   const [view,setView]=useState<AgentView>()
   const [error,setError]=useState('')
   const [config,setConfig]=useState(false)
@@ -217,7 +218,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const [filter,search]=useState('')
   const [older,setOlder]=useState<Job[]>([])
   const [before,setBefore]=useState<number>()
-  const [pending,queue]=useState<{body:string;target:string;task?:string;reference?:typeof reference;managerScope?:typeof managerScope}>()
+  const [pending,queue]=useState<{body:string;target:string;task?:string;reference?:typeof reference;managerScope?:typeof managerScope;callLimit:string}>()
   const [stopping,setStopping]=useState('')
   const [drawer,showDrawer]=useState(false)
   const [sources,showSources]=useState(false)
@@ -262,6 +263,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const currentJob=jobs.find(job=>currentTask?.latest===job.id)
   const assignment=choice&&'error' in choice?choice:choice?{...continuing?.choice,...choice}:continuing?.choice
   const manager=!d.project&&!folder&&!selected
+  const budgeted=!!callLimit||!!continuing?.budget
+  const directMode=fastMode&&!budgeted
   const staleScope=managerScope?.projects.some(({project,revision})=>
     !projects.some(chat=>chat.chatId===project&&chat.revision===revision))
   const policy=!selected?defaultPolicy:view?.project===selected?view.policy:undefined
@@ -444,7 +447,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       if(await perform({kind:'stop',job:stopTarget.id})&&current.current.draft?.body===draft.body)w.update({body:''})
       return
     }
-    if(w.busy||stoppingHere||(!policy&&!overview)){queue({body:draft.body,target,task:continuing?.id,reference,managerScope});return}
+    if(w.busy||stoppingHere||(!policy&&!overview)){queue({body:draft.body,target,task:continuing?.id,reference,managerScope,callLimit});return}
     if(quickCommitPrompt&&currentTask) {
       if(pickCommitTask)return setError('有多个任务或工作树，请点选要提交的任务。')
       setError('')
@@ -469,6 +472,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     // 全部记录中即便只有一个运行回合，其他任务也可能保留授权。候选资格由宿主查完整队列。
     const unfocused=!d.project&&!focus&&!creating&&!manager&&!folder&&applyAuthorization(draft.body,true).event.kind!=='none'
     if(waitingForManager)return setError('本轮已提供项目摘要，请等总管回复后再发送。')
+    if(callLimit&&(!/^[1-9]\d*$/.test(callLimit)||!Number.isSafeInteger(Number(callLimit))))return setError('请输入有效的正整数调用上限。')
+    if(callLimit&&(continuing||steering))return setError('请为新任务设置调用上限，已有任务请从原卡设置或追加。')
     if(steering&&(d.project||!active.taskId)&&!unfocused&&!autoDelivery) {
       // 旧版回合没有任务编号，追加回执也不带最近项目，显式保留追加成功的目标。
       if(await perform({kind:'steer',job:active.id})&&!d.project&&selected!==picked) {
@@ -482,11 +487,13 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     const checkOthers=unfocused&&(!active?.taskId||tasks.some(task=>task.project===selected&&!task.closed&&task.id!==active.taskId))
     const command:AgentStart={kind:'start',role,project:path?'draft':manager?'manager':selected,engine,worktree:!manager&&worktree,
       managerScope:manager?managerScope:undefined,
-      unfocused:unfocused||undefined,plan:!d.project&&(!fastMode||!!delivery)||undefined,manual:!d.project&&pinned||undefined,
+      callLimit:callLimit?Number(callLimit):undefined,
+      unfocused:unfocused||undefined,plan:!d.project&&(!directMode||!!delivery||manager&&chosen.permission==='read')||undefined,
+      manual:!d.project&&pinned||undefined,
       tree:autoDelivery?tree?.tree:targetTree,taskId:manager||path||autoDelivery?undefined:continuing?.id,
       expected:focus&&!creating&&!manager&&!folder?focused?.latest:undefined,
       deliveryFor:manager?undefined:deliveryFor,reopen:continuing?.closed?continuing.latest:undefined,fresh,reference:reference?.project,
-      infer:!d.project&&!creating&&!focus&&!manager&&!folder&&!choice&&
+      infer:!d.project&&!callLimit&&!creating&&!focus&&!manager&&!folder&&!choice&&
         (checkOthers||!steering||working.filter(job=>job.project===selected).length>1),
       permission:chosen.permission!,review:!!chosen.review,test:!!chosen.test}
     if(await perform(command)) {
@@ -495,6 +502,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       // 只有受理成功才消费本次提交的权限和参考项目，失败时保留供重试。
       refer(value=>value===reference?undefined:value)
       setManagerScope(value=>value===managerScope?undefined:value)
+      setCallLimit('')
       setTurnPermission(value=>value===turnPermission?undefined:value)
       newSession(false)
       toggleTree(false)
@@ -510,12 +518,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   useEffect(()=>{
     if(!pending)return
     // 等待草稿、停止回执或权限加载时如用户切换了目录，保留正文并取消原发送意图。
-    if(staleScope||pending.managerScope!==managerScope||pending.body!==draft.body||pending.target!==target||pending.reference!==reference||
+    if(staleScope||pending.callLimit!==callLimit||pending.managerScope!==managerScope||pending.body!==draft.body||pending.target!==target||pending.reference!==reference||
       pending.task&&pending.task!==continuing?.id)return queue(undefined)
     if(w.busy||stoppingHere||(!overview&&!policy&&!error))return
     queue(undefined)
     if(policy||overview)void submit()
-  },[pending,w.busy,stoppingHere,draft.body,target,continuing?.id,reference,managerScope,staleScope,policy,overview,error,view])
+  },[pending,w.busy,stoppingHere,draft.body,target,continuing?.id,reference,managerScope,callLimit,staleScope,policy,overview,error,view])
   /** 在项目 id（UUID）内预览 path（相对路径）；job（可选任务）限定工作树，移除行号后交给服务复核目录。 */
   async function file(id:string,path:string,job?:Job) {
     const root=projects.find(p=>p.chatId===id)?.project
@@ -635,6 +643,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     showHistory(undefined)
     queue(undefined)
     setManagerScope(undefined)
+    setCallLimit('')
     setFocus(task?.id)
     pinDraft(!!task&&!!draft.body.trim())
     pick(task?.project??'')
@@ -884,7 +893,15 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           pinDraft(!!draft.body.trim())
         }}>
           <option value="">自动 · {header}</option><option value="manager">OnCue 总管</option>{projectOptions}</select></label>
+        {(!continuing||callLimit)?<>
+          <label>累计调用上限 <input aria-label="累计调用上限" inputMode="numeric" placeholder="可选" style={{width:90}}
+            value={callLimit} disabled={w.sending} onChange={e=>setCallLimit(e.target.value.trim())}/></label>
+          <small>从首次调用计数，含分工、测试、独审和重试。用尽后须追加，改动先确认方案。{manager&&'本次总管与派发任务共享。'}</small>
+        </>:<small>在原任务卡设置或追加累计调用预算。</small>}
         {manager?<>
+          <label>派发权限上限<select aria-label="派发权限上限" value={chosen.permission??'ask'} disabled={w.sending}
+            onChange={e=>choosePermission(e.target.value as AgentPolicy['permission'])}>
+            <option value="read">分析</option><option value="ask">开发 · 按需确认</option></select></label>
           <b>本次提供给总管模型</b>
           <small>勾选项目后提供项目名、任务数、最近任务的标题、目标、状态、阶段、风险和待答数，供汇报或分工。</small>
           {projects.map(({chatId,title,revision})=><label key={chatId}>
@@ -928,7 +945,10 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             const task=latest?.closed?undefined:latest
             const canCommit=!!task&&canSelectFiles(task,job)
             const canFinish=!!task&&!job.diff&&!task.edition&&!task.consultation&&!task.proposal
+            const budgetOwner=owner??conversations.find(row=>row.id===job.taskId&&row.project===job.project)
+            const budgetTarget=!d.project&&budgetOwner?.latest===job.id&&!budgetOwner.closed?budgetOwner.id:undefined
             return <TaskRow key={job.id} names={choices} job={job}
+              budgetTarget={budgetTarget} budget={job.manager?view?.budgets?.[job.id]:budgetTarget?budgetOwner?.budget:undefined}
               edition={superseded?'history':latest?.edition} inspectEdition={latest?.edition?()=>setEditionTarget(latest):undefined}
               latest={!!task} file={path=>void file(job.project,path,job)}
               perform={perform} manage={manage} openSource={openSource} fileGrant={view?.fileGrants?.[job.id]}
@@ -987,14 +1007,15 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             }}>{currentTask.closed?'重新打开':'标记完成'}</button>}
             <button className="link row" title="开启一项新任务" onClick={createTask}><Plus size={12}/>新任务</button></>:!manager&&<strong>新任务 · {header}</strong>}
           {fresh&&<button className="link" onClick={cancelNewTask}>取消新建</button>}
-          <button type="button" className={'modeChip row'+(fastMode?' fast':'')} aria-pressed={fastMode}
-            title={fastMode?'快速直跑：新任务跳过方案确认直接执行':'先出方案：改动任务先拟定方案，确认后再执行'}
+          <button type="button" className={'modeChip row'+(directMode?' fast':'')} aria-pressed={directMode} disabled={budgeted}
+            title={directMode?'快速直跑：新任务跳过方案确认直接执行':'先出方案：改动任务先拟定方案，确认后再执行'}
             onClick={()=>{
               const next=!fastMode
               setFastMode(next)
               try {localStorage.setItem(fastModeKey,String(next))}catch { /* 当前会话生效 */ }
-            }}>{fastMode?<><Zap size={12}/>快速直跑</>:<><ClipboardList size={12}/>先出方案</>}</button>
+            }}>{directMode?<><Zap size={12}/>快速直跑</>:<><ClipboardList size={12}/>先出方案</>}</button>
         </div>}
+        {!!callLimit&&!overview&&<p className="agentHint">累计调用上限 {callLimit} 次 · {manager?'含总管和派发任务':'本任务全部成员共享'}</p>}
         {quickCommitPrompt&&!pickCommitTask&&<div className="agentHint quickConfirmBar spread" role="status">
           <span>按回车选择要提交的文件</span>
           <button type="button" className="btn primary" disabled={locked||!!pending} onClick={()=>void submit()}>打开快速提交</button>
@@ -1029,7 +1050,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
         {worktree&&!manager&&<p className="agentHint">将在项目旁从 HEAD 创建独立工作树与 oncue 分支。</p>}
         {reference&&<p className="agentHint">参考项目的说明及相关代码片段将随本次需求提供给模型。</p>}
         {choice&&assignment&&<p className="agentHint" role="status">任务分工　{turnHint(assignment)}</p>}
-        {delivery&&!quickCommitPrompt&&!manager&&!w.sending&&<div className="agentHint" role="status">{deliveryFor?'发送后自动预检 · ':'交付确认 · '}{delivery.commit?'提交':''}{delivery.push?delivery.commit?'并推送':'推送':''} · {delivery.branch??'当前分支'}</div>}
+        {delivery&&!quickCommitPrompt&&!manager&&!w.sending&&<div className="agentHint" role="status">{deliveryFor&&!deliveryTask?.budget?'发送后自动预检 · ':'交付确认 · '}{delivery.commit?'提交':''}{delivery.push?delivery.commit?'并推送':'推送':''} · {delivery.branch??'当前分支'}</div>}
         {(autoDelivery||pickCommitTask)&&error&&/选择|点选/.test(error)&&<div className="agentHint deliveryPickChips row">
           <span>点选要交付的任务：</span>
           {tasks.filter(row=>row.project===selected).slice(0,6).map(task=><button key={task.id} type="button" className="btn"

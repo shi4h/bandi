@@ -43,6 +43,8 @@ import {buildPhaseBase,renderRecent} from './contextPrompt'
 import {appendAuthorization,ensureAuthLedger,recheckAuthorization,refreshAuthorization,restrictJob} from './authLedger'
 import {AdaptiveConcurrency,type Lane,type Quota} from './adaptiveConcurrency'
 import {AgentQueue,closedCallReason,retryableStates,type RunSpec} from './agentQueue'
+import {ManagerBudget} from './managerBudget'
+import {managerEvidence} from './managerEvidence'
 import {queryJobPage} from './agentHistory'
 import {executeQuickCommit,inspectTaskGit,pushExistingCommit,type GitPreview} from './quickCommit'
 import {readCheckoutTextSync,resolveCheckoutItem} from './checkoutFiles'
@@ -183,6 +185,7 @@ export class AgentManager {
   private readonly editions:WorkbenchDelivery
   private readonly journal:DeliveryJournal
   private readonly queue:AgentQueue
+  private readonly budgets:ManagerBudget
   private readonly memory:ProjectMemory
   // 仅在多候选归属挂起时阻挡候选任务的交付。每次等待独立登记，重叠请求不会提前解锁。
   private readonly deliveryHolds=new Map<Promise<AgentStart>,Set<string>>()
@@ -241,6 +244,7 @@ export class AgentManager {
     ensureAuthLedger(this.db)
     this.memory=new ProjectMemory(this.db,this.scope)
     this.queue=new AgentQueue(this.db,this.scope)
+    this.budgets=new ManagerBudget(this.db,this.scope)
     this.editions=new WorkbenchDelivery(this.db,this.scope)
     this.journal=new DeliveryJournal(this.db,this.scope)
     this.advice=new SchedulingAdvice(this.db,this.scope)
@@ -362,6 +366,8 @@ export class AgentManager {
       const last=projectTasks[0]
       if(last?.consultation&&!explicit&&/^(?:按刚才|按照刚才|就按|按你|按照你|按上面|照此|基于上述)/.test(body))
         return {...cmd,taskId:last.id,tree:last.tree,expected:last.latest,infer:false}
+      if(cmd.taskId&&this.budgets.get(cmd.taskId)&&projectTasks.some(task=>task.id===cmd.taskId)&&
+        projectIntent(question,root.name,'auto')==='analysis')return {...cmd,infer:false}
       if(!explicit&&projectIntent(question,root.name,'auto')==='analysis'&&/[?？]|为什么|怎么|如何|哪些/.test(body))
         return {...cmd,taskId:undefined,tree:undefined,fresh:true,infer:false}
       const matched=matchingProposal(tasks,body)
@@ -398,6 +404,7 @@ export class AgentManager {
       if(cmd.reference||cmd.unfocused&&!cmd.infer||turnChoice(question,root.name))return {...cmd,infer:false}
     } else if(!tasks.length||follow||turnChoice(question,root.name))return cmd
     const candidates=tasks.slice(0,progressLimit)
+    if(cmd.callLimit!==undefined)throw Error('请明确选择新任务后设置调用预算。')
     if(this.unresolved(this.checkout(state,cmd.project,cmd.tree),cmd.project,cmd.taskId))throw Error(pendingOutcome)
     const decision=serializeRouting(this.routing,()=>this.inferRoute(cmd,candidates,question,state.chatId))
     if(!count)return decision
@@ -417,8 +424,17 @@ export class AgentManager {
     // 串行队首重新核对。上一条在等待期间失联时，不能再投递本条或回落总管。
     const root=this.records.projects!.managerRoot()
     if(this.unresolved(root,chatId))throw Error(pendingOutcome)
+    // 预算有明确归属后才能投递路由。模型不能借回落、新任务或换卡摆脱这次上限。
+    const budgets=this.budgets.list()
+    const member=cmd.taskId??(tasks.length===1?tasks[0].id:undefined)
+    const budget=member&&tasks.some(task=>task.id===member)?this.budgets.check(member):undefined
+    const choose='请在任务中心选择原任务，或明确新建任务，核对调用预算。'
+    if(!budget&&tasks.some(task=>budgets.has(task.id)))throw Error(choose)
     let targetClient:Target
-    try {targetClient=this.target('lead',undefined,cmd.project)}catch {return routeFallback(cmd)}
+    try {targetClient=this.target('lead',undefined,cmd.project)}catch {
+      if(budget)throw Error(choose)
+      return routeFallback(cmd)
+    }
     const {client,model}=targetClient
     const admission=this.admission(targetClient)
     if(!admission.free)throw Error('执行名额受限：'+admission.view.reason+'，请稍后再判断任务归属。')
@@ -430,10 +446,11 @@ export class AgentManager {
       output:'',steps:[],diff:'',approvals:[],tokens:0}
     const trace:CallTrace={id:randomUUID(),attempt,created,role:job.role,stage,engine:client.engine,model,permission:'read',prompt:''}
     // 先登记执行尝试，崩溃后也走队列恢复。归属判断不复制草稿、候选或模型回答。
-    const reservation=atomic(this.db,()=>{
+    const {reservation,settle}=atomic(this.db,()=>{
       const inserted=this.insertJob({...job,routing:true},false)
+      const settle=this.budgets.reserve(job,trace.id,member)
       this.db.prepare('INSERT INTO local_projects.agent_traces(job,id,body) VALUES(?,?,?)').run(id,trace.id,JSON.stringify(trace))
-      return inserted.reservation
+      return {reservation:inserted.reservation,settle}
     })
     reservation?.()
     this.emitChange()
@@ -445,13 +462,15 @@ export class AgentManager {
       const call=this.turn({client,model,cwd,manager:true,
         canSubmit:()=>!this.concurrency.blocked(job),
         quota:report=>{if(client.current()&&this.queue.owns(job))this.feedback(targetClient,report)},permission:'read',signal:controller.signal,mcp:false,
-        mark:this.onTiming?stage=>this.timing(job,stage,trace.id):undefined,
+        mark:this.callTiming(job,trace.id,settle),
         prompt:rolePrompt('lead',this.records.personalRoles?.prompts?.lead)+routingPrompt(redactSecrets(question)),valid:()=>!controller.signal.aborted&&!this.closed&&client.current()&&this.queue.owns(job),
         text:value=>{reply=value},ask:async()=>'拒绝',step:()=>{},tokens:()=>{},diff:()=>{},sessionReady:()=>{}})
       this.routes.set(controller,call)
       await call
+      settle?.('used')
     } catch(error) {
       const failure=turnFailure(error)
+      if(failure!=='OUTCOME_UNKNOWN')settle?.(failure==='CLI_START'?'released':'used')
       if(failure==='OUTCOME_UNKNOWN') {
         job.state='interrupted'
         job.phase='任务归属判断失联，结果待核实'
@@ -467,6 +486,7 @@ export class AgentManager {
         throw Error(job.phase+'，请查看原回合。')
       }
       if(this.closed||controller.signal.aborted||failure==='TURN_STOPPED')throw error
+      if(budget)throw Error(choose)
       return routeFallback(cmd)
     } finally {
       clearTimeout(timer)
@@ -482,6 +502,7 @@ export class AgentManager {
     if(this.closed)throw Error('服务已关闭，请重新发送。')
     if(controller.signal.aborted)throw Error('本次判断已中止，请核对任务归属。')
     const target=reply.length>replyLimit?-2:routingTarget(reply,tasks.length)
+    if(budget&&tasks[target-1]?.id!==member)throw Error(choose)
     if(target===-2)throw Error('请从任务中心选择要继续的任务，或点击「＋ 新任务」。')
     if(target===-1)return routeFallback(cmd)
     if(target===0)return {...cmd,taskId:undefined,tree:undefined,fresh:true}
@@ -721,6 +742,8 @@ export class AgentManager {
     const root=project?this.root(state,project):undefined
     const filter=state.project?state.chatId:null
     const tasks=state.project?undefined:this.visibleTasks()
+    const budgets=state.project?undefined:this.budgets.list()
+    for(const task of tasks??[])task.budget=budgets?.get(task.id)
     const related=tasks?.find(task=>task.id===cmd.taskId)?.relatedTaskId
     const taskId=cmd.taskId??null
     const {jobs,older}=queryJobPage({
@@ -728,22 +751,26 @@ export class AgentManager {
       cmd,related,tasks,active:this.active,redact:redactJobRisk
     })
     // 方案只持久化子任务编号，查看时回查最新状态。重启、停止或子任务已翻页后仍显示实际结果。
-    const child=this.db.prepare('SELECT body FROM local_projects.jobs WHERE scope=? AND project=? AND id=?')
+    const child=this.db.prepare(`SELECT j.body,json_extract(r.spec,'$.cmd.permission') permission
+      FROM local_projects.agent_tasks t JOIN local_projects.jobs j ON j.seq=t.latest AND j.scope=t.scope AND j.project=t.project
+      LEFT JOIN local_projects.agent_runs r ON r.seq=j.seq WHERE t.scope=? AND t.project=? AND t.id=?`)
     for(const job of jobs)for(const task of job.assignments??[]) {
-      if(!task.started||!state.chats.some(chat=>chat.project&&chat.chatId===task.project))continue
-      const live=this.active.get(task.id)?.job
-      const stored=live?undefined:child.get(this.scope,task.project,task.id)
-      let current:Job|undefined=live??(stored&&JSON.parse(String(stored.body)))
-      if(!current)continue
-      // 新版分工编号指向只读分析。确认后汇报该方案实际执行回合的结果。
-      if(current.proposal?.execution) {
-        const execution=current.proposal.execution
-        const row=child.get(this.scope,task.project,execution)
-        const result:Job|undefined=this.active.get(execution)?.job??(row&&JSON.parse(String(row.body)))
-        if(result?.confirmedPlan?.job===current.id&&result.taskId===current.taskId)current=result
-      }
+      if(!task.started||!state.chats.some(chat=>chat.project&&chat.chatId===task.project&&chat.revision===task.projectRevision))continue
+      const member=task.taskId??task.id
+      const stored=child.get(this.scope,task.project,member)
+      if(!stored)continue
+      const latest:Job=JSON.parse(String(stored.body))
+      const current=this.active.get(latest.id)?.job??latest
+      if(current.taskId!==member||current.project!==task.project||current.usedReference)continue
+      const permission=stored.permission==='edit'||stored.permission==='ask'?stored.permission:'read'
       task.phase=current.approvals.length?'待确认':current.phase
-      task.result=display(current.error||current.output,200)
+      try {
+        task.evidence=managerEvidence(current,permission,current.confirmedPlan?this.editions.last(member):undefined)
+      } catch {
+        task.result='交付版本记录不完整，请核对原任务。'
+        continue
+      }
+      task.result=display(current.error||(current.proposal?.body?'':current.output),200)
     }
     if(!cmd.before&&!cmd.history)for(const {job} of this.active.values()) {
       if((!filter||filter===job.project)&&(!taskId||taskId===job.taskId)&&!jobs.some(item=>item.id===job.id))jobs.push(job)
@@ -805,7 +832,8 @@ export class AgentManager {
         shown.add(task)
       }
     }
-    return {jobs:jobs.reverse(),fileGrants,project,taskId:cmd.taskId,tasks:cmd.before?undefined:tasks?.filter(task=>!task.consultation),
+    const managerBudgets=budgets?.size?this.budgets.managers(state.chatId,budgets):undefined
+    return {jobs:jobs.reverse(),budgets:managerBudgets,fileGrants,project,taskId:cmd.taskId,tasks:cmd.before?undefined:tasks?.filter(task=>!task.consultation),
       conversations:cmd.before?undefined:tasks?.filter(task=>task.consultation),
       // 聚焦视图只返回当前任务的正文。总览仍需按所有可见回合尚未答复的请求编号计数。
       pendingApprovals:running.reduce((total,item)=>total+(item.job.manager?0:item.answers.size),0),
@@ -958,6 +986,13 @@ export class AgentManager {
     }
     const restrictions=cmd.kind==='start'?new Map(versions):undefined
     try {
+      if(cmd.kind==='budget') {
+        if(state.project)throw Error('请在主会话设置调用预算。')
+        if(cmd.project!==state.chatId)this.root(state,cmd.project)
+        this.budgets.add(cmd)
+        this.emitChange()
+        return {accepted:true}
+      }
       if(cmd.kind==='concurrency') {
         if(state.project)throw Error('请在主会话设置全局并发上限。')
         const limit=concurrencyLimit.parse(cmd.limit)
@@ -1059,6 +1094,7 @@ export class AgentManager {
             const reviewer={engine:review.client.engine,clientIdentity:clientIdentity(review.client)}
             const reason=this.editions.reviewBlock(job,root,main,current,reviewer)
             if(reason)throw Error(reason)
+            this.budgets.check(cmd.taskId)
             const paths=this.reviewTrees(job,main)
             if(cmd.action.op==='review') {
               this.startReview(job,spec,root,{original:current,prior:structuredClone(job),main,paths},review,policy,requestId,cmd)
@@ -1464,6 +1500,7 @@ export class AgentManager {
       // 限制可在方案生成后到达。只从用户原话重算，和已保存的授权上限取交集。
       recheckAuthorization(this.db,this.scope,next,spec.task)
       if(plan.delivery&&(!renderAuthorization(next.authorization!)||next.deliveryUnclear))throw Error('交付授权已撤销，请取消此卡。')
+      this.budgets.check(taskId)
       seal()
       const inserted=this.insertJob(next,waiting)
       if(next.replayable)this.queue.add(inserted.lastInsertRowid,next,run)
@@ -1540,6 +1577,8 @@ export class AgentManager {
     let prepared:ReturnType<LocalProjects['prepare']>|undefined
     let task=question
     const manager=cmd.project==='manager'
+    const parentBudget=dispatch&&this.budgets.check(dispatch.plan.id)
+    if(cmd.callLimit!==undefined||parentBudget)cmd={...cmd,plan:true}
     // 总管自身始终只读，跨项目分工另行保留用户本轮选择的权限上限。
     const planPermission=manager&&cmd.plan?cmd.permission:undefined
     let managerRoot:Candidate|undefined
@@ -1593,8 +1632,10 @@ export class AgentManager {
     if(cmd.taskId&&(!prior||prior.closed&&!cmd.reopen))throw Error('该任务已完成或不属于当前项目，请核对任务。')
     let previous=prior&&(!prior.closed||cmd.reopen)?prior:undefined
     let taskId=previous?String(previous.id):managed&&!compact?id:undefined
+    const taskBudget=previous&&this.budgets.get(String(previous.id))
+    const budgeted=!!taskBudget||!!parentBudget||cmd.callLimit!==undefined
     // 已启用方案的任务跨窗口续接时沿用门禁，旧页面缺字段也不能恢复直接写入。
-    if(previous?.plan&&!compact)cmd={...cmd,plan:true}
+    if((previous?.plan||budgeted)&&!compact)cmd={...cmd,plan:true}
     const planning=!!cmd.plan&&managed&&!compact
     const priorProposal:ProposalRecord|undefined=previous?.proposal?JSON.parse(String(previous.proposal)):undefined
     if(planning&&priorProposal?.status==='pending'&&approvalText(taskTitle(task,root.name)))
@@ -1629,6 +1670,7 @@ export class AgentManager {
       taskId=id
     }
     if(this.unresolved(root,cmd.project,taskId))throw Error(pendingOutcome)
+    if(taskId)this.budgets.check(taskId)
     const occupied=this.occupied(root,cmd.project)
     const autoTree=managed&&!compact&&!delivery&&!previous&&!cmd.tree&&occupied&&policy.parallel&&gitProject(root)
     const canSplit=occupied&&(cmd.worktree||autoTree)&&!this.occupied(root,cmd.project,taskId,true)
@@ -1636,8 +1678,8 @@ export class AgentManager {
     // 主会话的旧草稿可能带有手选用途或引擎。项目关联后重新读取该目录的策略，页面和总管都不能扩大权限。
     if(managed) {
       // 本轮可以收紧权限；目录刚解析时仍按宿主重新查到的策略确定上限。
-      const permission=policy.permission==='read'||cmd.permission==='read'?'read':
-        policy.permission==='ask'||cmd.permission==='ask'?'ask':'edit'
+      const limits=[policy.permission,cmd.permission,taskBudget?.permission,parentBudget?.permission]
+      const permission=limits.includes('read')?'read':limits.includes('ask')?'ask':'edit'
       cmd={...cmd,permission,review:policy.review,test:policy.test}
     }
     // 仅解析用户亲自发送的原文，模型生成的多项目分工不能替用户指定外发客户端。
@@ -1666,7 +1708,7 @@ export class AgentManager {
       const coordinate=requested==='lead'&&!revision&&!dispatch
       const intent=requested==='lead'?'development':requested
       const writing=intent==='development'||intent==='docs'||intent==='test'
-      repair=!revision&&!dispatch&&!prepared&&!cmd.worktree&&!cmd.reference&&cmd.permission!=='read'&&
+      repair=!budgeted&&!revision&&!dispatch&&!prepared&&!cmd.worktree&&!cmd.reference&&cmd.permission!=='read'&&
         intent==='development'&&event.kind==='none'&&question===task&&repairRequest(question)
       if(writing&&!repair&&cmd.permission!=='read') {
         const assigned=revision&&!delivery&&intent==='development'&&!named?priorProposal.role:intent
@@ -1742,6 +1784,12 @@ export class AgentManager {
     if(waiting){job.state='queued';job.phase='排队中'}
     const {apply,reservation}=atomic(this.db,()=>{
       prepared?.attach()
+      if(dispatch&&taskId)this.budgets.inherit(dispatch.plan.id,taskId,cmd.permission)
+      if(taskBudget&&taskId===id)this.budgets.inherit(taskBudget.id,id,cmd.permission)
+      if(cmd.callLimit!==undefined) {
+        if(state.project||previous||compact)throw Error('请在主会话为新目标设置调用预算。')
+        this.budgets.bind(taskId??id,cmd.callLimit,planPermission??cmd.permission)
+      }
       const applied=taskId?versions?.get(taskId):undefined
       const entry=taskId&&!applied&&basis.event.kind!=='none'?this.recordEvent({project:job.project,taskId},basis.event):undefined
       job.authorizationVersion=applied??entry?.version
@@ -1783,7 +1831,7 @@ export class AgentManager {
     this.totals.clear()
     if(!waiting)this.launch(job,root,spec,policy,writer,checks,reference)
     // 纯交付卡完全由宿主同步生成。复用版本封存和权限核对，客户端不可用时保留已受理的待处理卡。
-    if(direct&&taskId&&job.proposal?.status==='pending') {
+    if(direct&&!budgeted&&taskId&&job.proposal?.status==='pending') {
       try {
         return this.decide(state,{kind:'proposal',job:id,taskId,action:'confirm',project:cmd.project,version:job.proposal.version},randomUUID())
       } catch(error) {
@@ -1866,6 +1914,14 @@ export class AgentManager {
     if(!this.onTiming||!job.attempt)return
     try {this.onTiming({job:job.id,attempt:job.attempt,trace,stage,at:at??performance.now()})}
     catch { /* 诊断失败不得干预原回合。 */ }
+  }
+
+  private callTiming(job:Job,trace:string,settle:ReturnType<ManagerBudget['reserve']>) {
+    if(!settle&&!this.onTiming)return
+    return (stage:TurnStage)=>{
+      if(stage==='started')settle?.('used')
+      this.timing(job,stage,trace)
+    }
   }
 
   /** 启动已落库的 job（Job）。root（Candidate）、spec（RunSpec）、policy（AgentPolicy）、writer 和 checks（执行和验证 Target）
@@ -1983,6 +2039,7 @@ export class AgentManager {
       if(edition?.job===job.id&&reviewBlocked(job,edition.stage))throw Error('请打开「核对交付版本」，查看独审条件或退回原卡。')
       const task=this.db.prepare('SELECT t.closed,j.id FROM local_projects.agent_tasks t JOIN local_projects.jobs j ON j.seq=t.latest WHERE t.id=? AND t.scope=?').get(job.taskId!,this.scope)
       if(!task||task.closed||task.id!==job.id)throw Error('只能重试未完成任务的最后一轮。')
+      this.budgets.check(job.taskId!)
       recheckAuthorization(this.db,this.scope,job,spec.task)
       if(job.confirmedPlan?.delivery) {
         if(job.deliveryUnclear||!renderAuthorization(job.authorization!)||job.deliveryRequest&&!job.authorization?.commit)throw Error('原交付授权已撤销，请重新说明交付要求。')
@@ -2041,6 +2098,7 @@ export class AgentManager {
       job.priority=action==='raise'
       this.queue.prioritize(job,!!job.priority)
     } else if(action==='resume'&&job.state==='paused') {
+      this.budgets.check(job.taskId!)
       this.checkConfirmation(job,spec)
       recheckAuthorization(this.db,this.scope,job,spec.task)
       // 只确认已经展示的前序异常。旧库缺少启动位时沿用续接核对，绝不凭 resumed 放行前序检查。
@@ -2064,6 +2122,7 @@ export class AgentManager {
       const {cmd,role,choice}=spec
       if(job.state!=='queued')continue
       try {
+        this.budgets.check(job.taskId!)
         this.checkConfirmation(job,spec)
         // 排队期间提前恢复无法确认未来的失败。重启后也要比对同一前序回合和终态。
         if(row.previous&&row.previous!=='ended') {
@@ -2182,6 +2241,7 @@ export class AgentManager {
     const {job,root,stop}=item
     const owner=item.parent??item
     if(stop.signal.aborted||owner.unconfirmed||owner.turnStopped||!this.queue.owns(owner.job))throw Error('已停止')
+    this.budgets.check(owner.job.taskId??owner.job.id)
     const {client,role,model}=target
     const lane={engine:client.engine,model}
     const blocked=this.concurrency.blocked(lane)
@@ -2221,7 +2281,7 @@ export class AgentManager {
     // 暂停后可沿用回合编号，原生回调只属于签发它的这次阶段调用。
     const current=():boolean=>item.run===run&&!stop.signal.aborted&&!this.closed&&this.queue.owns(owner.job)
     const run:AgentRun={client,cwd:checkedRoot(root),model,permission,signal:stop.signal,prompt:sent,manager:job.manager,
-      evidenceOnly:target.evidenceOnly,mark:this.onTiming?stage=>this.timing(owner.job,stage,phaseId):undefined,
+      evidenceOnly:target.evidenceOnly,
       canSubmit:()=>!this.concurrency.blocked(lane),
       quota:report=>{if(current()&&client.current())this.feedback(target,report)},
       mcp:policy.mcp&&!job.scheduled&&permission!=='read',session:session?.id,
@@ -2422,13 +2482,19 @@ export class AgentManager {
         if(!reads.some(row=>row.file===file))reads.push({file,blob})
       }
     }
-    this.db.prepare('INSERT INTO local_projects.agent_traces(job,id,body) VALUES(?,?,?)').run(job.id,phaseId,JSON.stringify(trace))
+    const settle=atomic(this.db,()=>{
+      const reservation=this.budgets.reserve(owner.job,phaseId)
+      this.db.prepare('INSERT INTO local_projects.agent_traces(job,id,body) VALUES(?,?,?)').run(job.id,phaseId,JSON.stringify(trace))
+      return reservation
+    })
     job.hasTrace=true
+    run.mark=this.callTiming(owner.job,phaseId,settle)
     item.run=run
     let returned=false
     try {
       await this.turn(run)
       returned=true
+      settle?.('used')
       // 停止请求不能推翻原号成功回执，也不能再解析指令或派发下一阶段。
       if(stop.signal.aborted)owner.completedOnStop=true
       if(!run.valid())throw Error('项目已更改，结果待核实。')
@@ -2462,6 +2528,7 @@ export class AgentManager {
     } catch(error) {
       // 只有原生调用在途时才需要核停。已收到正常回执后，宿主仍可中止后续阶段。
       const failure=returned?undefined:turnFailure(error)
+      if(failure&&failure!=='OUTCOME_UNKNOWN')settle?.(failure==='CLI_START'?'released':'used')
       if(failure==='OUTCOME_UNKNOWN') {
         item.unconfirmed=true
         owner.unconfirmed=true
@@ -3378,6 +3445,7 @@ export class AgentManager {
           return
         }
         const evidence=exemption?exemption+'。':'验证已通过。'
+        if(job.taskId)this.budgets.check(job.taskId)
         item.delivering=true
         // 记录调度边界，回报只引用此后的客户端回复，不能用授权清单推断交付成功。
         job.deliveryRequest={actions:delivery,offset:job.output.length}
