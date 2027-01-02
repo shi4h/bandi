@@ -40,7 +40,7 @@ import {applyAuthorization,authorizationRuleVersion,authorizationFrom,authorizat
 import {applyLeadBrief,contextQuestion,contextEvidence,initialContext,mergeContext,parseQuestion,questionMarker,type RoleQuestion,type ContextPatch,type TaskContext} from '../shared/context'
 import {buildLedger,progressLimit} from './ledger'
 import {decodeContext,ensureContext,ensureContextTable,readContext,writeContext} from './contextStore'
-import {buildPhaseBase,renderRecent} from './contextPrompt'
+import {buildPhaseBase,renderConsultation,renderRecent} from './contextPrompt'
 import {appendAuthorization,ensureAuthLedger,recheckAuthorization,refreshAuthorization,restrictJob} from './authLedger'
 import {AdaptiveConcurrency,type Lane,type Quota} from './adaptiveConcurrency'
 import {AgentQueue,attemptBinding,attemptValues,closedCallReason,retryableStates,type QueueEntry,type RunSpec} from './agentQueue'
@@ -417,6 +417,16 @@ export class AgentManager {
     if(matches.length>1||matches.length===1&&matches[0].chatId!==cmd.project)throw Error('项目点名与当前目标不一致，请重新选择项目。')
   }
 
+  /** 先取主会话最后一次投递再核对范围。不能跳过已关闭、其他项目或工作树，回退到旧咨询。 */
+  private lastTurn(origin:string,before?:string) {
+    return this.db.prepare(`SELECT id,project,json_extract(body,'$.tree') tree,json_extract(body,'$.consultation') consultation
+      FROM local_projects.jobs WHERE scope=? AND json_extract(body,'$.origin')=?
+      AND json_extract(body,'$.scheduled') IS NOT 1 AND json_extract(body,'$.routing') IS NOT 1
+      AND json_extract(body,'$.question') IS NOT '/compact'
+      AND (? IS NULL OR seq<(SELECT seq FROM local_projects.jobs WHERE id=?))
+      ORDER BY seq DESC LIMIT 1`).get(this.scope,origin,before??null,before??null)
+  }
+
   /** 在 state（绑定视图）中核实 cmd（主会话意图）。versions 由宿主传递本次已收紧的任务版本。
    * 明确目标同步返回，只有归属不确定时返回 Promise。路由建议只选择快照中的任务。 */
   route(state:State,cmd:AgentStart,versions=new Map<string,number>()):AgentStart|Promise<AgentStart> {
@@ -436,22 +446,39 @@ export class AgentManager {
     const {event}=applyAuthorization(redactSecrets(question))
     const explicit=follow||event.kind!=='none'
     const restrict=event.kind!=='none'&&event.kind!=='grant'
-    if(cmd.plan&&!restrict&&!control) {
-      const body=taskTitle(question,root.name)
-      if(approvalText(body)&&tasks.some(task=>task.proposal))throw Error('请核对方案版本后点击「确认执行」。')
-      // 最近一次纯咨询只在明确追问时转为任务，原始回合与模型建议都不提供授权。
-      if(projectIntent(question,root.name,'auto')==='release'&&/(?:提交|推送|交付)/.test(question)&&event.kind==='none') {
+    const body=taskTitle(question,root.name)
+    const shortReply=approvalText(body)
+    if((cmd.plan||shortReply||cmd.expected)&&!restrict&&!control) {
+      const intent=projectIntent(question,root.name,'auto')
+      if(intent==='release'&&/(?:提交|推送|交付)/.test(question)&&event.kind==='none') {
         // 查询只按可见卡和版本取本机回执，避免一次额外归属调用更换执行目录。
         const target=cmd.taskId?tasks.find(item=>item.id===cmd.taskId):this.deliveryTarget(cmd.project,cmd.tree)
         if(target&&!target.closed)return {...cmd,taskId:target.id,tree:target.tree,expected:target.latest,infer:false}
-        return {...cmd,infer:false}
+        return {...cmd,expected:undefined,infer:false}
       }
-      const last=projectTasks[0]
-      if(last?.consultation&&!explicit&&/^(?:按刚才|按照刚才|就按|按你|按照你|按上面|照此|基于上述)/.test(body))
-        return {...cmd,taskId:last.id,tree:last.tree,expected:last.latest,infer:false}
+      const last=this.lastTurn(state.chatId)
+      if(!cmd.taskId&&!cmd.reference&&event.kind==='none') {
+        if(cmd.expected&&last?.id!==cmd.expected)throw Error('咨询已变化，请核对最新回合。')
+        if(last?.consultation&&last.project===cmd.project&&last.tree===(cmd.tree??null)) {
+          const prior=projectTasks.find(task=>task.latest===last.id&&task.consultation)
+          if(!prior||prior.active||shortReply&&tasks.some(task=>task.active||task.pending))
+            throw Error('请核对上一轮咨询，或选择具体任务。')
+          // 只有明确要求沿用原建议实施时才沿用原卡。一般问答由受理入口独立绑定历史。
+          if(/^(?:按刚才|按照刚才|就按|按你|按照你|按上面|照此|基于上述)/.test(body)&&roleSpecs[intent].mode==='write'&&intent!=='lead')
+            return {...cmd,taskId:prior.id,expected:prior.latest,infer:false}
+          return {...cmd,expected:prior.latest,infer:false}
+        }
+      }
+      if(shortReply) {
+        const target=tasks[0]
+        if(tasks.length!==1||target.latest!==last?.id||target.tree!==cmd.tree||cmd.taskId&&target.id!==cmd.taskId)
+          throw Error('请先选择要继续的咨询或任务。')
+        if(target.proposal)throw Error('请核对方案版本后点击「确认执行」。')
+        return {...cmd,taskId:target.id,tree:target.tree,expected:target.latest,infer:false}
+      }
       if(cmd.taskId&&this.budgets.get(cmd.taskId)&&projectTasks.some(task=>task.id===cmd.taskId)&&
-        projectIntent(question,root.name,'auto')==='analysis')return {...cmd,infer:false}
-      if(!explicit&&projectIntent(question,root.name,'auto')==='analysis'&&/[?？]|为什么|怎么|如何|哪些/.test(body))
+        intent==='analysis')return {...cmd,infer:false}
+      if(!explicit&&intent==='analysis'&&/[?？]|为什么|怎么|如何|哪些/.test(body))
         return {...cmd,taskId:undefined,tree:undefined,fresh:true,infer:false}
       const matched=matchingProposal(tasks,body)
       if(matched)return {...cmd,taskId:matched.id,tree:matched.tree,infer:false}
@@ -1797,10 +1824,14 @@ export class AgentManager {
     const taskBudget=previous&&this.budgets.get(String(previous.id))
     const budgeted=!!taskBudget||!!parentBudget||cmd.callLimit!==undefined
     // 已启用方案的任务跨窗口续接时沿用门禁，旧页面缺字段也不能恢复直接写入。
-    if((previous?.plan||budgeted)&&!compact)cmd={...cmd,plan:true}
+    const shortReply=managed&&approvalText(taskTitle(task,root.name))
+    if(shortReply&&cmd.reopen)throw Error('请说明要重新处理的内容，或选择未完成的任务。')
+    if(shortReply&&previous&&(previous.state==='running'||this.queue.pending(cmd.project,taskId)))
+      throw Error('请核对当前回合，等待处理完成或使用对应的审批按钮。')
+    if((previous?.plan||budgeted||shortReply)&&!compact)cmd={...cmd,plan:true}
     const planning=!!cmd.plan&&managed&&!compact
     const priorProposal:ProposalRecord|undefined=previous?.proposal?JSON.parse(String(previous.proposal)):undefined
-    if(planning&&priorProposal?.status==='pending'&&approvalText(taskTitle(task,root.name)))
+    if(planning&&shortReply&&priorProposal?.status==='pending')
       throw Error('请核对方案版本后点击「确认执行」。')
     // 派发只认用户确认的原话。核实项目、任务及工作树后立即收紧，后续预检失败也不能回滚撤销。
     const basis=dispatch?.basis??applyAuthorization(scheduled||manager||compact?'':redactSecrets(task))
@@ -1826,7 +1857,21 @@ export class AgentManager {
       }
     }
     if(cmd.expected&&(!previous||cmd.expected!==previous.latestJob))throw Error('任务版本已变化，请核实最新回合后再发送。')
-    // 后台对话只能由显式续接转为业务卡，普通新目标沿用独立确认。
+    // 咨询只保存已核实的前序编号。默认追问独立入队，不继承原卡的分工、线程或操作许可。
+    const consultationRevision=state.permission
+    let consultationParent:string|undefined
+    if(planning&&previous?.consultation&&!cmd.reference&&!dispatch&&!prepared&&!delivery&&event.kind==='none') {
+      const latest=String(previous.latestJob)
+      const current=!!cmd.taskId||this.lastTurn(state.chatId)?.id===latest
+      if(cmd.expected&&!current)throw Error('咨询已变化，请核对最新回合。')
+      const intent=projectIntent(task,root.name,'auto')
+      const refersBack=/(?:刚才|上面|前面|上述|上文|这个方案|第[一二三四五六七八九十0-9]+[个种套项]|按这[个种])/u.test(task)
+      if(current&&(cmd.taskId||intent==='lead'||roleSpecs[intent].mode==='read'||refersBack)) {
+        if(!this.consultationTurn(latest,state.chatId,cmd.project,cmd.tree,root,consultationRevision))
+          throw Error('上一轮咨询已失效，请核对项目、工作树或新建任务。')
+        consultationParent=latest
+      }
+    }
     if(previous?.consultation&&!cmd.taskId&&!compact&&event.kind==='none') {
       previous=undefined
       taskId=id
@@ -1870,7 +1915,7 @@ export class AgentManager {
       const coordinate=requested==='lead'&&!revision&&!dispatch
       const intent=requested==='lead'?'development':requested
       const writing=intent==='development'||intent==='docs'||intent==='test'
-      repair=!budgeted&&!revision&&!dispatch&&!prepared&&!cmd.worktree&&!cmd.reference&&cmd.permission!=='read'&&
+      repair=!consultationParent&&!budgeted&&!revision&&!dispatch&&!prepared&&!cmd.worktree&&!cmd.reference&&cmd.permission!=='read'&&
         intent==='development'&&event.kind==='none'&&question===task&&repairRequest(question)
       if(writing&&!repair&&cmd.permission!=='read') {
         const assigned=revision&&!delivery&&intent==='development'&&!named?priorProposal.role:intent
@@ -1926,11 +1971,13 @@ export class AgentManager {
       cwd:root.path,tree:cmd.tree,treeIdentity:cmd.tree?root.identity:undefined,scheduled:!!scheduled,riskFiles:[],verification:begin(policy.fixes)}
     if(dispatch?.plan.source==='user')job.sourceQuestion=dispatch.plan.sourceQuestion
     if(cmd.plan&&(planning||manager))job.plan=true
+    if(planning&&(!previous||previous.consultation)&&!dispatch&&!cmd.reference)job.consultationRevision=consultationRevision
+    if(consultationParent)job.consultationParent=consultationParent
     if(manager&&cmd.managerScope&&!compact)job.managerScoped=true
     if(planPermission)job.planPermission=planPermission
     if(proposal)job.proposal=proposal
     if(coordination)job.coordination=coordination
-    if(planning&&(!previous||previous.consultation)&&!proposal&&!dispatch&&!cmd.reference&&(role==='analysis'||role==='release')&&event.kind==='none')job.consultation=true
+    if(planning&&(!previous||previous.consultation)&&!proposal&&!dispatch&&!cmd.reference&&roleSpecs[role].mode==='read'&&event.kind==='none')job.consultation=true
     if(previous?.cardTitle)job.cardTitle=String(previous.cardTitle)
     if(repair)job.repair=true
     job.authorizationRuleVersion=authorizationRuleVersion
@@ -2486,6 +2533,7 @@ export class AgentManager {
       const current=owner.job
       // 首阶段已有席位，仍须在握手结束、正文写入前复验受理时的角色与权限。
       if(refused||(sending||handoff)&&!this.handoffCurrent(current,target))return false
+      if(sending&&current.consultationParent&&!this.consultationCurrent(current.consultationParent,current.project,current.consultationRevision))return false
       if(!receiving)return true
       try {
         if(sending&&notice&&owner.trees)verifySource(owner.trees)
@@ -2910,17 +2958,61 @@ export class AgentManager {
     this.updateContext(item,{artifacts,evidence:job.git?[{kind:'git',verdict:'info',text:display(job.git,2001)}]:[]})
   }
 
-  /** 返回 job（Job）此前同任务最多三条带来源的记录，排除取消和排队中的未来回合。 */
+  /** 复用项目解除关联时记录的截止序号，避免重挂同一目录后带回旧咨询。 */
+  private consultationCurrent(id:string,project:string,revision=1) {
+    return !!this.db.prepare(`SELECT 1 FROM local_projects.jobs j
+      JOIN local_projects.folders f ON f.chat=j.project AND f.scope=j.scope AND f.path IS NOT NULL
+      JOIN chats c ON c.id=f.chat AND c.scope=f.scope
+      JOIN posts a ON a.scope=c.scope AND a.bot=c.bot AND a.active=1 AND a.permission=?
+      JOIN bots b ON b.id=a.bot AND b.enabled=1
+      LEFT JOIN local_projects.board_policy p ON p.project=f.chat
+      WHERE j.scope=? AND j.project=? AND j.id=? AND j.seq>coalesce(p.cutoff,0)`)
+      .get(revision,this.scope,project,id)
+  }
+
+  /** 只读本机已结束的用户咨询。旧库沿用初始任职版本。 */
+  private consultationTurn(id:string,origin:string,project:string,tree:string|undefined,root:Candidate,revision:number) {
+    const {job,spec}=this.queue.get(id)
+    if(job.origin!==origin||job.project!==project||job.tree!==tree||job.cwd!==root.path||spec.identity!==root.identity||
+      (job.consultationRevision??1)!==revision||!this.consultationCurrent(id,project,revision)||job.state!=='ended'||!job.consultation||job.source!=='user'||
+      job.usedReference||spec.cmd.reference||!job.replayable||job.scheduled||job.manager||job.proposal||job.confirmedPlan||job.error)return
+    // 旧版每次短追问都单独建卡。只回看紧邻的明确指代，用户新建、选卡和其他范围都是边界。
+    if(job.consultationRevision===undefined&&!job.consultationParent&&!spec.cmd.fresh&&!spec.cmd.worktree&&
+      !spec.cmd.taskId&&!spec.cmd.reference&&newTaskBody(job.question,job.name)===undefined) {
+      const body=taskTitle(job.question,job.name)
+      if(approvalText(body)||/^(?:接着|刚才|上面|前面|上文|按刚才|你(?:上面|刚才|之前)|你有(?:啥|何|什么)(?:方案|建议|想法))/.test(body)) {
+        const last=this.lastTurn(origin,id)
+        if(last?.consultation&&last.project===project&&last.tree===(tree??null))job.consultationParent=String(last.id)
+      }
+    }
+    return job
+  }
+
+  private consultationHistory(job:Job,root:Candidate) {
+    if(!job.consultationParent||job.consultationRevision===undefined||job.usedReference)return ''
+    const turns:Job[]=[]
+    let parent:string|undefined=job.consultationParent
+    while(parent&&turns.length<8) {
+      if(turns.some(turn=>turn.id===parent))throw Error('咨询记录已变化，请核对后再发送。')
+      const prior=this.consultationTurn(parent,job.origin,job.project,job.tree,root,job.consultationRevision)
+      if(!prior)throw Error('咨询记录已变化，请核对后再发送。')
+      turns.push(prior)
+      parent=prior.consultationParent
+    }
+    return renderConsultation(turns)
+  }
+
+  /** 返回此前同任务最多三条带来源的要求，咨询回复单独按前序核对。 */
   private taskHistory(job:Job) {
     if(!job.taskId||job.taskId===job.id||job.question==='/compact')return []
-    const rows=this.db.prepare(`SELECT json_extract(body,'$.question') question,json_extract(body,'$.source') source,
-      CASE WHEN json_extract(body,'$.consultation')=1 AND json_extract(body,'$.state')='ended'
-        AND length(json_extract(body,'$.output'))<=1200 THEN json_extract(body,'$.output') END advice FROM local_projects.jobs
+    const rows=this.db.prepare(`SELECT json_extract(body,'$.question') question,json_extract(body,'$.source') source FROM local_projects.jobs
       WHERE scope=? AND project=? AND json_extract(body,'$.taskId')=? AND seq<(SELECT seq FROM local_projects.jobs WHERE id=?)
-      AND json_extract(body,'$.state')<>'cancelled' AND json_extract(body,'$.question') IS NOT '/compact' ORDER BY seq DESC LIMIT 3`)
-      .all(this.scope,job.project,job.taskId,job.id).reverse()
+      AND json_extract(body,'$.origin')=? AND json_extract(body,'$.tree') IS ? AND json_extract(body,'$.usedReference') IS NOT 1
+      AND json_extract(body,'$.consultation') IS NOT 1 AND json_extract(body,'$.state')<>'cancelled'
+      AND json_extract(body,'$.question') IS NOT '/compact' ORDER BY seq DESC LIMIT 3`)
+      .all(this.scope,job.project,job.taskId,job.id,job.origin,job.tree??null).reverse()
     return rows.map(row=>({source:row.source==='user'?'用户':row.source==='assignment'?'总管分工':'来源未标记',
-      text:display(String(row.question??''),4000),咨询建议仅作参考:row.advice?display(String(row.advice),1200):undefined})).filter(row=>row.text)
+      text:display(historyText(String(row.question??'')),4000)})).filter(row=>row.text)
   }
 
   /** 运行 item（Active）的 writer（Target）总管或执行阶段，prompt（string）已含当前角色可见的任务资料。
@@ -3259,7 +3351,7 @@ export class AgentManager {
       const recent=this.taskHistory(job).map(row=>({...row,text:row.text.slice(0,900)}))
       const confirmed=confirmedMaterials(job.confirmedPlan)
       const issues=job.taskId&&(job.confirmedPlan||job.proposal)&&!job.confirmedPlan?.delivery&&!job.proposal?.delivery?this.editions.issues(job.taskId):[]
-      const requirement=renderRecent(recent)+requestText(job.source,redactSecrets(task))+confirmed
+      const requirement=renderRecent(recent)+this.consultationHistory(job,root)+requestText(job.source,redactSecrets(task))+confirmed
       const request=requirement+(job.confirmedPlan?feedback(issues):'')
       /** 将 brief（可选 RoutedBrief）脱敏后交给当前任务。label（协调者名称）标识建议来源，临时参考只留在内存。 */
       const handoff=(brief:RoutedBrief|undefined,label:'总管'|'项目负责人')=>{
@@ -3273,8 +3365,9 @@ export class AgentManager {
         const prompt=base('owner')+projectRouting(true,'项目负责人')+'\n结合任务记录判断这次还缺什么。已有结论能回答就直接答复，范围不清先澄清；只派发必要职责。\n'+request
         const answer=await this.phase(item,writer,prompt,policy,'read')
         const routed=projectDispatch(answer.text,'项目负责人')
+        if((job.id===job.taskId||job.consultationParent)&&!job.usedReference&&job.source==='user'&&
+          (!routed||roleSpecs[routed.role].mode==='read'))job.consultation=true
         if(!routed) {
-          if(job.id===job.taskId&&!job.usedReference)job.consultation=true
           job.coordination={source:'owner',role:'owner',reason:'直接答复或澄清当前问题'}
           job.proposal=undefined
           return

@@ -4,7 +4,7 @@ import {redactSecrets} from './redaction'
 
 /** 检查 text（已移除项目名的原话 string）是否是没有版本的同意表述，返回 boolean。 */
 export function approvalText(text:string) {
-  return /^(?:确认|同意)(?:当前)?(?:方案|执行|开发)?[。！!]*$/.test(text)
+  return /^(?:(?:确认|同意|接受)(?:当前)?(?:方案|执行|开发)?|好的?|继续|可以|行|ok|yes)[。！!~]*$/i.test(text)
 }
 
 /** 从 text（string，用户原话）识别个人材料操作，返回 boolean。项目产品需求仍交给项目分析。 */
