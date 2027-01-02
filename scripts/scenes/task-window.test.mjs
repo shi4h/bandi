@@ -67,7 +67,9 @@ async function fixture(t,scene) {
       }
       // 聚焦任务会重新核对本地提交，核对时刻不属于派发凭据。
       for(const job of jobs)if(job.audit)delete job.audit.checkedAt
-      return {jobs,traces}
+      const editions=db.prepare('SELECT job,version,body,seal FROM agent_editions ORDER BY version').all()
+      const runs=db.prepare('SELECT seq,task,state,priority FROM agent_runs ORDER BY seq').all()
+      return {jobs,traces,editions,runs,requests:calls()}
     } finally {db.close()}
   }
   async function open(work) {
@@ -135,6 +137,57 @@ test('主会话实窗 · 自动返修只派一次，双否决后三入口一致�
     const previous=page.locator('.agentJob').filter({hasNot:latest})
     assert.ok(await previous.count())
     historicalActions[stage]=await progressActions(previous).allInnerTexts()
+    // 按实际回合定位旧方案。入口按结构点击，改成「查看」也须通过同一组副作用核对。
+    const before=snapshot()
+    const old=before.jobs.find(job=>job.proposal?.status==='confirmed')
+    assert.ok(old)
+    const row=page.locator('#job-'+old.id)
+    await row.waitFor()
+    const newest=before.jobs.at(-1)
+    const active=page.locator('#job-'+newest.id)
+    const pendingCard=active.locator('section.assignment')
+    const displayed=newest.proposal?.status==='pending'?await pendingCard.innerText():undefined
+    const draft=page.getByLabel('草稿',{exact:true})
+    const originalDraft=await draft.inputValue()
+    const clicked=[]
+    async function inspect(target) {
+      clicked.push(await target.evaluate(el=>el.getAttribute('aria-label')||el.innerText.split('\n')[0]))
+      await target.click()
+      const history=page.getByRole('dialog',{name:'Bot 对话记录'})
+      if(await history.isVisible()) {
+        await history.locator('#history-round-'+old.id).waitFor()
+        const navigate=button(history,'在主会话打开')
+        if(await navigate.isVisible()) {
+          await navigate.click()
+          clicked.push('在主会话打开')
+        } else await button(history,'关闭对话记录').click()
+        await history.waitFor({state:'hidden'})
+      }
+      assert.equal(await page.getByRole('dialog').count(),0)
+      await active.waitFor()
+      await latest.waitFor()
+      assert.equal(await draft.inputValue(),originalDraft)
+      if(displayed!==undefined) {
+        assert.equal(await pendingCard.innerText(),displayed)
+        assert.equal(await button(page,'确认执行').count(),1)
+        assert.ok(await button(pendingCard,'确认执行').isEnabled())
+      }
+      assert.deepEqual(snapshot(),before,stage+' · '+clicked.at(-1))
+    }
+    const card=row.locator('.assignment')
+    const summary=card.locator(':scope > summary')
+    if(await summary.isVisible())await inspect(summary)
+    if(await card.isVisible())await inspect(card)
+    // 执行详情下的自动分工也有单独的查看入口。
+    for(const detail of await row.locator('.jobDetailsGroup details > summary').all()) {
+      if(await detail.isVisible())await inspect(detail)
+    }
+    const entries=row.locator('button, a[href], [role=button]')
+    for(const entry of await entries.all()) {
+      if(await entry.isVisible()&&await entry.isEnabled())await inspect(entry)
+    }
+    if(!clicked.length)await checkActions(row)
+    t.diagnostic(stage+' · 旧方案入口核对 '+JSON.stringify(clicked))
   }
   let failed,proposal
   await open(async(page,draft)=>{
