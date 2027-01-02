@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {agentRoles,permissions,type AgentCommand,type Job} from '../shared/agent'
+import {allowsGoal,agentRoles,permissions,type AgentCommand,type Job} from '../shared/agent'
 import {renderAuthorization} from '../shared/authorization'
 import {planCriteria} from '../shared/planCriteria'
 
@@ -11,7 +11,7 @@ export function Proposal({job,perform,revise,onBoard=false}:{job:Job;perform:(cm
   if(!proposal||!taskId)return null
   const {version,status,body,delivery}=proposal
   const authorization=job.authorization&&renderAuthorization(job.authorization)
-  const pending=status==='pending'&&job.state==='attention'
+  const pending=status==='pending'&&job.state==='attention'&&allowsGoal(job,'cancel')
   const label={drafting:'拟定中',pending:'待确认',confirmed:proposal.automatic?'自主派发':'已确认',superseded:'已被新版替代',cancelled:'已取消'}[status]
   /** 使用 action（确认或取消枚举）提交当前版本，返回 Promise<void>，请求失败可重试。 */
   async function decide(action:'confirm'|'cancel') {
@@ -39,9 +39,9 @@ export function Proposal({job,perform,revise,onBoard=false}:{job:Job;perform:(cm
     return <section className="detailCard assignment" aria-label={title}>
       <div className="spread"><b>{title}</b><span>{label}</span></div>
       {fields}
-      {pending&&job.error&&<p role="alert" className="warm">{job.error}</p>}
+      {pending&&!job.decision&&job.error&&<p role="alert" className="warm">{job.error}</p>}
       {pending&&<div className="row">
-        <button className="btn primary" disabled={busy||!actions} onClick={()=>decide('confirm')}>确认交付</button>
+        <button className="btn primary" disabled={busy||!actions||!allowsGoal(job,'confirm')} onClick={()=>decide('confirm')}>确认交付</button>
         {onBoard&&<button className="link" disabled={busy} onClick={revise}>查看详情 / 修订</button>}
         <button className="link" disabled={busy} onClick={()=>decide('cancel')}>取消交付</button>
       </div>}
@@ -78,9 +78,9 @@ export function Proposal({job,perform,revise,onBoard=false}:{job:Job;perform:(cm
   return <section className="detailCard assignment" aria-label={title}>
     <div className="spread"><b>{title}</b><span>{label}</span></div>
     {fields}
-    {pending&&job.error&&<p role="alert" className="warm">{job.error}</p>}
+    {pending&&!job.decision&&job.error&&<p role="alert" className="warm">{job.error}</p>}
     {pending&&<div className="row">
-      <button className="btn primary" disabled={busy} onClick={()=>decide('confirm')}>{job.delegation?.mode==='batch'?'确认整版并派发':'确认执行'}</button>
+      <button className="btn primary" disabled={busy||!allowsGoal(job,'confirm')} onClick={()=>decide('confirm')}>{job.delegation?.mode==='batch'?'确认整版并派发':'确认执行'}</button>
       <button className="link" disabled={busy} onClick={revise}>{onBoard?'查看详情 / 修订':'修订方案'}</button>
       <button className="link" disabled={busy} onClick={()=>decide('cancel')}>取消方案</button>
     </div>}

@@ -261,6 +261,16 @@ if(scene==='notice') {
   last.approvals.push({...last.approvals[0]})
 }
 if(scene==='pending')Object.assign(first,{state:'paused',phase:policyPending,error:'审核：关→开',replayable:true})
+if(scene==='goalRepair') {
+  const decision={taskId:first.taskId,latest:first.id,job:first.id,stage:'repairing',next:'执行本版返修',
+    willContinue:true,remainingFixes:0,remainingCalls:3,actions:['pause','stop']}
+  Object.assign(first,{decision,origin:'home',state:'running',phase:'主力开发',tree:'joint',replayable:true})
+  Object.assign(tasks[0],{decision,latest:first.id,active:first.id,tree:first.tree})
+  const stopped={taskId:last.taskId,latest:last.id,job:last.id,stage:'exhausted',willContinue:false,
+    next:'核对交付版本并退回原卡',blocker:'返修已达上限',actions:['return']}
+  Object.assign(last,{decision:stopped,state:'attention',replayable:true,finished:2233})
+  Object.assign(tasks[1],{decision:stopped,latest:last.id,status:'待处理',edition:'blocked'})
+}
 if(scene==='batch') {
   jobs.push({...last,id:'plan',manager:true,project:'home',taskId:undefined,phase:'待确认分工',
     batch:{mode:'batch',version:'b'.repeat(64),revision:1,state:'pending'},

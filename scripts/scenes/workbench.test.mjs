@@ -2032,3 +2032,15 @@ test('总管协调 · 窄窗整版派发绑定版本，保存偏好后自主授�
     assert.equal(await page.getByLabel('累计调用上限').inputValue(),'')
   } finally {await page.evaluate(()=>localStorage.removeItem('oncue.composer.delegation'))}
 })
+test('总管目标 · 窄窗返修只显示宿主允许的控制，耗尽后原卡核对',async()=>{
+  await open('goalRepair',820)
+  const live=page.locator('#job-job0'),stopped=page.locator('#job-job1')
+  assert.match(await live.innerText(),/自动跟进.*执行本版返修/)
+  assert.match(await stopped.innerText(),/核对交付版本并退回原卡/)
+  assert.match(await stopped.innerText(),/返修已达上限/)
+  assert.doesNotMatch(await stopped.innerText(),/自动跟进/)
+  for(const card of [live,stopped])assert.equal(await card.getByRole('button',{name:/继续|重试|重新编辑|标记完成/}).count(),0)
+  await live.getByRole('button',{name:'更多回合操作'}).click()
+  await live.getByRole('menuitem',{name:'暂停'}).click()
+  assert.deepEqual(await lastCommand(),{kind:'control',job:'job0',action:'pause'})
+})

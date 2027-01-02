@@ -108,7 +108,7 @@ export type Approval={id:string;title:string;detail:string;options:string[];inpu
 export type AssignmentEvidence={followUp?:FollowUp;taskId:string;latest:string;goal:string;scope:string;criteria:PlanCriterion[];version:number;
   permission:AgentPolicy['permission'];status:ProposalRecord['status'];edition?:{version:number;stage:WorkbenchEdition['stage'];
     execution?:string;test?:string;review?:string;command?:string;reason?:string;files:number;unresolved?:number}}
-export type Assignment={evidence?:AssignmentEvidence;delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;projectRevision?:number;
+export type Assignment={decision?:GoalDecision;evidence?:AssignmentEvidence;delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;projectRevision?:number;
   id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
 export type LedgerTask={index:number;id:string;title:string;status:string;closed:boolean;goal?:string;phase:string;
   pending?:number;risk?:'low'|'medium'|'high';openQuestions?:number;lastResult?:string}
@@ -128,7 +128,7 @@ export type CallTrace={unit?:string;clientIdentity?:{instance:string;program:str
   reviewSnapshot?:string;reviewReads?:{file:string;blob:string}[];
   finalReply?:string;attempt?:string;closedAt?:number;closeReason?:string;posted?:boolean;
   stage:string;permission:AgentPolicy['permission'];failed?:boolean;stopped?:boolean;truncated?:boolean;tokens?:number}
-export type Job={authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
+export type Job={decision?:GoalDecision;authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
   replies?:ReplySection[];elapsedMs?:number;runningSince?:number;hasTrace?:boolean;
   activity?:{stage:string;since:number;updated?:number;action?:string;operations:number;writing?:boolean};
   consultation?:boolean;consultationParent?:string;consultationRevision?:number;cardTitle?:string;flow?:FlowStep[];
@@ -152,7 +152,42 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   commandWriteDenied?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
-export type AgentTask={budget?:CallBudget;edition?:WorkbenchEdition['stage']|'history'|'unsealed';id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
+export type FailedRound={remaining:number;incomplete:boolean;reasons:string[];canRepair:boolean}
+
+/** 只取本轮检查结论和各岗位最后一次宿主记录。旧的失败意见不能覆盖后来的通过或待核实。 */
+export function failedRound(job:Job):FailedRound|undefined {
+  const check=job.verification
+  if(!job.finished||job.state!=='attention'||!check?.assessment||check.verified||job.deliveryRequest||job.confirmedPlan?.delivery)return
+  const states=Object.values(check.checks)
+  // 协调任务须先通过联测才能启动独审。未启动的审核不抵消本版明确的测试失败。
+  const awaitingReview=needsCriteria(job)&&check.checks.test==='fail'&&check.checks.review==='pending'
+  if(!states.includes('fail')||states.includes('unknown')||states.includes('pending')&&!awaitingReview)return
+  const reasons:string[]=[]
+  for(const kind of ['test','review'] as const) {
+    if(check.checks[kind]!=='fail')continue
+    const label=agentRoles[kind]
+    const step=job.steps.slice().reverse().find(row=>row.id.startsWith(verificationStepPrefix)&&row.title.startsWith(label+' · '))
+    const detail=step?.state==='failed'&&step.title===label+' · 未通过'?step.detail:''
+    const text=historyText(detail||'').replace(/^\s*\[FAIL\]/,'').replace(/[*#`]/g,'').trim().split(/\r?\n/)[0]
+    reasons.push(label+'未通过 · '+(text.slice(0,150)||'请核对本轮报告'))
+  }
+  return {remaining:Math.max(0,check.maxFixes-check.attempt),incomplete:!!(job.incompleteDiff||check.incompleteDiff),reasons,
+    canRepair:!!job.attempt&&!!job.taskId&&!!job.replayable&&(job.source==='user'||job.source==='assignment'&&!!job.confirmedPlan)&&!job.usedReference&&!job.approvals.length}
+}
+
+/** 只在宿主读取时投影。latest 是任务尾轮，job 是当前占用或排队的实际回合。 */
+export type GoalAction='pause'|'stop'|'resume'|'cancel'|'prioritize'|'answer'|'confirm'|'revise'|'retry'|'confirmStopped'|
+  'return'|'repairPlan'|'review'|'resolve'|'submit'|'accept'|'inspectGit'|'finish'
+export type GoalDecision={taskId:string;latest:string;job:string;attempt?:string;version?:number;batchVersion?:string;editionVersion?:number;
+  stage:'queued'|'running'|'repairing'|'approval'|'proposal'|'paused'|'interrupted'|'stopped'|'blocked'|'exhausted'|
+    'returned'|'ready'|'pending'|'accepted'|'delivery'|'history';
+  willContinue:boolean;next:string;blocker?:string;actions:GoalAction[];remainingCalls?:number;remainingFixes?:number;failure?:FailedRound}
+
+export function allowsGoal(subject:{decision?:GoalDecision},action:GoalAction) {
+  return subject.decision?.actions.includes(action)??true
+}
+
+export type AgentTask={decision?:GoalDecision;failure?:FailedRound;budget?:CallBudget;edition?:WorkbenchEdition['stage']|'history'|'unsealed';id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
   offer?:QueueOffer;elapsedMs?:number;runningSince?:number;verificationHint?:string;relatedTaskId?:string;
   proposal?:boolean;
   role?:string;engine?:string;added?:number;removed?:number;

@@ -3,7 +3,7 @@ import {Check,Ellipsis,History,Square} from 'lucide-react'
 import {parseDeliveryRequest} from '../shared/authorization'
 import {policyPending} from '../shared/policy'
 import {reviewBlocked} from '../shared/workbenchDelivery'
-import {agentRoles,pendingOutcome,retryableStates,type AgentCommand,type AgentTask,type Approval,type Job} from '../shared/agent'
+import {allowsGoal,type GoalDecision,agentRoles,pendingOutcome,retryableStates,type AgentCommand,type AgentTask,type Approval,type Job} from '../shared/agent'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {CodeBlock,MessageBody} from './MessageBody'
 import {formatElapsed,stageOwner} from './boardTasks'
@@ -159,6 +159,16 @@ function confirmedLabel(job:Job) {
   return job.retryOf?'重新执行方案':'确认执行方案'
 }
 
+/** 仅呈现宿主当前决策。历史跟进和成员原文保留在明细中。 */
+function GoalStatus({value}:{value:GoalDecision}) {
+  if(value.stage==='history')return null
+  return <p aria-label="目标进展">
+    {value.willContinue&&<b>自动跟进 · </b>}{value.next}
+    {value.remainingFixes!==undefined&&<small> · 本轮剩余返修 {value.remainingFixes} 次</small>}
+    {value.blocker&&<><br/><span className="warm">{value.blocker}</span></>}
+  </p>
+}
+
 /** 展示 job（Job），采用三层降噪：精简抬头、核心结论/决策卡、折叠技术明细。 */
 export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish,edition,inspectEdition}:TaskRowProps) {
   const menuId=useId()
@@ -170,12 +180,13 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
   const writeDenied=job.state==='ended'&&(job.commandWriteDenied===true||job.steps.some(step=>step.source==='tool'&&step.commandWriteDenied))
   const oldDelivery=job.state==='failed'&&!job.deliveryRequest&&!job.confirmedPlan?.delivery&&!!parseDeliveryRequest(job.question)
   const canReplay=!!job.replayable&&(!job.proposal||job.proposal.status==='drafting')
-  const showPause=canReplay&&(running||job.state==='queued')
-  const showRaise=canReplay&&job.state==='queued'
-  const showCancel=canReplay&&['paused','queued'].includes(job.state)
-  const showRetry=canReplay&&edition!=='returned'&&!reviewBlocked(job,edition)&&
-    !running&&!oldDelivery&&!deliveryStopped(job)&&(!job.confirmedPlan?.delivery||latest&&!job.deliveryRequest)&&
-    retryableStates.includes(job.state)
+  const actions=job.decision?.actions
+  const showPause=actions?.includes('pause')??(canReplay&&(running||job.state==='queued'))
+  const showRaise=actions?.includes('prioritize')??(canReplay&&job.state==='queued')
+  const showCancel=job.proposal?.status!=='pending'&&(actions?.includes('cancel')??(canReplay&&['paused','queued'].includes(job.state)))
+  const showRetry=!deliveryStopped(job)&&!oldDelivery&&(actions?actions.includes('retry')&&!job.deliveryRequest:
+    canReplay&&edition!=='returned'&&!reviewBlocked(job,edition)&&!running&&(!job.confirmedPlan?.delivery||latest&&!job.deliveryRequest)&&
+    retryableStates.includes(job.state))
   const hasSecondary=showPause||showRaise||(showCancel&&job.phase!==policyPending)
   // 已确认的纯交付占位卡不含执行正文和步骤，收敛成极简一行避免占据整屏对话空间。
   if(job.proposal?.delivery&&job.proposal.status==='confirmed'&&!job.output&&!job.steps.length&&!job.error&&!job.approvals.length) {
@@ -195,14 +206,14 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
     <div className="row userRow outgoing"><span className="userBadge">{job.source==='assignment'||job.confirmedPlan?.automatic&&!job.retryOf?'总管':job.scheduled?'定时':job.source==='user'?'我':'历史'}</span><div className="flex"><div className="user">{confirmedLabel(job)}</div></div></div>
     <div className="row agent"><RoleAvatar role={stageOwner(job).role} size={running?40:32} working={running&&!job.approvals.length}/><div className="flex">
       <div className="row agentMeta"><b>OnCue</b>{!job.manager&&<span>{label??job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
-        {job.scheduled&&<small>定时检查</small>}{job.tree&&!unresolved&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
+        {job.scheduled&&<small>定时检查</small>}{job.tree&&!unresolved&&allowsGoal(job,'revise')&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
         <span className={'pill '+job.state}>{job.approvals.length||job.proposal?.status==='pending'||job.batch?.version&&job.batch.state==='pending'?'待确认':job.phase===policyPending?policyPending:jobStates[job.state]}</span>
         {unresolved?<button className="link" onClick={history}>核对原回合</button>:
           <button className="link center" aria-label="查看调用详情与对话记录" title="查看调用详情与对话记录" onClick={history}><History size={15}/></button>}
         {fileGrant&&<button className="link" title="已允许当前目录内的普通文件新增和修改"
           onClick={()=>void perform({kind:'revokeFileGrant',task:job.taskId??job.id,approval:fileGrant})}>恢复逐次确认</button>}
-        {running&&<button className="link row" onClick={stop}><Square/>停止</button>}
-        {canReplay&&!unresolved&&job.state==='paused'&&<button className="link" onClick={()=>control('resume')}>恢复执行</button>}
+        {running&&allowsGoal(job,'stop')&&<button className="link row" onClick={stop}><Square/>停止</button>}
+        {allowsGoal(job,'resume')&&canReplay&&!unresolved&&job.state==='paused'&&<button className="link" onClick={()=>control('resume')}>恢复执行</button>}
         {showCancel&&job.phase===policyPending&&<button className="link" onClick={()=>control('cancel')}>取消执行</button>}
         {showRetry&&<button className="link" onClick={()=>control('retry')}>重试</button>}
         {hasSecondary&&<>
@@ -214,14 +225,15 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
           </div>
         </>}
       </div>
+      {!unresolved&&!job.batch?.version&&job.decision&&<GoalStatus value={job.decision}/>}
       {unresolved&&<p className="warm" role="alert">{pendingOutcome}</p>}
       {(budgetTarget||budget)&&<BudgetForm project={job.project} taskId={budgetTarget??job.id} latest={job.id} budget={budget} perform={perform}/>}
-      {job.state==='interrupted'&&<StopCheck key={job.stopReview?.digest??job.id} job={job} perform={perform}/>}
+      {allowsGoal(job,'confirmStopped')&&job.state==='interrupted'&&<StopCheck key={job.stopReview?.digest??job.id} job={job} perform={perform}/>}
       {!unresolved&&job.proposal&&<Proposal job={job} perform={perform} revise={resume}/>}
       {job.advice&&<small className="adviceLine">{job.advice.reason}</small>}
       {job.batch?.version&&job.state==='ended'&&<BatchControls job={job} perform={perform}/>}
       {!!job.followUps?.length&&<details className="detailCard" open={job.state==='attention'||job.state==='failed'||undefined}>
-        <summary>总管跟进 · {job.followUps.at(-1)?.action}</summary>
+        <summary>总管跟进{job.decision?'记录':' · '+job.followUps.at(-1)?.action}</summary>
         {job.followUps.map((entry,i)=><p key={i}><b>{entry.action}</b>　{entry.reason}
           {entry.remaining!==undefined&&<small> · 当时剩余 {entry.remaining} 次</small>}</p>)}
       </details>}
@@ -240,7 +252,7 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
       {writeDenied&&<p className="warm" role="alert">回合结束，但 Antigravity 命令写入被拒。请检查产物。需要编辑文件时，可另行明确申请项目内文件工具。</p>}
       {!unresolved&&(job.confirmedPlan||job.repair)&&job.finished?<TaskReport job={job} edition={edition} inspectEdition={inspectEdition} file={file} resume={resume} writeDenied={writeDenied}
         inspectDiff={job.diff?inspectDiff:undefined} commit={commit} finish={finish}
-        retry={latest&&job.replayable?()=>perform({kind:'control',job:job.id,action:'retry'}):undefined}/>:
+        retry={allowsGoal(job,'retry')&&latest&&job.replayable?()=>perform({kind:'control',job:job.id,action:'retry'}):undefined}/>:
         job.output&&!job.proposal?.body&&<MessageBody text={job.output} file={job.manager?undefined:file}/>}
       {running&&!job.approvals.length&&<RunActivity job={job}/>}
       {!unresolved&&job.assignments?.map(task=>{
@@ -256,13 +268,13 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
           {historical&&task.started?
             <button className="link" onClick={()=>openSource(task.project,task.taskId??task.id)}>到原任务核对最新验收依据</button>:
             <>
-              {task.phase&&<small>{task.phase}{task.result?' · '+task.result:''}</small>}
+              {task.decision?<GoalStatus value={task.decision}/>:task.phase&&<small>{task.phase}{task.result?' · '+task.result:''}</small>}
               {task.evidence&&<GoalEvidence value={task.evidence} open={()=>openSource(task.project,task.evidence!.taskId)}/>}
             </>}
         </section>
       })}
       {job.approvals.map(a=><ApprovalForm key={a.id} job={job.id} cwd={job.cwd} approval={a} answer={value=>answer(a.id,value)}/>)}
-      {job.error&&job.proposal?.status!=='pending'&&job.error!==pendingOutcome&&!((job.confirmedPlan||job.repair)&&job.finished)&&<p role="alert" className="warm">{job.error==='ACP 回合未正常结束，请检查客户端。'?
+      {job.error&&(!job.decision||job.decision.stage==='history')&&job.proposal?.status!=='pending'&&job.error!==pendingOutcome&&!((job.confirmedPlan||job.repair)&&job.finished)&&<p role="alert" className="warm">{job.error==='ACP 回合未正常结束，请检查客户端。'?
         '这次 ACP 调用未完成，旧记录未保存具体原因。':job.error}</p>}
       <div className="jobDetailsGroup">
         {job.coordination?.source==='owner'&&<details className="jobSteps jobPlan">
@@ -296,8 +308,8 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
         })()}
       </div>
       {!running&&<div className="row jobFoot"><small>{new Date(job.created).toLocaleString()}{job.tokens>0?' · 本轮合计 '+job.tokens.toLocaleString()+' tokens':''}{job.finished?' · 耗时 '+formatElapsed(job.elapsedMs??job.finished-job.created):''}</small>
-        {!unresolved&&!job.manager&&!job.tree&&<button className="link" onClick={resume}>{job.consultation?'继续咨询':job.taskId?'继续任务':'在此项目继续'}</button>}
-        {!unresolved&&!job.proposal&&<button className="link" onClick={retry}>{oldDelivery?'重新填写交付要求':'重新编辑'}</button>}</div>}
+        {allowsGoal(job,'revise')&&!unresolved&&!job.manager&&!job.tree&&<button className="link" onClick={resume}>{job.consultation?'继续咨询':job.taskId?'继续任务':'在此项目继续'}</button>}
+        {allowsGoal(job,'revise')&&!unresolved&&!job.proposal&&<button className="link" onClick={retry}>{oldDelivery?'重新填写交付要求':'重新编辑'}</button>}</div>}
     </div></div>
   </article>
 }
@@ -328,7 +340,7 @@ function StopCheck({job,perform}:Pick<TaskRowProps,'job'|'perform'>) {
 function BatchControls({job,perform}:Pick<TaskRowProps,'job'|'perform'>) {
   const [saving,setSaving]=useState(false)
   const {state,revision,version,mode}=job.batch!
-  const accepted=job.assignments?.length&&job.assignments.every(item=>item.evidence?.edition?.stage==='accepted')
+  const accepted=job.decision?.stage==='accepted'
   const apply=async(action:Extract<AgentCommand,{kind:'batch'}>['action'])=>{
     setSaving(true)
     try {await perform({kind:'batch',job:job.id,version,revision,action})}
@@ -336,12 +348,13 @@ function BatchControls({job,perform}:Pick<TaskRowProps,'job'|'perform'>) {
   }
   return <section className="detailCard assignment" aria-label="总管分工">
     <b>{mode==='auto'?'自主':'半自动'} · 分工版本 {version.slice(0,8)}</b>
-    <p>{accepted?'全部已签收':job.phase} · {job.assignments?.length} 项 · {job.planPermission==='read'?'只读':'按需确认'}</p>
+    {job.decision&&<GoalStatus value={job.decision}/>}
+    <p>{!job.decision&&job.phase+' · '}{job.assignments?.length} 项 · {job.planPermission==='read'?'只读':'按需确认'}</p>
     {!accepted&&<div className="row">
-      {state==='pending'&&<button disabled={saving} className="btn primary" onClick={()=>apply('confirm')}>确认整版并派发</button>}
-      {state==='active'&&<button disabled={saving} className="btn" onClick={()=>apply('pause')}>暂停全部子任务</button>}
-      {state==='paused'&&<button disabled={saving} className="btn" onClick={()=>apply('resume')}>恢复本批任务</button>}
-      {state!=='stopped'&&<button disabled={saving} className="link" onClick={()=>apply('stop')}>停止本批任务</button>}
+      {state==='pending'&&allowsGoal(job,'confirm')&&<button disabled={saving} className="btn primary" onClick={()=>apply('confirm')}>确认整版并派发</button>}
+      {state==='active'&&allowsGoal(job,'pause')&&<button disabled={saving} className="btn" onClick={()=>apply('pause')}>暂停全部子任务</button>}
+      {state==='paused'&&allowsGoal(job,'resume')&&<button disabled={saving} className="btn" onClick={()=>apply('resume')}>恢复本批任务</button>}
+      {state!=='stopped'&&allowsGoal(job,'stop')&&<button disabled={saving} className="link" onClick={()=>apply('stop')}>停止本批任务</button>}
     </div>}
   </section>
 }

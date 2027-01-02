@@ -1014,14 +1014,54 @@ test('D04 默认返修额度不能在同一尝试覆盖独立否决，退回后�
   await h.independent(defaultPolicy.fixes)
   const job=await h.develop()
   assert.equal(h.calls.filter(call=>call.prompt.includes('本轮职责：主力开发')).length,1)
-  const [denied]=(await h.read()).editions
+  const initial=await h.read()
+  const [denied]=initial.editions
+  assert.equal(initial.decision?.stage,'blocked')
+  assert.ok(initial.decision?.failure?.canRepair)
+  assert.deepEqual(initial.decision?.actions,['return'])
+  const historical=(await h.send({kind:'list',history:true,taskId:job.taskId})).view!.jobs.at(-1)!
+  assert.equal(historical.decision?.stage,'history')
+  assert.deepEqual(historical.decision?.actions,[])
+  assert.equal(historical.decision?.failure,undefined)
   assert.equal(denied.stage,'blocked')
   assert.equal(denied.review?.text,options.review)
   assert.ok(denied.files.length)
   assert.ok((await h.send({kind:'control',job:job.id,action:'retry'})).error)
-  assert.ok((await h.act(await h.read(),{op:'return',reasons:['调整电话位置']})).accepted)
+  const back={op:'return' as const,reasons:['调整电话位置']}
+  assert.ok((await h.act(initial,back)).accepted)
+  await h.reopen()
+  const returned=await h.read()
+  assert.equal(returned.decision?.stage,'returned')
+  assert.deepEqual(returned.decision?.actions,['repairPlan'])
+  assert.ok((await h.act(initial,back)).error)
+  const before=h.calls.length
+  for(const restriction of [{permission:'read' as const},{review:false},{test:false}]) {
+    const policy={...defaultPolicy,...restriction}
+    assert.ok((await h.send({kind:'save',project:h.project,policy})).accepted)
+    const locked=(await h.read()).decision!
+    assert.deepEqual(locked.actions,[])
+    assert.match(locked.blocker!,/返修需要/)
+    assert.deepEqual((await h.list()).tasks![0].decision,locked)
+  }
+  await h.independent(defaultPolicy.fixes)
+  assert.deepEqual((await h.read()).decision,returned.decision)
+  assert.equal(h.calls.length,before)
   options.review='[PASS]\n复核通过'
-  await h.develop(job.taskId)
+  const revise=()=>h.start('修改导出模板',{taskId:job.taskId,expected:job.id})
+  assert.ok((await revise()).accepted)
+  const proposal=await h.idle()
+  const count=h.calls.length
+  assert.ok((await revise()).error)
+  assert.equal(h.calls.length,count)
+  const prior=(await h.list()).jobs.find(item=>item.id===job.id)!
+  assert.equal(prior.decision?.stage,'history')
+  assert.deepEqual(prior.decision?.actions,[])
+  const confirm={kind:'proposal' as const,project:h.project,job:proposal.id,taskId:job.taskId!,version:proposal.proposal!.version,action:'confirm' as const}
+  const next=await h.send(confirm)
+  assert.ok(next.accepted,next.error)
+  assert.equal((await h.send(confirm)).target,next.target)
+  await h.idle()
+  assert.equal(h.calls.filter(call=>call.prompt.includes('本轮职责：主力开发')).length,2)
   const current=(await h.read()).editions.at(-1)!
   assert.equal(current.stage,'ready',current.reason)
 })

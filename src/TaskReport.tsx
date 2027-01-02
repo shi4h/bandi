@@ -91,7 +91,7 @@ export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish,writ
   const status=edition?editionStatus[edition]:job.state==='ended'?passed?'验证通过 · 待验收':'执行结束 · 待核验':'执行未完成 · 需要核实'
   return <section className="detailCard taskReport" aria-label="任务回报">
     <div className="spread"><b>{status}</b>{check?.assessment&&<small>风险{risk[check.risk]} · 返修 {check.attempt} 次</small>}</div>
-    {job.error&&<div role="alert" className="warm">
+    {job.error&&(!job.decision||job.decision.stage==='history')&&<div role="alert" className="warm">
       <b>{reviewFailed?'审核中断'+(check?.checks.test==='pass'?' · 测试已通过':''):'执行中断'}{!delivery?' · 未发起交付':''}</b>
       <p>{job.error}</p>
       {reviewFailed&&<p>{edition==='blocked'&&inspectEdition?'请打开「核对交付版本」，查看独审条件或退回原卡。':'请在项目设置核对「代码审核」客户端和原回合记录。'}</p>}

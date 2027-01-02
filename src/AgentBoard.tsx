@@ -3,7 +3,7 @@ import {policyPending} from '../shared/policy'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {ArrowDown,ArrowUp,CheckCircle2,ChevronDown,ChevronRight,ClipboardList,ExternalLink,FileCode2,Folder,FolderOpen,GitBranch,Image as ImageIcon,ListChecks,PanelRightOpen,Plus,Search,Settings2,Square,X,Zap} from 'lucide-react'
 import {roleSpecs} from '../shared/roles'
-import {agentRoles,approvalNotices,defaultPolicy,folderRequest,resolveRole,permissions,cliEngines,turnChoice,turnHint,newTaskBody,type AgentCommand,type AgentTask,type AgentPolicy,type AgentStart,type AgentView,type Approval,type Job} from '../shared/agent'
+import {allowsGoal,agentRoles,approvalNotices,defaultPolicy,folderRequest,resolveRole,permissions,cliEngines,turnChoice,turnHint,newTaskBody,type AgentCommand,type AgentTask,type AgentPolicy,type AgentStart,type AgentView,type Approval,type Job} from '../shared/agent'
 import type {ToolSettings} from '../shared/local'
 import type {Workspace} from './DecisionPanel'
 import {CodeBlock} from './MessageBody'
@@ -70,6 +70,7 @@ const commitIntent=/^(?:那|请|帮我|麻烦|直接|就)?\s*(?:只|仅)?提交(
 
 /** 判断 task（AgentTask）能否选择工作区文件，返回 boolean。进行中和执行中断的任务先处理原回合。 */
 function readyForCommit(task:AgentTask) {
+  if(!allowsGoal(task,'inspectGit'))return false
   if(task.edition&&task.edition!=='accepted'&&task.edition!=='unsealed')return false
   return !task.active&&!task.pending&&!task.proposal&&!['待核实','失败','已停止','已取消'].includes(task.status)
 }
@@ -989,7 +990,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             const superseded=owner?.latest&&owner.latest!==job.id&&job.diff&&job.finished
             const task=latest?.closed?undefined:latest
             const canCommit=!!task&&canSelectFiles(task,job)
-            const canFinish=!!task&&!job.diff&&!task.edition&&!task.consultation&&!task.proposal
+            const canFinish=!!task&&allowsGoal(task,'finish')&&!job.diff&&!task.edition&&!task.consultation&&!task.proposal
             const budgetOwner=owner??conversations.find(row=>row.id===job.taskId&&row.project===job.project)
             const budgetTarget=!d.project&&budgetOwner?.latest===job.id&&!budgetOwner.closed?budgetOwner.id:undefined
             return <TaskRow key={job.id} names={choices} job={job} historical={!currentIds.has(job.id)}
@@ -1044,7 +1045,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             {!active&&canSelectFiles(currentTask,currentJob)&&
               <button className="link" title="选择要提交的文件，保留当前草稿" onClick={()=>selectFiles(currentTask,currentJob)}>提交代码</button>}
             {currentTask.latest&&currentTask.edition&&!active&&!currentTask.pending&&<button className="link" onClick={()=>setEditionTarget(currentTask)}>核对交付版本</button>}
-            {currentTask.latest&&!currentJob?.diff&&!currentTask.edition&&currentTask.status!=='待核实'&&!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
+            {currentTask.latest&&(currentTask.closed||allowsGoal(currentTask,'finish'))&&!currentJob?.diff&&!currentTask.edition&&currentTask.status!=='待核实'&&!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
               if(await perform({kind:'finish',project:currentTask.project,taskId:currentTask.id,latest:currentTask.latest,closed:!currentTask.closed})) {
                 if(currentTask.closed)openTask(currentTask)
                 else openTask()

@@ -2,7 +2,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import type {AgentCommand,CallBudget,CallTrace,Job} from '../shared/agent'
 import {atomic} from './queueRecords'
 
-const noCalls='调用预算已用尽，请追加额度后核对原任务。'
+export const noCalls='调用预算已用尽，请追加额度后核对原任务。'
 const exhausted=()=>Object.assign(Error(noCalls),{code:'CLI_START'})
 
 // 同一总管目标可包含多个任务。预留按调用档案编号，不能以外层回合或并发席位代替。

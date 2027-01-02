@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {ArrowLeft,Check,CheckCheck,ChevronRight,CircleCheck,CircleDashed,Clock3,Columns3,Inbox,List,Menu,Moon,Pause,Play,Plus,Search,Sun} from 'lucide-react'
-import {concurrencyLimit,type ConcurrencyView,type AgentCommand,type AgentTask,type Approval,type Job} from '../shared/agent'
+import {allowsGoal,concurrencyLimit,type ConcurrencyView,type AgentCommand,type AgentTask,type Approval,type Job} from '../shared/agent'
 import {cliEngines,type ToolSettings} from '../shared/local'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {boardTasks,projectTone,taskElapsed,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
@@ -160,7 +160,7 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
     try {await perform(command)}finally {setBusy(false)}
   }
   const proposal=job?.proposal?.status==='pending'&&job.state==='attention'?job.proposal:undefined
-  const stopped=!!job&&deliveryStopped(job)&&!!job.replayable&&job.deliveryIssue?.kind!=='revoked'&&!job.deliveryUnclear&&
+  const stopped=!!job&&allowsGoal(job,'retry')&&deliveryStopped(job)&&!!job.replayable&&job.deliveryIssue?.kind!=='revoked'&&!job.deliveryUnclear&&
     !!(job.confirmedPlan?.delivery?.commit&&job.authorization?.commit||job.confirmedPlan?.delivery?.push&&job.authorization?.push)
   const canFinish=!request&&entry.task.status==='待验收'&&!entry.task.closed&&!entry.task.active&&!entry.task.pending&&!entry.task.consultation
   return <div className="pendingCard" data-column={column}>
@@ -209,7 +209,7 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
     </div>}
     {perform&&canFinish&&<div className="pendingBody">
       <div className="row pendingActions">
-        {!entry.task.edition&&<button className="btn primary" disabled={busy} onClick={()=>void run({kind:'finish',project:entry.task.project,taskId:entry.task.id,latest:entry.task.latest,closed:true})}>
+        {!entry.task.edition&&allowsGoal(entry.task,'finish')&&<button className="btn primary" disabled={busy} onClick={()=>void run({kind:'finish',project:entry.task.project,taskId:entry.task.id,latest:entry.task.latest,closed:true})}>
           <Check size={14}/>标记完成</button>}
         <button className="btn" disabled={busy} onClick={()=>open(entry.task)}>查看验收详情</button>
       </div>
@@ -295,7 +295,7 @@ export function TaskBoard(props:Props) {
   const actionDecisions=view==='pending'?visible.filter(entry=>!reviewable.includes(entry)):visible
   const actionCount=waiting.length+actionDecisions.length
   const reviewCount=reviewable.length
-  const archivable=reviewable.filter(entry=>!entry.task.edition)
+  const archivable=reviewable.filter(entry=>!entry.task.edition&&allowsGoal(entry.task,'finish'))
   const entries=view==='pending'
     ?(pendingTab==='action'?[...waiting,...actionDecisions]:pendingTab==='review'?reviewable:[...waiting,...visible])
     :visible

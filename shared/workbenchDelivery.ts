@@ -1,6 +1,6 @@
 import {z} from 'zod'
 import type {PlanCriterion} from './planCriteria'
-import type {Job} from './agent'
+import type {GoalDecision,Job} from './agent'
 
 const ticket={stamp:z.string().regex(/^[a-f0-9]{64}$/),edition:z.uuid()}
 const note=z.string().trim().min(1).max(500).regex(/[\p{L}\p{N}]/u)
@@ -32,7 +32,7 @@ export type WorkbenchEdition={id:string;version:number;parent?:string;taskId:str
   issues:EditionIssue[];returned?:EditionIssue[];material?:string;proof:string;stage:'returned'|'stale'|'ready'|'blocked'|'pending'|'accepted';
   submittedAt?:number;decidedAt?:number;reason?:string;test?:EditionReport;review?:EditionReport}
 export const editionStatus={ready:'待核对',blocked:'验证未通过',stale:'需重新验证',returned:'已退回',pending:'待用户签收',accepted:'已签收',history:'已有后续回合',unsealed:'缺少已确认的交付版本'}
-export type EditionView={editions:WorkbenchEdition[];stamp:string;canReview?:boolean;reviewBlock?:string;
+export type EditionView={decision?:GoalDecision;editions:WorkbenchEdition[];stamp:string;canReview?:boolean;reviewBlock?:string;
   peer?:EditionReport&{edition:string}}
 
 /** 正式版已到独审阶段，重试整轮会重新派发开发。 */

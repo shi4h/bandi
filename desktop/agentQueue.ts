@@ -262,9 +262,9 @@ export class AgentQueue {
 
   /** 返回 scope 内尚未执行的工作量和队首状态，按任务编号索引。 */
   counts() {
-    const rows=this.db.prepare(`SELECT r.task,q.n,q.urgent,r.state,json_extract(j.body,'$.phase') phase FROM local_projects.agent_runs r JOIN local_projects.jobs j ON j.seq=r.seq JOIN
+    const rows=this.db.prepare(`SELECT j.id,r.task,q.n,q.urgent,r.state,json_extract(j.body,'$.phase') phase FROM local_projects.agent_runs r JOIN local_projects.jobs j ON j.seq=r.seq JOIN
       (SELECT task,count(*) n,max(priority) urgent,min(seq) first FROM local_projects.agent_runs
       WHERE scope=? AND state IN ('queued','paused') GROUP BY task) q ON r.seq=q.first`).all(this.scope)
-    return new Map(rows.map(row=>[String(row.task),{pending:Number(row.n),priority:!!row.urgent,head:String(row.state),phase:String(row.phase)}]))
+    return new Map(rows.map(row=>[String(row.task),{id:String(row.id),pending:Number(row.n),priority:!!row.urgent,head:String(row.state),phase:String(row.phase)}]))
   }
 }

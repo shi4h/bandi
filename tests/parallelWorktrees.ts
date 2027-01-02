@@ -1,3 +1,6 @@
+import {createElement} from 'react'
+import {renderToStaticMarkup} from 'react-dom/server'
+import {TaskRow} from '../src/TaskRow'
 import assert from 'node:assert/strict'
 import cp,{execFileSync,spawnSync} from 'node:child_process'
 import {syncBuiltinESMExports} from 'node:module'
@@ -1542,12 +1545,14 @@ for(const scenario of ['通过','整合暂停重启','拒绝后显式重试','�
 test('总管返修 · 联测树定向重做与同版核验 · '+scenario,async t=>{
   const writes=[0,0]
   let tests=0,reviews=0
+  let repairRow:ReturnType<typeof host.row>|undefined
   const host=await project(t,async run=>{
     assert.ok(run.canSubmit?.())
     if(run.prompt.includes('当前子步骤')) {
       const i=basename(run.cwd)==='bravo'?1:0
       const repair=++writes[i]>1
       if(repair) {
+        repairRow=structuredClone(host.row())
         assert.equal(i,1)
         assert.deepEqual(run.repairFiles,['login.ts'])
         assert.match(run.prompt,/返修仅限原文件.*bravo\/login.ts/)
@@ -1575,6 +1580,9 @@ test('总管返修 · 联测树定向重做与同版核验 · '+scenario,async t
   },dynamicRoles,'核实登录',{...dynamic,areas:['alpha/widgets','bravo'],units:[unit(1,3),unit(2,2)],mode:'auto',fixes:scenario==='独审否决'?2:1})
   for(let n=0;n<3;n++)assert.ok((await permission(t,host,/创建/)).answer().accepted)
   const initial=await permission(t,host,/整合/)
+  assert.equal(initial.job.decision?.stage,'approval')
+  assert.equal(initial.job.decision?.willContinue,false)
+  assert.ok(initial.job.decision?.actions.includes('answer'))
   assert.ok(initial.answer().accepted)
   const before=initial.job.flow!.map(step=>step.receipt)
   const approveTest=async()=>{
@@ -1619,6 +1627,18 @@ test('总管返修 · 联测树定向重做与同版核验 · '+scenario,async t
   await host.idle()
   const job=host.row()
   assert.deepEqual(writes,[1,blocked?1:2],job.error)
+  if(!blocked) {
+    assert.equal(repairRow?.decision?.stage,'repairing')
+    assert.equal(repairRow?.decision?.willContinue,true)
+    assert.equal(repairRow?.decision?.failure,undefined)
+    assert.equal(repairRow?.decision?.actions.includes('repairPlan'),false)
+    const noop=()=>{}
+    const html=renderToStaticMarkup(createElement(TaskRow,{job:repairRow!,latest:false,names:new Map(),file:noop,answer:noop,
+      dispatch:noop,control:noop,history:noop,perform:async()=>false,manage:noop,openSource:noop,stop:noop,retry:noop,resume:noop}))
+    assert.match(html,/自动跟进.*执行本版返修/)
+    assert.doesNotMatch(html,/继续此工作树|继续任务|>重试<|拟定返修方案/)
+  }
+  assert.equal(job.decision?.willContinue,false)
   assert.equal(git(host.root,'status','--porcelain'),'')
   if(blocked||['拒绝整合','无进展','审批时漂移'].includes(scenario)) {
     assert.notEqual(job.state,'ended')
@@ -1632,7 +1652,20 @@ test('总管返修 · 联测树定向重做与同版核验 · '+scenario,async t
   assert.notEqual(job.flow![1].receipt!.trace,before[1]!.trace)
   assert.notEqual(job.flow![1].version,before[1]!.version)
   assert.deepEqual([tests,reviews],[2,scenario==='达到上限'?0:1],job.error)
-  if(scenario==='达到上限')return assert.match(job.error!,/上限/)
+  if(scenario==='达到上限') {
+    assert.match(job.error!,/上限/)
+    assert.equal(job.decision?.stage,'exhausted',JSON.stringify(job.decision))
+    assert.equal(job.decision.failure?.remaining,0)
+    assert.ok(job.decision.failure?.reasons[0].includes('缺少条目'))
+    assert.deepEqual(job.decision.actions,['return'])
+    assert.ok(host.send({kind:'control',job:job.id,action:'retry'}).error)
+    await host.restart()
+    const task=host.send({kind:'list'}).view!.tasks![0]
+    assert.deepEqual(task.decision,job.decision)
+    assert.deepEqual(task.failure,job.decision.failure)
+    assert.deepEqual(writes,[1,2])
+    return
+  }
   const cmd={kind:'edition' as const,latest:job.id,taskId:job.taskId!,project:job.project}
   const view=host.send({...cmd,action:{op:'read'}}).edition!
   const edition=view.editions.at(-1)!
