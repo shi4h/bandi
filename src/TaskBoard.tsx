@@ -119,7 +119,7 @@ function TaskCard({entry,label,open}:{entry:BoardTask;label:string;open:Props['o
       {timed&&<TaskTime key={task.runningSince} task={task}/>}
     </div>
     <div className="boardOwner row" title={[member,engine].filter(Boolean).join(' · ')}>
-      <RoleAvatar role={member} size={working?32:26} working={working}/><span>{member}</span><small>{engine}</small>
+      <RoleAvatar role={entry.actor?.role??member} size={working?32:26} working={working}/><span>{member}</span><small>{engine}</small>
     </div>
   </button>
 }
@@ -222,12 +222,13 @@ function MemberQueue({entries,jobs,inline,name,open,locate,perform}:{entries:Que
   const byId=new Map(jobs.map(job=>[job.id,job]))
   const groups=new Map<string,QueueRow[]>()
   for(const entry of entries) {
-    const group=groups.get(entry.member)??[]
+    const key=entry.actor?.botId??entry.member
+    const group=groups.get(key)??[]
     group.push(entry)
-    groups.set(entry.member,group)
+    groups.set(key,group)
   }
-  return <div className="memberQueue">{[...groups].map(([member,group])=><section key={member}>
-    <h3 className="row"><RoleAvatar role={member} working={group.some(row=>'working' in row&&row.working)}/>{member}<small>{group.length}</small></h3>
+  return <div className="memberQueue">{[...groups].map(([id,group])=><section key={id}>
+    <h3 className="row"><RoleAvatar role={group[0].actor?.role??group[0].member} working={group.some(row=>'working' in row&&row.working)}/>{group[0].member}<small>{group.length}</small></h3>
     {group.map(entry=>{
       const request='approval' in entry
       const key=request?entry.job.id+':'+entry.approval.id:entry.task.id
@@ -246,7 +247,7 @@ function MemberQueue({entries,jobs,inline,name,open,locate,perform}:{entries:Que
         <ChevronRight/>
       </button>
       return offer&&perform?<div className="row" key={key}>{line}
-        <button type="button" className="btn" aria-label={member+'领取'+(offer.version?'第 '+offer.version+' 版':'')}
+        <button type="button" className="btn" aria-label={(entry.actor?.name??entry.member)+'领取'+(offer.version?'第 '+offer.version+' 版':'')}
           onClick={()=>void perform({kind:'claim',offer})}>
           领取{offer.version?'第 '+offer.version+' 版':''}
         </button>

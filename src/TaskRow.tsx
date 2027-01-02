@@ -3,7 +3,7 @@ import {Check,Ellipsis,History,Square} from 'lucide-react'
 import {parseDeliveryRequest} from '../shared/authorization'
 import {policyPending} from '../shared/policy'
 import {reviewBlocked} from '../shared/workbenchDelivery'
-import {agentRoles,pendingOutcome,retryableStates,type AgentCommand,type AgentTask,type Approval,type Job} from '../shared/agent'
+import {actorLabel,agentRoles,pendingOutcome,retryableStates,type AgentCommand,type AgentTask,type Approval,type Job} from '../shared/agent'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {CodeBlock,MessageBody} from './MessageBody'
 import {formatElapsed,stageOwner} from './boardTasks'
@@ -193,7 +193,7 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
   return <article id={'job-'+job.id} className="agentJob" aria-label={label}>
     <div className="row userRow outgoing"><span className="userBadge">{job.source==='assignment'?'总管':job.scheduled?'定时':job.source==='user'?'我':'历史'}</span><div className="flex"><div className="user">{confirmedLabel(job)}</div></div></div>
     <div className="row agent"><RoleAvatar role={stageOwner(job).role} size={running?40:32} working={running&&!job.approvals.length}/><div className="flex">
-      <div className="row agentMeta"><b>OnCue</b>{!job.manager&&<span>{label??job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
+      <div className="row agentMeta"><b>{job.actor?actorLabel(job.actor):'OnCue'}</b>{job.deliveryOwner&&<small>交付人 · {actorLabel(job.deliveryOwner)}</small>}{!job.manager&&<span>{label??job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
         {job.scheduled&&<small>定时检查</small>}{job.tree&&!unresolved&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
         <span className={'pill '+job.state}>{job.approvals.length||job.proposal?.status==='pending'?'待确认':job.phase===policyPending?policyPending:jobStates[job.state]}</span>
         {unresolved?<button className="link" onClick={history}>核对原回合</button>:

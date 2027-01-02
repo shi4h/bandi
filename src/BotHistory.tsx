@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {ArrowDownUp,Check,Copy,ExternalLink,History,Menu,RefreshCw,Search,X} from 'lucide-react'
 import {RoleAvatar} from './RoleAvatar'
-import {agentRoles,historyText,type CallTrace,verificationStepPrefix,type Job,type AgentTask} from '../shared/agent'
+import {actorLabel,agentRoles,historyText,type CallTrace,verificationStepPrefix,type Job,type AgentTask} from '../shared/agent'
 import type {Workspace} from './DecisionPanel'
 import {projectChoices,projectLabel} from './CommandPalette'
 import {MessageBody} from './MessageBody'
@@ -10,7 +10,7 @@ import './botHistory.css'
 export type HistoryTarget={project?:string;taskId?:string;job?:Job}
 type Props={workspace:Workspace;target:HistoryTarget;close:()=>void;openTask?:(task:AgentTask)=>void;showNav?:()=>void}
 type StatusFilter='all'|'failed'|'running'|'ended'
-type Reply={author:string;model:string;body:string;created?:number;legacy?:boolean}
+type Reply={botId?:string;role?:string;author:string;model:string;body:string;created?:number;legacy?:boolean}
 type Round={job:Job;replies:Reply[]}
 type Group={key:string;name:string;title:string;task?:AgentTask;status:string;rounds:Round[]}
 const states={queued:'排队中',paused:'已暂停',cancelled:'已取消',running:'执行中',ended:'已结束',
@@ -38,14 +38,14 @@ function splitPrompt(raw:string):{core:string;context:string} {
 }
 
 /** 从 job（已获准查看的回合）返回按执行顺序排列的回复。旧版正文标题只作阅读提示，不能当作宿主验证结论。 */
-function repliesOf(job:Job):Reply[] {
+export function repliesOf(job:Job):Reply[] {
   const sections=job.replies
   if(sections?.length&&sections.every(({start,end},index)=>Number.isInteger(start)&&Number.isInteger(end)&&
     start>=(sections[index-1]?.end??0)&&end>=start&&end<=job.output.length)) {
-    return sections.map(({role,engine,model,created,start,end})=>({author:role,model:[engine,model].filter(Boolean).join(' · '),
+    return sections.map(({actor,role,engine,model,created,start,end})=>({role,botId:actor?.botId,author:actor?actorLabel(actor)+' · '+role:role,model:[engine,model].filter(Boolean).join(' · '),
       created,body:job.output.slice(start,end)}))
   }
-  const base={author:job.role,model:[job.engine,job.model].filter(Boolean).join(' · '),body:job.output}
+  const base={role:job.role,botId:job.actor?.botId,author:job.actor?actorLabel(job.actor)+' · '+job.role:job.role,model:[job.engine,job.model].filter(Boolean).join(' · '),body:job.output}
   if(sections?.length)return [base]
   const chunks=job.output.split(/\n\n---\n\n(?=\*\*)/)
   const replies:Reply[]=[{...base,body:chunks[0]}]
@@ -82,7 +82,7 @@ function groupHistory(jobs:Job[],tasks:AgentTask[],names:ReturnType<typeof proje
   return Array.from(groups.values()).sort((a,b)=>b.rounds.at(-1)!.job.created-a.rounds.at(-1)!.job.created)
 }
 
-/** 按需读取 workspace（当前工作台）内 job（可见回合）的调用档案，author（成员名）为空时显示全部，返回只读详情。 */
+/** 按需读取 workspace（当前工作台）内 job（可见回合）的调用档案，author（成员编号或旧署名）为空时显示全部，返回只读详情。 */
 function CallDetails({workspace,job,author}:{workspace:Workspace;job:Job;author:string}) {
   const [traces,show]=useState<CallTrace[]>()
   const [error,notify]=useState('')
@@ -102,13 +102,13 @@ function CallDetails({workspace,job,author}:{workspace:Workspace;job:Job;author:
     <summary>调用流程与交接提示词</summary>
     {loading&&<small>读取中…</small>}{error&&<p className="warm">{error}</p>}
     {traces?.map((trace,i)=>{
-      if(author&&trace.role!==author)return null
+      if(author&&(trace.actor?.botId??trace.role)!==author)return null
       const previous=traces[i-1]
       const steps=job.steps.filter(step=>step.id.startsWith(trace.id))
       const prompt=splitPrompt(trace.prompt)
       const reply=historyText(trace.reply||'暂无回复')
       return <details key={trace.id} className="historyStep">
-        <summary>{previous&&previous.role!==trace.role?previous.role+' → ':''}{trace.stage} · {trace.engine} {trace.model} · {trace.stopped?'已核停':trace.failed?'异常':trace.finished?'结束':'未收到回执'}</summary>
+        <summary>{previous&&previous.role!==trace.role?previous.role+' → ':''}{trace.actor&&actorLabel(trace.actor)+' · '}{trace.stage} · {trace.engine} {trace.model} · {trace.stopped?'已核停':trace.failed?'异常':trace.finished?'结束':'未收到回执'}</summary>
         <small>{new Date(trace.created).toLocaleString()} · {trace.permission}{trace.tokens?' · '+trace.tokens.toLocaleString()+' tokens':''}{trace.truncated?' · 内容已截断':''}</small>
         {!!trace.dependencies?.length&&<p>依赖完成通知　{trace.dependencies.map(source=>
           <span key={source.from} title={source.version+' · 开发尝试 '+source.attempt}>{source.label} · {source.version.slice(0,12)}　</span>)}</p>}
@@ -125,10 +125,10 @@ function CallDetails({workspace,job,author}:{workspace:Workspace;job:Job;author:
   </details>
 }
 
-/** 在 workspace（当前工作台）呈现 round（回合和成员回复）在 author（成员名，空串为全部）下的只读对话及原始记录。 */
+/** 在 workspace（当前工作台）呈现 round（回合和成员回复）在 author（成员编号或旧署名，空串为全部）下的只读对话及原始记录。 */
 function HistoryRound({round,index,author,workspace}:{round:Round;index:number;author:string;workspace:Workspace}) {
   const {job,replies}=round
-  const visible=replies.filter(reply=>!author||reply.author===author)
+  const visible=replies.filter(reply=>!author||(reply.botId??reply.author)===author)
   if(!visible.length)return null
   const source=job.source==='assignment'?'总管派发':job.scheduled?'定时任务':job.source==='user'?'我':'回合输入'
   return <article id={'history-round-'+job.id} className="historyRoundCard">
@@ -141,7 +141,7 @@ function HistoryRound({round,index,author,workspace}:{round:Round;index:number;a
     <div className="historyTimeline">
       {visible.map((reply,idx)=><section key={idx} className="timelineNode">
         <div className="spread replyAuthor">
-          <div className="row"><RoleAvatar role={reply.author} size={26}/><b>{reply.author}</b><small>{reply.model}</small>
+          <div className="row"><RoleAvatar role={reply.role??reply.author} size={26}/><b>{reply.author}</b><small>{reply.model}</small>
             {reply.created&&<small>{new Date(reply.created).toLocaleTimeString()}</small>}</div>
           <CopyButton text={reply.body} label="复制"/>
         </div>
@@ -193,12 +193,12 @@ export function BotHistory({workspace,target,close,openTask,showNav}:Props) {
     if(statusFilter==='ended'&&!group.rounds.some(({job})=>job.state==='ended'))return false
     if(!term)return true
     return [group.title,group.name].some(text=>text.toLowerCase().includes(term))||
-      group.rounds.some(({job,replies})=>[job.question,job.output,job.error,...replies.flatMap(reply=>[reply.author,reply.model])]
+      group.rounds.some(({job,replies})=>[job.question,job.output,job.error,job.actor?.botId,...replies.flatMap(reply=>[reply.author,reply.botId,reply.model])]
         .some(value=>value?.toLowerCase().includes(term)))
   })
   const active=matches.find(group=>group.key===chosen)??matches[0]
-  const members=Array.from(new Set(active?.rounds.flatMap(round=>round.replies.map(reply=>reply.author))))
-  const author=members.includes(member)?member:''
+  const members=new Map(active?.rounds.flatMap(round=>round.replies.map(reply=>[reply.botId??reply.author,reply.author] as const)))
+  const author=members.has(member)?member:''
   const orderedRounds=useMemo(()=>{
     if(!active)return []
     const indexed=active.rounds.map((round,index)=>({round,index}))
@@ -304,7 +304,7 @@ export function BotHistory({workspace,target,close,openTask,showNav}:Props) {
             </div>
           </div>
           <div className="row memberTabs" role="group" aria-label="按成员查看">
-            {['',...members].map(name=><button key={name} aria-pressed={author===name} onClick={()=>filter(name)}>{name||'全部对话'}</button>)}
+            {['',...members.keys()].map(name=><button key={name} aria-pressed={author===name} onClick={()=>filter(name)}>{members.get(name)||'全部对话'}</button>)}
             {active.rounds.length>2&&<div className="roundJump row" aria-label="跳转轮次">
               {active.rounds.map((r,idx)=><button key={r.job.id} type="button" onClick={()=>{
                 roundsRef.current?.querySelector('#history-round-'+CSS.escape(r.job.id))?.scrollIntoView({behavior:'smooth',block:'start'})

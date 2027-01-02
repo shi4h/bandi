@@ -31,10 +31,10 @@ function matchesQuery(job:Job,task:AgentTask|undefined,term:string) {
     job.question,
     job.output,
     job.error,
-    job.role,
+    job.role,job.actor?.name,job.actor?.botId,
     job.engine,
     job.model,
-    ...(job.replies?.flatMap(reply=>[reply.role,reply.engine,reply.model])??[])
+    ...(job.replies?.flatMap(reply=>[reply.role,reply.engine,reply.model,reply.actor?.name,reply.actor?.botId])??[])
   ]
   return fields.some(value=>value&&historyText(value).toLowerCase().includes(term))
 }

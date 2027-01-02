@@ -48,7 +48,7 @@ export function ProjectSettingsDialog({policy,tools,save,close,theme,toggleTheme
       </div><label><input type="checkbox" checked={merge} onChange={event=>setMerge(event.target.checked)}/>合并重复提醒</label></>}
     </>}
     {tab==='models'&&<>
-      <p>仅覆盖本项目的角色客户端与模型，留空则沿用全局「班底管理」配置。</p>
+      <p>按岗位覆盖本项目的客户端与模型。留空时优先使用成员默认模型，再沿用全局岗位配置。</p>
       <RoleRoutes value={value.roles??{}} tools={tools} project change={roles=>set({...value,roles})}/>
     </>}
     {tab==='context'&&<>

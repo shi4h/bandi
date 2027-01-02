@@ -5,6 +5,7 @@ import type {FlowStep} from './ownerFlow'
 import type {PlanCriterion} from './planCriteria'
 import type {DeliveryAudit} from './deliveryEvidence'
 import type {PolicySnapshot} from './policy'
+import type {Bot,BotProfile,Post} from './org'
 import {memoryCommand,type MemoryView,type MemoryUse} from './projectMemory'
 import type {VerificationState} from './verification'
 import type {Action,Authorization,DeliveryRequest,Quotes} from './authorization'
@@ -17,6 +18,7 @@ export const dispatchRoles=['analysis','development','architect','release','revi
 export const modelRoute=z.strictObject({engine:z.enum(['',...cliEngines]),
   model:z.string().trim().max(100).regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]*)*)?$/)})
   .refine(route=>!!route.engine||!route.model)
+export type ModelRoute=z.infer<typeof modelRoute>
 export const agentPolicy=z.strictObject({
   roles:z.partialRecord(z.enum(Object.keys(agentRoles) as (keyof typeof agentRoles)[]),modelRoute).optional(),
   permission:z.enum(['read','ask','edit']),memory:z.string().max(6000),review:z.boolean(),test:z.boolean(),
@@ -43,14 +45,47 @@ export const concurrencyLimit=z.int().min(1).max(64)
 export const callAmount=z.int().positive()
 export type CallBudget={id:string;revision:number;limit:number;used:number;held:number;remaining:number;permission:AgentPolicy['permission']}
 const memberRole=z.enum(Object.keys(agentRoles) as (keyof typeof agentRoles)[])
-const queueOffer=z.strictObject({project,taskId:job,job,role:memberRole,version:z.int().nonnegative(),
+const memberIdentity={botId:z.union([z.uuid(),z.literal('research')]).optional(),postId:z.uuid().optional(),
+  permissionVersion:z.int().positive().optional()}
+export type MemberRole=z.infer<typeof memberRole>
+const person=z.string().trim().min(1).max(60).regex(/^[^\r\n@＠#]+$/)
+const postId=z.uuid(),note=z.string().trim().min(1).max(500)
+const memberChange=z.discriminatedUnion('op',[
+  z.strictObject({op:z.literal('appoint'),role:memberRole,name:person.optional(),botId:memberIdentity.botId,exclusive:z.boolean()}),
+  z.strictObject({op:z.literal('assign'),postId,role:memberRole,enabled:z.boolean()}),
+  z.strictObject({op:z.literal('default'),role:memberRole,postId:postId.nullable()}),
+  z.strictObject({op:z.literal('retire'),postId}),
+  z.strictObject({op:z.literal('profile'),postId,name:person,avatar:z.string().trim().max(12),persona:z.string().trim().max(1200),route:modelRoute}),
+  z.strictObject({op:z.literal('restore'),postId,version:z.int().positive()}),
+  z.strictObject({op:z.literal('remember'),postId,body:note}),
+  z.strictObject({op:z.literal('forget'),postId,id:z.uuid()}),
+  z.strictObject({op:z.literal('suggest'),postId,body:note}),
+  z.strictObject({op:z.literal('confirm'),postId,id:z.uuid(),body:note}),
+  z.strictObject({op:z.literal('withdraw'),postId,id:z.uuid()})
+])
+export type MemberChange=z.infer<typeof memberChange>
+export type Member=BotProfile&Pick<Post,'botId'|'exclusive'>&{postId:Post['id'];roles:MemberRole[];defaults:MemberRole[];
+  permissionVersion:Post['permission']}
+export type MemberDetails=Member&{versions:{version:number;persona:string}[];rules:Post['memories'];
+  experience:{id:string;body:string;confirmed:boolean}[]}
+export type TeamView={revision:string;members:MemberDetails[];available:Bot[]}
+export type Actor=Pick<Member,'postId'|'botId'|'name'|'avatar'|'permissionVersion'|'version'>&{
+  project:string;scope:string;association:number;role:MemberRole;configuration:string;engine:typeof cliEngines[number];model:string}
+export function actorLabel(actor:Pick<Actor,'avatar'|'name'|'botId'>) {
+  return [actor.avatar,actor.name,actor.botId.slice(0,8)].filter(Boolean).join(' ')
+}
+export function identityOf({botId,postId,permissionVersion}:Pick<Actor,'botId'|'postId'|'permissionVersion'>) {
+  return {botId,postId,permissionVersion}
+}
+const queueOffer=z.strictObject({project,taskId:job,job,role:memberRole,...memberIdentity,version:z.int().nonnegative(),
   attempt:z.uuid().nullable(),revision:z.string().regex(/^[a-f0-9]{64}$/)})
 export type QueueOffer=z.infer<typeof queueOffer>
 export type ConcurrencyView={engine:string;limit:number;target:number;reason:string;quota:string}
 export const agentCommand=z.discriminatedUnion('kind',[
   memoryCommand,editionCommand,contextBoardCommand,
-  z.strictObject({kind:z.literal('offers'),project,role:memberRole}),
-  z.strictObject({kind:z.literal('claim'),offer:queueOffer}),
+  z.strictObject({kind:z.literal('team'),project,edit:z.strictObject({revision:z.string(),change:memberChange}).optional()}),
+  z.strictObject({kind:z.literal('offers'),project,role:memberRole,...memberIdentity}),
+  z.strictObject({kind:z.literal('claim'),offer:queueOffer,...memberIdentity}),
   z.strictObject({kind:z.literal('budget'),project,taskId:job,latest:job,revision:z.int().nonnegative(),amount:callAmount}),
   z.strictObject({kind:z.literal('concurrency'),limit:concurrencyLimit,expected:concurrencyLimit}),
   z.strictObject({kind:z.literal('list'),project:project.optional(),taskId:job.optional(),before:z.number().int().optional(),summary:z.boolean().optional(),
@@ -66,10 +101,10 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('proposal'),project,taskId:job,job,version:z.int().positive(),action:z.enum(['confirm','cancel'])}),
   z.strictObject({kind:z.literal('save'),project,policy:agentPolicy}),
   z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto',...dispatchRoles]),
-    managerScope:managerScope.optional(),callLimit:callAmount.optional(),
+    ...memberIdentity,managerScope:managerScope.optional(),callLimit:callAmount.optional(),
     reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),unfocused:z.literal(true).optional(),
     plan:z.literal(true).optional(),manual:z.literal(true).optional(),reopen:job.optional(),expected:job.optional(),deliveryFor:job.optional(),
-    fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
+    fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),model:modelRoute.shape.model.optional(),
     permission:agentPolicy.shape.permission,review:z.boolean(),test:z.boolean()}),
   z.strictObject({kind:z.literal('stop'),job}),
   z.strictObject({kind:z.literal('steer'),job}),
@@ -107,7 +142,7 @@ export type LedgerTask={index:number;id:string;title:string;status:string;closed
   pending?:number;risk?:'low'|'medium'|'high';openQuestions?:number;lastResult?:string}
 export type ProjectSummary={tasks?:LedgerTask[];project:string;name:string;count:number;question?:string;phase?:string;result?:string;progress?:Pick<AgentTask,'id'|'title'|'status'|'closed'|'tree'>[]}
 /** 宿主生成的可见回复索引。start 和 end 指向同一份 Job.output，按 JS 字符串下标截取。 */
-export type ReplySection={role:string;engine:string;model:string;created:number;start:number;end:number}
+export type ReplySection={actor?:Actor;role:string;engine:string;model:string;created:number;start:number;end:number}
 /** 为调用记录和历史窗口遮盖 text（字符串）中可能出现在旧提问、标题和步骤里的常见凭据，返回只用于展示和搜索的副本。 */
 export function historyText(text:string):string {
   return text.replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g,'[已隐藏]')
@@ -116,12 +151,13 @@ export function historyText(text:string):string {
     .replace(/((?:password|passwd|api[_-]?key|secret|token|密码)["']?\s*[:=：]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,'$1[已隐藏]')
 }
 
-export type CallTrace={clientIdentity?:{instance:string;program:string};id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
+export type CallTrace={actor?:Actor;clientIdentity?:{instance:string;program:string};id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
   dependencies?:{from:string;to:string;label:string;version:string;attempt:string;trace:string}[];
   reviewSnapshot?:string;reviewReads?:{file:string;blob:string}[];
   finalReply?:string;attempt?:string;closedAt?:number;closeReason?:string;posted?:boolean;
   stage:string;permission:AgentPolicy['permission'];failed?:boolean;stopped?:boolean;truncated?:boolean;tokens?:number}
-export type Job={authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
+export type Job={attemptActor?:Actor;actor?:Actor;deliveryOwner?:Actor;assignees?:Partial<Record<MemberRole,Actor>>;
+  authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
   replies?:ReplySection[];elapsedMs?:number;runningSince?:number;hasTrace?:boolean;
   activity?:{stage:string;since:number;updated?:number;action?:string;operations:number;writing?:boolean};
   consultation?:boolean;consultationParent?:string;consultationRevision?:number;cardTitle?:string;flow?:FlowStep[];
@@ -141,12 +177,13 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   commandWriteDenied?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
-export type AgentTask={budget?:CallBudget;edition?:WorkbenchEdition['stage']|'history'|'unsealed';id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
+export type AgentTask={actor?:Actor;deliveryOwner?:Actor;budget?:CallBudget;edition?:WorkbenchEdition['stage']|'history'|'unsealed';id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
   offer?:QueueOffer;elapsedMs?:number;runningSince?:number;verificationHint?:string;relatedTaskId?:string;
   proposal?:boolean;
   role?:string;engine?:string;added?:number;removed?:number;
   status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
-export type AgentView={concurrency?:ConcurrencyView;jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
+export type ProjectMember=Member&{project:string}
+export type AgentView={team?:ProjectMember[];owners?:Record<string,Pick<Member,'postId'|'name'|'botId'>>;concurrency?:ConcurrencyView;jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
   budgets?:Record<string,CallBudget>;
   fileGrants?:Record<string,string>;
   pendingMemory?:Record<string,number>;running?:number;held?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
@@ -157,7 +194,7 @@ export type GitInspectResult={preview:string;editionVersion?:number;receipts?:Gi
 export type GitCommitRepoResult={repo:string;branch:string;commit:string;files:number;pushed:boolean;warning?:string;
   sourceJob?:string;editionId?:string;reconciled?:boolean}
 export type GitCommitResult={results:GitCommitRepoResult[]}
-export type AgentReply={boardAccess?:BoardGrant;contextBoard?:ContextBoardView;boardHistory?:BoardEntry[];
+export type AgentReply={team?:TeamView;boardAccess?:BoardGrant;contextBoard?:ContextBoardView;boardHistory?:BoardEntry[];
   offers?:QueueOffer[];attempt?:string;edition?:EditionView;advice?:ScheduleAdvice[];audit?:DeliveryAudit;
   memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;
   attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}

@@ -1,22 +1,24 @@
 import {Fragment,useLayoutEffect,useRef,useState,type KeyboardEvent,type ReactNode} from 'react'
 import {MessageSquare,Plus,Terminal} from 'lucide-react'
-import {agentRoles,cliEngines,dispatchRoles,type AgentPolicy,type AgentTask} from '../shared/agent'
+import {actorLabel,type Member,agentRoles,cliEngines,dispatchRoles,type AgentPolicy,type AgentTask} from '../shared/agent'
 import type {ToolSettings} from '../shared/local'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {projectTone} from './boardTasks'
 import {RoleAvatar} from './RoleAvatar'
 
 type Editor=HTMLTextAreaElement|HTMLInputElement
+type Candidate=Member&{project?:string}
 type Props={
+  members?:Candidate[];nominate?:(member:Candidate,role:typeof dispatchRoles[number])=>void
   body:string;locked:boolean;busy:boolean;projects:ReturnType<typeof projectChoices>;tasks:AgentTask[]
   tools:ToolSettings;routes?:AgentPolicy['roles'];fallback:string
   update:(body:string)=>void;target:(id:string,task?:AgentTask)=>void;add:(body:string)=>void;error:(message:string)=>void
 }
-type Option={group:string;label:string;icon:ReactNode;hint?:string;project?:string;task?:AgentTask}
+type Option={member?:Candidate;role?:typeof dispatchRoles[number];group:string;label:string;icon:ReactNode;hint?:string;project?:string;task?:AgentTask}
 type Mention={input:Editor;body:string;start:number;end:number;query:string;index:number;prefix?:string}
 
 /** 用 props（本轮项目、任务和成员路由快照）匹配 query（光标前的提及词），按原型分组返回 Option[]。 */
-function suggestions(props:Props,query:string) {
+export function suggestions(props:Props,query:string) {
   const {projects,tasks,tools,routes,fallback}=props
   const term=query.toLowerCase(),rows:Option[]=[]
   const counts=new Map<string,number>()
@@ -31,6 +33,12 @@ function suggestions(props:Props,query:string) {
     for(const label of cliEngines) {
       if(tools.versions[label]&&label.toLowerCase().startsWith(term))rows.push({group:'客户端',label,icon:<Terminal size={15}/>})
     }
+  }
+  for(const member of props.members??[])for(const role of dispatchRoles) {
+    if(!member.roles.includes(role))continue
+    const project=member.project&&projects.get(member.project)
+    const label=actorLabel(member),hint=project?projectLabel(project)+' · '+agentRoles[role]:agentRoles[role]
+    if((label+hint).toLowerCase().includes(term))rows.push({group:'项目成员',label,hint,member,role,icon:<RoleAvatar role={role} size={25}/>})
   }
   for(const key of ['lead',...dispatchRoles] as const) {
     const label=agentRoles[key],route=routes?.[key]??tools.roles[key]
@@ -114,12 +122,13 @@ export function useMentionPicker(props:Props) {
   function choose(row?:Option) {
     if(!active)return
     const {body,input,start,end,prefix}=active
-    const text=row&&!row.project?(prefix??'@')+row.label+' ':''
+    const text=row&&!row.project&&!row.member?(prefix??'@')+row.label+' ':''
     const next=body.slice(0,start)+text+body.slice(end)
     if(next.length>input.maxLength){close();return props.error('草稿过长，请缩短后再插入。')}
     setState(undefined)
     if(!row)return props.add(next)
     props.update(next)
+    if(row.member&&row.role)props.nominate?.(row.member,row.role)
     if(row.project)props.target(row.project,row.task)
     restore(input,start+text.length)
   }
@@ -149,7 +158,7 @@ export function useMentionPicker(props:Props) {
     }}>@</button>
   const popup=active&&<div ref={menu} className="mentionPicker" popover="manual" onKeyDown={e=>{if(e.key==='Escape')close()}}>
     <div id="mention-options" role="listbox" aria-label="提及建议">
-      {rows.map((row,i)=><Fragment key={row.group+':'+(row.task?.id??row.project??row.label)}>
+      {rows.map((row,i)=><Fragment key={row.group+':'+(row.member?row.member.postId+row.role:row.task?.id??row.project??row.label)}>
         {rows[i-1]?.group!==row.group&&<h3>{row.group}</h3>}
         <div role="option" id={'mention-'+i} aria-selected={i===index} title={[row.label,row.hint].filter(Boolean).join(' · ')}
           onMouseDown={e=>e.preventDefault()} onPointerMove={()=>{if(i!==index)setState({...active,index:i})}} onClick={()=>choose(row)}>

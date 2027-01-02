@@ -1,7 +1,7 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {Bell,BookOpen,ChevronRight,Columns3,Ellipsis,Folder,History,LayoutGrid,LayoutList,List,LogOut,MessageSquare,Plus,Search,Settings,SlidersHorizontal,Trash2,Users,X} from 'lucide-react'
 import {ScheduleHints} from './SchedulingAdvice'
-import {agentRoles,turnHint,type AgentReply,type AgentPolicy,type AgentTask,type Job} from '../shared/agent'
+import {actorLabel,type ProjectMember,type AgentView,agentRoles,turnHint,type AgentReply,type AgentPolicy,type AgentTask,type Job} from '../shared/agent'
 import {ownerRoute} from '../shared/policy'
 import type {ToolSettings} from '../shared/local'
 import {boardTasks,projectTone,stageOwner,type BoardTask,type BoardView} from './boardTasks'
@@ -17,6 +17,7 @@ import './workspaceNav.css'
 type Scopes=OrgView['scopes']
 type Binding={view:OrgView,busy:boolean,select:(id:string)=>void}
 type SourceList={
+  team?:ProjectMember[];owners?:AgentView['owners'];manageMembers?:(postId?:string)=>void
   tasks:AgentTask[];current?:string;open:(task:AgentTask)=>void;history:()=>void
   view?:BoardView;project?:string;jobs?:Job[];tools?:ToolSettings
   pendingMemory?:Record<string,number>;projectRoles?:AgentPolicy['roles'];onAdded?:(id:string)=>void;historyOpen?:boolean;onCenter?:()=>void
@@ -297,58 +298,64 @@ function ProjectMenu({label,pending=0,disabled,open,memory,settings,remove}:{lab
   </>
 }
 
-/** 按 rows（BoardTask[]，所选项目的任务）显示在手职责。source（SourceList）提供本机配置、按角色设置及打开任务回调，
- * busy（boolean）表示切换中。折叠与展开均使用实际执行回合，设置按钮仅传内置职责键。返回班底导航区。 */
-function TeamGroup({rows,source,busy}:{rows:BoardTask[];source:SourceList;busy:boolean}) {
+/** 按任职匹配实时阶段。同一公共成员在不同项目分行展示，人数按身份统计。 */
+function TeamGroup({rows,source,busy,projects}:{rows:BoardTask[];source:SourceList;busy:boolean;projects:ReturnType<typeof projectChoices>}) {
   const [expanded,setExpanded]=useState(false)
-  const members=Object.keys(agentRoles) as (keyof typeof agentRoles)[]
+  const id=useId()
   const current=rows.filter(row=>row.column!=='已完成'&&!['已取消','已停止'].includes(row.task.status))
-  // 独立项目页可见在途回合但没有全局任务索引，仍要展示实际工作中的成员。
   const running=source.jobs?.filter(job=>job.state==='running'&&!job.approvals.length&&(!source.project||job.project===source.project))
     .map(job=>({...job,...stageOwner(job)}))??[]
-  const active=[...new Set([
-    ...current.filter(row=>row.working).map(row=>row.member),
-    ...running.map(job=>roleLabel(job.role))
-  ])]
-  const id=useId()
+  // 尚未关联目录或读取旧版快照时，仍可从九个岗位模板进入全局配置。
+  const roster=source.team?.length?source.team.map(person=>({person,role:person.roles[0]})):
+    (Object.keys(agentRoles) as (keyof typeof agentRoles)[]).map(role=>({role,person:undefined}))
+  const members=roster.map(({person,role})=>{
+    const member=person?actorLabel(person):agentRoles[role]
+    const owned=current.filter(row=>person?row.actor?.postId===person.postId:row.member===member)
+    const entry=owned.find(row=>row.working)??owned[0]
+    const job=running.find(item=>person?item.actor?.postId===person.postId:roleLabel(item.role)===member)
+    const legacy=role==='owner'?ownerRoute(source.projectRoles,source.tools?.roles):source.tools?.roles[role]
+    const route=[source.projectRoles?.[role],person?.route,legacy].find(value=>value?.engine)
+    const configured=route?.engine||source.tools?.choice
+    const engine=job?.engine||entry?.engine||configured||'自动'
+    const unavailable=!job&&!entry&&configured&&configured!=='relay'&&!source.tools?.versions[configured]
+    const project=person&&projects.get(person.project)
+    const duties=person&&(person.roles.map(key=>agentRoles[key]).join('、')||'待分工')
+    const idle=unavailable?'未检测到客户端':duties||route?.model||'空闲'
+    const status=job?.phase||(entry?entry.task.status+' · '+(entry.task.displayTitle??entry.task.title):idle)
+    const detail=project?projectLabel(project)+' · '+status:status
+    const title=[engine,job?.model||route?.model,detail].filter(Boolean).join(' · ')
+    const settings=person?()=>source.manageMembers?.(person.postId):source.onTeam&&(()=>source.onTeam?.(role))
+    return {key:person?.postId??role,identity:person?.botId??role,member,entry,settings,title,unavailable,engine,detail,
+      working:!!job||!!entry?.working,role:job?.actor?.role??entry?.actor?.role??role}
+  })
+  const active=members.filter(row=>row.working)
+  const count=(items:typeof members)=>new Set(items.map(row=>row.identity)).size
+  const manage=source.team?.length?source.manageMembers:source.onTeam
   return <section className="cueSection teamGroup">
     <div className="spread">
       <button className="row cueToggle" aria-label="我的班底" aria-expanded={expanded} aria-controls={id} onClick={()=>setExpanded(!expanded)}>
-        我的班底 <small>{members.length}</small><ChevronRight/>
+        我的班底 <small>{count(members)}</small><ChevronRight/>
       </button>
-      {source.onTeam&&<button className="row cueManage" aria-label="班底管理" aria-haspopup="dialog" disabled={busy} onClick={()=>source.onTeam?.()}>
+      {manage&&<button className="row cueManage" aria-label="班底管理" aria-haspopup="dialog" disabled={busy} onClick={()=>manage()}>
         <SlidersHorizontal/>管理</button>}
     </div>
     {!expanded&&<button className="teamSummary spread" aria-label="展开班底" onClick={()=>setExpanded(true)}>
-      <span className="row">{(active.length?active:Object.values(agentRoles)).slice(0,3).map(member=>
-        <RoleAvatar key={member} role={member} size={active.length?38:29} working={active.length>0}/>)}</span>
-      <small>{active.length?active.length+' 人工作中':'当前空闲'}</small>
+      <span className="row">{(active.length?active:members).slice(0,3).map(({key,role})=>
+        <RoleAvatar key={key} role={role} size={active.length?38:29} working={active.length>0}/>)}</span>
+      <small>{active.length?count(active)+' 人工作中':'当前空闲'}</small>
     </button>}
-    <div id={id} hidden={!expanded}>{expanded&&members.map(role=>{
-      const member=agentRoles[role]
-      const owned=current.filter(row=>row.member===member)
-      const entry=owned.find(row=>row.working)??owned[0]
-      const job=running.find(item=>roleLabel(item.role)===member&&(!entry||item.taskId===entry.task.id&&item.project===entry.task.project))
-      const route=role==='owner'?ownerRoute(source.projectRoles,source.tools?.roles):source.projectRoles?.[role]??source.tools?.roles[role]
-      const configured=route?.engine||source.tools?.choice
-      const engine=job?.engine||entry?.engine||configured||'自动'
-      const unavailable=!job&&!entry&&configured&&configured!=='relay'&&!source.tools?.versions[configured]
-      const idle=unavailable?'未检测到客户端':route?.model||'空闲'
-      const detail=job?.phase||(entry?entry.task.status+' · '+(entry.task.displayTitle??entry.task.title):idle)
-      const model=job?.model||(!entry&&route?.model)
-      const title=[engine,model,detail!==model&&detail].filter(Boolean).join(' · ')
-      const working=active.includes(member)
-      return <div className="teamEntry row" key={role}>
-        <button className="teamMember row flex" disabled={busy||!entry&&!source.onTeam} title={title}
-          onClick={()=>entry?source.open(entry.task):source.onTeam?.(role)}>
-          <RoleAvatar role={member} size={working?42:36} working={working}/>
+    <div id={id} hidden={!expanded}>{expanded&&members.map(({key,member,role,working,settings,entry,engine,unavailable,title,detail})=>
+      <div className="teamEntry row" key={key}>
+        <button className="teamMember row flex" disabled={busy||!entry&&!settings} title={title}
+          onClick={()=>entry?source.open(entry.task):settings?.()}>
+          <RoleAvatar role={role} size={working?42:36} working={working}/>
           <span className="flex"><span className="spread"><b>{member}</b><small>{engine}</small></span>
             <small className={unavailable?'warm':''}>{detail}</small></span>
         </button>
-        {source.onTeam&&<button className="boardIcon teamSettings" aria-label={'设置'+member} title={'设置'+member}
-          aria-haspopup="dialog" disabled={busy} onClick={()=>source.onTeam?.(role)}><Settings/></button>}
-      </div>
-    })}</div>
+        {settings&&<button className="boardIcon teamSettings" aria-label={'设置'+member} title={'设置'+member}
+          aria-haspopup="dialog" disabled={busy} onClick={settings}><Settings/></button>}
+      </div>)}
+    </div>
   </section>
 }
 
@@ -372,12 +379,13 @@ function ProjectOwner({project,label,group,pending,source,busy}:{project:string;
   const task=group.find(item=>item.id===source.current)??waiting[0]??running[0]??group[0]
   const status=waiting.length?waiting.length+' 待处理':running.length?running.length+' 执行中':'空闲'
   const plan=task?.coordination
-  const working=running.some(item=>item.role===agentRoles.owner)
+  const owner=source.owners?.[project]
+  const working=running.some(item=>item.role===agentRoles.owner&&(!owner||item.actor?.postId===owner.postId))
   return <details className="projectOwner" onToggle={event=>{
     if(event.target===event.currentTarget&&event.currentTarget.open)void refresh('list')
   }}>
     <summary className="row" aria-label={label+' 项目负责人'}>
-      <RoleAvatar role="owner" size={22} working={working}/><span className="flex">项目负责人</span>
+      <RoleAvatar role="owner" size={22} working={working}/><span className="flex">项目负责人{owner&&' · '+owner.name}</span>
       <small className={waiting.length?'warm':''}>{status}</small><ChevronRight size={13}/>
     </summary>
     <div className="ownerOverview">
@@ -476,7 +484,7 @@ function WorkbenchNav(props:Menu&{source:SourceList}) {
         })}
       </div>
     </section>
-    <TeamGroup source={source} rows={scoped} busy={busy}/>
+    <TeamGroup projects={projects} source={source} rows={scoped} busy={busy}/>
     <div className="cueSection cueNavExtra">
       {window.bandi.projectRun&&<ProjectRun request={window.bandi.projectRun} visible/>}
       <details open={props.center||!!props.unread}><summary>更多工具{props.unread>0?' · '+props.unread:''}</summary>

@@ -33,7 +33,13 @@ const schema=`
 /** 仅在新建隔离库事务内创建组织。沿用个人空间编号，个人资料聊天仍由原服务独立核权。 */
 export function initializeOrg(db:DatabaseSync,personal:string) {
   // 仅在独立试验包新库中初始化分工、回执和版本，已存在的组织库不原地扩展。
-  db.exec(schema+orgWorkSchema+leadSchema+leadTasksSchema+planDeskSchema+planWorkSchema+queueSchema+briefSchema)
+  initializeMembers(db,personal)
+  db.exec(leadTasksSchema+planDeskSchema+planWorkSchema+queueSchema+briefSchema)
+}
+
+/** 工作台和组织共用身份、任期及撤权影响表，任务调度各自沿用原账本。 */
+export function initializeMembers(db:DatabaseSync,personal:string) {
+  db.exec(schema+orgWorkSchema+leadSchema)
   db.prepare("INSERT INTO org_scopes(id,name,kind) VALUES(?,'个人空间','personal')").run(personal)
   // 总管默认仅有个人任职。资料 Bot 作为可单独授予团队和项目任职的公共候选。
   const chief=createBot(db,'AI 总管')

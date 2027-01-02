@@ -134,8 +134,10 @@ function checkedNote(text:string) {
   return text
 }
 
-type Reviewer=Pick<CallTrace,'engine'|'clientIdentity'>
+type Reviewer=Pick<CallTrace,'engine'|'clientIdentity'|'actor'>
 function independent(reviewer:Reviewer,executor:CallTrace) {
+  // 历史回执仍核对原客户端。有成员快照时，切换引擎也不能复核本人工作。
+  if(reviewer.actor&&reviewer.actor.botId===executor.actor?.botId)return false
   const a=reviewer.clientIdentity,b=executor.clientIdentity
   return a&&b&&reviewer.engine!==executor.engine&&a.instance!==b.instance&&a.program!==b.program
 }
@@ -237,7 +239,7 @@ export class WorkbenchDelivery {
   private proof(job:Job,traces:CallTrace[],material?:string,command?:string) {
     const project=this.db.prepare('SELECT revision FROM chats WHERE scope=? AND id=?').get(this.scope,job.project)
     return fingerprint([project?.revision,job.project,job.taskId,job.origin,job.tree,job.id,job.attempt,job.state,
-      job.confirmedPlan,job.flow,job.role,job.engine,job.model,job.verification,job.steps,material,command,traces])
+      job.confirmedPlan,job.flow,job.role,job.engine,job.model,job.verification,job.steps,material,command,traces,...(job.actor?[job.actor,job.deliveryOwner]:[])])
   }
 
   /** 仅在原执行终态的事务内封存。同一任务沿用版号顺序，重开只读已保存的证据。 */
@@ -507,6 +509,7 @@ export class WorkbenchDelivery {
     const traces=this.traces(job)
     const tester=traces.find(row=>row.id===edition.test!.trace&&row.role===agentRoles.test)
     if(!tester?.finalReply||tester.truncated||tester.stopped||tester.failed||!tester.finished)return
+    if(tester.actor&&tester.actor.configuration!==member.actor?.configuration)return
     if(tester.model!==member.model||tester.engine!==member.engine||!member.clientIdentity||!tester.clientIdentity||
       fingerprint(tester.clientIdentity)!==fingerprint(member.clientIdentity))return
     const {key,prompt}=peerRequest(job,edition.material,tester.id)

@@ -11,7 +11,7 @@ import {atomic} from './queueRecords'
 export class LocalProjects {
   /** db（DatabaseSync）为个人库，folder（string）为应用数据目录，home（string）为宿主核实的用户目录。 */
   constructor(private db:DatabaseSync,private folder:string,readonly home?:string) {
-    db.prepare('ATTACH DATABASE ? AS local_projects').run(join(folder,'local-projects-v1.sqlite'))
+    db.prepare('ATTACH DATABASE ? AS local_projects').run(folder===':memory:'?folder:join(folder,'local-projects-v1.sqlite'))
     db.exec(`CREATE TABLE IF NOT EXISTS local_projects.folders(
       scope TEXT NOT NULL,chat TEXT PRIMARY KEY,identity TEXT NOT NULL,path TEXT,UNIQUE(scope,identity));
       CREATE TABLE IF NOT EXISTS local_projects.reads(attempt TEXT PRIMARY KEY,files TEXT NOT NULL)`)
@@ -80,6 +80,11 @@ export class LocalProjects {
       const result=this.db.prepare(`UPDATE local_projects.folders SET path=NULL WHERE scope=? AND chat=? AND path IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM attempts WHERE scope=? AND chat=? AND state='running')`).run(scopeId,chatId,scopeId,chatId)
       if(!result.changes)throw Error('OUTCOME_UNKNOWN')
+      // 重关联仍可查看本项目原资料和模型配置。写入、MCP 与并行建树需要重新选择。
+      if(this.db.prepare("SELECT 1 FROM local_projects.sqlite_master WHERE type='table' AND name='options'").get()) {
+        this.db.prepare(`UPDATE local_projects.options SET settings=json_set(settings,
+          '$.permission','read','$.mcp',json('false'),'$.parallel',json('false')) WHERE project=?`).run(chatId)
+      }
       // 重新关联同一目录会复用聊天编号，旧总管选择和待派发卡片必须失效。
       this.db.prepare('UPDATE chats SET revision=revision+1 WHERE scope=? AND id=?').run(scopeId,chatId)
     })

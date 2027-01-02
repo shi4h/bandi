@@ -141,8 +141,8 @@ export class Records {
   /** directory 由本地服务提供，只有独立测试入口指定扩展，窗口不能选择库名或版本。 */
   constructor(directory:string,extension?:Extension) {
     const {name,appId,version}=storage(extension)
-    const path = join(directory,name)
-    const exists = existsSync(path)
+    const path=directory===':memory:'?directory:join(directory,name)
+    const exists=path!==':memory:'&&existsSync(path)
     if (exists) checkVersion(path,appId,version)
     this.db = new DatabaseSync(path)
     this.sources=new Sources(this.db)

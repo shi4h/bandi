@@ -8,6 +8,8 @@ import type {ToolSettings} from '../shared/local'
 import type {Workspace} from './DecisionPanel'
 import {CodeBlock} from './MessageBody'
 import {CommandPalette,projectChoices,projectLabel} from './CommandPalette'
+import {TeamDialog} from './TeamDialog'
+import {actorLabel,dispatchRoles,identityOf,modelRoute,type Member,type ModelRoute} from '../shared/agent'
 import {useMentionPicker} from './MentionPicker'
 import {BotHistory,type HistoryTarget} from './BotHistory'
 import {BoardTools,TaskBoard,type BoardView} from './TaskBoard'
@@ -212,6 +214,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const [pickedTree,setTree]=useState<{tree?:string;cwd?:string}>()
   const [pickedTask,setFocus]=useState<string>()
   const [summary,setSummary]=useState('')
+  const [teamDialog,setTeamDialog]=useState<{project:string;postId?:string}>()
+  const [nomination,nominate]=useState<{project:string;member:Member;role:typeof dispatchRoles[number];route?:ModelRoute}>()
   const [role,setRole]=useState<AgentStart['role']>('auto')
   const [engine,setEngine]=useState<AgentStart['engine']>('')
   const [overrides,override]=useState<Partial<Pick<AgentPolicy,'test'|'review'>>>({})
@@ -220,7 +224,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const [filter,search]=useState('')
   const [older,setOlder]=useState<Job[]>([])
   const [before,setBefore]=useState<number>()
-  const [pending,queue]=useState<{body:string;target:string;task?:string;reference?:typeof reference;managerScope?:typeof managerScope;callLimit:string}>()
+  const [pending,queue]=useState<{body:string;target:string;task?:string;nomination?:typeof nomination;reference?:typeof reference;managerScope?:typeof managerScope;callLimit:string}>()
   const [stopping,setStopping]=useState('')
   const [drawer,showDrawer]=useState(false)
   const [sources,showSources]=useState(false)
@@ -313,14 +317,17 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const stopTarget=!creating&&!overview&&view?.taskId===focus&&onlyJob&&
     (manager||steering&&onlyJob.id===active.id)?onlyJob:undefined
   const stoppingHere=stopTarget?.id===stopping
-  const resolved=d.project?resolveRole(draft.body,role):undefined
+  const inspectedProject=board==='chat'?selected:boardProject
+  const designated=nomination?.project===inspectedProject?nomination:undefined
+  const roster=view?.project===(inspectedProject||undefined)?view?.team:undefined
+  const resolved=d.project?resolveRole(draft.body,designated?.role??role):undefined
+  useEffect(()=>{nominate(current=>current?.project===inspectedProject?current:undefined)},[inspectedProject])
   const readRole=!!resolved&&roleSpecs[resolved].mode==='read'
   const trustHint='只读仅回答分析；写入与命令在按需确认档需要你批准'
   const permission=manager||readRole?'read':chosen.permission??'ask'
   const effective=policy?.permission==='read'||permission==='read'?'read':policy?.permission==='ask'?'ask':permission
-  const route=policy?.roles?.[resolved??'lead']??tools.roles[resolved??'lead']
-  const agentName=engine||route?.engine||d.defaultEngine
-  const inspectedProject=board==='chat'?selected:boardProject
+  const displayRole=designated?.role??resolved??'lead'
+  const agentName=policy?.roles?.[displayRole]?.engine||designated?.member.route.engine||tools.roles[displayRole]?.engine||d.defaultEngine
   // 移除关联后清除失效的筛选和发送目标，避免沿用已移除项目的工作树或记录。
   useEffect(()=>{
     if(boardProject&&!registered.has(boardProject))setBoardProject('')
@@ -459,7 +466,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       if(await perform({kind:'stop',job:stopTarget.id})&&current.current.draft?.body===draft.body)w.update({body:''})
       return
     }
-    if(w.busy||stoppingHere||(!policy&&!overview)){queue({body:draft.body,target,task:continuing?.id,reference,managerScope,callLimit});return}
+    if(w.busy||stoppingHere||(!policy&&!overview)){queue({body:draft.body,target,nomination,task:continuing?.id,reference,managerScope,callLimit});return}
     if(quickCommitPrompt&&currentTask) {
       if(pickCommitTask)return setError('有多个任务或工作树，请点选要提交的任务。')
       setError('')
@@ -486,6 +493,10 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     if(waitingForManager)return setError('本轮已提供项目摘要，请等总管回复后再发送。')
     if(callLimit&&(!/^[1-9]\d*$/.test(callLimit)||!Number.isSafeInteger(Number(callLimit))))return setError('请输入有效的正整数调用上限。')
     if(callLimit&&(continuing||steering))return setError('请为新任务设置调用上限，已有任务请从原卡设置或追加。')
+    if(designated&&(!roster?.some(m=>m.postId===designated.member.postId&&m.permissionVersion===designated.member.permissionVersion&&
+      m.roles.includes(designated.role))||folder||manager))return setError('点名成员已失效，请重新选择项目和成员。')
+    if(designated?.route&&!modelRoute.safeParse(designated.route).success)return setError('请核对本次客户端和模型 ID。')
+    if(steering&&designated&&(d.project||!active.taskId))return setError('请等当前回合结束后再点名。')
     if(steering&&(d.project||!active.taskId)&&!unfocused&&!autoDelivery) {
       // 旧版回合没有任务编号，追加回执也不带最近项目，显式保留追加成功的目标。
       if(await perform({kind:'steer',job:active.id})&&!d.project&&selected!==picked) {
@@ -497,7 +508,9 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     }
     // 可见列表只决定是否建议推断文字归属。即便只显示一个回合，宿主也会按 unfocused 核对所有撤销候选。
     const checkOthers=unfocused&&(!active?.taskId||tasks.some(task=>task.project===selected&&!task.closed&&task.id!==active.taskId))
-    const command:AgentStart={kind:'start',role,project:path?'draft':manager?'manager':selected,engine,worktree:!manager&&worktree,
+    const command:AgentStart={kind:'start',role:designated?.role??role,...(designated&&identityOf(designated.member)),
+      project:path?'draft':manager?'manager':selected,engine:designated?.route?.engine??engine,
+      ...(designated?.route?.model&&{model:designated.route.model}),worktree:!manager&&worktree,
       managerScope:manager?managerScope:undefined,
       callLimit:callLimit?Number(callLimit):undefined,
       unfocused:unfocused||undefined,plan:!d.project&&(!directMode||!!delivery||manager&&chosen.permission==='read')||undefined,
@@ -505,10 +518,11 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       tree:autoDelivery?tree?.tree:targetTree,taskId:manager||path||autoDelivery||recentConsultation?undefined:continuing?.id,
       expected:focus&&!creating&&!manager&&!folder?focused?.latest:!autoDelivery&&!unfocused?recentConsultation?.latest:undefined,
       deliveryFor:manager?undefined:deliveryFor,reopen:continuing?.closed?continuing.latest:undefined,fresh,reference:reference?.project,
-      infer:!d.project&&!callLimit&&!creating&&!focus&&!manager&&!folder&&!choice&&
+      infer:!designated&&!d.project&&!callLimit&&!creating&&!focus&&!manager&&!folder&&!choice&&
         (checkOthers||!steering||working.filter(job=>job.project===selected).length>1),
       permission:chosen.permission!,review:!!chosen.review,test:!!chosen.test}
     if(await perform(command)) {
+      nominate(undefined)
       if(path||manager||switchingProject||creating&&!d.project){pick('');setTree(undefined)}
       if(creating||path||manager||switchingProject)setFocus(undefined)
       // 只有受理成功才消费本次提交的权限和参考项目，失败时保留供重试。
@@ -530,12 +544,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   useEffect(()=>{
     if(!pending)return
     // 等待草稿、停止回执或权限加载时如用户切换了目录，保留正文并取消原发送意图。
-    if(staleScope||pending.callLimit!==callLimit||pending.managerScope!==managerScope||pending.body!==draft.body||pending.target!==target||pending.reference!==reference||
+    if(pending.nomination!==nomination||staleScope||pending.callLimit!==callLimit||pending.managerScope!==managerScope||pending.body!==draft.body||pending.target!==target||pending.reference!==reference||
       pending.task&&pending.task!==continuing?.id)return queue(undefined)
     if(w.busy||stoppingHere||(!overview&&!policy&&!error))return
     queue(undefined)
     if(policy||overview)void submit()
-  },[pending,w.busy,stoppingHere,draft.body,target,continuing?.id,reference,managerScope,callLimit,staleScope,policy,overview,error,view])
+  },[pending,nomination,w.busy,stoppingHere,draft.body,target,continuing?.id,reference,managerScope,callLimit,staleScope,policy,overview,error,view])
   /** 在项目 id（UUID）内预览 path（相对路径）；job（可选任务）限定工作树，移除行号后交给服务复核目录。 */
   async function file(id:string,path:string,job?:Job) {
     const root=projects.find(p=>p.chatId===id)?.project
@@ -656,6 +670,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     queue(undefined)
     setManagerScope(undefined)
     setCallLimit('')
+    if(task)nominate(undefined)
     setFocus(task?.id)
     pinDraft(!!task&&!!draft.body.trim())
     pick(task?.project??'')
@@ -756,6 +771,11 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     } catch(cause) {setError(cause instanceof Error?cause.message:'添加项目失败，请重试。')}
   }
   const picker=useMentionPicker({body:draft.body,locked:locked||!!d.project||w.taskCenter,busy:w.busy,
+    members:roster,nominate:(member,role)=>{
+      const project=member.project??inspectedProject
+      if(!inspectedProject)mentionTarget(project)
+      nominate({project,member,role})
+    },
     projects:choices,tasks,tools,routes:view?.project===inspectedProject?view?.policy?.roles:undefined,
     fallback:d.defaultEngine,update:body=>w.update({body}),target:mentionTarget,add:addMentionProject,error:setError})
   useEffect(()=>window.bandi.onMenuCommand?.(command=>{
@@ -766,7 +786,14 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   /** 从左侧导航或命令面板打开当前工作空间的对话记录，保留主会话选择。 */
   function openHistory(){showSources(false);showHistory({})}
   const navProject=board==='chat'?(d.project?d.chatId:focused?.project??''):boardProject
-  const commands=personal?<PersonalDesk action={personal.action} close={()=>setPersonal(undefined)} done={result=>{
+  function manageMembers(postId?:string) {
+    const project=roster?.find(person=>person.postId===postId)?.project||inspectedProject
+    if(project)setTeamDialog({project,postId})
+    else if(projects.length)setTeamDialog({project:projects[0].chatId})
+    else onTeam?.()
+  }
+  const commands=teamDialog?<TeamDialog key={teamDialog.project} workspace={w} project={teamDialog.project} initial={teamDialog.postId}
+    settings={onTeam} close={()=>{setTeamDialog(undefined);reload(n=>n+1)}}/>:personal?<PersonalDesk action={personal.action} close={()=>setPersonal(undefined)} done={result=>{
     if(personal.body&&current.current.draft?.body===personal.body)w.update({body:''})
     openTask()
     setReceipt(result)
@@ -793,13 +820,14 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     }},{label:d.project?'问答与资料':'资料与历史',run:questions},
     ...(!d.project&&window.bandi.personalDesk?(Object.keys(deskActions) as DeskAction[]).map(action=>({label:deskActions[action],run:()=>setPersonal({action})})):[]),
     ...(onEngines?[{label:'AI 引擎与客户端设置',run:onEngines}]:[]),
-    ...(onTeam?[{label:'班底管理',run:()=>onTeam()}]:[]),...(toggleTheme?[{label:'切换浅色/深色',run:toggleTheme}]:[]),
+    ...(onTeam||roster?.length?[{label:'班底管理',run:()=>manageMembers()}]:[]),...(toggleTheme?[{label:'切换浅色/深色',run:toggleTheme}]:[]),
     ...(selected&&policy?[{label:'项目设置',run:()=>{setBoard('chat');w.setTaskCenter(false);setConfig(true)}},
       {label:'管理灵魂与记忆',run:()=>manage(selected)}]:[])]}/>
   const navigation=<div className={'sourceList col'+(sources?' open':'')} onKeyDown={e=>{if(e.key==='Escape')showSources(false)}}>
     <button className="closePane" onClick={()=>showSources(false)}>关闭侧栏</button>
     {nav(undefined,{tasks,current:board==='chat'&&!w.taskCenter?focused?.id:undefined,history:openHistory,open:openTask,jobs,tools,view:board,
-      pendingMemory:view?.pendingMemory,projectRoles:view?.project===navProject?view?.policy?.roles:undefined,
+      team:roster,owners:view?.owners,manageMembers,
+      pendingMemory:view?.pendingMemory,projectRoles:inspectedProject?view?.policy?.roles:undefined,
       historyOpen:!!history&&!history.job,onAdded:id=>{if(!d.project&&!draft.body.trim())switchBoard('chat',id)},
       onCenter:()=>{showSources(false);showHistory(undefined);setBoard('chat')},
       project:navProject,onView:switchBoard,onMemory:manage,onSettings:projectId=>{
@@ -834,6 +862,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           {...picker.field} disabled={locked} onKeyDown={e=>{
             if(!picker.handleKey(e)&&e.key==='Enter'&&(e.nativeEvent.isComposing||e.keyCode===229||e.repeat))e.preventDefault()
           }}/>
+        {designated&&<button type="button" className="link" aria-label="取消点名" onClick={()=>nominate(undefined)}>
+          {actorLabel(designated.member)} · {agentRoles[designated.role]} ×</button>}
         {picker.button}{picker.popup}
         <button className="send" aria-label="发送看板需求" disabled={locked||!draft.body.trim()||!!pending} type="submit"><ArrowUp/></button>
       </form>
@@ -1062,6 +1092,24 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             mentions.length>1&&<p className="agentHint">需要分工时，请在「本轮选项」勾选项目。</p>)}
         {worktree&&!manager&&<p className="agentHint">将在项目旁从 HEAD 创建独立工作树与 oncue 分支。</p>}
         {reference&&<p className="agentHint">参考项目的说明及相关代码片段将随本次需求提供给模型。</p>}
+        {!!roster&&!!selected&&!folder&&<div className="agentHint row">
+          <select aria-label="点名成员" value={designated?designated.member.postId+':'+designated.role:''} onChange={e=>{
+            const [postId,role]=e.target.value.split(':')
+            const member=roster.find(m=>m.postId===postId)
+            nominate(member?{project:selected,member,role:role as typeof dispatchRoles[number]}:undefined)
+          }}><option value="">按岗位分工</option>
+            {roster.flatMap(m=>dispatchRoles.filter(r=>m.roles.includes(r)).map(r=><option key={m.postId+r} value={m.postId+':'+r}>
+              {actorLabel(m)} · {agentRoles[r]}{m.defaults.includes(r)?'（默认）':''}</option>))}
+          </select><button type="button" className="link" onClick={()=>setTeamDialog({project:selected,postId:designated?.member.postId})}>管理项目班底</button>
+          {designated&&<>
+            <select aria-label="本次客户端" value={designated.route?.engine??engine} onChange={e=>{
+              const engine=e.target.value as AgentStart['engine']
+              nominate({...designated,route:{engine,model:''}})
+            }}><option value="">默认 · {agentName}</option>{cliEngines.map(name=><option key={name}>{name}</option>)}</select>
+            {!!(designated.route?.engine??engine)&&<input aria-label="本次模型 ID" placeholder="本次模型 ID（可选）" maxLength={100}
+              value={designated.route?.model??''} onChange={e=>nominate({...designated,route:{engine:designated.route?.engine??engine,model:e.target.value}})}/>}
+          </>}
+        </div>}
         {choice&&assignment&&<p className="agentHint" role="status">任务分工　{turnHint(assignment)}</p>}
         {delivery&&!quickCommitPrompt&&!manager&&!w.sending&&<div className="agentHint" role="status">{deliveryFor&&!deliveryTask?.budget?'发送后自动预检 · ':'交付确认 · '}{delivery.commit?'提交':''}{delivery.push?delivery.commit?'并推送':'推送':''} · {delivery.branch??'当前分支'}</div>}
         {(autoDelivery||pickCommitTask)&&error&&/选择|点选/.test(error)&&<div className="agentHint deliveryPickChips row">
@@ -1098,10 +1146,10 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
             }}/>
           {!d.project&&<>{picker.button}{picker.popup}</>}
           <div className={d.project?'spread composeFooter':'row mainSend'}>
-            {resolved&&<div className="row"><select aria-label="执行角色" value={role} onChange={e=>setRole(e.target.value as AgentStart['role'])}>
+            {resolved&&<div className="row"><select aria-label="执行角色" disabled={!!designated} value={designated?.role??role} onChange={e=>setRole(e.target.value as AgentStart['role'])}>
               {Object.entries(options).map(([id,name])=><option key={id} value={id}>{id==='auto'&&draft.body?'自动 · '+options[resolved]:name}</option>)}</select>
-            <select aria-label="执行引擎" value={engine} onChange={e=>setEngine(e.target.value as AgentStart['engine'])}>
-              <option value="">默认 · {agentName}</option>{cliEngines.map(name=><option key={name} disabled={!tools.versions[name]}>{name}</option>)}</select>
+            {!designated&&<select aria-label="执行引擎" value={engine} onChange={e=>setEngine(e.target.value as AgentStart['engine'])}>
+              <option value="">默认 · {agentName}</option>{cliEngines.map(name=><option key={name} disabled={!tools.versions[name]}>{name}</option>)}</select>}
             <select aria-label="本次权限" disabled={readRole}
               value={readRole?'read':chosen.permission??'ask'} onChange={e=>choosePermission(e.target.value as AgentPolicy['permission'])}>
               {Object.entries(permissions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></div>}

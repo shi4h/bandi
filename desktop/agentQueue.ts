@@ -5,18 +5,19 @@ import {atomic,fingerprint} from './queueRecords'
 import {pendingOutcome,retryableStates,type AgentStart,type CallTrace,type Job,type TurnChoice,type agentRoles} from '../shared/agent'
 export {retryableStates} from '../shared/agent'
 
-export type RunSpec={verification?:Job['verification'];cmd:AgentStart;task:string;choice?:TurnChoice;role:keyof typeof agentRoles;
+export type RunSpec={assignees?:Job['assignees'];verification?:Job['verification'];cmd:AgentStart;task:string;choice?:TurnChoice;role:keyof typeof agentRoles;
   identity:string;projectRevision?:number;settings?:string;policySnapshot?:Job['policySnapshot'];proposalFingerprint?:string}
 export type QueueEntry={job:Job;spec:RunSpec}
 
 /** 进度、阶段回执和最终结算使用同一归属。无方案的只读任务和独立会话按空值匹配。 */
 export const attemptBinding=`json_extract(body,'$.attempt')=? AND json_extract(body,'$.taskId') IS ?
   AND json_extract(body,'$.confirmedPlan.job') IS ? AND json_extract(body,'$.confirmedPlan.version') IS ?
-  AND json_extract(body,'$.confirmedPlan.execution') IS ?`
+  AND json_extract(body,'$.confirmedPlan.execution') IS ?
+  AND json_extract(body,'$.attemptActor.configuration') IS ?`
 
 export function attemptValues(job:Job) {
   const plan=job.confirmedPlan
-  return [job.attempt??null,job.taskId??null,plan?.job??null,plan?.version??null,plan?.execution??null]
+  return [job.attempt??null,job.taskId??null,plan?.job??null,plan?.version??null,plan?.execution??null,job.attemptActor?.configuration??null]
 }
 
 /** 内置客户端在 dispose 等到原进程 close 后仍会保留的失联原因。 */
@@ -257,9 +258,12 @@ export class AgentQueue {
 
   /** 返回 scope 内尚未执行的工作量和队首状态，按任务编号索引。 */
   counts() {
-    const rows=this.db.prepare(`SELECT r.task,q.n,q.urgent,r.state,json_extract(j.body,'$.phase') phase FROM local_projects.agent_runs r JOIN local_projects.jobs j ON j.seq=r.seq JOIN
+    const rows=this.db.prepare(`SELECT r.task,q.n,q.urgent,r.state,json_extract(j.body,'$.phase') phase,
+      json_extract(j.body,'$.actor') actor,json_extract(j.body,'$.role') role
+      FROM local_projects.agent_runs r JOIN local_projects.jobs j ON j.seq=r.seq JOIN
       (SELECT task,count(*) n,max(priority) urgent,min(seq) first FROM local_projects.agent_runs
       WHERE scope=? AND state IN ('queued','paused') GROUP BY task) q ON r.seq=q.first`).all(this.scope)
-    return new Map(rows.map(row=>[String(row.task),{pending:Number(row.n),priority:!!row.urgent,head:String(row.state),phase:String(row.phase)}]))
+    return new Map(rows.map(row=>[String(row.task),{pending:Number(row.n),priority:!!row.urgent,head:String(row.state),phase:String(row.phase),
+      actor:row.actor?JSON.parse(String(row.actor)) as Job['actor']:undefined,role:row.role?String(row.role):undefined}]))
   }
 }

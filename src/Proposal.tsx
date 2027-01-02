@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {agentRoles,permissions,type AgentCommand,type Job} from '../shared/agent'
+import {actorLabel,agentRoles,permissions,type AgentCommand,type Job} from '../shared/agent'
 import {renderAuthorization} from '../shared/authorization'
 import {planCriteria} from '../shared/planCriteria'
 
@@ -10,6 +10,8 @@ export function Proposal({job,perform,revise,onBoard=false}:{job:Job;perform:(cm
   const {proposal,taskId,flow}=job
   if(!proposal||!taskId)return null
   const {version,status,body,delivery}=proposal
+  const assignee=job.assignees?.[proposal.role]
+  const assignment=assignee&&<p><b>执行成员　</b>{actorLabel(assignee)} · {[assignee.engine,assignee.model].filter(Boolean).join(' / ')}</p>
   const authorization=job.authorization&&renderAuthorization(job.authorization)
   const pending=status==='pending'&&job.state==='attention'
   const label={drafting:'拟定中',pending:'待确认',confirmed:'已确认',superseded:'已被新版替代',cancelled:'已取消'}[status]
@@ -30,6 +32,7 @@ export function Proposal({job,perform,revise,onBoard=false}:{job:Job;perform:(cm
       <p><b>原文　</b>{job.question}</p>
       <p><b>范围　</b>{body?.scope??job.name}</p>
       <p><b>分支　</b><code>{branch}</code></p>
+      {assignment}
       <p><b>动作　</b>{actions||'授权已撤销'}</p>
       {!body?.scope.includes(job.cwd)&&<small>目录　{job.cwd}</small>}
     </>
@@ -65,6 +68,7 @@ export function Proposal({job,perform,revise,onBoard=false}:{job:Job;perform:(cm
         ?'依赖 '+step.after.map(n=>flow[n-1]?.label??'步骤 '+n).join('、'):'无前置依赖'}
       {step.initial&&<small>　基线指纹 <code>{step.initial}</code></small>}
     </p>)}</div>}
+    {assignment}
     <p><b>执行权限　</b>{agentRoles[proposal.role]} · {permissions[proposal.permission]}
       {base&&'。模块开发和联测按需确认，联测禁止修改文件。'}</p>
     <p><b>本轮交付授权　</b>{job.deliveryUnclear?'交付结果待核实，暂停自动交付':authorization||'不会自动提交、推送、发布或删除'}</p>

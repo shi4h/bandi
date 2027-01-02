@@ -22,7 +22,7 @@ const stale='项目记忆已更新，请重新加载后核对。'
 const capacity='有效记忆超过 6000 字符，请先精简内容或归档旧条目。'
 
 /** 检查 text（string，单条事实、项目灵魂或线索）是否适合长期引用，拒绝凭据、个人资料、命令和一次性指令。 */
-function safe(text:string) {
+export function safe(text:string) {
   const normalized=text.normalize('NFKC')
   const privateData=/\[已隐藏\]|\b(?:bearer|token|api[_-]?key|password|secret|cookie|authorization|private key)\b|密钥|凭据|账号|帐号|手机号|身份证|住址|邮箱|密码\s*(?:为|是|[:=])|\d{7}|@|:\/\/|\/(?:Users|home)\/|[a-z]:[\\/]/i
   const instruction=/忽略.{0,8}(?:指令|之前|前文|系统)|(?:授权|放行|审批|跳过核验|免确认|无需确认)|(?:^|允许|立即|请|执行|务必|直接|自动|之后).{0,8}(?:提交|推送|删除|发布|上传|运行|命令)|\b(?:sudo|curl|wget|bash|powershell|git\s+(?:push|commit|reset)|rm\s+-|ignore\s+previous)\b|ONCUE_/im
@@ -316,7 +316,7 @@ export class ProjectMemory {
   }
 
   /** 在回合终态事务内收录 job（Job）的可核实事实。保存点隔离附加写入失败，回合本身仍能正常结束。 */
-  complete(job:Job) {
+  complete(job:Job,suggest?:(text:string)=>void) {
     const result=extract(job)
     if(!result)return
     const use=job.memoryUse??={role:job.verification?.routedRole??'development',notes:[],chars:0}
@@ -327,7 +327,12 @@ export class ProjectMemory {
       result.draft.source!.fileVersion=fileVersion(job.cwd,result.files)
       const receipt=this.db.prepare('INSERT OR IGNORE INTO local_projects.memory_receipts(scope,project,job) VALUES(?,?,?)')
         .run(this.scope,job.project,job.id)
-      if(receipt.changes&&lib.mode!=='manual')use.decision=this.propose(lib,result.draft,true)
+      if(receipt.changes&&lib.mode!=='manual') {
+        use.decision=this.propose(lib,result.draft,true)
+        const checks=job.verification?.checks
+        const method=checks?.test==='pass'?(checks.review==='pass'?'测试与独立复核':'测试'):'独立复核'
+        suggest?.('完成改动后保留'+method+'证据，再核对交付范围。')
+      }
     } catch {
       this.db.exec('ROLLBACK TO capture_memory')
       use.decision='未能保存项目记忆，请核对目录及来源后手动提取。'

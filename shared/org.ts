@@ -1,5 +1,6 @@
 import {z} from 'zod'
 import {skills} from './orgSkills'
+import type {ModelRoute} from './agent'
 import type {IndexedModule} from './projectIndex'
 import type {WorkView} from './orgWork'
 import type {LeadReview,LeadTerm} from './lead'
@@ -65,6 +66,8 @@ export const orgActions=z.discriminatedUnion('op',[
 export type OrgAction=z.infer<typeof orgActions>
 export type Scope={id:string,name:string,kind:'personal'|'team'|'project',revision:number,leadId:string|null,leadRevision:number}
 export type Bot={id:string,name:string}
+/** 工作台的持久成员资料共用三种客户端路由，独立于组织试验的单次任职引擎。 */
+export type BotProfile={name:Bot['name'];avatar:string;version:number;route:ModelRoute}
 export type Post={id:string,botId:string,name:string,exclusive:boolean,skills:(typeof skills[number])[],
   engine:'Codex'|'Antigravity',resources:string[],draft:string,override:''|'Codex'|'Antigravity',
   memories:{id:string,body:string}[],permission:number}
