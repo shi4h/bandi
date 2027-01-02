@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import {execFileSync} from 'node:child_process'
+import {execFileSync,spawnSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import {mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs'
+import {writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {basename,dirname,join} from 'node:path'
 import {test,type TestContext} from 'node:test'
@@ -13,8 +14,11 @@ import type {AgentRun} from '../desktop/providers/projectAgent'
 import {Records} from '../desktop/records'
 import {defaultPolicy,type AgentCommand,type AgentPolicy} from '../shared/agent'
 import type {EditionDecision,EditionView} from '../shared/workbenchDelivery'
-import {planCriteria} from '../shared/planCriteria'
+import {missingCriteria,planCriteria} from '../shared/planCriteria'
 import {commandVersion} from '../desktop/safeCommands'
+import type {UnitProposal} from '../shared/ownerFlow'
+import {unitPlan,workAreas} from '../desktop/leadFlow'
+import {directory} from '../desktop/projectIndex'
 import {fingerprint} from '../desktop/queueRecords'
 
 function git(cwd:string,...args:string[]) {
@@ -25,14 +29,15 @@ function git(cwd:string,...args:string[]) {
 
 /** 沿用 planFlow 的主会话和资源夹具。Git 仅操作本例新仓，客户端接收宿主签发的实际目录。 */
 async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:AgentPolicy['roles'],acceptance='联测登录',
-    {task='前端和后端并行开发新增登录功能',scope='前端和后端'}={}) {
+    {task='前端和后端并行开发新增登录功能',scope='前端和后端',areas=['web','api'],units,mode,limit=12,fixes=defaultPolicy.fixes}:
+      {task?:string;scope?:string;areas?:string[];units?:UnitProposal[];mode?:'auto'|'batch';limit?:number;fixes?:number}={}) {
   const parent=realpathSync.native(tmpdir())
   const dir=mkdtempSync(join(process.platform==='darwin'&&parent.startsWith('/private/')?process.cwd():parent,'d02-'))
   const root=join(dir,'sample')
   mkdirSync(root)
   git(root,'init','-q','--template=','-b','dev')
-  for(const name of ['web','api']) {
-    mkdirSync(join(root,name))
+  for(const name of areas) {
+    mkdirSync(join(root,name),{recursive:true})
     writeFileSync(join(root,name,'login.ts'),'base\n')
   }
   writeFileSync(join(root,'.gitattributes'),'web/normalize.ts text eol=lf\n')
@@ -41,13 +46,13 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:
       "import fs from 'node:fs'",
       "import {test} from 'node:test'",
       "test('login modules',()=>{",
-      "  for(const path of ['web','api'])if(!fs.readFileSync(path+'/login.ts','utf8').includes('登录'))throw Error(path)",
+      "  for(const path of "+JSON.stringify(areas)+")if(!fs.readFileSync(path+'/login.ts','utf8').includes('登录'))throw Error(path)",
       '})',''
     ].join('\n'))
     git(root,'add','login.test.mjs')
     writeFileSync(join(dir,'.gitconfig'),'[user]\n name = Fixture\n email = fixture@example.invalid\n')
   }
-  git(root,'add','web','api','.gitattributes')
+  git(root,'add',...areas,'.gitattributes')
   git(root,'commit','-qm','base')
   const head=git(root,'rev-parse','HEAD')
   const records=new Records(dir)
@@ -63,7 +68,7 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:
     selection:{instanceId:instances[engine]??'cli-'+engine,generation},current:()=>true}),async run=>{
     calls.push(run)
     if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({goal:'新增登录',logic:'前端输入后端核实',scope,
-      acceptance}))
+      acceptance,units}))
     if(turn)return turn(run)
     run.text('[PASS] 已核对')
   },new AdaptiveConcurrency(()=>sample))
@@ -89,14 +94,15 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:
   }
   const row=()=>send({kind:'list'}).view!.jobs.at(-1)!
   const idle=()=>t.waitFor(()=>assert.equal(manager.running,0),{timeout:10000})
-  if(roles)assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles}}).accepted)
+  if(roles)assert.ok(send({kind:'save',project,policy:{...defaultPolicy,roles,fixes}}).accepted)
   records.db.prepare('UPDATE chats SET body=?,revision=revision+1 WHERE id=?').run(task,view.chatId)
   const response=await channel.receive({...request(),op:'agent',command:{kind:'start',plan:true,project,role:'auto',engine:'',
-    permission:'ask',test:true,review:true,fresh:false,worktree:true}})
+    permission:'ask',test:true,review:true,fresh:false,worktree:!mode,delegation:mode?{mode,projectRevision:0}:undefined,callLimit:mode?limit:undefined}})
   assert.ok(response.agent?.accepted,response.agent?.error??response.error)
-  await idle()
-  const plan=row()
-  assert.equal(plan.proposal?.status,'pending',plan.error)
+  if(mode==='auto')await t.waitFor(()=>assert.ok(row().confirmedPlan||row().finished),{timeout:5000})
+  else await idle()
+  const plan=send({kind:'list'}).view!.jobs[0]
+  assert.equal(plan.proposal?.status,mode==='auto'?'confirmed':'pending',plan.error??row().error)
   function confirm() {
     const result=send({kind:'proposal',project,taskId:plan.taskId!,job:plan.id,version:plan.proposal!.version,action:'confirm'})
     assert.ok(result.accepted,result.error)
@@ -1260,4 +1266,228 @@ test('D04 联测暂停再继续核对开发尝试和写前基线',async t=>{
   assert.equal(edition.files.length,2)
   assert.ok(edition.modules?.every(source=>source.attempt===job.attempt&&source.job===job.id))
   assert.equal(host.calls.filter(run=>run.prompt.includes('当前子步骤')).length,2)
+})
+const areas=['alpha/widgets','bravo','gamma']
+const dynamicRoles={development:{engine:'Codex' as const,model:''},review:{engine:'Antigravity' as const,model:''}}
+function unit(number:number,write:number,after:number[]=[],read:number[]=[]):UnitProposal {
+  return {number,write,read,after,role:'development',objective:'独立产物 '+number,reason:'按接口边界拆分',criteria:[1]}
+}
+const dynamic={task:'实现分片索引与审计',scope:areas.join('、'),areas}
+
+test('总管协调 · 非固定嵌套目录的并发、冲突、依赖、缺证跟进和逐版签收',async t=>{
+  const units=[unit(1,4),unit(2,2),unit(3,3,[1]),unit(4,2)]
+  const times=new Map<number,{start:number;end:number}>()
+  let tests=0,reviews=0
+  const host=await project(t,async run=>{
+    assert.equal(run.canSubmit?.(),true)
+    if(run.prompt.includes('当前子步骤')) {
+      const n=Number(/当前子步骤：主力开发 (\d+)/.exec(run.prompt)?.[1])
+      const time={start:performance.now(),end:0}
+      times.set(n,time)
+      if(n<=2)await t.waitFor(()=>assert.ok(times.has(1)&&times.has(2)))
+      if(n===4)assert.match(run.prompt,/bravo\/login.ts/)
+      await writeFile(join(run.cwd,n===4?'extra.ts':'login.ts'),'登录 '+n+'\n')
+      time.end=performance.now()
+      return run.text('改动已落盘 '+n)
+    }
+    if(run.prompt.includes('运行相关测试')) {
+      if(++tests===1)return run.text('[PASS]\nv1-1 口头通过')
+      assert.match(run.prompt,/只补齐/)
+      const step={id:'suite',title:'node --test login.test.mjs'}
+      run.step({...step,state:'active',commandStarted:true})
+      const detail=execFileSync(process.execPath,['--test','login.test.mjs'],{cwd:run.cwd,encoding:'utf8',env:{...process.env,NODE_TEST_CONTEXT:undefined}})
+      assert.match(detail,/pass 1\b/)
+      run.step({...step,state:'done',exitCode:0,detail})
+      return run.text('[PASS]\nv1-1 实际联测覆盖全部产物')
+    }
+    assert.equal(run.permission,'read')
+    assert.equal(run.client.engine,'Antigravity')
+    if(++reviews===1)return run.text('[PASS]\nv1-1 未验证')
+    assert.match(run.prompt,/缺少独审依据/)
+    run.text('[PASS]\nv1-1 独立检查分片、审计和联测文件差异')
+  },dynamicRoles,'联测各产物',{...dynamic,units,mode:'batch'})
+  const {plan,confirm,row,idle,send,root}=host
+  assert.deepEqual(plan.flow!.map(s=>s.folder),['alpha/widgets','bravo','gamma','bravo',undefined])
+  assert.deepEqual(plan.flow![3].unit?.conflicts,[2])
+  assert.equal(confirm(),confirm())
+  for(let n=0;n<5;n++)assert.ok((await permission(t,host,/创建/)).answer().accepted)
+  assert.ok((await permission(t,host,/整合/)).answer().accepted)
+  await idle()
+  assert.equal(row().state,'ended',row().error)
+  assert.equal(times.size,4)
+  const interval=(n:number)=>times.get(n)!
+  const overlap=Math.min(interval(1).end,interval(2).end)-Math.max(interval(1).start,interval(2).start)
+  assert.ok(overlap>0)
+  assert.ok(interval(1).end<=interval(3).start)
+  assert.ok(interval(2).end<=interval(4).start)
+  t.diagnostic('独立成员共同执行 '+overlap.toFixed(2)+' ms，依赖和冲突均零重叠')
+  assert.deepEqual([tests,reviews],[2,2])
+  assert.equal(git(root,'status','--porcelain'),'')
+  assert.equal(send({kind:'list'}).view!.tasks![0].budget?.used,9)
+  const job=row()
+  assert.ok(job.followUps?.some(step=>step.action==='补测'))
+  const cmd={kind:'edition' as const,latest:job.id,taskId:job.taskId!,project:job.project}
+  const view=send({...cmd,action:{op:'read'}}).edition!
+  const edition=view.editions[0]
+  assert.equal(edition.stage,'ready',edition.reason)
+  assert.equal(edition.modules?.length,4)
+  const submitted=send({...cmd,action:{op:'submit',edition:edition.id,stamp:view.stamp}}).edition!
+  assert.equal(submitted.editions[0].stage,'pending')
+  assert.equal(send({...cmd,action:{op:'accept',edition:edition.id,stamp:submitted.stamp}}).edition?.editions[0].stage,'accepted')
+})
+
+test('总管协调 · 源目录编号、只读冲突、缺项、伪造与循环均由宿主核对',async t=>{
+  const host=await project(t,undefined,undefined,'联测；对照',{...dynamic,mode:'batch'})
+  assert.equal(host.plan.flow,undefined)
+  const root=directory(host.root)
+  const options=await workAreas(root)
+  const plan=(units:unknown[],acceptance='联测')=>unitPlan(JSON.stringify({...host.plan.proposal!.body,acceptance,units}),options,host.plan.id,1,root)
+  const a=unit(1,1,[],[2]),b=unit(2,2)
+  assert.deepEqual(plan([a,b])!.steps[1].after,[1])
+  for(const change of [{role:'lead'},{command:'echo'},{folder:'../'},{write:99},{after:[2]},{read:[98]},{criteria:[3]},{number:1}])
+    assert.throws(()=>plan([a,{...b,...change}]))
+  assert.throws(()=>plan([a,b],'联测；对照'))
+  for(const evidence of ['通过','未验证','缺少证据','执行联测\nv2-1 旧版'])
+    assert.ok(missingCriteria(host.plan.proposal!,'v1-1 '+evidence+'\nv1-2 已对照代码').includes('v1-1'))
+  assert.throws(()=>plan([{...a,after:[2]},{...b,after:[1]}]))
+})
+for(const action of ['wait','reassign','cycle','decision'] as const)test('总管协调 · 自主受阻后复核原回报 '+action,async t=>{
+  let blocked=false
+  const execution:number[]=[]
+  const host=await project(t,async run=>{
+    if(run.prompt.includes('总管只读复查')) {
+      assert.equal(run.permission,'read')
+      return run.text(JSON.stringify({action:action==='cycle'?'wait':action,after:action==='wait'||action==='cycle'?[3]:[],
+        role:action==='reassign'?'docs':'development',reason:'核对格式和来源'}))
+    }
+    const number=Number(/当前子步骤：\S+ (\d+)/.exec(run.prompt)?.[1])
+    execution.push(number)
+    if(number===1&&!blocked) {
+      blocked=true
+      return run.text('[BLOCKED] 需要格式依据')
+    }
+    const docs=number===1&&action==='reassign'
+    if(docs)assert.match(run.prompt,/本轮职责：文档整理/)
+    writeFileSync(join(run.cwd,docs?'index.md':'login.ts'),'登录 '+number+'\n')
+    run.text('已完成')
+  },dynamicRoles,'联测',{...dynamic,mode:'auto',units:[unit(1,4),unit(2,2),unit(3,3,action==='cycle'?[1]:[2])]})
+  for(let n=0;n<4;n++)assert.ok((await permission(t,host,/创建/)).answer().accepted)
+  if(action==='cycle'||action==='decision') {
+    await host.idle()
+    assert.equal(host.row().state,'failed')
+    assert.match(host.row().error!,action==='cycle'?/依赖/:/用户决定/)
+    assert.equal(execution.length,2)
+    return
+  }
+  const merge=await permission(t,host,/整合/)
+  assert.ok(merge.answer('拒绝').accepted)
+  await host.idle()
+  const job=host.row()
+  assert.equal(job.adjustments?.[0].action,action,job.error)
+  assert.equal(job.flow![0].role,action==='wait'?'development':'docs')
+  if(action==='wait')assert.ok(execution.indexOf(3)<execution.lastIndexOf(1))
+  assert.equal(execution.filter(n=>n===2).length,1)
+  assert.equal(host.send({kind:'list'}).view!.tasks![0].budget?.used,6)
+  host.db.prepare('UPDATE local_projects.agent_traces SET body=json_set(body,\'$.finalReply\',\'{}\') WHERE job=? AND id=?')
+    .run(job.id,job.adjustments![0].trace)
+  assert.ok(host.send({kind:'control',job:job.id,action:'retry'}).error)
+})
+
+for(const mode of ['auto','batch'] as const)test('总管协调 · 简单任务单人，测试失败定向返修，无进展停止 '+mode,async t=>{
+  let writes=0,tests=0
+  const host=await project(t,async run=>{
+    if(run.prompt.includes('运行相关测试')) {
+      tests++
+      return run.text('[FAIL]\n缺少审计条目')
+    }
+    assert.equal(run.permission,'ask')
+    assert.doesNotMatch(run.prompt,/当前子步骤/)
+    if(++writes===1) {
+      writeFileSync(join(run.cwd,'bravo/login.ts'),'登录\n')
+      run.diff(git(run.cwd,'diff','--full-index')+'\n')
+    } else assert.match(run.prompt,/仅核对并修复.*\n.*\n缺少审计/)
+    run.text('开发完成')
+  },dynamicRoles,'联测；核对；复查',{...dynamic,mode})
+  if(mode==='batch') {
+    assert.equal(writes,0)
+    host.confirm()
+  }
+  await host.idle()
+  const job=host.row()
+  assert.equal(job.flow,undefined)
+  assert.equal(job.state,'attention',job.error)
+  assert.match(job.error!,/没有产生新改动/)
+  assert.equal(writes,2)
+  assert.equal(tests,1)
+  assert.equal(job.verification?.attempt,1)
+  assert.equal(host.send({kind:'list'}).view!.tasks![0].budget?.used,4)
+})
+
+test('总管协调 · 自主成员耗尽预算后停止整合，重启不重复领取',async t=>{
+  let writes=0
+  const host=await project(t,async run=>{
+    assert.match(run.prompt,/当前子步骤/)
+    writes++
+    await writeFile(join(run.cwd,'login.ts'),'登录\n')
+    run.text('已写入')
+  },dynamicRoles,'联测',{...dynamic,units:[unit(1,4),unit(2,2)],mode:'auto',limit:3})
+  for(let n=0;n<3;n++)assert.ok((await permission(t,host,/创建/)).answer().accepted)
+  await host.idle()
+  assert.match(host.row().error!,/调用预算/)
+  assert.equal(host.row().approvals.length,0)
+  await host.restart()
+  assert.equal(writes,2)
+  assert.equal(host.send({kind:'list'}).view!.tasks![0].budget?.used,3)
+  assert.equal(git(host.root,'status','--porcelain'),'')
+})
+
+test('总管协调 · 同文件真实返修后重新联测独审，签收完整改动',async t=>{
+  let writes=0,tests=0
+  const host=await project(t,async run=>{
+    if(run.prompt.includes('运行相关测试')) {
+      tests++
+      const step={id:'suite',title:'node --test login.test.mjs'}
+      run.step({...step,state:'active',commandStarted:true})
+      const options={cwd:run.cwd,env:{...process.env,NODE_TEST_CONTEXT:undefined}}
+      const result=spawnSync(process.execPath,['--test','login.test.mjs'],{...options,encoding:'utf8'})
+      assert.equal(result.status,tests===1?1:0)
+      run.step({...step,state:tests===1?'failed':'done',exitCode:result.status,detail:result.stdout})
+      return run.text(tests===1?'[FAIL]\nv1-1 缺少登录条目':'[PASS]\nv1-1 实际联测覆盖登录条目')
+    }
+    if(run.permission==='read') {
+      assert.equal(run.client.engine,'Antigravity')
+      return run.text('[PASS]\nv1-1 独立检查通过，新增登录条目')
+    }
+    if(++writes===2)assert.match(run.prompt,/返修仅限原文件.*bravo\/login.ts/)
+    writeFileSync(join(run.cwd,'bravo/login.ts'),writes===1?'待补充\n':'登录\n')
+    run.diff(git(run.cwd,'diff','--full-index')+'\n')
+    run.text('开发完成')
+  },dynamicRoles,'核实登录',{...dynamic,areas:['bravo'],mode:'auto'})
+  await host.idle()
+  const job=host.row()
+  assert.equal(job.state,'ended',job.error)
+  assert.deepEqual([writes,tests],[2,2])
+  assert.equal(job.diff,git(host.root,'diff','--full-index')+'\n')
+  const cmd={kind:'edition' as const,latest:job.id,taskId:job.taskId!,project:job.project}
+  const view=host.send({...cmd,action:{op:'read'}}).edition!
+  const edition=view.editions[0]
+  assert.equal(edition.stage,'ready',edition.reason)
+  const submitted=host.send({...cmd,action:{op:'submit',edition:edition.id,stamp:view.stamp}}).edition!
+  assert.equal(host.send({...cmd,action:{op:'accept',edition:edition.id,stamp:submitted.stamp}}).edition?.editions[0].stage,'accepted')
+})
+test('总管协调 · 高风险项目返修上限为零时只保留失败依据',async t=>{
+  let writes=0
+  const host=await project(t,async run=>{
+    if(run.prompt.includes('运行相关测试'))return run.text('[FAIL]\nv1-1 登录权限验证未通过')
+    writes++
+    writeFileSync(join(run.cwd,'auth/login.ts'),'登录\n')
+    run.diff(git(run.cwd,'diff','--full-index')+'\n')
+    run.text('登录权限已修改')
+  },dynamicRoles,'联测',{...dynamic,areas:['auth'],mode:'auto',fixes:0})
+  await host.idle()
+  const job=host.row()
+  assert.equal(job.state,'attention',job.error)
+  assert.match(job.error!,/返修已达上限/)
+  assert.equal(job.verification?.attempt,0)
+  assert.equal(writes,1)
 })

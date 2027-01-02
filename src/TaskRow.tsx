@@ -155,6 +155,7 @@ function confirmedLabel(job:Job) {
     const branch=plan.delivery.branch?`（${plan.delivery.branch}）`:''
     return (job.retryOf?`重新检查并${actions}`:`${actions}代码`)+branch
   }
+  if(plan.automatic&&!job.retryOf)return '自主派发方案 v'+plan.version
   return job.retryOf?'重新执行方案':'确认执行方案'
 }
 
@@ -191,11 +192,11 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
     action()
   }
   return <article id={'job-'+job.id} className="agentJob" aria-label={label}>
-    <div className="row userRow outgoing"><span className="userBadge">{job.source==='assignment'?'总管':job.scheduled?'定时':job.source==='user'?'我':'历史'}</span><div className="flex"><div className="user">{confirmedLabel(job)}</div></div></div>
+    <div className="row userRow outgoing"><span className="userBadge">{job.source==='assignment'||job.confirmedPlan?.automatic&&!job.retryOf?'总管':job.scheduled?'定时':job.source==='user'?'我':'历史'}</span><div className="flex"><div className="user">{confirmedLabel(job)}</div></div></div>
     <div className="row agent"><RoleAvatar role={stageOwner(job).role} size={running?40:32} working={running&&!job.approvals.length}/><div className="flex">
       <div className="row agentMeta"><b>OnCue</b>{!job.manager&&<span>{label??job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
         {job.scheduled&&<small>定时检查</small>}{job.tree&&!unresolved&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
-        <span className={'pill '+job.state}>{job.approvals.length||job.proposal?.status==='pending'?'待确认':job.phase===policyPending?policyPending:jobStates[job.state]}</span>
+        <span className={'pill '+job.state}>{job.approvals.length||job.proposal?.status==='pending'||job.batch?.version&&job.batch.state==='pending'?'待确认':job.phase===policyPending?policyPending:jobStates[job.state]}</span>
         {unresolved?<button className="link" onClick={history}>核对原回合</button>:
           <button className="link center" aria-label="查看调用详情与对话记录" title="查看调用详情与对话记录" onClick={history}><History size={15}/></button>}
         {fileGrant&&<button className="link" title="已允许当前目录内的普通文件新增和修改"
@@ -218,9 +219,17 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
       {job.state==='interrupted'&&<StopCheck key={job.stopReview?.digest??job.id} job={job} perform={perform}/>}
       {!unresolved&&job.proposal&&<Proposal job={job} perform={perform} revise={resume}/>}
       {job.advice&&<small className="adviceLine">{job.advice.reason}</small>}
+      {job.batch?.version&&job.state==='ended'&&<BatchControls job={job} perform={perform}/>}
+      {!!job.followUps?.length&&<details className="detailCard" open={job.state==='attention'||job.state==='failed'||undefined}>
+        <summary>总管跟进 · {job.followUps.at(-1)?.action}</summary>
+        {job.followUps.map((entry,i)=><p key={i}><b>{entry.action}</b>　{entry.reason}
+          {entry.remaining!==undefined&&<small> · 当时剩余 {entry.remaining} 次</small>}</p>)}
+      </details>}
       {job.flow&&job.confirmedPlan&&<section className="detailCard" aria-label="执行分工">
         {job.flow.map(step=><details key={step.id} className="jobSteps">
           <summary>{step.label} · {({pending:'待执行',running:unresolved?'待核实':'执行中',interrupted:'待核实',done:'已完成',failed:'未通过',paused:'暂停',blocked:'等待上游'})[step.status]}</summary>
+          {step.unit&&<p>{step.unit.objective} · {step.unit.criteria.join('、')}<br/>{step.unit.reason}
+            {!!step.unit.conflicts.length&&' · 读写冲突，须串行'}</p>}
           {step.after.length>0&&<p>依赖　{step.after.map(n=>job.flow![n-1].label).join('、')}</p>}
           {step.checkout&&<p>工作树　{step.checkout.branch} · {step.checkout.path}
             {step.version&&<><br/>产物　<code title={step.version}>{step.version.slice(0,12)}</code> · {step.checkout.files?.join('、')}</>}</p>}
@@ -240,8 +249,8 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
         const suffix=target&&task.name.startsWith(target.title+' · ')?task.name.slice(target.title.length):''
         const name=target?.duplicate?projectLabel(target)+suffix:task.name
         return <section className="detailCard assignment" key={task.id} aria-label={target?.duplicate?name:undefined}>
-          <div className="spread"><b>{name}</b><button className="btn primary" disabled={task.started}
-            aria-label={target?.duplicate?action+' · '+name:undefined} onClick={()=>dispatch(task.id)}>{action}</button></div>
+          <div className="spread"><b>{name}</b>{job.batch?<small>{task.started?'已派发':'未派发'}</small>:<button className="btn primary" disabled={task.started}
+            aria-label={target?.duplicate?action+' · '+name:undefined} onClick={()=>dispatch(task.id)}>{action}</button>}</div>
           <p>{task.request}</p>
           <small>{task.delivery&&task.delivery!=='不会自动交付'?'确认派发时授权：'+task.delivery:'不会自动交付'}</small>
           {historical&&task.started?
@@ -253,7 +262,7 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
         </section>
       })}
       {job.approvals.map(a=><ApprovalForm key={a.id} job={job.id} cwd={job.cwd} approval={a} answer={value=>answer(a.id,value)}/>)}
-      {job.error&&job.error!==pendingOutcome&&!((job.confirmedPlan||job.repair)&&job.finished)&&<p role="alert" className="warm">{job.error==='ACP 回合未正常结束，请检查客户端。'?
+      {job.error&&job.proposal?.status!=='pending'&&job.error!==pendingOutcome&&!((job.confirmedPlan||job.repair)&&job.finished)&&<p role="alert" className="warm">{job.error==='ACP 回合未正常结束，请检查客户端。'?
         '这次 ACP 调用未完成，旧记录未保存具体原因。':job.error}</p>}
       <div className="jobDetailsGroup">
         {job.coordination?.source==='owner'&&<details className="jobSteps jobPlan">
@@ -315,4 +324,24 @@ function StopCheck({job,perform}:Pick<TaskRowProps,'job'|'perform'>) {
       finally {setChecked(false);setSaving(false)}
     }}>确认已停止并释放占用</button>
   </details>
+}
+function BatchControls({job,perform}:Pick<TaskRowProps,'job'|'perform'>) {
+  const [saving,setSaving]=useState(false)
+  const {state,revision,version,mode}=job.batch!
+  const accepted=job.assignments?.length&&job.assignments.every(item=>item.evidence?.edition?.stage==='accepted')
+  const apply=async(action:Extract<AgentCommand,{kind:'batch'}>['action'])=>{
+    setSaving(true)
+    try {await perform({kind:'batch',job:job.id,version,revision,action})}
+    finally {setSaving(false)}
+  }
+  return <section className="detailCard assignment" aria-label="总管分工">
+    <b>{mode==='auto'?'自主':'半自动'} · 分工版本 {version.slice(0,8)}</b>
+    <p>{accepted?'全部已签收':job.phase} · {job.assignments?.length} 项 · {job.planPermission==='read'?'只读':'按需确认'}</p>
+    {!accepted&&<div className="row">
+      {state==='pending'&&<button disabled={saving} className="btn primary" onClick={()=>apply('confirm')}>确认整版并派发</button>}
+      {state==='active'&&<button disabled={saving} className="btn" onClick={()=>apply('pause')}>暂停全部子任务</button>}
+      {state==='paused'&&<button disabled={saving} className="btn" onClick={()=>apply('resume')}>恢复本批任务</button>}
+      {state!=='stopped'&&<button disabled={saving} className="link" onClick={()=>apply('stop')}>停止本批任务</button>}
+    </div>}
+  </section>
 }

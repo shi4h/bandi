@@ -2,14 +2,14 @@ import {randomUUID} from 'node:crypto'
 import {lstatSync} from 'node:fs'
 import {join} from 'node:path'
 import type {DatabaseSync} from 'node:sqlite'
-import {proposalBody,type CallTrace,type Job} from '../shared/agent'
+import {agentRoles,proposalBody,type CallTrace,type Job} from '../shared/agent'
 import {z} from 'zod'
 import {checkedDependencies,flowChoice,type FlowStep,type ModuleReceipt} from '../shared/ownerFlow'
 import type {Candidate} from '../shared/projectIndex'
 import {checkedRoot,git,gitChangedFiles,gitProject,sameChangedFiles} from './agentWorkspace'
 import {digest,gitScope,linked} from './checkoutGitScope'
 import {queryOptions} from './workbenchGit'
-import {readCheckoutTextSync} from './checkoutFiles'
+import {readCheckoutTextSync,resolveCheckoutItem} from './checkoutFiles'
 import {directory} from './projectIndex'
 import {parseProposal} from './proposal'
 import {fingerprint} from './queueRecords'
@@ -113,6 +113,16 @@ export function flowProposal(text:string,steps?:FlowStep[]) {
 
 /** 核对 root（已授权项目）与 step（宿主子步骤）的绑定，返回实际 Candidate。拒绝目录更换与非白名单路径。 */
 export function stepRoot(root:Candidate,step:FlowStep,moduleIdentity?:string|null) {
+  if(step.unit&&step.folder&&moduleIdentity!==undefined) {
+    const base=checkedRoot(root)
+    const child=directory(resolveCheckoutItem(base,step.folder))
+    if(moduleIdentity!==null&&child.identity!==moduleIdentity)throw Error('模块目录已更换，请重新核实方案。')
+    for(const read of step.unit.reads) {
+      const current=directory(resolveCheckoutItem(base,read.folder))
+      if(moduleIdentity===step.identity&&current.identity!==read.identity)throw Error('只读目录已变化，请重新分析。')
+    }
+    return child
+  }
   if(!step.folder||!modules.some(item=>item.label===step.label&&item.folders.includes(step.folder!)))throw Error('子仓范围无效。')
   const child=directory(join(checkedRoot(root),step.folder))
   const marker=lstatSync(join(child.path,'.git'),{throwIfNoEntry:false})
@@ -132,7 +142,7 @@ function moduleCall(db:DatabaseSync,scope:string,job:Job,step:FlowStep,source:st
   if(!row)return
   const trace:CallTrace=JSON.parse(String(row.body))
   if(!trace?.finished||!trace.reply||!trace.attempt||trace.failed||trace.stopped||trace.truncated||trace.id!==id||
-    trace.role!==job.role||trace.stage!==job.role+' · '+step.folder)return
+    step.unit&&trace.unit!==step.id||trace.role!==agentRoles[step.role]||trace.stage!==trace.role+' · '+step.folder)return
   const seal=fingerprint([source,step.input,step.id,step.version,step.output,step.checkout,trace])
   return {trace,seal,original:row.original}
 }

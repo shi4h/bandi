@@ -261,6 +261,11 @@ if(scene==='notice') {
   last.approvals.push({...last.approvals[0]})
 }
 if(scene==='pending')Object.assign(first,{state:'paused',phase:policyPending,error:'审核：关→开',replayable:true})
+if(scene==='batch') {
+  jobs.push({...last,id:'plan',manager:true,project:'home',taskId:undefined,phase:'待确认分工',
+    batch:{mode:'batch',version:'b'.repeat(64),revision:1,state:'pending'},
+    assignments:[{id:'send',project:'proj',name:'server',request:'新增登录入口'}]})
+}
 if(scene==='dispatch'||scene==='unique') {
   Object.assign(first,{state:'running',origin:'home'})
   jobs.push({...last,id:'plan',manager:true,project:'home',taskId:undefined,

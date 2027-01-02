@@ -6,7 +6,7 @@ import {pendingOutcome,retryableStates,type AgentStart,type CallTrace,type Job,t
 export {retryableStates} from '../shared/agent'
 
 export type RunSpec={verification?:Job['verification'];cmd:AgentStart;task:string;choice?:TurnChoice;role:keyof typeof agentRoles;
-  identity:string;projectRevision?:number;settings?:string;policySnapshot?:Job['policySnapshot'];proposalFingerprint?:string}
+  identity:string;delegation?:Job['delegation'];projectRevision?:number;settings?:string;policySnapshot?:Job['policySnapshot'];proposalFingerprint?:string}
 export type QueueEntry={job:Job;spec:RunSpec}
 
 /** 进度、阶段回执和最终结算使用同一归属。无方案的只读任务和独立会话按空值匹配。 */

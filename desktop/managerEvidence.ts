@@ -9,6 +9,7 @@ export function managerEvidence(job:Job,permission:AssignmentEvidence['permissio
   if(!plan?.body||!job.taskId||job.usedReference)return
   const evidence:AssignmentEvidence={taskId:job.taskId,latest:job.id,version:plan.version,goal:plan.body.goal,
     scope:plan.body.scope,criteria:planCriteria(plan),status:job.proposal?.status??'confirmed',permission:job.proposal?.permission??permission}
+  if(job.followUps?.length)evidence.followUp=job.followUps.at(-1)
   if(edition&&job.confirmedPlan&&edition.taskId===job.taskId&&edition.job===job.id&&edition.attempt===job.attempt) {
     if(JSON.stringify(edition.plan)!==JSON.stringify(job.confirmedPlan)||
       JSON.stringify(edition.criteria)!==JSON.stringify(evidence.criteria))throw Error('本版方案与封存记录不符。')

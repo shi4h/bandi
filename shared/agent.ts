@@ -1,7 +1,7 @@
 import {contextBoardCommand,type BoardEntry,type BoardGrant,type ContextBoardView} from './contextBoard'
 import {editionCommand,type EditionView,type WorkbenchEdition} from './workbenchDelivery'
 import type {ScheduleAdvice} from './schedulingAdvice'
-import type {FlowStep} from './ownerFlow'
+import type {Adjustment,FlowStep} from './ownerFlow'
 import type {PlanCriterion} from './planCriteria'
 import type {DeliveryAudit} from './deliveryEvidence'
 import type {PolicySnapshot} from './policy'
@@ -36,12 +36,17 @@ const managerScope=z.strictObject({
 const advice=z.string().trim().min(1).max(1200)
 export const proposalBody=z.strictObject({goal:advice,logic:advice,scope:advice,acceptance:advice})
 export type ProposalBody=z.infer<typeof proposalBody>
-export type ProposalRecord={version:number;status:'drafting'|'pending'|'confirmed'|'superseded'|'cancelled';
+export type ProposalRecord={version:number;automatic?:true;status:'drafting'|'pending'|'confirmed'|'superseded'|'cancelled';
   criteria?:PlanCriterion[];
   role:'development'|'docs'|'test';permission:AgentPolicy['permission'];worktree:boolean;body?:ProposalBody;execution?:string;delivery?:DeliveryRequest;coordinate?:boolean}
 export const concurrencyLimit=z.int().min(1).max(64)
 export const callAmount=z.int().positive()
 export type CallBudget={id:string;revision:number;limit:number;used:number;held:number;remaining:number;permission:AgentPolicy['permission']}
+export const delegation=z.strictObject({mode:z.enum(['batch','auto']),projectRevision:z.int().nonnegative().optional()})
+export type Delegation=z.infer<typeof delegation>
+export type LeadBatch={mode:Delegation['mode'];version:string;revision:number;state:'pending'|'active'|'paused'|'stopped';
+  projects:{project:string;revision:number;policy:string}[]}
+export type FollowUp={action:string;reason:string;attempt:string;remaining?:number}
 const memberRole=z.enum(Object.keys(agentRoles) as (keyof typeof agentRoles)[])
 const queueOffer=z.strictObject({project,taskId:job,job,role:memberRole,version:z.int().nonnegative(),
   attempt:z.uuid().nullable(),revision:z.string().regex(/^[a-f0-9]{64}$/)})
@@ -62,11 +67,13 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('trace'),job}),
   z.strictObject({kind:z.literal('audit'),project,taskId:job,latest:job}),
   z.strictObject({kind:z.literal('advice'),project,action:z.enum(['list','clear'])}),
+  z.strictObject({kind:z.literal('batch'),job,version:z.string().regex(/^[a-f0-9]{64}$/),revision:z.int().positive(),
+    action:z.enum(['confirm','pause','resume','stop'])}),
   z.strictObject({kind:z.literal('dispatch'),job,assignment:z.uuid()}),
   z.strictObject({kind:z.literal('proposal'),project,taskId:job,job,version:z.int().positive(),action:z.enum(['confirm','cancel'])}),
   z.strictObject({kind:z.literal('save'),project,policy:agentPolicy}),
   z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto',...dispatchRoles]),
-    managerScope:managerScope.optional(),callLimit:callAmount.optional(),
+    delegation:delegation.optional(),managerScope:managerScope.optional(),callLimit:callAmount.optional(),
     reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),unfocused:z.literal(true).optional(),
     plan:z.literal(true).optional(),manual:z.literal(true).optional(),reopen:job.optional(),expected:job.optional(),deliveryFor:job.optional(),
     fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),
@@ -98,7 +105,7 @@ export const allowTaskFiles='始终允许'
 export const pendingOutcome='原回合结果待核实，仍占用执行名额和目录。请核对原调用、文件差异及客户端退出记录，避免重复执行。'
 export const retryableStates=['failed','stopped','attention','cancelled']
 export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';command?:boolean}
-export type AssignmentEvidence={taskId:string;latest:string;goal:string;scope:string;criteria:PlanCriterion[];version:number;
+export type AssignmentEvidence={followUp?:FollowUp;taskId:string;latest:string;goal:string;scope:string;criteria:PlanCriterion[];version:number;
   permission:AgentPolicy['permission'];status:ProposalRecord['status'];edition?:{version:number;stage:WorkbenchEdition['stage'];
     execution?:string;test?:string;review?:string;command?:string;reason?:string;files:number;unresolved?:number}}
 export type Assignment={evidence?:AssignmentEvidence;delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;projectRevision?:number;
@@ -116,7 +123,7 @@ export function historyText(text:string):string {
     .replace(/((?:password|passwd|api[_-]?key|secret|token|密码)["']?\s*[:=：]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,'$1[已隐藏]')
 }
 
-export type CallTrace={clientIdentity?:{instance:string;program:string};id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
+export type CallTrace={unit?:string;clientIdentity?:{instance:string;program:string};id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
   dependencies?:{from:string;to:string;label:string;version:string;attempt:string;trace:string}[];
   reviewSnapshot?:string;reviewReads?:{file:string;blob:string}[];
   finalReply?:string;attempt?:string;closedAt?:number;closeReason?:string;posted?:boolean;
@@ -125,9 +132,11 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   replies?:ReplySection[];elapsedMs?:number;runningSince?:number;hasTrace?:boolean;
   activity?:{stage:string;since:number;updated?:number;action?:string;operations:number;writing?:boolean};
   consultation?:boolean;consultationParent?:string;consultationRevision?:number;cardTitle?:string;flow?:FlowStep[];
+  batch?:LeadBatch;delegation?:Delegation&{parent?:string;version?:string;policy?:string;authority?:number};groupPaused?:boolean;
+  followUps?:FollowUp[];adjustments?:Adjustment[];
   coordination?:{source:'rule'|'owner';role:typeof dispatchRoles[number]|'owner';reason:string};
   plan?:boolean;planPermission?:AgentPolicy['permission'];proposal?:ProposalRecord;repair?:boolean;
-  confirmedPlan?:{job:string;version:number;body:ProposalBody;criteria?:PlanCriterion[];execution:string;delivery?:DeliveryRequest};
+  confirmedPlan?:{job:string;automatic?:true;version:number;body:ProposalBody;criteria?:PlanCriterion[];execution:string;delivery?:DeliveryRequest};
   memoryUse?:MemoryUse;added?:number;removed?:number;deliveryRequest?:{actions:string;offset:number};
   audit?:DeliveryAudit;advice?:ScheduleAdvice;lastFailure?:string;
   testProof?:{key:string;source:string;trace:string;report:string};

@@ -35,6 +35,7 @@ export function GoalEvidence({value,open}:{value:AssignmentEvidence;open:()=>voi
     <summary>方案 v{value.version} · {status} · {permissions[value.permission]}</summary>
     <p>目标　{value.goal}</p><p>范围　{value.scope}</p>
     <b>验收条件</b>{value.criteria.map(item=><p key={item.id}>{item.id}　{item.text}</p>)}
+    {value.followUp&&<p>总管跟进　{value.followUp.action} · {value.followUp.reason}</p>}
     {edition&&<>
       <p>成果 v{edition.version} · {editionStatus[edition.stage]} · {edition.files} 个文件
         {edition.unresolved!==undefined&&<> · {edition.unresolved} 项待核销</>}</p>

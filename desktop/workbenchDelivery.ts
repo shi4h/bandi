@@ -4,7 +4,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import {z} from 'zod'
 import {agentRoles,historyText,type CallTrace,type Job} from '../shared/agent'
 import {moduleTrace} from './ownerFlow'
-import {planCriteria} from '../shared/planCriteria'
+import {missingCriteria,planCriteria} from '../shared/planCriteria'
 import {editionPath,type EditionFile} from '../shared/workbenchDelivery'
 import type {EditionIssue,EditionReport,EditionCommand,EditionView,WorkbenchEdition} from '../shared/workbenchDelivery'
 import {checkProjectInput} from './workbenchPlatform'
@@ -64,6 +64,13 @@ function materialStamp(root:Candidate,diff:string,main?:Candidate,files:EditionF
 }
 
 const testCommand=/^(?:(?:\/bin\/)?(?:z?sh|bash) -[a-z]*c ['"])?(?:node\s+--test\s|(?:npm|pnpm|yarn|bun) (?:run )?test(?:[:\s'"]|$))/
+
+function testReceipt(job:Job,tester:CallTrace) {
+  const commands=job.steps.filter(step=>step.source==='tool'&&step.id.startsWith(tester.id)&&testCommand.test(step.title))
+  const failed=commands.some(step=>step.state==='failed')
+  const receipt=commands.find(step=>step.state==='done'&&step.exitCode===0&&step.commandStamp&&step.commandStamp===testStamp(step.title,job.cwd))
+  return {receipt,failed}
+}
 
 export function testStamp(command:string,cwd:string) {
   if(!testCommand.test(command))return
@@ -135,7 +142,11 @@ function checkedNote(text:string) {
 }
 
 type Reviewer=Pick<CallTrace,'engine'|'clientIdentity'>
-function independent(reviewer:Reviewer,executor:CallTrace) {
+function isAuthor(job:Job,row:CallTrace) {
+  return job.flow?job.flow.some(step=>step.receipt?.trace===row.id):row.role===job.role
+}
+
+export function independent(reviewer:Reviewer,executor:Reviewer) {
   const a=reviewer.clientIdentity,b=executor.clientIdentity
   return a&&b&&reviewer.engine!==executor.engine&&a.instance!==b.instance&&a.program!==b.program
 }
@@ -225,7 +236,14 @@ export class WorkbenchDelivery {
       .all(job.id).map(row=>JSON.parse(String(row.body)) as CallTrace).filter(row=>row.attempt===job.attempt)
     if(!job.flow)return current
     const authors=job.flow.slice(0,-1).map(step=>moduleTrace(this.db,this.scope,job,step)).filter(trace=>!!trace)
-    return [...authors,...current.filter(row=>row.role!==job.role)]
+    return [...authors,...current.filter(row=>row.role!==job.role&&row.role!==agentRoles.docs)]
+  }
+
+  testEvidence(job:Job) {
+    const tester=this.traces(job).filter(row=>row.role===agentRoles.test).at(-1)
+    if(!tester?.finished||tester.failed||tester.truncated||tester.stopped||!passed(tester.finalReply??tester.reply??''))return false
+    const {receipt,failed}=testReceipt(job,tester)
+    return !!receipt&&!failed
   }
 
   reviewEvidence(job:Job,text:string) {
@@ -245,7 +263,7 @@ export class WorkbenchDelivery {
     const {taskId,attempt,confirmedPlan:plan}=job
     if(!taskId||!attempt||!plan||plan.delivery)return
     // 空目录内未使用工具也没有改动的纯文字答复仍可归档。
-    if(!job.diff&&job.state==='ended'&&!job.steps.some(step=>step.source==='tool')&&emptyWorkspace(root))return
+    if(!job.delegation&&!job.diff&&job.state==='ended'&&!job.steps.some(step=>step.source==='tool')&&emptyWorkspace(root))return
     const traces=this.traces(job)
     const report=(row?:CallTrace)=>{
       const text=row?.finalReply??row?.reply
@@ -255,7 +273,7 @@ export class WorkbenchDelivery {
     const files=original?.files??evidence?.repositories.flatMap(({repository,identity,branch,head,files})=>files.map(file=>({
       repository,identity,branch,head,path:file.path,before:file.before.slice(7),headBefore:file.headBefore?.slice(7),after:file.after.slice(7)})))??[]
     const retained=this.retained(job,root,main,revision)
-    const authors=traces.filter(row=>row.role===job.role&&row.stage!=='执行交付')
+    const authors=traces.filter(row=>isAuthor(job,row)&&row.stage!=='执行交付')
     const modules=job.flow?.slice(0,-1).flatMap(step=>{
       const source=step.receipt
       const evidence=report(authors.find(row=>row.id===source?.trace&&row.attempt===source.attempt))
@@ -267,12 +285,12 @@ export class WorkbenchDelivery {
     const reviewer=traces.filter(row=>row.role===agentRoles.review&&row.stage!=='资料补审').at(-1)
     const execution=report(author),test=report(tester),review=report(reviewer)
     const {report:cleanTest,opinions}=separateNotes(test?.text??'')
-    const testPassed=test&&passed(test.text)
-    const reviewPassed=review&&passed(review.text,opinions)
+    const coordinated=job.delegation||job.flow?.[0].unit
+    const testPassed=test&&passed(test.text)&&(!coordinated||!missingCriteria(plan,test.text).length)
+    const reviewPassed=review&&passed(review.text,opinions)&&(!coordinated||!missingCriteria(plan,review.text).length)
     if(review)review.text=separateNotes(review.text,opinions).report
     if(test)test.text=cleanTest
-    const commands=job.steps.filter(step=>tester&&step.source==='tool'&&step.id.startsWith(tester.id)&&testCommand.test(step.title))
-    const receipt=commands.find(step=>step.state==='done'&&step.exitCode===0&&step.commandStamp&&step.commandStamp===testStamp(step.title,job.cwd))
+    const {receipt,failed}=tester?testReceipt(job,tester):{receipt:undefined,failed:false}
     const command=receipt?.title
     const stable=before&&before===materialStamp(root,job.diff,main,files)
     const proof=this.proof(job,traces,before,receipt?.commandStamp)
@@ -285,9 +303,9 @@ export class WorkbenchDelivery {
     const checks=job.verification?.checks
     const blocked=!stable||!files.length?'缺少可核实的实际改动。':
       denied||previouslyDenied?'本版已被否决或未覆盖退回文件，请按意见修改后重新验证。':
-      !author||!execution||authors.some(row=>row.engine!==job.engine)||job.commandWriteDenied||
+      !author||!execution||authors.some(row=>row.role===job.role&&row.engine!==job.engine)||job.commandWriteDenied||
       job.flow&&(modules?.length!==job.flow.length-1||job.flow.some(step=>step.status!=='done'))?'缺少本版开发回执。':
-      !tester||!testPassed||checks?.test!=='pass'||!command||commands.some(step=>step.state==='failed')?
+      !tester||!testPassed||checks?.test!=='pass'||!command||failed?
         '缺少本版测试命令成功回执或有效报告。':
       traces.indexOf(author)>=traces.indexOf(tester)?'无法核实开发与测试顺序。':undefined
     const priorVersion=original?original.version-1:revision?.prior.version
@@ -427,10 +445,10 @@ export class WorkbenchDelivery {
         const original=old.files.find(item=>editionPath(item)===path)
         if(!original||fingerprint(original)!==fingerprint(file))return false
         if(!changed.has(path))continue
-        const step=source.flow?.find(item=>item.role==='development'&&
+        const step=source.flow?.find(item=>item.role!=='test'&&
           (item.checkout?item.checkout.files?.includes(path):item.folder===file.repository))
         const id=source.flow?step?.receipt?.trace:old.execution?.trace
-        const author=traces.find(trace=>trace.id===id&&trace.role===source.role)
+        const author=traces.find(trace=>trace.id===id&&isAuthor(source,trace))
         if(!author||!independent(reviewer,author))return false
         pending.delete(path)
       }
@@ -493,7 +511,7 @@ export class WorkbenchDelivery {
   peerPrompt(job:Job,material:string,trace:string,member:Reviewer) {
     if(!job.confirmedPlan||job.usedReference||job.incompleteDiff||job.commandWriteDenied||job.flow&&job.verification?.attempt||
       historyText(job.diff)!==job.diff)return ''
-    const authors=this.traces(job).filter(row=>row.role===job.role)
+    const authors=this.traces(job).filter(row=>isAuthor(job,row))
     if(!authors.length||job.flow&&authors.length!==job.flow.length-1||
       authors.some(author=>!independent(member,author)))return ''
     return peerRequest(job,material,trace).prompt
@@ -534,7 +552,7 @@ export class WorkbenchDelivery {
     if(checked?.blocked)return checked.blocked
     if(!checked||checked.proof!==edition.proof||this.uncoveredIssues(job,edition.issues,edition)?.length!==0)
       return '原件、调用记录或测试依据已变化，请退回原卡重新验证。'
-    const participants=this.traces(job).filter(row=>row.role===job.role||row.role===agentRoles.test)
+    const participants=this.traces(job).filter(row=>isAuthor(job,row)||row.role===agentRoles.test)
     if(participants.some(row=>!independent(reviewer,row))||!this.retainedIndependent(job,edition.files,edition.version-1,reviewer))
       return '请在项目设置选择独立于开发和测试的代码审核客户端。'
   }

@@ -12,7 +12,7 @@ export function Proposal({job,perform,revise,onBoard=false}:{job:Job;perform:(cm
   const {version,status,body,delivery}=proposal
   const authorization=job.authorization&&renderAuthorization(job.authorization)
   const pending=status==='pending'&&job.state==='attention'
-  const label={drafting:'拟定中',pending:'待确认',confirmed:'已确认',superseded:'已被新版替代',cancelled:'已取消'}[status]
+  const label={drafting:'拟定中',pending:'待确认',confirmed:proposal.automatic?'自主派发':'已确认',superseded:'已被新版替代',cancelled:'已取消'}[status]
   /** 使用 action（确认或取消枚举）提交当前版本，返回 Promise<void>，请求失败可重试。 */
   async function decide(action:'confirm'|'cancel') {
     if(!taskId||busy||!pending)return
@@ -63,6 +63,9 @@ export function Proposal({job,perform,revise,onBoard=false}:{job:Job;perform:(cm
     {flow&&<div><b>分工</b>{flow.map(step=><p key={step.id}>
       {step.label}{step.folder&&'（'+step.folder+'）'} · {agentRoles[step.role]} · {step.after.length
         ?'依赖 '+step.after.map(n=>flow[n-1]?.label??'步骤 '+n).join('、'):'无前置依赖'}
+      {step.unit&&<><br/>{step.unit.objective} · {step.unit.criteria.join('、')}<br/>
+        写入 {step.folder} · 只读 {step.unit.reads.map(r=>r.folder).join('、')||'无附加目录'}<br/>
+        {step.unit.conflicts.length?'读写冲突，串行等待 '+step.unit.conflicts.join('、'):step.after.length?'等待上游':'范围独立，可并行'} · {step.unit.reason}</>}
       {step.initial&&<small>　基线指纹 <code>{step.initial}</code></small>}
     </p>)}</div>}
     <p><b>执行权限　</b>{agentRoles[proposal.role]} · {permissions[proposal.permission]}
@@ -75,8 +78,9 @@ export function Proposal({job,perform,revise,onBoard=false}:{job:Job;perform:(cm
   return <section className="detailCard assignment" aria-label={title}>
     <div className="spread"><b>{title}</b><span>{label}</span></div>
     {fields}
+    {pending&&job.error&&<p role="alert" className="warm">{job.error}</p>}
     {pending&&<div className="row">
-      <button className="btn primary" disabled={busy} onClick={()=>decide('confirm')}>确认执行</button>
+      <button className="btn primary" disabled={busy} onClick={()=>decide('confirm')}>{job.delegation?.mode==='batch'?'确认整版并派发':'确认执行'}</button>
       <button className="link" disabled={busy} onClick={revise}>{onBoard?'查看详情 / 修订':'修订方案'}</button>
       <button className="link" disabled={busy} onClick={()=>decide('cancel')}>取消方案</button>
     </div>}
