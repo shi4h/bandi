@@ -250,13 +250,18 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const focus=switchingProject?undefined:pickedTask
   const tree=switchingProject?undefined:pickedTree
   const conversations=view?.conversations??[]
-  const focused=tasks.find(task=>task.id===focus)??conversations.find(task=>task.id===focus&&task.project===selected)
+  const focused=tasks.find(task=>task.id===focus&&task.project===selected)??conversations.find(task=>task.id===focus&&task.project===selected)
   const creating=newTask||fresh||worktree
   const latestTask=tasks.find(task=>task.project===selected&&(!folder||!task.tree)&&(!tree||task.tree===tree.tree))
-  const currentTask=creating?undefined:focused?.project===selected?focused:latestTask?.closed?undefined:latestTask
+  // 全部记录中的咨询只指向看到的回合。点选「继续咨询」才绑定原卡及其执行设置。
+  const delivery=!d.project&&!folder?parseDeliveryRequest(draft.body):undefined
+  const latestTurn=newest.find(job=>job.origin===d.chatId&&!job.scheduled&&job.question!=='/compact')
+  const recentConsultation=!focus&&!creating&&!folder&&!reference&&!delivery&&!commitIntent.test(draft.body.trim())&&
+    latestTurn?.project===selected&&latestTurn.tree===tree?.tree&&latestTurn.state==='ended'&&latestTurn.consultation?
+    conversations.find(row=>row.latest===latestTurn.id&&!row.closed):undefined
+  const currentTask=creating?undefined:focus?focused:recentConsultation??(latestTask?.closed?undefined:latestTask)
   const currentTitle=currentTask?.displayTitle??currentTask?.title??''
   const continuing=currentTask
-  const delivery=!d.project&&!folder?parseDeliveryRequest(draft.body):undefined
   const autoDelivery=!creating&&!focus&&!!delivery
   // 发送时带上看到的任务版本。跨页或多个目标仍由宿主核对，页面不替用户指定交付权限。
   const subject=delivery?.subject
@@ -265,7 +270,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const deliveryFor=delivery&&!creating&&!reference&&!deliveryTask?.active&&!deliveryTask?.pending&&!deliveryTask?.proposal&&
     (!subject||deliveryTask?.title.includes(subject))?deliveryTask?.latest:undefined
   const currentJob=jobs.find(job=>currentTask?.latest===job.id)
-  const assignment=choice&&'error' in choice?choice:choice?{...continuing?.choice,...choice}:continuing?.choice
+  const savedChoice=recentConsultation?undefined:continuing?.choice
+  const assignment=choice&&'error' in choice?choice:choice?{...savedChoice,...choice}:savedChoice
   const manager=!d.project&&!folder&&!selected
   const budgeted=!!callLimit||!!continuing?.budget
   const directMode=fastMode&&!budgeted
@@ -444,6 +450,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     if(!d.project&&/^\s*[@＠][^\s]*\s*$/.test(draft.body))return setError('请在点名后写下需求。')
 
     if(folder&&'error' in folder)return setError(folder.error)
+    if(focus&&!creating&&!focused)return setError('任务已变化，请重新选择。')
     if(manager&&reference&&!overview)return setError('请指定执行项目后再引用其他项目。')
     // 停止和按钮一样只发送当下的回合编号，不能等草稿保存后重新推断目标。
     const action=project?draft.body.replace(project.title,'').replace(/\s/g,''):draft.body.trim()
@@ -495,8 +502,8 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       callLimit:callLimit?Number(callLimit):undefined,
       unfocused:unfocused||undefined,plan:!d.project&&(!directMode||!!delivery||manager&&chosen.permission==='read')||undefined,
       manual:!d.project&&pinned||undefined,
-      tree:autoDelivery?tree?.tree:targetTree,taskId:manager||path||autoDelivery?undefined:continuing?.id,
-      expected:focus&&!creating&&!manager&&!folder?focused?.latest:undefined,
+      tree:autoDelivery?tree?.tree:targetTree,taskId:manager||path||autoDelivery||recentConsultation?undefined:continuing?.id,
+      expected:focus&&!creating&&!manager&&!folder?focused?.latest:!autoDelivery&&!unfocused?recentConsultation?.latest:undefined,
       deliveryFor:manager?undefined:deliveryFor,reopen:continuing?.closed?continuing.latest:undefined,fresh,reference:reference?.project,
       infer:!d.project&&!callLimit&&!creating&&!focus&&!manager&&!folder&&!choice&&
         (checkOthers||!steering||working.filter(job=>job.project===selected).length>1),

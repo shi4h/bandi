@@ -124,7 +124,7 @@ export type CallTrace={clientIdentity?:{instance:string;program:string};id:strin
 export type Job={authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
   replies?:ReplySection[];elapsedMs?:number;runningSince?:number;hasTrace?:boolean;
   activity?:{stage:string;since:number;updated?:number;action?:string;operations:number;writing?:boolean};
-  consultation?:boolean;cardTitle?:string;flow?:FlowStep[];
+  consultation?:boolean;consultationParent?:string;consultationRevision?:number;cardTitle?:string;flow?:FlowStep[];
   coordination?:{source:'rule'|'owner';role:typeof dispatchRoles[number]|'owner';reason:string};
   plan?:boolean;planPermission?:AgentPolicy['permission'];proposal?:ProposalRecord;repair?:boolean;
   confirmedPlan?:{job:string;version:number;body:ProposalBody;criteria?:PlanCriterion[];execution:string;delivery?:DeliveryRequest};

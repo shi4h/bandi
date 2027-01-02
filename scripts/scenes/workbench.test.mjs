@@ -1709,6 +1709,19 @@ test('V12 P12 深浅主题和窄窗用键盘查看子步骤失败与联测依赖
   assert.ok(bounds.x>=0&&bounds.x+bounds.width<=900)
 })
 
+test('主会话连续咨询 · 最近咨询优先于旧卡，发送引用所见回合，另开任务清除引用',async()=>{
+  await open('latestConsultation')
+  assert.match(await page.getByLabel('当前任务',{exact:true}).innerText(),/登录入口.*咨询/s)
+  await send('接受')
+  const follow=await lastCommand()
+  assert.equal(follow.expected,'job0')
+  assert.equal(follow.taskId,undefined)
+  await button('＋ 新任务').click()
+  await send('继续')
+  assert.equal((await lastCommand()).expected,undefined)
+  assert.equal((await lastCommand()).fresh,true)
+})
+
 test('V12 P04 从较早的咨询继续，不误发到最新业务任务',async()=>{
   await open('consultation')
   await button('继续咨询').click()

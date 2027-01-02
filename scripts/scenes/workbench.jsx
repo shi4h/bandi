@@ -35,10 +35,11 @@ if(scene==='unresolved'||scene==='closedProcess') {
   Object.assign(tasks[1],{latest:last.id,status:'已停止'})
 }
 const conversations=[]
-if(scene==='consultation') {
+if(scene==='consultation'||scene==='latestConsultation') {
   Object.assign(first,{origin:'home',role:'需求分析',consultation:true})
   Object.assign(last,{origin:'home'})
   conversations.push({...tasks.shift(),choice:undefined,latest:first.id,consultation:true,status:'待验收'})
+  if(scene==='latestConsultation')jobs.reverse()
 }
 if(scene==='owner') {
   const coordination={source:'owner',role:'review',reason:'按任务记录安排只读核查'}
