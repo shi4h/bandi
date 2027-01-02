@@ -13,7 +13,7 @@ const electron=join(installed,'dist',readFileSync(join(installed,'path.txt'),'ut
 const suites=[
   'providerProtocol','providerLifecycle','workspaceStartup','agyStartup','engineCost',
   'planFlow','planCriteria','parallelWorktrees','workbenchDelivery','deliveryEvidence','projectMemory','personalDesk','schedulingAdvice','agentHistory','quickUx','commandApproval',
-  'managerBudget','agentClaims','contextBoard',
+  'managerBudget','agentClaims','team','contextBoard',
   'planRules','briefOrder','briefAccess','briefProjection','leadTasks','memoryRules','feedback',
   'briefService','briefIsolation','briefStage','briefSampleTest','planWork','queueFailure','queueEdges',
   'taskSources','document','review','local','authorization','verification','context','checkoutFiles'

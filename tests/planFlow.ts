@@ -2301,7 +2301,9 @@ for(const change of ['改派总管','改派开发','撤销写权限'])test('E05 
   else policy.roles=change==='改派总管'?{lead:member}:{development:member}
   assert.ok(h.send({kind:'save',project:h.project,policy}).accepted)
   assert.ok((await h.submit('别推了',{taskId,infer:false,plan:undefined})).accepted)
-  assert.ok(h.send({kind:'answer',job,approval:approvals[0].id,value:'拒绝'}).accepted)
+  const answer=h.send({kind:'answer',job,approval:approvals[0].id,value:'拒绝'})
+  if(change==='撤销写权限')assert.ok(answer.error)
+  else assert.ok(answer.accepted)
   await h.idle()
   const result=h.row(job)
   assert.equal(result.authorization?.push,false)
@@ -2311,7 +2313,7 @@ for(const change of ['改派总管','改派开发','撤销写权限'])test('E05 
     assert.equal(result.deliveryRequest?.actions,'提交(commit)')
     assert.ok(h.calls.at(-1)!.prompt.includes('用户本轮明确授权的操作：提交(commit)。'))
   } else {
-    assert.equal(result.state,'failed')
+    assert.equal(result.state,change==='撤销写权限'?'attention':'failed')
     assert.equal(result.deliveryRequest,undefined)
     assert.equal(h.calls.length,2)
   }

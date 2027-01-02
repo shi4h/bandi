@@ -32,8 +32,10 @@ type Edit=Extract<AgentCommand,{kind:'team'}>['edit']
 export type Binding={scope:string;association:number}
 type Identity=Partial<Pick<Actor,'postId'|'botId'|'permissionVersion'>>
 export function matchesMember(request:Identity,actual:Identity) {
-  return (!request.postId||request.postId===actual.postId)&&(!request.botId||request.botId===actual.botId)&&
-    (request.permissionVersion===undefined||request.permissionVersion===actual.permissionVersion)
+  const {postId,botId,permissionVersion}=request
+  if(postId===undefined&&botId===undefined&&permissionVersion===undefined)return true
+  return !!postId&&!!botId&&permissionVersion!==undefined&&postId===actual.postId&&botId===actual.botId&&
+    permissionVersion===actual.permissionVersion
 }
 
 /** 目录身份和关联代次决定组织范围。升级只新增映射，历史回合保留原署名。 */
@@ -90,7 +92,7 @@ export class Team {
     const leader=scopeOf(db,scope).leadId
     const roles=db.prepare('SELECT role,preferred FROM team_roles WHERE scope=? AND post=? ORDER BY role')
     const versions=db.prepare('SELECT version,persona,avatar,route FROM team_profiles WHERE bot=? ORDER BY version DESC LIMIT ?')
-    const experience=db.prepare(`SELECT e.id,e.body,e.confirmed FROM team_experience e JOIN org_posts p ON p.id=e.post
+    const experience=db.prepare(`SELECT e.id,e.body,e.confirmed,e.source,e.post FROM team_experience e JOIN org_posts p ON p.id=e.post
       WHERE p.botId=? AND e.revoked=0 AND (e.confirmed=1 OR p.id=?) ORDER BY e.rowid DESC`)
     return members(db,scope,post).map(p=>{
       const jobs=roles.all(scope,p.id) as {role:MemberRole;preferred:number}[]
@@ -101,7 +103,8 @@ export class Team {
         permissionVersion:p.permission,version:current?.version??0,roles:jobs.map(j=>j.role),defaults:jobs.filter(j=>j.preferred).map(j=>j.role),
         versions:profiles.map(({version,persona})=>({version,persona})),rules:p.memories,
         route:current?modelRoute.parse(JSON.parse(current.route)):{engine:'',model:''},
-        experience:experience.all(p.botId,p.id).map(e=>({id:String(e.id),body:String(e.body),confirmed:!!e.confirmed}))}
+        experience:experience.all(p.botId,p.id).map(e=>({id:String(e.id),body:String(e.body),confirmed:!!e.confirmed,
+          source:e.post===p.id&&e.source?String(e.source):undefined}))}
     })
   }
 
@@ -258,6 +261,14 @@ export class Team {
     return selected
   }
 
+  // 同项目咨询可跨岗位转述。任一在此任职过的成员撤销通用经验后，隔断此前的整条引用链。
+  experienceRevision(scope:string) {
+    const row=this.db.prepare(`SELECT count(*) n FROM team_experience e JOIN org_posts p ON p.id=e.post
+      WHERE e.confirmed=1 AND e.revoked=1 AND EXISTS (
+        SELECT 1 FROM org_posts local WHERE local.scope=? AND local.botId=p.botId)`).get(scope)
+    return Number(row!.n)
+  }
+
   private configuration(person:MemberDetails,role:MemberRole,scope:string) {
     // 撤销后内容可能回到原值。保留撤销计数，防止旧会话和凭据重新生效。
     const revoked=this.db.prepare(`SELECT
@@ -287,6 +298,11 @@ export class Team {
     if(!job.actor||job.actor.project!==job.project)throw Error('缺少可核对的成员任职，请重新派发。')
     if(job.assignees?.[job.actor.role]?.configuration!==job.actor.configuration)throw Error(stale)
     this.verify(job.actor)
+    // 项目换任不改派原卡。交付人仍须持有原项目的有效任职和权限版本。
+    const owner=job.deliveryOwner
+    if(owner&&(owner.project!==job.project||owner.scope!==job.actor.scope||owner.role!=='owner'||
+      !this.db.prepare('SELECT 1 FROM org_posts WHERE scope=? AND id=? AND botId=? AND permission=? AND active=1')
+        .get(owner.scope,owner.postId,owner.botId,owner.permissionVersion)))throw Error(stale)
     for(const [role,member] of Object.entries(job.assignees)) {
       if(member.project!==job.project||member.role!==role)throw Error(stale)
       if(member===job.actor)continue

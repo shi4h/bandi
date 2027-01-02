@@ -1,5 +1,7 @@
 import {randomUUID} from 'node:crypto'
-import {resolve} from 'node:path'
+import {resolve,join} from 'node:path'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
 import assert from 'node:assert/strict'
 import {test,type TestContext} from 'node:test'
 import {AgentManager} from '../desktop/agentManager'
@@ -18,14 +20,13 @@ import {boardTasks} from '../src/boardTasks'
 
 /** P0 验收记录。依据 S03、S08 和仓内文档 62 第 107 行 Alma / One 对照，沿用组织任职、工作台队列及客户端会话。
  * 升级按原岗位生成公共模板，项目负责人单独任命。旧配置保留为回退，历史记录缺少身份时沿用岗位署名。
- * 两个独立窗口通过 Channel 访问同一 SQLite 内存库，客户端由固定回执替代，便于在握手时精确撤权。
- * 本地验收基线 89484da，类型检查、16 组专项及 350 项相关回归通过。磁盘重启、Electron 界面与真实客户端待验证。 */
-function desk(t:TestContext,org=false) {
-  t.mock.timers.enable({apis:['setInterval']})
-  const records=new Records(':memory:',org?{initialize:initializeOrg}:undefined)
+ * 两个视图共用 Channel 协议与 SQLite。内存库控制握手撤权时机，磁盘库验证重开。验收结果见 docs/60。 */
+function desk(t:TestContext,org=false,dir=':memory:',reopen=false) {
+  if(!reopen)t.mock.timers.enable({apis:['setInterval']})
+  const records=new Records(dir,org?{initialize:initializeOrg}:undefined)
   const {scopeId,botId}=records.identity()
   const {db}=records
-  const projects=records.projects=new LocalProjects(db,':memory:')
+  const projects=records.projects=new LocalProjects(db,dir)
   const [a,b]=['desktop','shared'].map(name=>projects.add(scopeId,botId,resolve(name)))
   records.personalDefault='Codex'
   const main=records.locate().chatId
@@ -36,7 +37,10 @@ function desk(t:TestContext,org=false) {
       calls.push(run)
       await client.reply(run)
     },new AdaptiveConcurrency(()=>({cores:16,load:0,availableMiB:16384})))
-  t.after(async()=>{await manager.close();db.close()})
+  async function close() {
+    if(db.isOpen){await manager.close();db.close()}
+  }
+  t.after(close)
   function open(chatId=main) {
     const channel=new Channel(records),viewId=randomUUID()
     const address=()=>({scopeId,chatId,viewId,revision:records.locate({scopeId,chatId}).revision,requestId:randomUUID()})
@@ -72,7 +76,7 @@ function desk(t:TestContext,org=false) {
     return job(id)
   }
   const analyst=team(a).members.find(p=>p.roles.includes('analysis'))!
-  return {a,b,main,records,projects,db,scopeId,botId,analyst,client,calls,send,open,team,start,job,finish}
+  return {a,b,main,records,projects,db,scopeId,botId,analyst,client,calls,send,open,team,start,job,finish,close}
 }
 
 test('P0 v1-1 至 5、21 · 默认岗位、迁移、同名点选、跨项目身份与兼岗',async t=>{
@@ -241,12 +245,13 @@ test('P0 v1-15、16 · 确认版本绑定开发和交付人，换岗后禁止本
   assert.equal(plan.actor?.role,'analysis')
   assert.notEqual(plan.actor?.model,'dev-task')
   assert.equal(plan.assignees?.development?.postId,developer.postId)
+  const old=team(a).members.find(p=>p.roles.includes('owner'))!
+  team(a,{op:'assign',postId:analyst.postId,role:'owner',enabled:true})
   const confirmed=await finish(send({kind:'proposal',project:a,taskId:plan.taskId!,job:plan.id,version:plan.proposal!.version,action:'confirm'}))
   assert.equal(confirmed.actor?.postId,developer.postId)
   assert.equal(confirmed.actor?.model,'dev-task')
-  const old=team(a).members.find(p=>p.roles.includes('owner'))!
-  team(a,{op:'assign',postId:analyst.postId,role:'owner',enabled:true})
   assert.equal(job(confirmed.id).deliveryOwner?.postId,old.postId)
+  assert.equal(confirmed.assignees?.review?.postId,plan.assignees?.review?.postId)
   team(a,{op:'assign',role:'review',postId:developer.postId,enabled:true})
   const review=start(a,{taskId:confirmed.taskId,fresh:false,role:'review',...identityOf(developer)},main,'审核本次改动')
   assert.match(review.error??'',/独立审核/)
@@ -259,6 +264,10 @@ test('P0 v1-17、24 · 主会话、项目页和两个窗口领取共用身份，
   const {offer,query}=await queued(f)
   const right=open()
   assert.deepEqual(right(query).offers,[offer])
+  const incomplete={botId:analyst.botId,postId:analyst.postId}
+  assert.deepEqual(send({...query,permissionVersion:undefined}).offers,[])
+  assert.ok(send({kind:'claim',offer,...incomplete}).error)
+  assert.ok(send({kind:'claim',offer:{...offer,permissionVersion:undefined}}).error)
   assert.ok(send({kind:'claim',offer:{...offer,postId:randomUUID()}}).error)
   assert.ok(send({kind:'claim',offer,botId:randomUUID()}).error)
   assert.ok(send({kind:'claim',offer:{...offer,permissionVersion:2}}).error)
@@ -441,4 +450,84 @@ test('P0 v1-23 · 定时只读检查使用项目默认任职',async t=>{
   assert.equal(calls.at(-1)?.mcp,false)
   assert.equal(scheduled.actor?.postId,person.postId)
   assert.equal(calls.at(-1)?.permission,'read')
+})
+
+test('P0 v1-19 · 从未保存设置也须在重挂后降权',async t=>{
+  const {a,scopeId,botId,projects,send,start,calls,finish}=desk(t)
+  const stamp=send({kind:'list',project:a}).view!.policyStamp!
+  projects.remove({scopeId,chatId:a})
+  assert.equal(projects.add(scopeId,botId,resolve('desktop')),a)
+  assert.ok(send({kind:'save',project:a,policy:defaultPolicy,stamp}).error)
+  const policy=send({kind:'list',project:a}).view!.policy!
+  assert.ok(start(a,{role:'development',worktree:true},a).error)
+  await finish(start(a,{role:'development',permission:'ask'},a))
+  assert.deepEqual([policy.permission,policy.parallel,policy.mcp,policy.interval,calls.at(-1)?.permission],['read',false,false,'off','read'])
+})
+
+test('P0 v1-12、24 · 显式身份不得省略权限版本或沿用旧版',async t=>{
+  const {a,main,team,analyst,start,calls,finish}=desk(t)
+  const {postId,botId}=analyst
+  team(a,{op:'assign',postId,role:'architect',enabled:true})
+  team(a,{op:'assign',postId,role:'architect',enabled:false})
+  const current=team(a,{op:'assign',postId,role:'architect',enabled:true}).members.find(m=>m.postId===postId)!
+  assert.notEqual(current.permissionVersion,analyst.permissionVersion)
+  for(const chat of [main,a])for(const identity of [identityOf(analyst),{postId,botId}]) {
+    const result=start(a,{...identity,role:'architect'},chat)
+    if(result.target)await finish(result)
+    else assert.ok(result.error)
+  }
+  assert.equal(calls.length,0)
+  for(const chat of [main,a])await finish(start(a,{...identityOf(current),role:'architect'},chat))
+  assert.equal(calls.length,2)
+})
+
+test('P0 v1-11 · 咨询历史阻断已撤销的跨项目经验，允许新问答续接',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'team-restart-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const firstDesk=desk(t,true,dir)
+  const {a,b,team,analyst,client,calls,main}=firstDesk
+  const {postId}=analyst
+  const experience=team(a,{op:'suggest',postId,body:'候选'}).members.find(m=>m.postId===postId)!.experience[0]
+  team(a,{op:'confirm',postId,id:experience.id,body:'银杏通用标记'})
+  client.reply=async run=>run.text(calls.length===1?'复述银杏通用标记':'新建议白桦')
+  const first=await firstDesk.finish(firstDesk.start(b,{plan:true},main,'请分析两种登录方式的差异，哪种适合离线门店？'))
+  assert.equal(first.consultation,true)
+  assert.match(calls[0].prompt,/银杏通用标记/)
+  team(a,{op:'withdraw',postId,id:experience.id})
+  await firstDesk.close()
+  const restarted=desk(t,true,dir,true)
+  const {start,finish,records}=restarted
+  restarted.client.reply=async run=>run.text('新建议白桦')
+  assert.equal(restarted.analyst.postId,postId)
+  const revision=records.locate().chats.find(chat=>chat.chatId===b)!.revision
+  await finish(start('manager',{role:'auto',plan:true,managerScope:{projects:[{project:b,revision}],results:true}},main,'汇报进展'))
+  assert.doesNotMatch(restarted.calls.at(-1)!.prompt,/银杏通用标记/)
+  let taskId=first.taskId
+  for(const body of ['你有啥方案','继续']) {
+    taskId=(await finish(start(b,{role:'auto',taskId,plan:true,fresh:false},main,body))).taskId
+    assert.doesNotMatch(restarted.calls.at(-1)!.prompt,/银杏通用标记/)
+  }
+  assert.match(restarted.calls.at(-1)!.prompt,/新建议白桦/)
+})
+
+test('P0 v1-4、24 · 方案模式问句遵循点名岗位且保持只读',async t=>{
+  const {a,main,start,calls,finish}=desk(t)
+  for(const chat of [a,main])for(const plan of [false,true]) {
+    for(const [role,body] of [['architect','@架构设计 如何划分模块？'],['review','@代码审核 如何排查超时？'],['review','＠代码审核：如何排查超时？'],['development','＠主力开发　为什么超时?']]) {
+      const result=await finish(start(a,{role:'auto',plan:plan||undefined,permission:'ask'},chat,body))
+      assert.equal(result.actor?.role,role)
+      assert.equal(result.state,'ended',[chat===main,plan,role,result.error,result.phase,result.output].join(' '))
+      assert.equal(calls.at(-1)?.permission,'read')
+    }
+  }
+})
+
+
+test('P0 v1-4、11、24 · 明确换收件人后不转发前一任职的咨询',async t=>{
+  const {a,main,start,team,finish,client,calls,analyst}=desk(t)
+  client.reply=async run=>run.text('前一位的咨询答复')
+  await finish(start(a,{plan:true,...identityOf(analyst)},main,'接口怎么设计？'))
+  const peer=team(a,{op:'appoint',role:'analysis',name:'同岗',exclusive:true}).members.at(-1)!
+  await finish(start(a,{plan:true,...identityOf(peer),fresh:false},main,'你有啥方案'))
+  assert.doesNotMatch(calls.at(-1)!.prompt,/前一位的咨询答复/)
 })

@@ -11,7 +11,13 @@ export function Proposal({job,perform,revise,onBoard=false}:{job:Job;perform:(cm
   if(!proposal||!taskId)return null
   const {version,status,body,delivery}=proposal
   const assignee=job.assignees?.[proposal.role]
-  const assignment=assignee&&<p><b>执行成员　</b>{actorLabel(assignee)} · {[assignee.engine,assignee.model].filter(Boolean).join(' / ')}</p>
+  const assignment=assignee&&<>
+    {job.deliveryOwner&&<p><b>交付人　</b>{actorLabel(job.deliveryOwner)}</p>}
+    {(['test','review'] as const).map(role=>{
+      const member=job.assignees?.[role]
+      return member&&member!==assignee?<p key={role}><b>{agentRoles[role]}　</b>{actorLabel(member)} · {member.engine}</p>:null
+    })}
+    <p><b>执行成员　</b>{actorLabel(assignee)} · {[assignee.engine,assignee.model].filter(Boolean).join(' / ')}</p></>
   const authorization=job.authorization&&renderAuthorization(job.authorization)
   const pending=status==='pending'&&job.state==='attention'
   const label={drafting:'拟定中',pending:'待确认',confirmed:'已确认',superseded:'已被新版替代',cancelled:'已取消'}[status]

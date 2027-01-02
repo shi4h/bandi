@@ -67,7 +67,7 @@ export type MemberChange=z.infer<typeof memberChange>
 export type Member=BotProfile&Pick<Post,'botId'|'exclusive'>&{postId:Post['id'];roles:MemberRole[];defaults:MemberRole[];
   permissionVersion:Post['permission']}
 export type MemberDetails=Member&{versions:{version:number;persona:string}[];rules:Post['memories'];
-  experience:{id:string;body:string;confirmed:boolean}[]}
+  experience:{id:string;body:string;confirmed:boolean;source?:string}[]}
 export type TeamView={revision:string;members:MemberDetails[];available:Bot[]}
 export type Actor=Pick<Member,'postId'|'botId'|'name'|'avatar'|'permissionVersion'|'version'>&{
   project:string;scope:string;association:number;role:MemberRole;configuration:string;engine:typeof cliEngines[number];model:string}
@@ -83,6 +83,7 @@ export type QueueOffer=z.infer<typeof queueOffer>
 export type ConcurrencyView={engine:string;limit:number;target:number;reason:string;quota:string}
 export const agentCommand=z.discriminatedUnion('kind',[
   memoryCommand,editionCommand,contextBoardCommand,
+  z.strictObject({kind:z.literal('repairPlan'),project,taskId:job,latest:job,stamp:z.string().regex(/^[a-f0-9]{64}$/)}),
   z.strictObject({kind:z.literal('team'),project,edit:z.strictObject({revision:z.string(),change:memberChange}).optional()}),
   z.strictObject({kind:z.literal('offers'),project,role:memberRole,...memberIdentity}),
   z.strictObject({kind:z.literal('claim'),offer:queueOffer,...memberIdentity}),
@@ -99,7 +100,7 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('advice'),project,action:z.enum(['list','clear'])}),
   z.strictObject({kind:z.literal('dispatch'),job,assignment:z.uuid()}),
   z.strictObject({kind:z.literal('proposal'),project,taskId:job,job,version:z.int().positive(),action:z.enum(['confirm','cancel'])}),
-  z.strictObject({kind:z.literal('save'),project,policy:agentPolicy}),
+  z.strictObject({kind:z.literal('save'),project,stamp:z.string().regex(/^[a-f0-9]{64}$/).optional(),policy:agentPolicy}),
   z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto',...dispatchRoles]),
     ...memberIdentity,managerScope:managerScope.optional(),callLimit:callAmount.optional(),
     reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),unfocused:z.literal(true).optional(),
@@ -140,6 +141,13 @@ export type Assignment={evidence?:AssignmentEvidence;delivery?:string;deliveryAc
   id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
 export type LedgerTask={index:number;id:string;title:string;status:string;closed:boolean;goal?:string;phase:string;
   pending?:number;risk?:'low'|'medium'|'high';openQuestions?:number;lastResult?:string}
+export function taskStatusLabel(task:AgentTask) {
+  if(task.failure)return '验收未通过'
+  if(task.active&&task.status==='待确认')return '待审批'
+  if(task.outcome==='需核实')return '需核实'
+  if(task.outcome==='验证通过')return '验证通过 · '+task.status
+  return task.status
+}
 export type ProjectSummary={tasks?:LedgerTask[];project:string;name:string;count:number;question?:string;phase?:string;result?:string;progress?:Pick<AgentTask,'id'|'title'|'status'|'closed'|'tree'>[]}
 /** 宿主生成的可见回复索引。start 和 end 指向同一份 Job.output，按 JS 字符串下标截取。 */
 export type ReplySection={actor?:Actor;role:string;engine:string;model:string;created:number;start:number;end:number}
@@ -160,9 +168,10 @@ export type Job={attemptActor?:Actor;actor?:Actor;deliveryOwner?:Actor;assignees
   authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
   replies?:ReplySection[];elapsedMs?:number;runningSince?:number;hasTrace?:boolean;
   activity?:{stage:string;since:number;updated?:number;action?:string;operations:number;writing?:boolean};
-  consultation?:boolean;consultationParent?:string;consultationRevision?:number;cardTitle?:string;flow?:FlowStep[];
+  nominated?:boolean;experienceRevision?:number;consultation?:boolean;consultationParent?:string;consultationRevision?:number;cardTitle?:string;flow?:FlowStep[];
   coordination?:{source:'rule'|'owner';role:typeof dispatchRoles[number]|'owner';reason:string};
   plan?:boolean;planPermission?:AgentPolicy['permission'];proposal?:ProposalRecord;repair?:boolean;
+  repairContext?:RepairContext;
   confirmedPlan?:{job:string;version:number;body:ProposalBody;criteria?:PlanCriterion[];execution:string;delivery?:DeliveryRequest};
   memoryUse?:MemoryUse;added?:number;removed?:number;deliveryRequest?:{actions:string;offset:number};
   audit?:DeliveryAudit;advice?:ScheduleAdvice;lastFailure?:string;
@@ -177,13 +186,36 @@ export type Job={attemptActor?:Actor;actor?:Actor;deliveryOwner?:Actor;assignees
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   commandWriteDenied?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
-export type AgentTask={actor?:Actor;deliveryOwner?:Actor;budget?:CallBudget;edition?:WorkbenchEdition['stage']|'history'|'unsealed';id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
+export type RepairContext={source:string;attempt:string;goal:string;scope?:string;acceptance?:string;
+  criteria:PlanCriterion[];reports:string[];incomplete:boolean}
+export type FailedRound={remaining:number;incomplete:boolean;reasons:string[];canRepair:boolean}
+
+/** 只取本轮检查结论和各岗位最后一次宿主记录。旧的失败意见不能覆盖后来的通过或待核实。 */
+export function failedRound(job:Job):FailedRound|undefined {
+  const check=job.verification
+  if(!job.finished||job.state!=='attention'||!check?.assessment||check.verified||job.deliveryRequest||job.confirmedPlan?.delivery)return
+  const states=Object.values(check.checks)
+  if(!states.includes('fail')||states.includes('unknown')||states.includes('pending'))return
+  const reasons:string[]=[]
+  for(const kind of ['test','review'] as const) {
+    if(check.checks[kind]!=='fail')continue
+    const label=agentRoles[kind]
+    const step=job.steps.slice().reverse().find(row=>row.id.startsWith(verificationStepPrefix)&&row.title.startsWith(label+' · '))
+    const detail=step?.state==='failed'&&step.title===label+' · 未通过'?step.detail:''
+    const text=historyText(detail||'').replace(/^\s*\[FAIL\]/,'').replace(/[*#`]/g,'').trim().split(/\r?\n/)[0]
+    reasons.push(label+'未通过 · '+(text.slice(0,150)||'请核对本轮报告'))
+  }
+  return {remaining:Math.max(0,check.maxFixes-check.attempt),incomplete:!!(job.incompleteDiff||check.incompleteDiff),reasons,
+    canRepair:!!job.attempt&&!!job.taskId&&!!job.replayable&&(job.source==='user'||job.source==='assignment'&&!!job.confirmedPlan)&&!job.usedReference&&!job.approvals.length}
+}
+
+export type AgentTask={outcome?:'需核实'|'验证通过';failure?:FailedRound;actor?:Actor;deliveryOwner?:Actor;budget?:CallBudget;edition?:WorkbenchEdition['stage']|'history'|'unsealed';id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
   offer?:QueueOffer;elapsedMs?:number;runningSince?:number;verificationHint?:string;relatedTaskId?:string;
   proposal?:boolean;
   role?:string;engine?:string;added?:number;removed?:number;
   status:string;phase:string;closed:boolean;priority?:boolean;pending?:number;active?:string}
 export type ProjectMember=Member&{project:string}
-export type AgentView={team?:ProjectMember[];owners?:Record<string,Pick<Member,'postId'|'name'|'botId'>>;concurrency?:ConcurrencyView;jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
+export type AgentView={policyStamp?:string;team?:ProjectMember[];owners?:Record<string,Pick<Member,'postId'|'name'|'botId'>>;concurrency?:ConcurrencyView;jobs:Job[];tasks?:AgentTask[];conversations?:AgentTask[];taskId?:string;project?:string;policy?:AgentPolicy;handoffs?:string[];notificationFailed?:boolean;pendingApprovals?:number;
   budgets?:Record<string,CallBudget>;
   fileGrants?:Record<string,string>;
   pendingMemory?:Record<string,number>;running?:number;held?:number;next?:number;busy:string[];summary?:ProjectSummary[];stack?:string[];older?:number;total:number;tokens:number}
@@ -316,9 +348,16 @@ export function folderRequest(body:string):{path:string;task:string}|{error:stri
   return request
 }
 
+export function mentionedRole(question:string) {
+  const first=question.trim().split(/[\s，,：:]/,1)[0]
+  return dispatchRoles.find(role=>first==='@'+agentRoles[role]||first==='＠'+agentRoles[role])
+}
+
 /** 为 question（用户原话）选择单个执行角色。mode（显式用途）优先，写入和外发仍受本次权限约束。 */
 export function resolveRole(question:string,mode:AgentStart['role']):Exclude<AgentStart['role'],'auto'> {
   if(mode!=='auto')return mode
+  const mentioned=mentionedRole(question)
+  if(mentioned)return mentioned
   if(/^(?:帮我|请|先|再|给我|\s)*(?:审核|审查|review|复核)/i.test(question))return 'review'
   if(/^(?:帮我|请|先|再|\s)*(?:执行测试|运行测试|跑测试|测试一下)/.test(question))return 'test'
   if(/(?:写|更新|整理|生成)(?:一份|一下)?(?:文档|README|说明书)/i.test(question))return 'docs'

@@ -188,6 +188,8 @@ test('E03 不同项目互不可见，移除重加复用原编号也不能取回�
   denied(h.board(target,{op:'read',stamp}))
   denied(h.board(h.scope(initial),{op:'read',stamp}))
   denied(h.board(h.scope(initial),{op:'inspect'}))
+  assert.equal(h.send({kind:'list',project:h.project}).view!.policy!.permission,'read')
+  assert.ok(h.send({kind:'save',project:h.project,policy:defaultPolicy}).accepted)
   const next=h.scope(await h.start())
   const access=h.access(next,'write')
   assert.deepEqual(h.board(next,{op:'read',stamp:access.stamp}).contextBoard?.entries,[])

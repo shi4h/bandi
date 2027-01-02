@@ -24,6 +24,19 @@ export function TeamDialog({workspace,project:initialProject,initial,close,setti
   },[project])
   async function save(change:MemberChange) {
     if(!data||busy)return
+    const replacing=(change.op==='assign'||change.op==='appoint')&&change.role==='owner'
+    const removing=change.op==='retire'||change.op==='assign'&&!change.enabled
+    if(replacing||removing) {
+      const post=replacing?data.members.find(member=>member.roles.includes('owner'))?.postId:
+        'postId' in change?change.postId:undefined
+      const result=await workspace.agent({kind:'list',project})
+      if(!result.view)return setError(result.error??'无法核对当前任务，请刷新。')
+      const affected=result.view.tasks?.filter(task=>task.project===project&&!task.closed&&
+        (task.actor?.postId===post||task.deliveryOwner?.postId===post))??[]
+      const message=replacing?'确认更换项目负责人？原任务保留原交付人。':'确认撤销任职或岗位？相关执行将中止，原权限失效。'
+      const titles=affected.map(task=>task.displayTitle??task.title).slice(0,5)
+      if(!window.confirm([message,'当前可见关联任务 '+affected.length+' 项',...titles].join('\n')))return
+    }
     setBusy(true)
     const result=await workspace.agent({kind:'team',project,edit:{revision:data.revision,change}})
     setBusy(false)
@@ -114,7 +127,7 @@ function Profile({person,save}:{person:MemberDetails;save:(action:MemberChange)=
       })}
       {!roles.includes('owner')&&!roles.includes('lead')&&<div className="spread">
         <button className="btn" onClick={()=>void save({op:'assign',postId,role:'owner',enabled:true})}>接任项目负责人</button>
-        <button className="btn" onClick={()=>{if(window.confirm('确认撤销本项目任职及对应权限？'))void save({op:'retire',postId})}}>撤销任职</button>
+        <button className="btn" onClick={()=>{void save({op:'retire',postId})}}>撤销任职</button>
       </div>}
     </details>
     <details><summary>任职记忆与通用经验</summary>
@@ -126,7 +139,7 @@ function Profile({person,save}:{person:MemberDetails;save:(action:MemberChange)=
         e.preventDefault()
         void save({op:'confirm',postId,id:item.id,body:String(new FormData(e.currentTarget).get('body'))})
       }}>
-        {item.confirmed?<p>已确认 · {item.body}</p>:<><label>移除项目细节后确认<textarea required name="body" maxLength={500} defaultValue={item.body}/></label>
+        {item.confirmed?<p>已确认 · {item.body}</p>:<><small>{item.source?'来自本任职回合 '+item.source:'本任职手动提议'}</small><label>移除项目细节后确认<textarea required name="body" maxLength={500} defaultValue={item.body}/></label>
           <button className="btn">确认跨项目使用</button></>}
         <button type="button" className="link" onClick={()=>void save({op:'withdraw',postId,id:item.id})}>{item.confirmed?'撤销':'忽略'}</button>
       </form>)}

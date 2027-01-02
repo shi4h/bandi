@@ -21,6 +21,7 @@ import {readContext} from '../desktop/contextStore'
 import {codexMessages,type AgentRun} from '../desktop/providers/projectAgent'
 import {ContextFullError,rpcFailure} from '../desktop/providers/agentRpc'
 import type {TestContext} from 'node:test'
+import {Team} from '../desktop/team'
 import {AgentQueue} from '../desktop/agentQueue'
 import {directory} from '../desktop/projectIndex'
 import {LocalProjects} from '../desktop/localProjects'
@@ -155,13 +156,16 @@ test('OnCue 持久队列重启保留未领取工作，加急不得越过同任�
   t.after(async()=>{await manager.close();records.db.close();fs.rmSync(dir,{recursive:true,force:true})})
   const queue=new AgentQueue(records.db,scopeId)
   const cmd={kind:'start',project,role:'auto',engine:'',fresh:false,worktree:false,permission:'ask',test:false,review:false} as const
+  const team=new Team(records.db,scopeId)
+  const binding=team.binding(project)
+  const actor=team.snapshot(project,binding,'lead',team.select(binding.scope,'lead'),'Codex','')
   /** 按 taskId（任务 UUID）和 state（执行状态）插入独立虚构回合，返回 Job。 */
   function enqueue(taskId:string,state:Job['state']) {
     const job:Job={id:randomUUID(),taskId,project,name:'demo',origin:records.locate().chatId,created:Date.now(),question:'核对',
-      role:'总管',engine:'Codex',model:'',state,phase:'演练',output:'',steps:[],diff:'',approvals:[],tokens:0,cwd:folder}
+      actor,assignees:{lead:actor},role:'总管',engine:'Codex',model:'',state,phase:'演练',output:'',steps:[],diff:'',approvals:[],tokens:0,cwd:folder}
     const row=records.db.prepare('INSERT INTO local_projects.jobs(id,scope,project,body,running) VALUES(?,?,?,?,?)')
       .run(job.id,scopeId,project,JSON.stringify(job),Number(state==='running'))
-    queue.add(row.lastInsertRowid,job,{cmd,task:job.question,role:'lead',settings:'fixture',identity:'demo'})
+    queue.add(row.lastInsertRowid,job,{cmd,task:job.question,role:'lead',assignees:job.assignees,identity:directory(folder).identity})
     records.db.prepare(`INSERT INTO local_projects.agent_tasks(id,scope,project,tree,title,latest,state) VALUES(?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET latest=excluded.latest,state=excluded.state,rounds=rounds+1`)
       .run(taskId,scopeId,project,'',job.question,row.lastInsertRowid,state)
@@ -1993,7 +1997,10 @@ for(const ending of ['完成','停止','失败'])test('OnCue 引用派生资料�
       return run.text('ONCUE_ROLE=development\nONCUE_BRIEF={"goal":"摘录解读","acceptance":["摘录验收"],"constraints":["摘录限制"],"risk":"high"}')
     }
     if(run.prompt==='/compact')return run.text('已压缩')
-    if(calls.length===4)return run.text('摘录草稿\nONCUE_QUESTION={"question":"摘录问题？"}')
+    if(calls.length===3) {
+      run.tokens(125000)
+      return run.text('摘录草稿\nONCUE_QUESTION={"question":"摘录问题？"}')
+    }
     if(calls.length===5&&ending!=='停止') {
       if(ending==='失败')throw Object.assign(Error('摘录失败'),{code:'TURN_FAILED'})
       return run.text('摘录结论')
@@ -2021,9 +2028,8 @@ for(const ending of ['完成','停止','失败'])test('OnCue 引用派生资料�
   const summary=()=>send({kind:'list',summary:true}).view!.summary!.find(row=>row.project===project)!
   await t.waitFor(()=>assert.ok(current().approvals.length))
   assert.equal(calls[1].session,undefined)
-  assert.equal(calls[2].prompt,'/compact')
-  assert.equal(calls[3].session,'线程2')
-  assert.match(calls[3].prompt,/摘录验收.*摘录限制.*摘录解读/s)
+  assert.equal(calls[2].session,undefined)
+  assert.match(calls[2].prompt,/摘录验收.*摘录限制.*摘录解读/s)
   assert.deepEqual(readContext(records.db,scopeId,task),original)
   assert.doesNotMatch(JSON.stringify(summary()),/摘录/)
   if(ending==='停止')assert.ok(send({kind:'stop',job}).accepted)
@@ -2031,6 +2037,11 @@ for(const ending of ['完成','停止','失败'])test('OnCue 引用派生资料�
   await t.waitFor(()=>assert.equal(manager.running,0))
   assert.equal(current().state,ending==='停止'?'stopped':ending==='失败'?'failed':'ended')
   assert.match(current().output,/摘录草稿/)
+  if(ending!=='停止') {
+    assert.equal(calls[3].prompt,'/compact')
+    assert.equal(calls[3].session,'线程3')
+    assert.equal(calls[4].session,'线程3')
+  }
   if(ending==='完成') {
     assert.match(calls[4].prompt,/摘录答复/)
     assert.match(calls[6].prompt,/\[test\/pass\] \[PASS\] 摘录证据/)
@@ -2519,12 +2530,21 @@ for(const mode of ['压缩','重建','关闭','预防'])test('OnCue 执行阶段
       if(mode==='预防')run.tokens(120000)
       run.text('ONCUE_ROLE=analysis')
     } else if(run.prompt==='/compact')run.text('已压缩')
-    else if(mode!=='预防'&&(calls.length===2||mode==='重建'&&run.session))throw new ContextFullError('上下文已满')
+    else if(mode==='预防'&&calls.length===2) {
+      assert.equal(run.session,undefined)
+      run.tokens(120000)
+      run.text('已分析')
+    } else if(mode!=='预防'&&(calls.length===2||mode==='重建'&&run.session))throw new ContextFullError('上下文已满')
     else run.text('已恢复')
   })
   if(mode==='关闭')assert.ok(send({kind:'save',project,policy:{...defaultPolicy,compact:false}}).accepted)
   const job=start('分析入口')
   await t.waitFor(()=>assert.equal(manager.running,0))
+  if(mode==='预防') {
+    assert.equal(calls.length,2)
+    start('@需求分析 继续分析入口')
+    await t.waitFor(()=>assert.equal(manager.running,0))
+  }
   assert.equal(calls.filter(call=>call.prompt==='/compact').length,mode==='关闭'?0:1)
   if(mode==='关闭')assert.equal(calls.length,2)
   else {

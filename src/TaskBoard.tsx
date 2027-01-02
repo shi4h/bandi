@@ -4,7 +4,7 @@ import {concurrencyLimit,type ConcurrencyView,type AgentCommand,type AgentTask,t
 import {cliEngines,type ToolSettings} from '../shared/local'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {boardTasks,projectTone,taskElapsed,type BoardTask,type BoardView,type Column,type RequestRow} from './boardTasks'
-import {deliveryStopped} from './TaskReport'
+import {FailureNotice,deliveryStopped} from './TaskReport'
 import {Proposal} from './Proposal'
 import {summarizeApproval} from './TaskRow'
 import {RoleAvatar} from './RoleAvatar'
@@ -15,6 +15,7 @@ export type {BoardView} from './boardTasks'
 type Tools={running?:number;held?:number;concurrency?:ConcurrencyView;perform?:(command:AgentCommand)=>Promise<boolean>
   theme?:ThemeMode;toggleTheme?:()=>void;tools?:ToolSettings;onEngines?:()=>void}
 type Props=Tools&{
+  repair?:(task:AgentTask)=>void
   view:Exclude<BoardView,'chat'>;tasks:AgentTask[];jobs:Job[];names:ReturnType<typeof projectChoices>
   project?:string;onProject:(project:string)=>void;open:(task:AgentTask)=>void;locate:(job:Job,approval:Approval)=>void
   contextBoard?:ReactNode;onChat:()=>void;create:()=>void;showNav:()=>void;notice?:ReactNode;children?:ReactNode
@@ -145,7 +146,7 @@ function useStageChanges(rows:BoardTask[]) {
 type QueueRow=BoardTask|RequestRow
 
 /** 在「待我确认」列表内为 entry（待审批请求或待决策任务）提供就地一键处理，无需反复跳回主会话。 */
-function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Job;name:(id:string)=>string;open:Props['open'];locate:Props['locate'];perform?:Props['perform']}) {
+function PendingRow({entry,job,name,open,locate,repair,perform}:{entry:QueueRow;job?:Job;name:(id:string)=>string;open:Props['open'];locate:Props['locate'];repair?:Props['repair'];perform?:Props['perform']}) {
   const [busy,setBusy]=useState(false)
   const [reply,setReply]=useState('')
   const request='approval' in entry
@@ -170,6 +171,10 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
       <small>{request?entry.job.question:[entry.phase,entry.engine].filter(Boolean).join(' · ')}</small>
       <ChevronRight/>
     </button>
+    {!request&&entry.task.failure&&<div className="pendingBody">
+      <FailureNotice failure={entry.task.failure} repair={repair?()=>repair(entry.task):undefined}/>
+      <button className="link" onClick={()=>open(entry.task)}>查看报告</button>
+    </div>}
     {perform&&request&&(()=>{
       const parsed=summarizeApproval(entry.approval,entry.job.cwd)
       const hasAlways=entry.approval.options.some(option=>option.includes('始终'))
@@ -218,7 +223,7 @@ function PendingRow({entry,job,name,open,locate,perform}:{entry:QueueRow;job?:Jo
 }
 
 /** 接收 entries（任务与待答复行）、name（按编号显示项目名）、open（打开任务）和 locate（定位回合与表单）回调。返回成员分组队列。 */
-function MemberQueue({entries,jobs,inline,name,open,locate,perform}:{entries:QueueRow[];jobs:Job[];inline:boolean;name:(id:string)=>string;open:Props['open'];locate:Props['locate'];perform?:Props['perform']}) {
+function MemberQueue({entries,jobs,inline,name,open,locate,repair,perform}:{entries:QueueRow[];jobs:Job[];inline:boolean;name:(id:string)=>string;open:Props['open'];locate:Props['locate'];repair?:Props['repair'];perform?:Props['perform']}) {
   const byId=new Map(jobs.map(job=>[job.id,job]))
   const groups=new Map<string,QueueRow[]>()
   for(const entry of entries) {
@@ -233,7 +238,7 @@ function MemberQueue({entries,jobs,inline,name,open,locate,perform}:{entries:Que
       const request='approval' in entry
       const key=request?entry.job.id+':'+entry.approval.id:entry.task.id
       if(inline)return <PendingRow key={key} entry={entry} job={request?entry.job:byId.get(entry.task.active??entry.task.latest)}
-        name={name} open={open} locate={locate} perform={perform}/>
+        name={name} open={open} locate={locate} repair={repair} perform={perform}/>
       const record=request?entry.job:entry.task
       const column=request?'待确认':entry.column
       const Icon=columns[column]
@@ -347,7 +352,7 @@ export function TaskBoard(props:Props) {
     </div>
     <div ref={area} className="taskExplorer" role="region" aria-label="项目任务" tabIndex={0}
       onAnimationEnd={event=>{if(event.target instanceof HTMLElement)event.target.classList.remove('changedStage')}}>
-      {view!=='board'?<MemberQueue entries={entries} jobs={jobs} inline={view==='pending'} name={name} open={open} locate={locate} perform={props.perform}/>:
+      {view!=='board'?<MemberQueue entries={entries} jobs={jobs} inline={view==='pending'} name={name} open={open} locate={locate} repair={props.repair} perform={props.perform}/>:
         list?<div className="boardList">{visible.map(entry=><TaskCard entry={entry} key={entry.task.id} label={name(entry.task.project)} open={open}/>)}</div>:
         <div className="boardColumns">{(Object.keys(columns) as Column[]).map(column=>{
           const cards=visible.filter(entry=>entry.column===column)

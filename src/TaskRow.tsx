@@ -3,7 +3,7 @@ import {Check,Ellipsis,History,Square} from 'lucide-react'
 import {parseDeliveryRequest} from '../shared/authorization'
 import {policyPending} from '../shared/policy'
 import {reviewBlocked} from '../shared/workbenchDelivery'
-import {actorLabel,agentRoles,pendingOutcome,retryableStates,type AgentCommand,type AgentTask,type Approval,type Job} from '../shared/agent'
+import {actorLabel,agentRoles,failedRound,pendingOutcome,retryableStates,type AgentCommand,type AgentTask,type Approval,type Job} from '../shared/agent'
 import {projectLabel,type projectChoices} from './CommandPalette'
 import {CodeBlock,MessageBody} from './MessageBody'
 import {formatElapsed,stageOwner} from './boardTasks'
@@ -139,7 +139,7 @@ export function RunActivity({job}:{job:Job}) {
 
 type TaskRowProps={
   budget?:AgentTask['budget'];budgetTarget?:string
-  edition?:AgentTask['edition'];inspectEdition?:()=>void
+  repair?:()=>void;edition?:AgentTask['edition'];inspectEdition?:()=>void
   job:Job;latest:boolean;historical?:boolean;fileGrant?:string;names:ReturnType<typeof projectChoices>
   file:(path:string)=>void;answer:(id:string,value:string)=>void;dispatch:(id:string)=>void;control:(action:JobControl)=>void;history:()=>void
   perform:(command:AgentCommand)=>Promise<boolean>;manage:(project:string,job?:string)=>void;openSource:(project:string,task:string)=>void
@@ -159,7 +159,7 @@ function confirmedLabel(job:Job) {
 }
 
 /** 展示 job（Job），采用三层降噪：精简抬头、核心结论/决策卡、折叠技术明细。 */
-export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish,edition,inspectEdition}:TaskRowProps) {
+export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,names,file,answer,stop,retry,resume,dispatch,control,history,perform,manage,openSource,inspectDiff,commit,finish,edition,inspectEdition,repair}:TaskRowProps) {
   const menuId=useId()
   const menuRef=useRef<HTMLDivElement>(null)
   const project=names.get(job.project)
@@ -172,7 +172,9 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
   const showPause=canReplay&&(running||job.state==='queued')
   const showRaise=canReplay&&job.state==='queued'
   const showCancel=canReplay&&['paused','queued'].includes(job.state)
-  const showRetry=canReplay&&edition!=='returned'&&!reviewBlocked(job,edition)&&
+  const failure=failedRound(job)
+  const stage=stageOwner(job)
+  const showRetry=!failure?.canRepair&&canReplay&&edition!=='returned'&&!reviewBlocked(job,edition)&&
     !running&&!oldDelivery&&!deliveryStopped(job)&&(!job.confirmedPlan?.delivery||latest&&!job.deliveryRequest)&&
     retryableStates.includes(job.state)
   const hasSecondary=showPause||showRaise||(showCancel&&job.phase!==policyPending)
@@ -192,10 +194,10 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
   }
   return <article id={'job-'+job.id} className="agentJob" aria-label={label}>
     <div className="row userRow outgoing"><span className="userBadge">{job.source==='assignment'?'总管':job.scheduled?'定时':job.source==='user'?'我':'历史'}</span><div className="flex"><div className="user">{confirmedLabel(job)}</div></div></div>
-    <div className="row agent"><RoleAvatar role={stageOwner(job).role} size={running?40:32} working={running&&!job.approvals.length}/><div className="flex">
-      <div className="row agentMeta"><b>{job.actor?actorLabel(job.actor):'OnCue'}</b>{job.deliveryOwner&&<small>交付人 · {actorLabel(job.deliveryOwner)}</small>}{!job.manager&&<span>{label??job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
+    <div className="row agent"><RoleAvatar role={stage.role} size={running?40:32} working={running&&!job.approvals.length}/><div className="flex">
+      <div className="row agentMeta"><b>{stage.actor?actorLabel(stage.actor):'OnCue'}</b>{job.deliveryOwner&&<small>交付人 · {actorLabel(job.deliveryOwner)}</small>}{!job.manager&&<span>{label??job.name}</span>}<span>{running?job.phase:job.role+' · '+job.engine}</span>
         {job.scheduled&&<small>定时检查</small>}{job.tree&&!unresolved&&<button className="link" title={job.cwd} onClick={resume}>继续此工作树</button>}
-        <span className={'pill '+job.state}>{job.approvals.length||job.proposal?.status==='pending'?'待确认':job.phase===policyPending?policyPending:jobStates[job.state]}</span>
+        <span className={'pill '+job.state}>{job.approvals.length?job.approvals[0].input?'待答复':'待审批':failure?'验收未通过':job.proposal?.status==='pending'?'待确认':job.phase===policyPending?policyPending:jobStates[job.state]}</span>
         {unresolved?<button className="link" onClick={history}>核对原回合</button>:
           <button className="link center" aria-label="查看调用详情与对话记录" title="查看调用详情与对话记录" onClick={history}><History size={15}/></button>}
         {fileGrant&&<button className="link" title="已允许当前目录内的普通文件新增和修改"
@@ -229,7 +231,7 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
       </section>}
       {!running&&job.state!=='queued'&&job.audit&&!(job.audit.state==='unknown'&&(!job.deliveryRequest||deliveryStopped(job)))&&<DeliveryFacts job={job}/>}
       {writeDenied&&<p className="warm" role="alert">回合结束，但 Antigravity 命令写入被拒。请检查产物。需要编辑文件时，可另行明确申请项目内文件工具。</p>}
-      {!unresolved&&(job.confirmedPlan||job.repair)&&job.finished?<TaskReport job={job} edition={edition} inspectEdition={inspectEdition} file={file} resume={resume} writeDenied={writeDenied}
+      {!unresolved&&(job.confirmedPlan||job.repair||failure)&&job.finished?<TaskReport job={job} repair={repair} edition={edition} inspectEdition={inspectEdition} file={file} resume={resume} writeDenied={writeDenied}
         inspectDiff={job.diff?inspectDiff:undefined} commit={commit} finish={finish}
         retry={latest&&job.replayable?()=>perform({kind:'control',job:job.id,action:'retry'}):undefined}/>:
         job.output&&!job.proposal?.body&&<MessageBody text={job.output} file={job.manager?undefined:file}/>}
@@ -287,8 +289,8 @@ export function TaskRow({job,latest,historical,budget,budgetTarget,fileGrant,nam
         })()}
       </div>
       {!running&&<div className="row jobFoot"><small>{new Date(job.created).toLocaleString()}{job.tokens>0?' · 本轮合计 '+job.tokens.toLocaleString()+' tokens':''}{job.finished?' · 耗时 '+formatElapsed(job.elapsedMs??job.finished-job.created):''}</small>
-        {!unresolved&&!job.manager&&!job.tree&&<button className="link" onClick={resume}>{job.consultation?'继续咨询':job.taskId?'继续任务':'在此项目继续'}</button>}
-        {!unresolved&&!job.proposal&&<button className="link" onClick={retry}>{oldDelivery?'重新填写交付要求':'重新编辑'}</button>}</div>}
+        {!failure?.canRepair&&!unresolved&&!job.manager&&!job.tree&&<button className="link" onClick={resume}>{job.consultation?'继续咨询':job.taskId?'继续任务':'在此项目继续'}</button>}
+        {!failure?.canRepair&&!unresolved&&!job.proposal&&<button className="link" onClick={retry}>{oldDelivery?'重新填写交付要求':'重新编辑'}</button>}</div>}
     </div></div>
   </article>
 }

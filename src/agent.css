@@ -11,6 +11,12 @@
 .agentTools summary{cursor:pointer;width:fit-content}
 .agentTools>.row{margin-top:8px;flex-wrap:wrap}
 .taskContext{display:flex;gap:10px;align-items:center;flex-wrap:nowrap}
+.failureNotice{display:flex;flex-direction:column;align-items:flex-start;gap:8px;overflow-wrap:anywhere}
+.failureNotice p{margin:0;line-height:1.5}
+.failureNotice.compact{order:2;flex:1 0 100%;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 10px;white-space:normal}
+.failureNotice.compact .btn{margin-left:auto;font-size:12px;padding:4px 9px}
+.failureNotice.compact details[open]{max-height:96px;overflow:auto}
+.taskContext:has(.failureNotice){flex-wrap:wrap;height:auto}
 .taskContext:empty{display:none}
 .taskContext strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;color:var(--ink)}
 .taskContext .link,.taskContext span{white-space:nowrap;flex:none}

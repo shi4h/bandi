@@ -1,4 +1,4 @@
-import {actorLabel,type Actor,agentRoles,approvalNotices,cliEngines,type AgentTask,type Approval,type Job} from '../shared/agent'
+import {actorLabel,taskStatusLabel,type Actor,agentRoles,approvalNotices,cliEngines,type AgentTask,type Approval,type Job} from '../shared/agent'
 import {roleLabel} from './RoleAvatar'
 
 export type BoardView='board'|'members'|'pending'|'chat'
@@ -75,7 +75,7 @@ export function boardTasks(tasks:AgentTask[],jobs:Job[]) {
     const working=column==='执行中'&&(job?job.state==='running'&&!job.approvals.length:!!task.active||!!task.runningSince)
     // 归档只终结任务，旧回合的待处理状态不再属于当前阶段。遗留核验问题单独由宿主提供。
     const phase=column==='已完成'?task.verificationHint??'':task.phase===task.status?'':task.phase
-    const status=column==='已完成'?(phase?'已归档':'已完成'):task.status
+    const status=column==='已完成'?(phase?'已归档':'已完成'):taskStatusLabel(task)
     return {task,actor,member,engine,column,working,status,phase}
   })
   // 每个审批、答复各自保留编号。没有表单的待验收、异常等直接回到原任务处理。

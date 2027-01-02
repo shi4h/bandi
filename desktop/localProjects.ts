@@ -5,6 +5,7 @@ import type {DatabaseSync} from 'node:sqlite'
 import type {Candidate} from '../shared/projectIndex'
 import type {Address,Chat} from './records'
 import {directory,entries,resolveLocal} from './projectIndex'
+import {defaultPolicy} from '../shared/agent'
 import {atomic} from './queueRecords'
 
 /** 原生工作台的项目索引与个人聊天共用事务，原工作台库沿用自己的版本和表结构。 */
@@ -82,8 +83,11 @@ export class LocalProjects {
       if(!result.changes)throw Error('OUTCOME_UNKNOWN')
       // 重关联仍可查看本项目原资料和模型配置。写入、MCP 与并行建树需要重新选择。
       if(this.db.prepare("SELECT 1 FROM local_projects.sqlite_master WHERE type='table' AND name='options'").get()) {
-        this.db.prepare(`UPDATE local_projects.options SET settings=json_set(settings,
-          '$.permission','read','$.mcp',json('false'),'$.parallel',json('false')) WHERE project=?`).run(chatId)
+        const reset={...defaultPolicy,permission:'read',parallel:false}
+        this.db.prepare(`INSERT INTO local_projects.options(project,settings,due) VALUES(?,?,0)
+          ON CONFLICT(project) DO UPDATE SET due=0,settings=json_set(settings,
+            '$.permission','read','$.mcp',json('false'),'$.parallel',json('false'),'$.interval','off')`)
+          .run(chatId,JSON.stringify(reset))
       }
       // 重新关联同一目录会复用聊天编号，旧总管选择和待派发卡片必须失效。
       this.db.prepare('UPDATE chats SET revision=revision+1 WHERE scope=? AND id=?').run(scopeId,chatId)

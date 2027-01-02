@@ -36,17 +36,22 @@ function Evidence({edition}:{edition:WorkbenchEdition}) {
 }
 
 /** 一次只操作刚刚核对的版本。退回只准备原卡草稿，仍由用户确认新方案。 */
-export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(cmd:AgentCommand)=>Promise<AgentReply>;close:()=>void;repair:()=>void}) {
+export function EditionDialog({task,agent,close,repair,repairMode,started}:{task:AgentTask;repairMode?:boolean;started?:()=>void;agent:(cmd:AgentCommand)=>Promise<AgentReply>;close:()=>void;repair:()=>void}) {
   const dialog=useRef<HTMLDialogElement>(null)
   const [view,setView]=useState<EditionView>()
   const [busy,setBusy]=useState(true)
   const [error,setError]=useState('')
   const [reasons,setReasons]=useState('')
   const change=useRef(0)
+  const submitting=useRef(false)
+  const edited=useRef(false)
+  const [planning,setPlanning]=useState(!!repairMode)
   const current=view?.editions.at(-1)
   const editable=current?.job===task.latest&&!task.closed&&current.stage!=='accepted'&&current.stage!=='returned'
   const unresolved=current?.issues.filter(issue=>!issue.resolution)??[]
   async function run(decision?:EditionDecision) {
+    if(decision&&submitting.current)return
+    if(decision)submitting.current=true
     const revision=++change.current
     setBusy(true)
     setError('')
@@ -55,11 +60,32 @@ export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(c
         action:decision&&view&&current?{...decision,edition:current.id,stamp:view.stamp}:{op:'read'}})
       if(decision?.op==='review'&&result.accepted)return close()
       if(!result.edition)throw Error(result.error||'无法核对交付版本。')
+      if(planning&&!decision&&!edited.current)setReasons(result.edition.repair?.reasons.join('\n')??'')
       setView(revision===change.current?result.edition:{...result.edition,peer:undefined})
     } catch(err) {
       setError(err instanceof Error?err.message:'无法核对交付版本。')
       setView(undefined)
-    } finally {setBusy(false)}
+    } finally {
+      if(decision)submitting.current=false
+      setBusy(false)
+    }
+  }
+  async function propose() {
+    if(!view?.repair||submitting.current)return
+    submitting.current=true
+    setBusy(true)
+    try {
+      const result=await agent({kind:'repairPlan',project:task.project,taskId:task.id,latest:task.latest,stamp:view.repair.stamp})
+      if(!result.accepted)throw Error(result.error||'无法拟定返修方案。')
+      close()
+      started?.()
+    } catch(err) {
+      setView(undefined)
+      setError(err instanceof Error?err.message:'请重新核对任务。')
+    } finally {
+      submitting.current=false
+      setBusy(false)
+    }
   }
   useLayoutEffect(()=>{
     const node=dialog.current!
@@ -77,12 +103,39 @@ export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(c
       setView({...view,peer:undefined})
   }),[busy,view,task,agent])
   const lines=reasons.split('\n').map(line=>line.trim()).filter(Boolean)
-  return <dialog ref={dialog} className="engineSettings deliverDialog editionDialog" aria-label="核对交付版本"
+  const invalidReasons=!lines.length||lines.length>12||lines.some(line=>line.length>500||!/[\p{L}\p{N}]/u.test(line))
+  const title=planning?'继续修复并复验':'核对交付版本'
+  const context=view?.repair
+  const exhausted=task.budget&&task.budget.remaining<=0
+  return <dialog ref={dialog} className="engineSettings deliverDialog editionDialog" aria-label={title}
     onCancel={event=>{event.preventDefault();if(!busy)close()}}>
-    <div className="spread"><h2>核对交付版本</h2><button disabled={busy} aria-label="关闭" onClick={close}><X/></button></div>
+    <div className="spread"><h2>{title}</h2><button disabled={busy} aria-label="关闭" onClick={close}><X/></button></div>
     <p>{task.displayTitle??task.title}</p>
     {error&&<p role="alert">{error} <button className="link" disabled={busy} onClick={()=>void run()}>重新核对</button></p>}
     {busy&&<p role="status">正在核对…</p>}
+    {planning&&view&&!context&&<p role="alert">当前回合缺少有效返修依据，请核对最新任务与交付版本。</p>}
+    {planning&&context&&<>
+      <p>{current?'交付版本 v'+current.version+' · '+editionStatus[current.stage]:'本轮没有封存版本'} · 任务未完成</p>
+      {context.incomplete&&<strong className="warm">差异采集不完整。请先核对原工作树与文件归属，保留可追溯的基线。复验会重新采集，缺少原件或归属不明的改动仍会阻止签收。</strong>}
+      {context.reports.map((report,index)=><details key={index}>
+        <summary>{context.reasons[index]}</summary><p>{report}</p>
+      </details>)}
+      {!!context.criteria.length&&<details><summary>原方案验收项 · {context.criteria.length} 项</summary>
+        {context.criteria.map(item=><p key={item.id}>{item.id}　{item.text}</p>)}
+      </details>}
+      {editable&&<label>退回意见（每行一条）
+        <textarea aria-label="退回意见" value={reasons} onChange={event=>{edited.current=true;setReasons(event.target.value)}}/>
+      </label>}
+      {current?.returned?.map(issue=><p key={issue.id}>退回 #{issue.number}　{issue.body}</p>)}
+      <p>退回后不会自动继续。授权拟案将额外调用只读需求分析，带上本轮失败意见和原验收项。确认新方案后才会执行、测试和独立审核，交付仍需本人签收。</p>
+      {exhausted&&<p className="warm">调用预算已用尽，请在原任务核对并追加预算。</p>}
+      <div className="engineDone row">
+        {editable?<button className="btn primary" disabled={busy||invalidReasons}
+          onClick={()=>void run({op:'return',reasons:lines})}>确认退回原卡</button>:
+          <button className="btn primary" disabled={busy||exhausted} onClick={()=>void propose()}>授权拟定返修方案</button>}
+      </div>
+    </>}
+    {!planning&&<>
     {view&&!current&&<p>已有改动缺少确认方案或封存证据，请在原卡核对范围并重新验证。</p>}
     {current&&<>
       <b>v{current.version} · {current.job===task.latest?editionStatus[current.stage]:'已有后续回合，仅供回看'}</b>
@@ -121,7 +174,7 @@ export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(c
       {editable&&<>
         <textarea aria-label="退回意见" value={reasons} onChange={event=>setReasons(event.target.value)} placeholder="退回意见，每行一条，最多 12 条，每条 500 字"/>
         <div className="engineDone row">
-          <button className="btn" disabled={busy||!lines.length||lines.length>12||lines.some(line=>line.length>500)}
+          <button className="btn" disabled={busy||invalidReasons}
             onClick={()=>void run({op:'return',reasons:lines})}>退回原卡</button>
           {current.stage==='ready'&&<button className="btn primary" disabled={busy||!!unresolved.length||!!lines.length} onClick={()=>void run({op:'submit'})}>提交验收</button>}
           {current.stage==='pending'&&<button className="btn primary" disabled={busy||!!lines.length} onClick={()=>void run({op:'accept'})}>本人签收</button>}
@@ -132,6 +185,7 @@ export function EditionDialog({task,agent,close,repair}:{task:AgentTask;agent:(c
       </details>)}
     </>}
     {view&&!task.closed&&(current?.stage==='returned'||current?.job!==task.latest)&&!task.proposal&&
-      <button disabled={busy} className="btn primary" onClick={()=>{close();repair()}}>在原卡拟定返修方案</button>}
+      <button disabled={busy} className="btn primary" onClick={()=>{if(context)setPlanning(true);else {close();repair()}}}>在原卡拟定返修方案</button>}
+    </>}
   </dialog>
 }

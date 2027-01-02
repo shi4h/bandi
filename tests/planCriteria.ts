@@ -11,7 +11,7 @@ import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
 import {LocalProjects} from '../desktop/localProjects'
 import {Records} from '../desktop/records'
-import type {AgentCommand,Job} from '../shared/agent'
+import {defaultPolicy,type AgentCommand,type Job} from '../shared/agent'
 import {planCriteria} from '../shared/planCriteria'
 import {Proposal} from '../src/Proposal'
 
@@ -138,12 +138,16 @@ for(const field of ['question','confirmedPlan.criteria[1].text','confirmedPlan.c
   })
 
 test('D01 解除后重新关联同目录，旧确认失效，修订再取消后旧按钮均不能开工',async t=>{
-  const {submit,decide,row,relink,restart,prompts}=fixture(t)
+  const {submit,decide,row,relink,restart,prompts,send}=fixture(t)
   const draft=await submit('新增验证码登录功能')
   relink()
   await restart()
   assert.match(decide(draft).error!,/方案/)
-  const revised=await submit('修改登录页的过期提示',draft.taskId)
+  await assert.rejects(submit('修改登录页的过期提示',draft.taskId),/重新关联/)
+  assert.ok(send({kind:'save',project:draft.project,policy:defaultPolicy}).accepted)
+  const fresh=await submit('新增验证码登录功能')
+  const revised=await submit('修改登录页的过期提示',fresh.taskId)
+  assert.ok(decide(fresh).error)
   assert.equal(revised.proposal?.version,2)
   const oldIds=planCriteria(draft.proposal).map(item=>item.id)
   const ids=planCriteria(revised.proposal).map(item=>item.id)

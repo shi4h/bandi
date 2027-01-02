@@ -9,13 +9,13 @@ import type {Workspace} from './DecisionPanel'
 import {CodeBlock} from './MessageBody'
 import {CommandPalette,projectChoices,projectLabel} from './CommandPalette'
 import {TeamDialog} from './TeamDialog'
-import {actorLabel,dispatchRoles,identityOf,modelRoute,type Member,type ModelRoute} from '../shared/agent'
+import {actorLabel,dispatchRoles,identityOf,taskStatusLabel,modelRoute,type Member,type ModelRoute} from '../shared/agent'
 import {useMentionPicker} from './MentionPicker'
 import {BotHistory,type HistoryTarget} from './BotHistory'
 import {BoardTools,TaskBoard,type BoardView} from './TaskBoard'
 import {projectTone} from './boardTasks'
 import {RoleAvatar} from './RoleAvatar'
-import {deliveryStopped} from './TaskReport'
+import {FailureNotice,deliveryStopped} from './TaskReport'
 import {PersonalDesk,PersonalReceipt,type PersonalResult} from './PersonalDesk'
 import {deskActions,deskIntent,type DeskAction} from '../shared/personalDesk'
 import {ContextBoardButton} from './ContextBoard'
@@ -62,6 +62,7 @@ const commitIntent=/^(?:那|请|帮我|麻烦|直接|就)?\s*(?:只|仅)?提交(
 
 /** 判断 task（AgentTask）能否选择工作区文件，返回 boolean。进行中和执行中断的任务先处理原回合。 */
 function readyForCommit(task:AgentTask) {
+  if(task.failure||task.outcome==='需核实')return false
   if(task.edition&&task.edition!=='accepted'&&task.edition!=='unsealed')return false
   return !task.active&&!task.pending&&!task.proposal&&!['待核实','失败','已停止','已取消'].includes(task.status)
 }
@@ -123,7 +124,7 @@ function TaskList({tasks,names,current,open,expanded=false}:{tasks:AgentTask[];n
     const name=project&&projectLabel(project)
     return <button key={task.id} aria-label={project?.duplicate?name+' · '+(task.displayTitle??task.title)+' · '+task.status:undefined}
       className="jobLink" aria-pressed={current===task.id} onClick={()=>open(task)}>
-      <small className="spread"><b>{name} · {task.rounds} 轮</b><b>{task.priority?'加急 · ':''}{task.status}</b></small>
+      <small className="spread"><b>{name} · {task.rounds} 轮</b><b>{task.priority?'加急 · ':''}{taskStatusLabel(task)}</b></small>
       <span>{task.displayTitle??task.title}</span>
       {task.status==='执行中'?<small>{task.phase}</small>:task.choice&&<small>{turnHint(task.choice)}</small>}
       {!!task.pending&&<small>待执行 {task.pending} 条</small>}
@@ -172,6 +173,12 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const [merge,changeMerge]=useState(readMerge)
   const [fastMode,setFastMode]=useState(readFastMode)
   const [editionTarget,setEditionTarget]=useState<AgentTask>()
+  const [repairMode,setRepairMode]=useState(false)
+  function openRepair(task:AgentTask) {
+    openTask(task)
+    setRepairMode(true)
+    setEditionTarget(task)
+  }
   const [deliverTarget,setDeliverTarget]=useState<{task:AgentTask;push:boolean;request?:string}>()
   const [toasts,setToasts]=useState<TaskToast[]>([])
   const seenTasks=useRef<Map<string,string>|null>(null)
@@ -215,7 +222,19 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const [pickedTask,setFocus]=useState<string>()
   const [summary,setSummary]=useState('')
   const [teamDialog,setTeamDialog]=useState<{project:string;postId?:string}>()
-  const [nomination,nominate]=useState<{project:string;member:Member;role:typeof dispatchRoles[number];route?:ModelRoute}>()
+  const nominationKey='oncue.draft.recipient.'+d.chatId
+  const [needsRecipient,requireRecipient]=useState(()=>{
+    try {return !!draft.body.trim()&&localStorage.getItem(nominationKey)==='selected'}catch {return false}
+  })
+  const [nomination,setNomination]=useState<{project:string;member:Member;role:typeof dispatchRoles[number];route?:ModelRoute}>()
+  function nominate(value:typeof nomination) {
+    requireRecipient(false)
+    setNomination(value)
+    try {
+      if(value)localStorage.setItem(nominationKey,'selected')
+      else localStorage.removeItem(nominationKey)
+    }catch { /* 只读窗口仅在本次会话保留点名。 */ }
+  }
   const [role,setRole]=useState<AgentStart['role']>('auto')
   const [engine,setEngine]=useState<AgentStart['engine']>('')
   const [overrides,override]=useState<Partial<Pick<AgentPolicy,'test'|'review'>>>({})
@@ -321,7 +340,13 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   const designated=nomination?.project===inspectedProject?nomination:undefined
   const roster=view?.project===(inspectedProject||undefined)?view?.team:undefined
   const resolved=d.project?resolveRole(draft.body,designated?.role??role):undefined
-  useEffect(()=>{nominate(current=>current?.project===inspectedProject?current:undefined)},[inspectedProject])
+  useEffect(()=>{
+    if(!nomination||nomination.project===inspectedProject)return
+    if(draft.body.trim()) {
+      setNomination(undefined)
+      requireRecipient(true)
+    } else nominate(undefined)
+  },[inspectedProject,nomination,draft.body])
   const readRole=!!resolved&&roleSpecs[resolved].mode==='read'
   const trustHint='只读仅回答分析；写入与命令在按需确认档需要你批准'
   const permission=manager||readRole?'read':chosen.permission??'ask'
@@ -448,6 +473,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
   /** 派发或追加一份当前已保存的草稿。自动保存期间按回车会延迟到同一份草稿保存成功。 */
   async function submit() {
     if(locked||!draft.body.trim())return
+    if(needsRecipient)return setError('草稿原有点名，请重新选择收件人。')
     const actionType=!d.project&&deskIntent(draft.body)
     if(actionType&&['none','grant'].includes(applyAuthorization(draft.body,true).event.kind)){
       if(!window.bandi.personalDesk)return setError('请在本机工作台打开个人任务。')
@@ -670,7 +696,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
     queue(undefined)
     setManagerScope(undefined)
     setCallLimit('')
-    if(task)nominate(undefined)
+    if(task&&!draft.body.trim())nominate(undefined)
     setFocus(task?.id)
     pinDraft(!!task&&!!draft.body.trim())
     pick(task?.project??'')
@@ -848,7 +874,7 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       theme={theme} toggleTheme={toggleTheme} tools={tools} onEngines={onEngines??(()=>onTeam?.())}
       project={boardProject} onProject={setBoardProject}
       contextBoard={<ContextBoardButton key={boardProject} project={boardProject} tasks={[...tasks,...conversations]} workspace={w}/>}
-      open={openTask} locate={(job,approval)=>{resume(job);setDestination({job,approval})}} perform={perform}
+      open={openTask} repair={openRepair} locate={(job,approval)=>{resume(job);setDestination({job,approval})}} perform={perform}
       onChat={()=>switchBoard('chat',boardProject)} showNav={()=>showSources(true)}
       create={()=>{beforeNewTask.current=boardProject;switchBoard('chat',boardProject);newSession(true)}}
       notice={error&&<p className="warning" role="alert">{error}</p>}>
@@ -984,14 +1010,15 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
           {jobs.map(job=>{
             const owner=tasks.find(row=>row.id===job.taskId&&row.project===job.project)
             const latest=owner?.latest===job.id&&!owner.active&&!owner.pending?owner:undefined
-            const superseded=owner?.latest&&owner.latest!==job.id&&job.diff&&job.finished
+            const superseded=owner?.latest&&owner.latest!==job.id&&job.finished
             const task=latest?.closed?undefined:latest
             const canCommit=!!task&&canSelectFiles(task,job)
-            const canFinish=!!task&&!job.diff&&!task.edition&&!task.consultation&&!task.proposal
+            const canFinish=!!task&&!task.failure&&task.outcome!=='需核实'&&!job.diff&&!task.edition&&!task.consultation&&!task.proposal
             const budgetOwner=owner??conversations.find(row=>row.id===job.taskId&&row.project===job.project)
             const budgetTarget=!d.project&&budgetOwner?.latest===job.id&&!budgetOwner.closed?budgetOwner.id:undefined
             return <TaskRow key={job.id} names={choices} job={job} historical={!currentIds.has(job.id)}
               budgetTarget={budgetTarget} budget={job.manager?view?.budgets?.[job.id]:budgetTarget?budgetOwner?.budget:undefined}
+              repair={task?.failure?.canRepair?()=>openRepair(task):undefined}
               edition={superseded?'history':latest?.edition} inspectEdition={latest?.edition?()=>setEditionTarget(latest):undefined}
               latest={!!task} file={path=>void file(job.project,path,job)}
               perform={perform} manage={manage} openSource={openSource} fileGrant={view?.fileGrants?.[job.id]}
@@ -1036,13 +1063,16 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
         feed.current?.scrollTo({top:feed.current.scrollHeight,behavior:'smooth'})
       }}><ArrowDown size={14}/>{working.length?'查看实时进展':'回到最新'}</button>}
       <div className="bottom">
+        {needsRecipient&&<p className="agentHint warm">这份草稿曾点名成员，请重新选择。
+          <button className="link" onClick={()=>nominate(undefined)}>取消原点名</button></p>}
         {!d.project&&<div className="agentHint taskContext" aria-label="当前任务">
           {focused&&<button className="link" onClick={()=>openTask()}>全部记录</button>}
-          {currentTask?<><i className="repoDot" style={{background:projectTone(currentTask.project)}}/><strong title={currentTask.title}>{currentTitle.length>24?currentTitle.slice(0,24)+'…':currentTitle}</strong><span className="taskStatusTag">{currentTask.consultation?'咨询':currentTask.status}</span>
+          {currentTask?<><i className="repoDot" style={{background:projectTone(currentTask.project)}}/><strong title={currentTask.title}>{currentTitle.length>24?currentTitle.slice(0,24)+'…':currentTitle}</strong>{!currentTask.failure&&<span className="taskStatusTag">{currentTask.consultation?'咨询':taskStatusLabel(currentTask)}</span>}
+            {currentTask.failure&&<FailureNotice compact failure={currentTask.failure} repair={()=>openRepair(currentTask)}/>}
             {!active&&canSelectFiles(currentTask,currentJob)&&
               <button className="link" title="选择要提交的文件，保留当前草稿" onClick={()=>selectFiles(currentTask,currentJob)}>提交代码</button>}
             {currentTask.latest&&currentTask.edition&&!active&&!currentTask.pending&&<button className="link" onClick={()=>setEditionTarget(currentTask)}>核对交付版本</button>}
-            {currentTask.latest&&!currentJob?.diff&&!currentTask.edition&&currentTask.status!=='待核实'&&!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
+            {currentTask.latest&&!currentTask.failure&&currentTask.outcome!=='需核实'&&!currentJob?.diff&&!currentTask.edition&&currentTask.status!=='待核实'&&!currentTask.consultation&&!active&&!currentTask.pending&&!currentTask.proposal&&<button className="link" onClick={async()=>{
               if(await perform({kind:'finish',project:currentTask.project,taskId:currentTask.id,latest:currentTask.latest,closed:!currentTask.closed})) {
                 if(currentTask.closed)openTask(currentTask)
                 else openTask()
@@ -1181,8 +1211,9 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
         <button type="button" className="center" aria-label="关闭通知" onClick={()=>setToasts(prev=>prev.filter(row=>row.id!==item.id))}><X size={14}/></button>
       </div>)}
     </div>}
-    {editionTarget&&<EditionDialog task={editionTarget} agent={cmd=>w.agent(cmd)}
-      close={()=>{setEditionTarget(undefined);reload(n=>n+1)}}
+    {editionTarget&&<EditionDialog task={editionTarget} repairMode={repairMode}
+      started={()=>{openTask(editionTarget);setFastMode(false)}} agent={cmd=>w.agent(cmd)}
+      close={()=>{setRepairMode(false);setEditionTarget(undefined);reload(n=>n+1)}}
       repair={()=>{
         openTask(editionTarget)
         setFastMode(false)
@@ -1197,11 +1228,11 @@ export function AgentBoard({workspace:w,tools,questions,nav,terminal,theme,toggl
       }}
       close={()=>{setDeliverTarget(undefined);reload(n=>n+1)}}
       onFillDraft={()=>{openTask(deliverTarget.task);if(!draft.body.trim())fill('提交刚才修改的代码')}}/>}
-    {config&&policy&&<ProjectSettingsDialog tools={tools} merge={merge} setMerge={value=>{
+    {config&&policy&&<ProjectSettingsDialog key={selected} stamp={view?.policyStamp} tools={tools} merge={merge} setMerge={value=>{
       changeMerge(value)
       try {localStorage.setItem(mergeKey,String(value))}catch { /* 只读环境仅在当前工作台生效。 */ }
-    }} theme={theme} toggleTheme={toggleTheme} policy={policy} openMemory={selected?()=>manage(selected):undefined} close={()=>setConfig(false)} save={async value=>{
-      if(await perform({kind:'save',project:selected,policy:value})){override({});setTurnPermission(undefined);setConfig(false)}
+    }} theme={theme} toggleTheme={toggleTheme} policy={policy} openMemory={selected?()=>manage(selected):undefined} close={()=>setConfig(false)} save={async (value,stamp)=>{
+      if(await perform({kind:'save',project:selected,policy:value,stamp})){override({});setTurnPermission(undefined);setConfig(false)}
     }}/>}
     {preview&&<dialog className="codePreview" ref={node=>{if(node&&!node.open)node.showModal()}} onCancel={()=>setPreview(undefined)}>
       <div className="spread"><b>{preview.path}</b><button aria-label="关闭文件" onClick={()=>setPreview(undefined)}><X/></button></div>

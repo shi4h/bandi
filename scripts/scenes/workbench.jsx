@@ -2,7 +2,7 @@ import {createRoot} from 'react-dom/client'
 import {useLayoutEffect,useState} from 'react'
 import {AgentBoard} from '../../src/AgentBoard'
 import {WorkspaceNav} from '../../src/WorkspaceNav'
-import {defaultPolicy,verificationStepPrefix} from '../../shared/agent'
+import {defaultPolicy,failedRound,verificationStepPrefix} from '../../shared/agent'
 import {policyPending} from '../../shared/policy'
 import '../../src/theme.css'
 import '../../src/workspace.css'
@@ -22,6 +22,17 @@ const jobs=tasks.map((task,i)=>({
   steps:[],approvals:[],state:'ended',created:1234+i,role:'主力开发',engine:'Codex',name:chats.find(chat=>chat.chatId===task.project).title
 }))
 const [first,last]=jobs
+if(scene==='repairFailure') {
+  jobs.pop()
+  tasks.pop()
+  const criteria=Array.from({length:24},(_,i)=>({id:'v1-'+(i+1),text:'验收项 '+(i+1)}))
+  const steps=['测试验证','代码审核','测试验证','代码审核'].map((role,i)=>({id:verificationStepPrefix+i,
+    title:role+' · 未通过',state:'failed',detail:'[FAIL]\n'+['已过期','旧意见','重关联须重置权限','点名缺少权限版本'][i]}))
+  Object.assign(first,{state:'attention',phase:'需处理验证意见',source:'user',finished:2200,origin:'home',plan:true,steps,
+    attempt:'latest',replayable:true,incompleteDiff:true,confirmedPlan:{version:1,criteria,body:{goal:'成员身份与调度',acceptance:'24 项'}},
+    verification:{assessment:true,verified:false,attempt:1,maxFixes:1,checks:{test:'fail',review:'fail'}}})
+  Object.assign(tasks[0],{status:'待处理',phase:first.phase,latest:first.id,edition:'blocked',failure:failedRound(first)})
+}
 if(scene==='claim') {
   Object.assign(first,{state:'queued',phase:'排队中'})
   Object.assign(tasks[0],{latest:first.id,status:'排队中'})
@@ -417,6 +428,14 @@ function Workbench() {
       pendingApprovals:scene==='notice'?3:undefined
     }}
     window.commands.push(command)
+    if(scene==='repairFailure'&&command.kind==='edition') {
+      if(window.stale)return {error:'任务已有新进展，请重新核对。'}
+      const task=tasks[0],reasons=task.failure.reasons
+      if(command.action.op==='return')task.edition='returned'
+      return {edition:{stamp:task.edition,repair:{stamp:'repair-'+task.edition,reasons,reports:reasons,criteria:first.confirmedPlan.criteria,incomplete:true},
+        editions:[{id:'version1',version:1,job:first.id,stage:task.edition,issues:[]}]}}
+    }
+    if(scene==='repairFailure'&&command.kind==='repairPlan')return {accepted:true,target:'newRound'}
     if(scene==='claim'&&command.kind==='claim') {
       delete tasks[0].offer
       Object.assign(tasks[0],{status:'执行中',active:first.id})

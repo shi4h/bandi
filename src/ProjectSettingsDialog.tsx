@@ -8,12 +8,13 @@ import type {ThemeMode} from './themeMode'
 type Tab='general'|'models'|'context'
 type Props={
   tools:ToolSettings;theme?:ThemeMode;toggleTheme?:()=>void;merge:boolean;setMerge:(value:boolean)=>void
-  policy:AgentPolicy;save:(value:AgentPolicy)=>void;close:()=>void;openMemory?:()=>void
+  stamp?:string;policy:AgentPolicy;save:(value:AgentPolicy,stamp?:string)=>void;close:()=>void;openMemory?:()=>void
 }
 
 /** 统一项目设置面板：分「执行偏好」「模型分工」「上下文与定时」三个清晰页签，并支持直达「灵魂与记忆」。 */
-export function ProjectSettingsDialog({policy,tools,save,close,theme,toggleTheme,merge,setMerge,openMemory}:Props) {
+export function ProjectSettingsDialog({policy,stamp,tools,save,close,theme,toggleTheme,merge,setMerge,openMemory}:Props) {
   const [value,set]=useState(policy)
+  const initial=useRef(stamp)
   const [tab,setTab]=useState<Tab>('general')
   const valid=agentPolicy.safeParse(value).success
   const dialog=useRef<HTMLDialogElement>(null)
@@ -65,6 +66,6 @@ export function ProjectSettingsDialog({policy,tools,save,close,theme,toggleTheme
     </>}
     {!valid&&<p role="alert" className="warm">请核对模型 ID 和项目设置。</p>}
     <div className="engineDone row"><button className="btn" onClick={close}>取消</button>
-      <button className="btn primary" disabled={!valid||value.interval!=='off'&&!value.schedule.trim()} onClick={()=>save(value)}>保存项目设置</button></div>
+      <button className="btn primary" disabled={!valid||value.interval!=='off'&&!value.schedule.trim()} onClick={()=>save(value,initial.current)}>保存项目设置</button></div>
   </dialog>
 }

@@ -377,7 +377,7 @@ function ProjectOwner({project,label,group,pending,source,busy}:{project:string;
   const waiting=group.filter(task=>task.status==='待确认'||pending.has(task.id))
   const running=group.filter(task=>task.active&&task.status!=='待确认')
   const task=group.find(item=>item.id===source.current)??waiting[0]??running[0]??group[0]
-  const status=waiting.length?waiting.length+' 待处理':running.length?running.length+' 执行中':'空闲'
+  const status=task?.failure?'验收未通过':waiting.length?waiting.length+' 待处理':running.length?running.length+' 执行中':'空闲'
   const plan=task?.coordination
   const owner=source.owners?.[project]
   const working=running.some(item=>item.role===agentRoles.owner&&(!owner||item.actor?.postId===owner.postId))
@@ -392,7 +392,7 @@ function ProjectOwner({project,label,group,pending,source,busy}:{project:string;
       {task?<>
         <div className="spread ownerTaskRow">
           <button className="link" disabled={busy} onClick={()=>source.open(task)}>{task.displayTitle??task.title}</button>
-          <small>{task.deliveryStage||task.status}</small>
+          <small>{task.failure?'验收未通过':task.deliveryStage||task.status}</small>
         </div>
         {plan?.source==='owner'&&<p>负责人安排 · {plan.role==='owner'?'直接处理':agentRoles[plan.role]}<br/>{plan.reason}</p>}
       </>:<p>可在主会话交代第一项任务。</p>}

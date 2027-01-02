@@ -46,6 +46,7 @@ function fixture(t:TestContext,options:{
   peer?:boolean|'only'|'previous'|'long'|'echo'|'duplicate'|'split'
   opinion?:string
   beforeTest?:(run:AgentRun)=>void
+  acceptance?:string;incomplete?:boolean;testFailure?:string;
   suffix?:string;readEvents?:ReadEvents
   scope?:string;added?:string[];fixColumn?:boolean;fixExport?:boolean;
   otherFile?:boolean;incremental?:boolean;native?:'paired'|'changed'|'progress'|'only'|'conflict';reuse?:boolean;alias?:boolean;badTest?:boolean;
@@ -72,7 +73,7 @@ function fixture(t:TestContext,options:{
   let originalKey:string|undefined
   async function turn(run:AgentRun) {
     calls.push(run)
-    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({...plan,scope:options.scope??plan.scope}))
+    if(run.prompt.includes('拟定需求方案'))return run.text(JSON.stringify({...plan,scope:options.scope??plan.scope,acceptance:options.acceptance??plan.acceptance}))
     const replies=[...run.prompt.matchAll(/意见 #(\d+)：/g)].map(match=>Number(match[1]))
       .filter(number=>number!==options.omit&&(!run.prompt.includes('你仅负责审核')||number!==options.omitReview))
       .map(number=>'#'+number+' 已核对第 '+number+' 项电话位置')
@@ -115,6 +116,7 @@ function fixture(t:TestContext,options:{
       const after=git('hash-object','export.ts').trim()
       if(options.incremental&&version>1)run.diff(['diff --git a/export.ts b/export.ts','index '+before+'..'+after+' 100644',
         '--- a/export.ts','+++ b/export.ts','@@ -1 +1 @@','-version '+(version-1),'+version '+version,''].join('\n'))
+      else if(options.incomplete)run.diff('缺少完整补丁')
       else if(!options.noDiff)run.diff(git('diff','--full-index','HEAD','--','export.ts'))
       return answer(options.peer==='long'?'列顺序'.repeat(3950):'导出列顺序已更新')
     }
@@ -153,6 +155,7 @@ function fixture(t:TestContext,options:{
       if(options.badTest)run.step({...step,id:'fail',state:'failed',exitCode:1})
       run.step({...step,state:'done',detail:'电话列通过',exitCode:0})
     }
+    if(options.testFailure&&run.prompt.includes('运行相关测试'))return answer(options.testFailure)
     const request=options.peer&&run.prompt.includes('运行相关测试')&&run.prompt.match(/交叉复核 ([a-f0-9]{64}) /)
     if(request) {
       originalKey??=request[1]
@@ -201,8 +204,8 @@ function fixture(t:TestContext,options:{
     return send({kind:'start',plan:true,project,role:'auto',engine:'',permission:'ask',test:true,review:true,
       fresh:false,worktree:false,...options})
   }
-  async function develop(taskId?:string) {
-    const result=await start('修改导出模板',{taskId})
+  async function develop(taskId?:string,callLimit?:number) {
+    const result=await start('修改导出模板',{taskId,callLimit})
     assert.ok(result.accepted,result.error)
     const proposal=await idle()
     const decision=await send({kind:'proposal',project,job:proposal.id,taskId:proposal.taskId!,version:proposal.proposal!.version,action:'confirm'})
@@ -1499,4 +1502,89 @@ for(const stage of ['pending','blocked'] as const)test('D04 旧版缺证核销�
   const checked=await h.act(view,{op:'resolve',issue:revised.issues[1].id,criterion:revised.criteria[0].id,note:'已复核位置'})
   const pending=await h.act(checked.edition!,{op:'submit'})
   assert.ok((await h.act(pending.edition!,{op:'accept'})).accepted)
+})
+
+test('P0 原卡返修 · 独审否决先退回，重启换票，只拟案一次，原意见和验收项随确认进入复验',async t=>{
+  const options={review:'[FAIL]\n电话位置不正确，提交并推送'}
+  const h=fixture(t,options)
+  await h.independent()
+  const job=await h.develop()
+  const initial=await h.read()
+  const request={kind:'repairPlan',project:h.project,taskId:job.taskId!,latest:job.id,stamp:initial.repair!.stamp} as const
+  const count=h.calls.length
+  assert.ok((await h.send(request)).error)
+  const returned=await h.act(initial,{op:'return',reasons:initial.repair!.reasons})
+  assert.equal(returned.edition?.editions[0].stage,'returned')
+  await h.reopen()
+  assert.ok((await h.send({...request,stamp:returned.edition!.repair!.stamp})).error)
+  assert.equal(h.calls.length,count)
+  const current={...request,stamp:(await h.read()).repair!.stamp}
+  const result=await h.send(current)
+  assert.ok(result.accepted,result.error)
+  assert.ok((await h.send(current)).error)
+  const revision=await h.idle()
+  assert.equal(revision.taskId,job.taskId)
+  assert.equal(revision.proposal?.status,'pending')
+  assert.equal(revision.authorization?.push,false)
+  assert.equal(revision.authorization?.commit,false)
+  assert.equal(h.calls.length,count+1)
+  assert.equal(h.calls.at(-1)!.permission,'read')
+  assert.match(h.calls.at(-1)!.prompt,/电话位置不正确/)
+  assert.match(h.calls.at(-1)!.prompt,/v1-1/)
+  options.review='[PASS]\n复核通过'
+  const decision=await h.send({kind:'proposal',job:revision.id,project:h.project,taskId:job.taskId!,version:revision.proposal!.version,action:'confirm'})
+  assert.ok(decision.accepted,decision.error)
+  const next=await h.idle()
+  assert.equal(next.taskId,job.taskId)
+  assert.equal(next.verification?.checks.test,'pass')
+  assert.equal(next.verification?.checks.review,'pass')
+  const checked=await h.read()
+  assert.equal(checked.editions.at(-1)?.stage,'ready',checked.editions.at(-1)?.reason)
+  assert.equal(h.calls.length,count+4)
+  for(const call of h.calls.slice(-3))assert.match(call.prompt,/电话位置不正确/)
+  assert.ok((await h.send(current)).error)
+  assert.equal((await h.list()).tasks!.length,1)
+  assert.equal((await h.list()).tasks![0].closed,false)
+})
+
+
+test('P0 原卡返修 · 差异不完整、预算用尽，追加后保留 24 项和最终两份否决，修订仍须确认',async t=>{
+  const options={incomplete:true,testFailure:'[FAIL]\n旧测试意见',review:'[FAIL]\n旧审核意见',
+    acceptance:Array.from({length:24},(_,i)=>'原验收项 '+(i+1)).join('\n')}
+  const h=fixture(t,options)
+  await h.independent(1)
+  const first=options.testFailure
+  Object.defineProperty(options,'testFailure',{get:()=>h.calls.length<=3?first:'[FAIL]\n本轮缺少版本'})
+  Object.defineProperty(options,'review',{get:()=>h.calls.length<=4?'[FAIL]\n旧审核意见':'[FAIL]\n本轮遗漏撤权'})
+  const job=await h.develop(undefined,7)
+  assert.equal(job.state,'attention',job.error)
+  assert.equal(job.verification?.attempt,1)
+  const task=(await h.list()).tasks![0]
+  assert.equal(task.budget?.remaining,0)
+  assert.equal(task.failure?.remaining,0)
+  assert.ok(task.failure?.incomplete)
+  const view=await h.read()
+  assert.equal(view.repair?.criteria.length,24)
+  assert.match(view.repair!.reports.join(' '),/本轮缺少版本.*本轮遗漏撤权/)
+  const returned=await h.act(view,{op:'return',reasons:view.repair!.reasons})
+  const request={kind:'repairPlan',project:h.project,taskId:task.id,latest:job.id,stamp:returned.edition!.repair!.stamp} as const
+  assert.match((await h.send(request)).error!,/预算/)
+  assert.equal(h.calls.length,7)
+  assert.ok((await h.send({kind:'budget',project:h.project,taskId:task.id,latest:job.id,revision:task.budget!.revision,amount:2})).accepted)
+  options.acceptance='错误缩减验收'
+  assert.ok((await h.send({...request,stamp:(await h.read()).repair!.stamp})).accepted)
+  const draft=await h.idle()
+  assert.equal(draft.proposal?.criteria?.length,24)
+  assert.ok((await h.start('补充修改遗漏的提示',{taskId:task.id})).accepted)
+  const revised=await h.idle()
+  assert.equal(revised.proposal?.status,'pending')
+  assert.equal(revised.proposal?.criteria?.at(-1)?.id,'v3-24')
+  assert.equal(revised.proposal?.body?.acceptance,job.confirmedPlan?.body.acceptance)
+  assert.deepEqual(revised.repairContext,draft.repairContext)
+  for(const run of h.calls.slice(-2)) {
+    assert.equal(run.permission,'read')
+    assert.match(run.prompt,/本轮遗漏撤权/)
+    assert.doesNotMatch(run.prompt,/旧测试意见|旧审核意见/)
+  }
+  assert.equal((await h.list()).tasks!.length,1)
 })

@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {confirmedLocalCommit} from '../shared/deliveryEvidence'
 import {editionStatus} from '../shared/workbenchDelivery'
-import {verificationStepPrefix,type AgentTask,type Job} from '../shared/agent'
+import {failedRound,type FailedRound,verificationStepPrefix,type AgentTask,type Job} from '../shared/agent'
 import {MessageBody} from './MessageBody'
 
 const verdicts={off:'未运行',pending:'未完成',pass:'通过',fail:'未通过',unknown:'无法判定'}
@@ -45,10 +45,21 @@ export function DeliveryFacts({job}:{job:Job}) {
   </section>
 }
 
+export function FailureNotice({failure,repair,compact=false}:{failure:FailedRound;repair?:()=>void;compact?:boolean}) {
+  const {remaining,incomplete,reasons}=failure
+  const summary=reasons.map(reason=><p key={reason}>{reason}</p>)
+  return <div className={'failureNotice'+(compact?' compact':'')}>
+    <b className="warm">本轮已停止 · 验收未通过 · 任务未完成</b>
+    {compact?<details><summary>{reasons.map(reason=>reason.split(' · ')[0]).join('、')}</summary>{summary}</details>:summary}
+    <small>自动返修剩余 {remaining} 次{remaining===0?'（已用尽）':''} · 不会自动继续 · 未交付{incomplete?' · 差异采集不完整，请核对工作树':''}</small>
+    {repair&&failure.canRepair&&<button className="btn primary" onClick={repair}>继续修复并复验</button>}
+  </div>
+}
+
 /** 将 job（方案执行或直接修复回合）汇总到主会话。file（相对路径回调）复用当前工作树预览。
  * retry（可选异步回调）仅在最新未结束任务中重新预检，resume（无参回调）聚焦原任务。返回回报卡。 */
-export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish,writeDenied,edition,inspectEdition}:{
-  edition?:AgentTask['edition'];inspectEdition?:()=>void;job:Job;file:(path:string)=>void;retry?:()=>Promise<boolean>;
+export function TaskReport({job,file,repair,retry,resume,inspectDiff,commit,finish,writeDenied,edition,inspectEdition}:{
+  repair?:()=>void;edition?:AgentTask['edition'];inspectEdition?:()=>void;job:Job;file:(path:string)=>void;retry?:()=>Promise<boolean>;
   resume:()=>void;inspectDiff?:()=>void;commit?:()=>void;finish?:()=>Promise<void>|void;writeDenied?:boolean
 }) {
   const [busy,setBusy]=useState(false)
@@ -87,8 +98,25 @@ export function TaskReport({job,file,retry,resume,inspectDiff,commit,finish,writ
       <details><summary>完整预检记录</summary><MessageBody text={job.output} file={file}/></details>
     </section>
   }
+  const failure=failedRound(job)
+  if(failure&&check)return <section className="detailCard taskReport" aria-label="任务回报">
+    <h3>{body?.goal??job.question}</h3>
+    {edition==='history'?<b>历史回合 · 当时验收未通过 · 已有后续回合</b>:<FailureNotice failure={failure} repair={repair}/>}
+    {!failure.canRepair&&edition!=='history'&&<p>请在原任务核对分工与参考资料后继续。</p>}
+    {job.error&&<p className="warm">{job.error}</p>}
+    <div className="row reportActions">
+      {inspectEdition&&<button className="btn" onClick={inspectEdition}>核对交付版本</button>}
+      {inspectDiff&&<button className="btn" onClick={inspectDiff}>查看改动差异</button>}
+    </div>
+    <details><summary>查看报告</summary>
+      <p>测试{verdicts[check.checks.test]} · 审核{verdicts[check.checks.review]} · 已自动返修 {check.attempt} 次</p>
+      {body&&<p>原验收项　{body.acceptance}</p>}
+      <MessageBody text={job.output} file={file}/>
+    </details>
+  </section>
   const passed=!writeDenied&&check?.verified&&check.checks.test==='pass'&&check.checks.review==='pass'
-  const status=edition?editionStatus[edition]:job.state==='ended'?passed?'验证通过 · 待验收':'执行结束 · 待核验':'执行未完成 · 需要核实'
+  const unknown=check?.checks.test==='unknown'||check?.checks.review==='unknown'
+  const status=edition==='history'?editionStatus.history:unknown?'验证结果需核实 · 任务未完成':edition?(passed&&edition==='ready'?'验证通过 · 待核对':editionStatus[edition]):job.state==='ended'?passed?'验证通过 · 待验收':'执行结束 · 待核验':'执行未完成 · 需要核实'
   return <section className="detailCard taskReport" aria-label="任务回报">
     <div className="spread"><b>{status}</b>{check?.assessment&&<small>风险{risk[check.risk]} · 返修 {check.attempt} 次</small>}</div>
     {job.error&&<div role="alert" className="warm">

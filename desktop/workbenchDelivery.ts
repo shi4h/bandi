@@ -2,7 +2,7 @@ import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {z} from 'zod'
-import {agentRoles,historyText,type CallTrace,type Job} from '../shared/agent'
+import {failedRound,agentRoles,historyText,type CallTrace,type Job} from '../shared/agent'
 import {moduleTrace} from './ownerFlow'
 import {planCriteria} from '../shared/planCriteria'
 import {editionPath,type EditionFile} from '../shared/workbenchDelivery'
@@ -228,6 +228,36 @@ export class WorkbenchDelivery {
     if(!job.flow)return current
     const authors=job.flow.slice(0,-1).map(step=>moduleTrace(this.db,this.scope,job,step)).filter(trace=>!!trace)
     return [...authors,...current.filter(row=>row.role!==job.role)]
+  }
+
+  /** 仅用本次尝试的最终回执补充摘要。客户端工具输出和过往轮次不进入退回框。 */
+  repairContext(view:EditionView,job:Job) {
+    const failure=failedRound(job)
+    if(!failure?.canRepair||!job.attempt)return
+    const current=view.editions.at(-1)
+    if(current&&(current.job!==job.id||current.attempt!==job.attempt||!['blocked','stale','returned'].includes(current.stage)))return
+    const traces=this.traces(job)
+    const reports:string[]=[],reasons:string[]=[]
+    for(const kind of ['test','review'] as const) {
+      if(job.verification?.checks[kind]!=='fail')continue
+      const role=agentRoles[kind]
+      const trace=traces.slice().reverse().find(row=>row.attempt===job.attempt&&row.role===role)
+      const final=trace?.finished&&!trace.failed&&!trace.stopped?trace.finalReply?.trim():undefined
+      const fallback=failure.reasons[reports.length]
+      const text=final&&/^\[FAIL\](?:\s|$)/.test(final)?historyText(withoutPeerNotes(final.slice(6))).trim():fallback
+      const plain=text.replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[*`]/g,'').trim()
+      const headings=plain.split(/\r?\n/).filter(line=>/^#{2,5}\s*\d+[.、]/.test(line))
+      const summary=(headings.length?headings.join('；'):plain.split(/\r?\n/)[0]).replace(/#+\s*/g,'')
+      let reason=role+'未通过 · '+summary.slice(0,450)
+      try {checkedNote(reason)}catch {reason=role+'未通过，请逐项核对本轮失败报告。'}
+      reasons.push(reason)
+      reports.push(role+'：'+(plain.length>4000?plain.slice(0,4000)+'…【节选，需核对原文】':plain))
+    }
+    const plan=job.confirmedPlan
+    const context={source:job.id,attempt:job.attempt,goal:plan?.body.goal??job.question,scope:plan?.body.scope,
+      acceptance:plan?.body.acceptance,criteria:planCriteria(plan),reports,incomplete:failure.incomplete}
+    view.repair={stamp:fingerprint([view.stamp,context,job.verification]),reasons,criteria:context.criteria,reports,incomplete:context.incomplete}
+    return context
   }
 
   reviewEvidence(job:Job,text:string) {
