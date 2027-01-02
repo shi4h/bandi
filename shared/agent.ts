@@ -175,6 +175,11 @@ export function approvalNotices<T extends Pick<Job,'id'|'approvals'>>(jobs:T[],m
   return notices
 }
 
+/** 仅供目录和项目点名推断。等长遮盖保留原文位置，附件标签不提供任何文件访问凭证。 */
+export function projectSearchText(body:string) {
+  return body.replace(/\[截图附件: [^\]\r\n]+\]/g,tag=>' '.repeat(tag.length))
+}
+
 /** 判断 text（草稿字符串）是否提及 name（项目名字符串）。direct 为 true 时只认句首点名，保留英文单词边界。 */
 export function mentionsProject(text:string,name:string,direct=false) {
   const literal=name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
@@ -256,7 +261,8 @@ export function folderRequest(body:string):{path:string;task:string}|{error:stri
   // 先按引号或词边界分段，避免把网址中间的 /Users/ 当成本机文件夹。
   const tokens=/"[^"\n]+"|'[^'\n]+'|`[^`\n]+`|“[^”\n]+”|(?:\\ |[^\s，。！？、：；,;<>"'`“”()（）])+/gu
   let request:{path:string;task:string}|undefined
-  for(const [word] of text.matchAll(tokens)) {
+  for(const match of projectSearchText(text).matchAll(tokens)) {
+    const word=match[0]
     const token=word.replace(/^[\p{Script=Han}]+(?=\/Users\/|\/Volumes\/|~\/)/u,'')
     const raw=/^["'`“]/.test(token)?token.slice(1,-1):token
     if(!/^(?:file:\/\/|~)?\/(?!\/)/.test(raw)||!raw.slice(1).includes('/'))continue
@@ -265,7 +271,9 @@ export function folderRequest(body:string):{path:string;task:string}|{error:stri
     if(path.startsWith('file:///')) {
       try {path=decodeURIComponent(path.slice(7))}catch {return {error:'文件夹地址编码无效，请重新粘贴路径。'}}
     }
-    const task=text.replace(token,' ').trim().replace(/^[，,:：。\s]+|[，,:：。\s]+$/g,'')
+    // 同一段路径也可能出现在前面的附件或网址里，只移除本次命中的目录。
+    const end=match.index+word.length
+    const task=(text.slice(0,end-token.length)+' '+text.slice(end)).trim().replace(/^[，,:：。\s]+|[，,:：。\s]+$/g,'')
     request={path:path.replace(/\/+$/,''),task:task||'请阅读项目，介绍主要功能、技术栈和入口。'}
   }
   return request

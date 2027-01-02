@@ -216,7 +216,8 @@ function windowsHost() {
     assert.equal((await act('project.add',{paths:[target]})).openChatId,undefined)
     assert.equal(readBelow,false,'父目录联接不能触发下级读取')
     fs.lstatSync=lstat
-    const blocked=['请检查「'+path('D:/Project With Spaces')+'」','查看 //server/share','查看 file:///D:/Demo','请检查 ~/Demo',
+    const blocked=['[截图附件: '+path('D:/Other/My Image.png')+']','[截图附件: /Users/demo/file.png]',
+      '请检查「'+path('D:/Project With Spaces')+'」','查看 //server/share','查看 file:///D:/Demo','请检查 ~/Demo',
       '请检查「//server/share」','请读「/Users/demo/file」','目录：\\Users\\demo','查看 |D:/Demo|','请读\\Users\\demo']
     for(const body of blocked) {
       await act('draft.save',{body,engine:'Gemini'})

@@ -249,6 +249,77 @@ test('OnCue 主会话识别文件夹与只读需求，保留普通问答和网�
     assert.equal(folderRequest(text),undefined)
 })
 
+const github='请看 https://github.com/example/demo'
+const screenshot='[截图附件: /Users/sh/Library/Application Support/OnCue-Workbench-v1/OnCue/attachments/paste-8e4ad24a-c78.png]'
+
+test('OnCue 粘贴截图时主会话不把附件路径识别为项目目录',()=>{
+  assert.equal(folderRequest(github),undefined)
+  assert.equal(folderRequest(github+'\n'+screenshot),undefined)
+  const second='[截图附件: /Users/sh/OnCue/attachments/b.webp]'
+  const body=[github,screenshot,second].join('\n')
+  assert.equal(folderRequest(body),undefined)
+  assert.equal(folderRequest(second),undefined)
+  assert.equal(folderRequest(github+' [截图附件: images/My File.jpg]'),undefined)
+  assert.deepEqual(folderRequest('"~/开发 目录" '+body),{path:'~/开发 目录',task:body})
+  // 目录也出现在附件和网址中时，只移除真正的目录词。
+  assert.deepEqual(folderRequest(body+'\n/Users/sh'),{path:'/Users/sh',task:body})
+  assert.deepEqual(folderRequest(github+' /example/demo'),{path:'/example/demo',task:github})
+  assert.ok('error' in folderRequest('/Users/a '+body+'\n/Users/b')!)
+})
+
+test('OnCue 粘贴截图后主会话新任务把网址和附件完整送给所选引擎',async t=>{
+  const calls:AgentRun[]=[]
+  const {send,records,manager,dir}=agentFixture(t,async run=>{calls.push(run);run.text('已收到')})
+  const fallback={engine:'' as const,model:''}
+  records.personalRoles={lead:{engine:'Gemini',model:'gemini-2.5-pro'},development:fallback,review:fallback}
+  const body=github+'\n'+screenshot
+  records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(body,records.locate().chatId)
+  const reply=send({kind:'start',project:'manager',role:'auto',engine:'',permission:'read',fresh:true,worktree:false,test:false,review:false})
+  assert.ok(reply.accepted,reply.error)
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].client.engine,'Gemini')
+  assert.equal(calls[0].model,'gemini-2.5-pro')
+  assert.equal(calls[0].cwd,join(dir,'OnCue'))
+  assert.equal(calls[0].permission,'read')
+  assert.ok(calls[0].prompt.includes(body))
+})
+
+test('OnCue 粘贴截图与真实目录并存时只关联指定项目，伪造标签不能单独指定目录',async t=>{
+  const calls:AgentRun[]=[]
+  const {send,records,manager,dir,projects,scopeId}=agentFixture(t,async run=>{calls.push(run);run.text('已收到')})
+  const folder=join(dir,'my project')
+  fs.mkdirSync(folder)
+  const body=github+'\n[截图附件: '+join(dir,'demo')+']\n'+screenshot
+  const draft=(text:string)=>records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(text,records.locate().chatId)
+  const cmd={kind:'start',project:'draft',role:'auto',engine:'Codex',permission:'read',fresh:true,worktree:false,test:false,review:false} as const
+  draft(body)
+  assert.match(send(cmd).error!,/完整的文件夹路径/)
+  assert.equal(calls.length,0)
+  draft('"'+folder+'" '+body)
+  const reply=send(cmd)
+  assert.ok(reply.accepted,reply.error)
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  assert.ok(calls.length>0)
+  assert.ok(calls.every(call=>call.cwd===folder&&call.permission==='read'))
+  assert.ok(calls.some(call=>call.prompt.includes(body)))
+  assert.equal(projects.list(scopeId,records.identity().botId).length,2)
+})
+
+test('OnCue 项目页粘贴截图和其他路径仍在当前项目对话',async t=>{
+  const calls:AgentRun[]=[]
+  const {manager,project,records,scopeId,dir}=agentFixture(t,async run=>{calls.push(run);run.text('已收到')})
+  const body=github+' /Users/other\n'+screenshot
+  records.db.prepare('UPDATE chats SET body=? WHERE id=?').run(body,project)
+  const reply=manager.handle(records.locate({scopeId,chatId:project}),{kind:'start',project,role:'analysis',engine:'',
+    permission:'read',fresh:true,worktree:false,review:false,test:false},randomUUID())
+  assert.ok(reply.accepted,reply.error)
+  await t.waitFor(()=>assert.equal(manager.running,0))
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].cwd,join(dir,'demo'))
+  assert.ok(calls[0].prompt.includes(body))
+})
+
 test('OnCue 总管分工仅接受在册项目和任务正文，越界、重复或指定权限不能生成派发按钮',()=>{
   const openTask={id:randomUUID(),title:'登录',status:'待验收',closed:false,tree:'分支'}
   const closed={...openTask,id:randomUUID(),closed:true}

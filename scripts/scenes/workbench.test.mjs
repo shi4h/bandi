@@ -187,11 +187,42 @@ test('V1 · 项目记忆菜单与在手任务相互独立，角标绑定正确�
   assert.equal(await page.locator('.taskContext strong').innerText(),target)
 })
 
+test('主会话粘贴截图、逐张移除不改变新任务项目，附件目录中的 client 也不算点名',async()=>{
+  await open('unique')
+  await page.evaluate(()=>{window.bandi.nativeWindowControls=true})
+  await button('＋ 新任务').click()
+  const draft=page.getByLabel('草稿')
+  const body='请看 https://github.com/example/demo'
+  await draft.fill(body)
+  for(const count of [1,2]) {
+    await draft.evaluate(el=>{
+      const data=new DataTransfer()
+      data.items.add(new File(['fixture'],'demo.png',{type:'image/png'}))
+      el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+    })
+    await page.getByRole('button',{name:/^移除截图/}).nth(count-1).waitFor()
+    assert.equal(await page.locator('.agentHint.projectPath').count(),0)
+    assert.match(await button('本轮选项').innerText(),/server/)
+  }
+  const tags=(await draft.inputValue()).split('\n')
+  assert.equal(tags.length,3)
+  await page.getByRole('button',{name:/^移除截图/}).first().click()
+  assert.equal(await draft.inputValue(),body+'\n'+tags[2])
+  await page.getByRole('button',{name:/^移除截图/}).click()
+  assert.equal(await draft.inputValue(),body)
+  await send(body+'\n'+tags[1])
+  assert.equal((await lastCommand()).project,'proj')
+})
+
 test('V1 · 项目内置职责可指定客户端和模型，保存仅发送当前项目策略',async()=>{
   await open('result')
   await button('项目设置').click()
   await page.getByText('项目模型分工').click()
+  const candidates=page.getByLabel('主力开发模型候选')
+  assert.ok(await candidates.isDisabled())
   await page.getByLabel('主力开发客户端').selectOption('Gemini')
+  await candidates.selectOption('gemini-2.5-pro')
+  assert.equal(await page.getByLabel('主力开发模型 ID').inputValue(),'gemini-2.5-pro')
   await page.getByLabel('主力开发模型 ID').fill('dev-1')
   await button('保存项目设置').click()
   assert.equal((await lastCommand()).project,'proj')

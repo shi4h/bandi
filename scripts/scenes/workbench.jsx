@@ -306,6 +306,10 @@ function Workbench() {
   const [draft,update]=useState({body:''})
   /** 根据 command（AgentCommand）返回合成快照或模拟受理结果，成功时消费本轮草稿。 */
   async function agent(command) {
+    if(command.kind==='attachImage') {
+      const name='paste-'+crypto.randomUUID()+'.png'
+      return {attachment:{name,path:'/Users/client/Library/Application Support/OnCue/attachments/'+name}}
+    }
     if(command.kind==='advice') {
       if(scene!=='owner')return {advice:[]}
       window.adviceQueries??=[]

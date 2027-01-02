@@ -13,7 +13,7 @@ import {proposalCriteria} from '../shared/planCriteria'
 import {confirmedLocalCommit} from '../shared/deliveryEvidence'
 import {approvalText,cardTitle,matchingProposal,personalRequest,projectIntent,proposalInstructions,repairRequest} from './proposal'
 import {agentPolicy,agentRoles,allowTaskFiles,concurrencyLimit,dispatchRoles,defaultPolicy,folderRequest,resolveRole,turnChoice,type TurnChoice,type AgentCommand,type AgentPolicy,type AgentReply,
-  historyText,type CallTrace,mentionsProject,pendingOutcome,proposalBody,type ProposalRecord,type QueueOffer,
+  historyText,type CallTrace,mentionsProject,projectSearchText,pendingOutcome,proposalBody,type ProposalRecord,type QueueOffer,
   newTaskBody,taskTitle,verificationStepPrefix,type AgentTask,type AgentStart,type AgentView,type Assignment,type ProjectSummary,type Job,type Step} from '../shared/agent'
 import type {CliEngine} from '../shared/local'
 import type {Candidate} from '../shared/projectIndex'
@@ -412,7 +412,8 @@ export class AgentManager {
     if(!cmd.plan||state.project)return
     if(personalRequest(text))throw Error('请在个人任务中选择材料和操作范围。')
     if(cmd.manual||cmd.project==='draft'||cmd.project==='manager')return
-    const matches=state.chats.filter(chat=>chat.project&&mentionsProject(text,chat.title,true))
+    const body=projectSearchText(text).trim()
+    const matches=state.chats.filter(chat=>chat.project&&mentionsProject(body,chat.title,true))
     if(matches.length>1||matches.length===1&&matches[0].chatId!==cmd.project)throw Error('项目点名与当前目标不一致，请重新选择项目。')
   }
 

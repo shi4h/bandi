@@ -18,7 +18,7 @@ import {PersonalDesk,PersonalReceipt,type PersonalResult} from './PersonalDesk'
 import {deskActions,deskIntent,type DeskAction} from '../shared/personalDesk'
 import {ContextBoardButton} from './ContextBoard'
 import {MemoryDialog} from './ProjectMemory'
-import {mentionsProject} from '../shared/agent'
+import {mentionsProject,projectSearchText} from '../shared/agent'
 import type {ThemeMode} from './themeMode'
 import {Inspector,type InspectorTab,type TerminalAccess} from './Inspector'
 import {TaskRow,jobStates as states} from './TaskRow'
@@ -81,9 +81,10 @@ function canSelectFiles(task:AgentTask,latest?:Job) {
 /** 根据 w（Workspace，草稿及在册项目）、picked（string，先前选择）、last（可选 Job）、fallback（新任务默认项目编号）
  * 和 pinned（boolean，是否为当前草稿重新指定目标）返回本轮目录及候选。 */
 export function mainProject(w:Workspace,picked='',last?:Job,fallback='',pinned=false) {
-  const d=w.data!,body=w.draft!.body.trim()
+  const d=w.data!,draft=w.draft!.body.trim()
+  const body=projectSearchText(draft).trim()
   const projects=d.chats.filter(c=>c.project)
-  const folder=d.project?undefined:folderRequest(body)
+  const folder=d.project?undefined:folderRequest(draft)
   const path=folder&&'path' in folder?folder.path:undefined
   const mentions=projects.filter(c=>mentionsProject(body,c.title))
   const recent=projects.find(c=>c.chatId===w.recentProject)?.chatId
@@ -98,7 +99,7 @@ export function mainProject(w:Workspace,picked='',last?:Job,fallback='',pinned=f
   if(!d.project&&(picked==='manager'||global))selected=''
   if(folder)selected=projects.find(c=>c.project?.path===path)?.chatId??''
   const project=projects.find(c=>c.chatId===selected)
-  const task=folder&&'task' in folder?folder.task:body
+  const task=folder&&'task' in folder?folder.task:draft
   const choice=d.project?undefined:turnChoice(task,project?.title??path?.split('/').at(-1))
   return {folder,path,mentions,selected,project,choice,newTask:!d.project&&newTaskBody(task,project?.title)!==undefined}
 }
