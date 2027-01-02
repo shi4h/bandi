@@ -3,7 +3,7 @@ import {editionCommand,type EditionView,type WorkbenchEdition} from './workbench
 import type {ScheduleAdvice} from './schedulingAdvice'
 import type {Adjustment,FlowStep} from './ownerFlow'
 import type {PlanCriterion} from './planCriteria'
-import type {DeliveryAudit} from './deliveryEvidence'
+import type {DeliveryAudit,DeliveryBaseline} from './deliveryEvidence'
 import type {PolicySnapshot} from './policy'
 import {memoryCommand,type MemoryView,type MemoryUse} from './projectMemory'
 import type {VerificationState} from './verification'
@@ -36,7 +36,7 @@ const managerScope=z.strictObject({
 const advice=z.string().trim().min(1).max(1200)
 export const proposalBody=z.strictObject({goal:advice,logic:advice,scope:advice,acceptance:advice})
 export type ProposalBody=z.infer<typeof proposalBody>
-export type ProposalRecord={version:number;automatic?:true;status:'drafting'|'pending'|'confirmed'|'superseded'|'cancelled';
+export type ProposalRecord={version:number;automatic?:true;scopeReview?:true;status:'drafting'|'pending'|'confirmed'|'superseded'|'cancelled';
   criteria?:PlanCriterion[];
   role:'development'|'docs'|'test';permission:AgentPolicy['permission'];worktree:boolean;body?:ProposalBody;execution?:string;delivery?:DeliveryRequest;coordinate?:boolean}
 export const concurrencyLimit=z.int().min(1).max(64)
@@ -132,13 +132,15 @@ export type Job={authorization?:Authorization;authorizationVersion?:number;autho
   replies?:ReplySection[];elapsedMs?:number;runningSince?:number;hasTrace?:boolean;
   activity?:{stage:string;since:number;updated?:number;action?:string;operations:number;writing?:boolean};
   consultation?:boolean;consultationParent?:string;consultationRevision?:number;cardTitle?:string;flow?:FlowStep[];
-  batch?:LeadBatch;delegation?:Delegation&{parent?:string;version?:string;policy?:string;authority?:number};groupPaused?:boolean;
+  batch?:LeadBatch;batchParent?:string;delegation?:Delegation&{parent?:string;version?:string;policy?:string;authority?:number};groupPaused?:boolean;
   followUps?:FollowUp[];adjustments?:Adjustment[];
   coordination?:{source:'rule'|'owner';role:typeof dispatchRoles[number]|'owner';reason:string};
   plan?:boolean;planPermission?:AgentPolicy['permission'];proposal?:ProposalRecord;repair?:boolean;
   confirmedPlan?:{job:string;automatic?:true;version:number;body:ProposalBody;criteria?:PlanCriterion[];execution:string;delivery?:DeliveryRequest};
   memoryUse?:MemoryUse;added?:number;removed?:number;deliveryRequest?:{actions:string;offset:number};
   audit?:DeliveryAudit;advice?:ScheduleAdvice;lastFailure?:string;
+  failedTests?:{title:string;stamp:string}[];
+  verificationResume?:{baseline:DeliveryBaseline;material:string;traces:string[];seal:string};
   testProof?:{key:string;source:string;trace:string;report:string};
   deliveryIssue?:{reason:string;kind:'check'|'scope'|'revoked'};
   manager?:boolean;managerScoped?:boolean;sourceQuestion?:string;assignments?:Assignment[];source?:'user'|'assignment'|'schedule';
@@ -170,6 +172,11 @@ export type AgentReply={boardAccess?:BoardGrant;contextBoard?:ContextBoardView;b
   offers?:QueueOffer[];attempt?:string;edition?:EditionView;advice?:ScheduleAdvice[];audit?:DeliveryAudit;
   memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;
   attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}
+
+/** 受托改动与同仓动态分工都要验证逐项依据。 */
+export function needsCriteria(job:Job) {
+  return !!job.confirmedPlan&&!job.confirmedPlan.delivery&&!!(job.delegation||job.batchParent||job.flow?.[0].unit)&&job.role!==agentRoles.test
+}
 
 /** 按 jobs（回合快照数组）的顺序返回回合与审批配对列表。merge（boolean）只合并同一回合内同一请求的重复提醒。 */
 export function approvalNotices<T extends Pick<Job,'id'|'approvals'>>(jobs:T[],merge:boolean) {
@@ -293,7 +300,7 @@ export function resolveRole(question:string,mode:AgentStart['role']):Exclude<Age
   if(mode!=='auto')return mode
   if(/^(?:帮我|请|先|再|给我|\s)*(?:审核|审查|review|复核)/i.test(question))return 'review'
   if(/^(?:帮我|请|先|再|\s)*(?:执行测试|运行测试|跑测试|测试一下)/.test(question))return 'test'
-  if(/(?:写|更新|整理|生成)(?:一份|一下)?(?:文档|README|说明书)/i.test(question))return 'docs'
+  if(/(?:写|更新|整理|生成)(?:一份|一下)?\s*(?:文档|README|说明书)/i.test(question))return 'docs'
   if(/(?:分析|介绍|做什么|怎么用|如何使用|解释|看一下|看看|查看)/.test(question)&&!/(?:修改|实现|改造|修复|推送|提交|开发|新增|添加|删除|更新|调整|重构|优化|适配)/.test(question))return 'analysis'
   if(!/实现|修复|修改|新增代码/.test(question)) {
     if(/架构|技术方案|模块设计/.test(question))return 'architect'

@@ -11,7 +11,7 @@ import {digest,gitScope,linked} from './checkoutGitScope'
 import {queryOptions} from './workbenchGit'
 import {readCheckoutTextSync,resolveCheckoutItem} from './checkoutFiles'
 import {directory} from './projectIndex'
-import {parseProposal} from './proposal'
+import {parseProposal,proposalValue} from './proposal'
 import {fingerprint} from './queueRecords'
 
 const modules=[
@@ -98,7 +98,7 @@ export function flowPrompt(steps?:FlowStep[]) {
 export function flowProposal(text:string,steps?:FlowStep[]) {
   if(!steps)return {body:parseProposal(text)}
   try {
-    const parsed=proposalBody.extend({steps:z.array(flowChoice).max(5).optional()}).parse(JSON.parse(text.trim().replace(/^```json\s*([\s\S]*?)\s*```$/i,'$1')))
+    const parsed=proposalBody.extend({steps:z.array(flowChoice).max(5).optional()}).parse(proposalValue(text))
     const {steps:choices,...proposal}=parsed
     const body=parseProposal(JSON.stringify(proposal))
     if(choices)for(const choice of checkedDependencies(choices,steps.length))steps[choice.number-1].after=choice.after
@@ -168,10 +168,10 @@ export function moduleTrace(db:DatabaseSync,scope:string,job:Job,step:FlowStep):
   return call.trace
 }
 
-/** 只给确认的直接下游汇总一次。整体验证失败后的返修没有新模块回执，不能重发旧结论。 */
+/** 只给确认的直接下游汇总一次。受托返修必须以最新模块回执重建通知。 */
 export function dependencyNotice(db:DatabaseSync,scope:string,job:Job,recipient:FlowStep|undefined,
     products:Map<string,()=>boolean>|undefined) {
-  if(!recipient?.after.length||job.verification?.attempt)return
+  if(!recipient?.after.length||job.verification?.attempt&&!job.flow?.[0].unit)return
   const sources=recipient.after.map(number=>job.flow![number-1])
   const dependencies=sources.map(source=>{
     if(!source.receipt)throw Error('上游回执不完整，请重新核实。')

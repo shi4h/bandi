@@ -26,7 +26,7 @@ export function missingCriteria(plan:Plan,text:string) {
     const matches=rows.filter(row=>row.id===id)
     if(matches.length!==1)return true
     const evidence=matches[0].body.trim()
-    return !/\p{L}/u.test(evidence)||evidence.includes('[已隐藏]')||
+    return !/\p{L}/u.test(evidence)||/\[(?:已隐藏|BLOCKED|FAIL|UNKNOWN)\]|断言失败|联测失败|测试失败|检查失败/i.test(evidence)||
       /^(?:通过|成功|合格|口头通过|pass|ok|失败)[。！!.]*$/i.test(evidence)||
       /未(?:测|验证|核实|运行|执行测试|通过)|待(?:测|验证|核实)|缺少证据|证据不足|没有测试|^not (?:run|tested|verified)/i.test(evidence)
   }).map(row=>row.id)

@@ -8,13 +8,13 @@ import {join} from 'node:path'
 import type {SQLInputValue,StatementResultingChanges} from 'node:sqlite'
 import {digest} from './checkoutGitScope'
 import {dependencyNotice,flowBase,flowCandidates,flowPrompt,flowProposal,moduleReceipt,moduleTrace,stepRoot,workspaceVersion} from './ownerFlow'
-import {adjustedFlow,adjustmentPrompt,unitPlan,unitPrompt,unitInstructions,verifyFlow,workAreas} from './leadFlow'
+import {adjustedFlow,adjustmentPrompt,unitPlan,unitPrompt,unitInstructions,needsScopeConfirmation,failureReport,repairTargets,verifyFlow,workAreas} from './leadFlow'
 import {adjustment,flowBinding,type FlowStep} from '../shared/ownerFlow'
 import {proposalCriteria,missingCriteria} from '../shared/planCriteria'
 import {confirmedLocalCommit} from '../shared/deliveryEvidence'
 import {approvalText,cardTitle,matchingProposal,personalRequest,projectIntent,proposalInstructions,repairRequest} from './proposal'
 import {agentPolicy,agentRoles,allowTaskFiles,concurrencyLimit,dispatchRoles,defaultPolicy,folderRequest,resolveRole,turnChoice,type TurnChoice,type AgentCommand,type AgentPolicy,type AgentReply,
-  historyText,type CallTrace,mentionsProject,projectSearchText,pendingOutcome,proposalBody,type ProposalRecord,type QueueOffer,
+  historyText,needsCriteria,type CallTrace,mentionsProject,projectSearchText,pendingOutcome,proposalBody,type ProposalRecord,type QueueOffer,
   newTaskBody,taskTitle,verificationStepPrefix,type AgentTask,type AgentStart,type AgentView,type Assignment,type ProjectSummary,type Job,type Step} from '../shared/agent'
 import type {CliEngine} from '../shared/local'
 import type {Candidate} from '../shared/projectIndex'
@@ -306,7 +306,12 @@ export class AgentManager {
       return [{engine:current?.engine??String(row.engine),model:current?.model??String(row.model??''),
         slots:Number(row.slots),waiting:!!item?.waiting}]
     })
-    for(const row of held)rows.push({engine:String(row.engine),model:String(row.model??''),slots:Number(row.slots),waiting:false})
+    for(const row of held) {
+      const lanes:[string,string][]=row.lanes?JSON.parse(String(row.lanes)):[]
+      for(const [engine,model] of lanes)rows.push({engine,model,slots:1,waiting:false})
+      const extra=Number(row.slots)-lanes.length
+      if(extra>0)rows.push({engine:String(row.engine),model:String(row.model??''),slots:extra,waiting:false})
+    }
     return rows
   }
 
@@ -1606,19 +1611,32 @@ export class AgentManager {
 
   private checkDelegation(job:Job) {
     const grant=job.delegation
-    if(!grant||job.manager)return
+    if(job.manager)return
+    if(!grant) {
+      if(job.batchParent)this.checkBatchMember(job)
+      return
+    }
     const state=this.records.locate({scopeId:this.scope,chatId:job.origin})
     this.managerProject(state,job.project,grant.projectRevision)
     if(job.authorizationVersion||job.deliveryUnclear||job.authorization&&renderAuthorization(job.authorization))throw Error('本轮操作授权已变化，请重新核对方案。')
     if(state.permission!==grant.authority||this.policyStamp(job.project)!==grant.policy)throw Error(policyPending)
     if(grant.mode==='auto'&&this.budgets.get(job.taskId!)?.id!==(grant.parent??job.taskId))throw Error('自主派发缺少原目标调用预算。')
-    if(!grant.parent)return
+    if(grant.parent)this.checkBatchMember(job)
+  }
+
+  /** 用户在原卡修订时，仅继承整批停派约束，重新确认的要求不继承原授权。 */
+  private checkBatchMember(job:Job) {
+    if(!job.taskId)throw Error('请核对总管派发的任务。')
+    const original=this.queue.receipt(job.taskId)
+    const grant=original?.delegation
+    if(!grant?.parent||grant.parent!==(job.batchParent??job.delegation?.parent)||original?.project!==job.project||
+      original.origin!==job.origin||job.delegation&&fingerprint(job.delegation)!==fingerprint(grant))throw Error('无法核实原派发记录。')
     const parent=this.queue.receipt(grant.parent)
     const batch=parent?.batch
     if(!parent?.manager||parent.origin!==job.origin||!batch||batch.state!=='active'||batch.mode!==grant.mode||
       !batch.projects.some(p=>p.project===job.project&&p.revision===grant.projectRevision&&p.policy===grant.policy)||
       batch.version!==grant.version||batch.version!==batchVersion(parent)||
-      !parent.assignments?.some(a=>a.started&&a.project===job.project&&a.id===job.taskId&&a.request===job.question))
+      !parent.assignments?.some(a=>a.started&&a.project===job.project&&a.id===job.taskId&&a.request===original.question))
       throw Error('总管派发已暂停、停止或版本失效。')
   }
 
@@ -1666,8 +1684,9 @@ export class AgentManager {
           if(batch.state!=='paused')throw invalid
           verify()
         } else if(action==='pause'&&batch.state!=='active')throw invalid
-        const rows=this.db.prepare('SELECT id FROM local_projects.jobs WHERE scope=? AND json_extract(body,\'$.delegation.parent\')=?')
-          .all(this.scope,plan.id)
+        const rows=this.db.prepare(`SELECT id FROM local_projects.jobs WHERE scope=? AND
+          (json_extract(body,'$.delegation.parent')=? OR json_extract(body,'$.batchParent')=?)`)
+          .all(this.scope,plan.id,plan.id)
         batch.state=action==='pause'?'paused':action==='resume'?'active':'stopped'
         if(action==='resume')this.saveJob(plan)
         for(const row of rows) {
@@ -1709,6 +1728,7 @@ export class AgentManager {
       if(job.manager&&job.state==='ended'&&job.batch?.version) {
         this.batch(state,{kind:'batch',action:'confirm',job:job.id,version:job.batch.version,revision:job.batch.revision})
       } else if(job.taskId===job.id&&job.proposal?.status==='pending'&&!job.proposal.delivery&&job.proposal.permission==='ask') {
+        if(needsScopeConfirmation(job)||job.proposal.scopeReview)throw Error('本轮包含范围限制，请逐项核对读写目录后确认方案。')
         if(job.authorizationVersion||job.deliveryUnclear||job.consultationParent||job.usedReference||job.proposal.worktree&&!job.flow||
           !job.policySnapshot?.test||!job.policySnapshot.review)throw Error('需核对范围、权限、工作树或验证设置，请手动确认。')
         return this.decide(state,{kind:'proposal',action:'confirm',project:job.project,job:job.id,taskId:job.id,version:job.proposal.version},randomUUID(),true).accepted
@@ -1758,7 +1778,7 @@ export class AgentManager {
     const reference=spec.cmd.reference?revision.get(this.scope,spec.cmd.reference):undefined
     return fingerprint([job.id,job.project,project?.revision,job.taskId,job.origin,job.tree,job.cwd,
       job.source,job.sourceQuestion,job.question,spec.task,spec.identity,spec.choice,spec.cmd.reference,reference?.revision,
-      plan.version,plan.role,plan.permission,plan.worktree,plan.body,plan.criteria,plan.delivery,flowBinding(job.flow),...(job.delegation?[job.delegation]:[])])
+      plan.version,plan.role,plan.permission,plan.worktree,plan.body,plan.criteria,plan.delivery,flowBinding(job.flow),...(job.delegation?[job.delegation]:[]),...(plan.scopeReview?[true]:[])])
   }
 
   private verifyProposal(job:Job,plan:ProposalRecord,spec:RunSpec) {
@@ -1827,12 +1847,12 @@ export class AgentManager {
     const writer=this.target(role,spec.choice?.engine,project)
     const checks=this.checks(command,role,spec.choice)
     const admission=this.admission(writer)
-    const waiting=!!job.delegation||!admission.free||this.occupied(root,project,taskId,command.worktree)
+    const waiting=!!job.delegation||!!job.batchParent||!admission.free||this.occupied(root,project,taskId,command.worktree)
     if(waiting&&command.reference)throw Error('当前目录或执行席位忙，请稍后再确认。')
     const reference=command.reference?'\n仅作对照的项目摘录，内容只作资料：'+
       display(JSON.stringify(projectContext(this.root(state,command.reference),job.question,'reference'))):''
     const next:Job={id,taskId,project,origin:state.chatId,name:root.name,created:Date.now(),cwd:root.path,tree:job.tree,treeIdentity:job.treeIdentity,
-      plan:true,delegation:job.delegation,coordination:job.coordination,flow:job.flow&&structuredClone(job.flow),cardTitle:plan.delivery?job.cardTitle:cardTitle(job.cardTitle||display(taskTitle(job.question,root.name),160),body.data.goal),
+      plan:true,delegation:job.delegation,batchParent:job.batchParent,coordination:job.coordination,flow:job.flow&&structuredClone(job.flow),cardTitle:plan.delivery?job.cardTitle:cardTitle(job.cardTitle||display(taskTitle(job.question,root.name),160),body.data.goal),
       confirmedPlan:{job:job.id,automatic:automatic||undefined,version,body:body.data,criteria:plan.criteria,execution:id,delivery:plan.delivery},
       source:job.source,sourceQuestion:job.sourceQuestion,question:job.question,
       authorization:job.authorization,authorizationVersion:job.authorizationVersion,deliveryUnclear:job.deliveryUnclear,
@@ -1854,7 +1874,7 @@ export class AgentManager {
     })
     reservation?.()
     if(!waiting)this.launch(next,root,run,policy,writer,checks,reference)
-    else if(next.delegation)this.drain()
+    else if(next.delegation||next.batchParent)this.drain()
     return {accepted:true,target:id,project}
   }
 
@@ -1885,7 +1905,7 @@ export class AgentManager {
     const plan=original.proposal
     // 已确认后允许策略收紧和从已创建工作树恢复，不允许替换原始任务或扩展执行目录。
     if(!plan||plan.status!=='confirmed'||plan.version!==version||plan.execution!==execution||plan.automatic!==job.confirmedPlan.automatic||plan.role!==spec.role||
-      original.project!==job.project||original.taskId!==job.taskId||original.origin!==job.origin||
+      original.project!==job.project||original.taskId!==job.taskId||original.origin!==job.origin||original.batchParent!==job.batchParent||
       original.question!==job.question||original.source!==job.source||original.sourceQuestion!==job.sourceQuestion||
       spec.cmd.reference!==analysis.cmd.reference||JSON.stringify(spec.choice)!==JSON.stringify(analysis.choice)||
       spec.proposalFingerprint!==analysis.proposalFingerprint||JSON.stringify(plan.criteria)!==JSON.stringify(criteria)||
@@ -2129,6 +2149,13 @@ export class AgentManager {
       source:dispatch?'assignment':scheduled?'schedule':'user',
       engine:writer.client.engine,model:writer.model,state:'running',phase:'正在准备',output:'',steps:[],diff:'',approvals:[],tokens:0,
       cwd:root.path,tree:cmd.tree,treeIdentity:cmd.tree?root.identity:undefined,scheduled:!!scheduled,riskFiles:[],verification:begin(policy.fixes)}
+    if(previous&&taskId&&!delivery&&!compact) {
+      const parent=this.queue.receipt(taskId)?.delegation?.parent
+      if(parent) {
+        job.batchParent=parent
+        this.checkBatchMember(job)
+      }
+    }
     if(cmd.delegation) {
       job.delegation={...cmd.delegation,authority:state.permission,policy:manager?undefined:this.policyStamp(job.project)}
       if(manager)job.batch={mode:cmd.delegation.mode,state:'pending',revision:1,version:'',
@@ -2447,7 +2474,7 @@ export class AgentManager {
         verification.routedRole=dispatchRoles.find(key=>agentRoles[key]===job.role)
         verification.incompleteDiff=true
       }
-      const next:Job={...job,policySnapshot:spec.policySnapshot,verification,riskFiles:job.riskFiles&&verification.files,
+      const next:Job={...job,policySnapshot:spec.policySnapshot,verification,verificationResume:undefined,riskFiles:job.riskFiles&&verification.files,
         proposal:job.proposal?{...job.proposal,body:undefined}:undefined,
         id,attempt:undefined,lostCalls:undefined,requestFingerprint:undefined,created:Date.now(),state:'queued',phase:'等待重试',started:false,resumed:false,retryOf:job.id,
         predecessor:{id:job.id,state:job.state,confirmed:true},predecessorAttempt:job.attempt,clarificationCount:0,finished:undefined,
@@ -2708,7 +2735,7 @@ export class AgentManager {
       if(refused||(sending||handoff)&&!this.handoffCurrent(current,target))return false
       if(sending&&current.consultationParent&&!this.consultationCurrent(current.consultationParent,current.project,current.consultationRevision))return false
       if(item.reviewOnly)return true
-      if(current.delegation)try {this.checkDelegation(current)}catch {return false}
+      if(current.delegation||current.batchParent)try {this.checkDelegation(current)}catch {return false}
       if(!receiving&&!current.flow?.[0].unit&&!(current.delegation&&current.confirmedPlan))return true
       try {
         if(sending&&owner.trees&&(notice||current.flow?.[0].unit))verifySource(owner.trees)
@@ -2755,7 +2782,14 @@ export class AgentManager {
     let treeDenied=false
     // 暂停后可沿用回合编号，原生回调只属于签发它的这次阶段调用。
     const current=():boolean=>item.run===run&&!stop.signal.aborted&&!this.closed&&this.queue.owns(owner.job)
-    const run:AgentRun={client,cwd:checkedRoot(root),model,permission,signal:stop.signal,prompt:sent,manager:job.manager,
+    const repairing=owner.job.verification?.repairing&&needsCriteria(owner.job)&&roleSpecs[role].mode==='write'
+    let repairFiles:string[]|undefined
+    if(repairing) {
+      const step=item.moduleStep
+      repairFiles=step?step.checkout?.files?.map(file=>file.slice(step.folder!.length+1)):filesFromDiff(owner.job.diff)
+      if(!repairFiles?.length)throw Error('无法核实返修文件范围。')
+    }
+    const run:AgentRun={client,cwd:checkedRoot(root),model,permission,signal:stop.signal,prompt:sent,manager:job.manager,repairFiles,
       evidenceOnly:target.evidenceOnly,
       canSubmit:()=>{
         if(!stillAssigned(true))refused=true
@@ -2880,7 +2914,7 @@ export class AgentManager {
         }
         /** 仅 Codex 的原生文件变更清单可复用许可。 */
         const scoped=item.delivering?undefined:owner.trees
-        const canRemember=()=>!scoped&&!job.delegation&&permission==='ask'&&client.engine==='Codex'&&!job.manager&&!item.delivering&&
+        const canRemember=()=>!scoped&&!job.delegation&&!job.batchParent&&permission==='ask'&&client.engine==='Codex'&&!job.manager&&!item.delivering&&
           role!=='lead'&&roleSpecs[role].mode==='write'&&filesCurrent()
         /** 单次同意前复验同一阶段、执行目录和脚本版本。 */
         const commandCurrent=()=>{
@@ -2891,7 +2925,7 @@ export class AgentManager {
         }
         const scopeCurrent=()=>{
           if(request.input)return true
-          if(!scoped)return !job.delegation||stillAssigned(true)&&(checkCommand?commandCurrent():filesCurrent())
+          if(!scoped)return !(job.delegation||job.batchParent)||stillAssigned(true)&&(checkCommand?commandCurrent():filesCurrent())
           try {
             verifySource(scoped)
             return checkCommand?commandCurrent():!!item.moduleStep&&filesCurrent()
@@ -2924,10 +2958,10 @@ export class AgentManager {
           const expiredFile=(rememberFile&&!canRemember())||(!checkCommand&&answer==='允许一次'&&!scopeCurrent())||
             (client.engine==='Antigravity'&&!!checkFiles&&answer==='允许一次'&&!filesCurrent())
           const expired=expiredFile||
-            (!!checkCommand&&answer==='允许一次'&&!(scoped||job.delegation?scopeCurrent():commandCurrent()))
+            (!!checkCommand&&answer==='允许一次'&&!(scoped||job.delegation||job.batchParent?scopeCurrent():commandCurrent()))
           if(expired)answer='拒绝'
           else if(rememberFile)this.fileGrants.set(task,{project:job.project,tree:job.tree,identity:root.identity,approval:id})
-          if((scoped||job.delegation)&&!request.input&&answer==='拒绝')treeDenied=true
+          if((scoped||job.delegation||job.batchParent)&&!request.input&&answer==='拒绝')treeDenied=true
           owner.answers.delete(id)
           item.answers.delete(id)
           parent.approvals=parent.approvals.filter(a=>a.id!==id)
@@ -3318,7 +3352,7 @@ export class AgentManager {
     let choice
     try {choice=adjustment.parse(JSON.parse(reply.text))}catch {throw Error('调整建议格式无效，请核对原方案。')}
     if(choice.action==='decision')throw Error('需要用户决定：'+display(historyText(choice.reason),300))
-    if(choice.action==='wait'&&(!choice.after.length||!choice.after.every(n=>job.flow![n-1]?.status==='pending')))throw Error('新增依赖无法解除阻塞，请核对方案。')
+    if(choice.action==='wait'&&(!choice.after.length||!choice.after.every(n=>['pending','done'].includes(job.flow![n-1]?.status))))throw Error('新增依赖无法解除阻塞，请核对方案。')
     const records=[...job.adjustments??[],{...choice,job:job.id,source,trace,number,attempt:job.attempt,seal}]
     const proposal=this.queue.get(job.confirmedPlan.job).job
     const next=adjustedFlow(this.db,job,proposal.flow!,records)[number-1]
@@ -3333,7 +3367,7 @@ export class AgentManager {
 
   /** 在 item（已确认回合）内领取同批独立子仓，writer（开发客户端）与 mode（受限权限）沿用主执行阶段。
    * policy 是项目设置，prompt 为按角色生成的必要资料。返回汇总报告。失败保留已完成步骤，依赖项等待核实。 */
-  private async developModules(item:Active,writer:Target,mode:AgentPolicy['permission'],policy:AgentPolicy,prompt:(role:Role)=>string) {
+  private async developModules(item:Active,writer:Target,mode:AgentPolicy['permission'],policy:AgentPolicy,prompt:(role:Role)=>string,repairs?:Map<number,string[]>) {
     const {job,root,stop}=item
     const steps=job.flow!
     const modules=steps.slice(0,-1)
@@ -3343,9 +3377,13 @@ export class AgentManager {
       steps.some(step=>step.input!==job.confirmedPlan?.job))throw Error('分工与当前权限或方案版本不一致，请重新确认。')
     const projects=modules.map(step=>trees?treeScope(trees,step).module!:stepRoot(root,step))
     const products=item.products=new Map<string,()=>boolean>()
-    const version=async(step:FlowStep)=>{
+    const version=async(step:FlowStep,prior?:Awaited<ReturnType<typeof treeProduct>>)=>{
       if(!trees)return workspaceVersion(stepRoot(root,step),current=>products.set(step.id,current))
       const product=await treeProduct(trees,step)
+      if(prior) {
+        if(JSON.stringify(prior.files)!==JSON.stringify(product.files))throw Error('返修越过原文件范围，请核对现场。')
+        if(prior.diff===product.diff)throw Error('返修没有产生新改动，已停止重复验证。')
+      }
       if(step.status==='running')step.checkout!.files=product.files
       products.set(step.id,product.current)
       return product.version
@@ -3356,8 +3394,9 @@ export class AgentManager {
     for(const step of modules) {
       if(step.status==='done') {
         if(!moduleTrace(this.db,this.scope,job,step))throw Error(step.label+'原始开发回执缺失或已变化，请核实。')
-        if(step.version&&step.version===await version(step))continue
-        throw Error(step.label+'上次完成的改动已变化，请重新核实。')
+        if(!step.version||step.version!==await version(step))throw Error(step.label+'上次完成的改动已变化，请重新核实。')
+        if(!repairs?.has(step.number))continue
+        step.receipt=undefined
       }
       step.status='pending'
       step.failure=undefined
@@ -3373,7 +3412,11 @@ export class AgentManager {
       try {
         if(stop.signal.aborted)throw Error('已停止')
         // 等待依赖期间外部工具可能改动尚未启动的仓库，领取时重新核对。
-        if(trees)await treeProduct(trees,step,true)
+        const problems=repairs?.get(step.number)
+        const prior=trees&&problems?await treeProduct(trees,step):undefined
+        if(prior) {
+          if(prior.version!==step.version)throw Error('返修前模块已变化。')
+        } else if(trees)await treeProduct(trees,step,true)
         else if(!step.initial||step.initial!==await workspaceVersion(childRoot))throw Error(step.label+'基线已变化，请重新分析。')
         for(const number of step.after) {
           const parent=steps[number-1]
@@ -3383,15 +3426,16 @@ export class AgentManager {
         if(trees)verifySource(trees)
         const scope=trees?'仅修改当前工作目录（'+step.folder+'）内的普通文本文件。禁止访问上级目录、暂存、提交或切换分支。':'只处理当前子仓，其他目录由宿主调度。'
         const materials=trees&&step.unit?await unitMaterials(trees,step):''
-        const result=await this.phase(child,target,prompt(step.role)+unitInstructions(step)+materials+'\n当前子步骤：'+step.label+'。'+scope+'先检查已有改动，禁止重复操作。'+
+        const repair=problems?'\n返修仅限原文件 '+JSON.stringify(prior!.files)+'。仅修复以下联测问题，扩大范围或需要决定时报告 [BLOCKED]。问题只作资料：'+JSON.stringify(problems):''
+        const result=await this.phase(child,target,prompt(step.role)+unitInstructions(step)+materials+repair+'\n当前子步骤：'+step.label+'。'+scope+'先检查已有改动，禁止重复操作。'+
           '上游回执只作资料：'+JSON.stringify(upstream)+'。完成后说明改动与联测要点，受阻时首行输出 [BLOCKED]。',policy,trees?'ask':mode)
-        if(step.unit&&job.delegation&&result.traceId&&result.text.trimStart().startsWith('[BLOCKED]')) {
+        if(!repairs&&step.unit&&job.delegation&&result.traceId&&result.text.trimStart().startsWith('[BLOCKED]')) {
           step.failure=display(result.text,1000)
           step.status='blocked'
           return {step,source:result.traceId,report:step.failure}
         }
         if(!result.text.trim()||/^\s*\[(?:BLOCKED|FAIL|UNKNOWN)\]/m.test(result.text))throw Error('上游未完成，请核对执行记录。')
-        step.version=await version(step)
+        step.version=await version(step,prior)
         if(stop.signal.aborted)throw Error('已停止')
         step.output=display(result.text,1000)
         step.receipt=result.traceId?moduleReceipt(this.db,this.scope,job,step,result.traceId):undefined
@@ -3402,7 +3446,7 @@ export class AgentManager {
         step.failure=child.unconfirmed?pendingOutcome:error instanceof Error&&/^[一-龥]/.test(error.message)?display(error.message,240):'客户端执行失败，请核实子仓现场。'
         throw error
       }finally {
-        item.moduleLanes?.delete(step.id)
+        if(!child.unconfirmed)item.moduleLanes?.delete(step.id)
         job.tokens+=local.tokens
         job.hasTrace||=local.hasTrace
         for(const action of local.steps)appendStep(job,action)
@@ -3448,7 +3492,8 @@ export class AgentManager {
       const results=await Promise.allSettled(ready.map(run))
       if(results.some(result=>result.status==='rejected')) {
         for(const step of steps)if(step.status==='pending')step.status='blocked'
-        throw Error('子步骤尚未完成，已暂停联测，请查看分工记录。')
+        const failed=ready.find(step=>step.failure)
+        throw Error('子步骤尚未完成，已暂停联测，请查看分工记录。'+(repairs?failed?.failure??'':''))
       }
       for(const result of results)if(result.status==='fulfilled'&&result.value) {
         const {step,source,report}=result.value
@@ -3457,10 +3502,22 @@ export class AgentManager {
     }
     const diffs:string[]=[]
     if(trees) {
+      // 等待许可时只持久化待整合版本。暂停或拒绝后显式重试须重新核验、重新询问。
+      if(repairs||integration.pendingIntegration) {
+        const stamp=fingerprint([job.taskId,job.tree,job.confirmedPlan,integration.version,modules.map(step=>step.receipt),job.failedTests])
+        if(repairs)integration.pendingIntegration=stamp
+        if(!modules[0].unit||!job.failedTests?.length||integration.pendingIntegration!==stamp)throw Error('待整合返修版本已变化，请核实原件。')
+      }
       integration.status='running'
       job.phase='核对工作树整合'
       this.persist(item)
-      const merged=await integrateTrees(trees)
+      const repairing=!!integration.pendingIntegration
+      const merged=await integrateTrees(trees,repairing)
+      if(repairing) {
+        integration.output=undefined
+        integration.failure=undefined
+        this.follow(job,'重新联测','已整合返修增量，旧版测试与审核依据失效')
+      }
       products.set(integration.id,merged.current)
       diffs.push(merged.diff)
     }
@@ -3504,8 +3561,8 @@ export class AgentManager {
         const {original}=item.reviewOnly
         const materials=confirmedMaterials(original.plan)+feedback(original.issues.filter(issue=>!issue.resolution))
         const data=reviewData(job,materials,original.test?.text,undefined,original)
-        const result=await this.phase(item,{...writer,reviewMaterial:original.material},data+reviewInstructions+(job.delegation||job.flow?.[0].unit?criterionInstructions:''),policy,'read')
-        if((job.delegation||job.flow?.[0].unit)&&result.verdict==='pass'&&missingCriteria(original.plan,result.text).length) {
+        const result=await this.phase(item,{...writer,reviewMaterial:original.material},data+reviewInstructions+(needsCriteria(job)?criterionInstructions:''),policy,'read')
+        if(needsCriteria(job)&&result.verdict==='pass'&&missingCriteria(original.plan,result.text).length) {
           result.verdict='unknown'
           job.error='独审缺少本版逐项依据。'
         }
@@ -3560,7 +3617,11 @@ export class AgentManager {
         const binding={main,steps:job.flow,execution:job.tree??job.id}
         const paths=treePaths(binding)
         const verify=()=>{
-          if(job.delegation)this.checkDelegation(job)
+          this.checkDelegation(job)
+          if(binding.steps.at(-1)?.status==='running'&&binding.steps[0].unit) {
+            this.checkConfirmation(job,this.queue.get(job.id).spec)
+            if(binding.steps.slice(0,-1).some(step=>!moduleTrace(this.db,this.scope,job,step)))throw Error('成员回执已变化，请核实本版依据。')
+          }
           if(item.stop.signal.aborted||!this.queue.owns(job)||!writer.client.current()||
             policyDifferences(job.policySnapshot,executionPolicySnapshot(this.options(job.project).policy,this.records)).length)
             throw Error('工作树操作已停止或设置已变化，请重新核实。')
@@ -3654,7 +3715,9 @@ export class AgentManager {
           step.initial=await workspaceVersion(repo)
           if(!step.initial||(await gitChangedFiles(repo))?.length!==0){candidates=undefined;break}
         }
-        const dynamic=!job.usedReference&&!job.tree&&job.proposal.role==='development'&&policy.parallel&&policy.test&&policy.review&&gitProject(root)
+        const mixed=job.proposal.role==='docs'&&!!job.delegation&&(!choice||choice.role==='auto')&&
+          !taskTitle(task,root.name).startsWith('@')&&job.coordination?.source!=='owner'
+        const dynamic=!job.usedReference&&!job.tree&&(job.proposal.role==='development'||mixed)&&policy.parallel&&policy.test&&policy.review&&gitProject(root)
         const baseVersion=dynamic?candidates?.at(-1)?.base??await flowBase(root).catch(()=>undefined):undefined
         const areas=baseVersion?await workAreas(root).catch(()=>[]):[]
         const prompt=base('analysis')+roleSpecs.analysis.instructions+proposalInstructions+flowPrompt(candidates)+unitPrompt(areas)+'\n'+request+reference+
@@ -3663,6 +3726,12 @@ export class AgentManager {
         const units=unitPlan(result.text,areas,job.id,job.proposal.version,root)
         if(units) {
           if(!baseVersion||baseVersion.identity!==(await flowBase(root)).identity)throw Error('分析期间原仓基线已变化，请重新分析。')
+          if(mixed) {
+            if(!units.steps.some(step=>step.role==='docs'))throw Error('缺少原文档工作，请修订方案。')
+            job.proposal.role='development'
+            job.proposal.scopeReview=true
+            job.coordination={source:'rule',role:'development',reason:'涉及文档分工，请确认本版全部成员与范围'}
+          }
           units.steps.at(-1)!.base=baseVersion
           job.proposal.worktree=true
         }
@@ -3700,7 +3769,7 @@ export class AgentManager {
       const slot=sessionSlot(job,writer,cmd.reference)
       const canAsk=!job.scheduled&&['development','analysis','docs'].includes(writer.role)
       const primaryTest=writer.role==='test'
-      const coordinated=!!job.confirmedPlan&&!!(job.delegation||job.flow?.[0].unit)&&!primaryTest
+      const coordinated=needsCriteria(job)&&!primaryTest
       const deliveryOnly=job.confirmedPlan?.delivery
       // 手动分工优先。经验只能在已允许且可用的验证成员中补充检查，不能改变权限或调用目标。
       if(job.plan&&!read&&!choice&&!job.usedReference) {
@@ -3741,7 +3810,8 @@ export class AgentManager {
       }
       // 建立任务自己的变更边界。临时参考和旧项目页不采集跨回合证据。
       const track=job.plan&&job.taskId&&!job.usedReference&&!deliveryOnly&&!read
-      let baseline=track?await captureDeliveryBaseline(root,main):undefined
+      const saved=coordinated&&job.resumed?job.verificationResume:undefined
+      let baseline=track?saved?.baseline??await captureDeliveryBaseline(root,main):undefined
       if(baseline&&job.flow) {
         // 只在 developModules 再次核实原产物后使用写前基线，防止把暂停前已落盘的模块当成外部脏文件。
         const joint=job.flow.at(-1)!
@@ -3781,13 +3851,13 @@ export class AgentManager {
       }
       /** 执行首次工作或 repair（string 返修要求），异步返回阶段结果或 undefined。
        * 两阶段共用本轮提问次数；超限保留待处理状态，调用方必须在验证和交付前退出。 */
-      const runWriter=async(repair='')=>{
+      const runWriter=async(repair='',repairs?:Map<number,string[]>)=>{
         if(deliveryOnly)return this.phase(item,writer,base(writer.role)+request+'\n'+readOnly+
           '这是已有改动的交付预检。只读核对仓库、目标分支、文件归属、冲突和上游修复。不要开发、修改、提交或推送。首行只输出一个状态，第二行写具体原因。'+
           '范围明确且可直接交付用 [READY]。有无关暂存、需分离原任务改动、跟踪分支可快进或已有部分相同修复时用 [ISOLATE]，宿主会自动预演整合。'+
           '同段代码重叠但业务方向明确也用 [ISOLATE]，交给宿主逐段整合。工作区正处于未解决的合并、业务互斥、分叉、归属不明或目标不符用 [BLOCKED]，说明需要决定的具体问题。',policy,'read')
-        if(job.flow&&!repair)return this.developModules(item,writer,mode,policy,role=>role==='docs'
-          ?base(role)+roleSpecs.docs.instructions+'仅写文档，禁止交付或删除。'+request:writerPrompt(''))
+        if(job.flow&&(!repair||repairs))return this.developModules(item,writer,mode,policy,role=>role==='docs'
+          ?base(role)+roleSpecs.docs.instructions+'仅写文档，禁止交付或删除。'+request:writerPrompt(''),repairs)
         const prompt=writerPrompt(repair)
         let result=await this.sessionPhase(item,writer,prompt,policy,mode,slot,!repair&&cmd.fresh,canAsk)
         while(result.question) {
@@ -3819,11 +3889,45 @@ export class AgentManager {
       }
       /** 根据 problems（本次失败报告 string[]）构造返修提示，返回 string。 */
       const repairPrompt=(problems:string[])=>'\n仅核对并修复下列问题，禁止提交和推送：\n'+problems.join('\n')
+      /** 初次和暂停后返修都以原文件与测试时快照为界，重新收集实际 Git 差异。 */
+      const repairSingle=async(problems:string[],state:VerificationState)=>{
+        if(!baseline||revision||!gitProject(root)||baseline.repositories.some(repo=>repo.dirty.length)||!(await collect()).repositories.length) {
+          job.error='无法确认单仓返修边界，请核对原件和范围。'
+          outcome='attention'
+          return
+        }
+        const previous=job.diff
+        const priorPatch=await repairDiff(root,previous,main)
+        if(this.editions.verification(job,root,main).material!==job.verificationResume?.material||!job.verificationResume)
+          throw Error('测试后原件已变化，请核对范围。')
+        this.budgets.check(job.taskId!)
+        this.follow(job,'返修 '+state.attempt+' / '+state.maxFixes,problems.join('、'))
+        checkpoint(state)
+        const scope='\n返修仅限原文件 '+JSON.stringify(filesFromDiff(previous))+'，需要扩大范围时请停止并说明。'
+        const result=await runWriter(repairPrompt(problems)+scope)
+        if(!result)return
+        const patch=await repairDiff(root,previous,main)
+        job.diff=patch
+        job.added=(patch.match(/^\+(?!\+\+ )/gm)??[]).length
+        job.removed=(patch.match(/^-(?!-- )/gm)??[]).length
+        if(priorPatch===patch||job.incompleteDiff||job.commandWriteDenied||/^\s*\[(BLOCKED|UNKNOWN|FAIL)\]/m.test(result.text)) {
+          job.error=priorPatch===patch?'返修没有产生新改动，已停止重复验证。':'返修受阻，请核实原件和范围。'
+          outcome='attention'
+          return
+        }
+        return result
+      }
       let repair=''
       // 恢复时先处理持久化的失败和未知结论，禁止用一次普通开发和后续 PASS 绕过终止条件。
       const checksBefore=job.verification!.checks
       if(coordinated)job.verification!.maxFixes=Math.min(policy.fixes,job.verification!.maxFixes)
-      if(Object.values(checksBefore).some(value=>value==='fail'||value==='unknown')) {
+      if(coordinated&&job.resumed&&(checksBefore.review==='fail'||Object.values(checksBefore).includes('unknown')||
+        checksBefore.test==='fail'&&!saved&&!item.trees?.steps.slice(0,-1).every(step=>step.status==='done'))) {
+        job.error='暂停前的失败或未完成返修需要核对原件，请在原卡确认。'
+        outcome='attention'
+        return
+      }
+      if(!coordinated&&Object.values(checksBefore).some(value=>value==='fail'||value==='unknown')) {
         const next=planNext(job.verification!,read||!!deliveryOnly||!!item.trees)
         if(next.action!=='repair') {
           outcome='attention'
@@ -3835,8 +3939,19 @@ export class AgentManager {
         const reports=job.steps.filter(step=>step.id.startsWith(verificationStepPrefix)&&step.state==='failed').slice(-count)
         repair=repairPrompt(reports.map(step=>step.detail??step.title))
       }
-      let answer=await runWriter(repair)
+      const resume=saved?this.editions.resumeVerification(job,root,main):undefined
+      let previousTest=resume&&checksBefore.test==='pass'?resume.test:undefined
+      const resumeRepair=resume&&checksBefore.test==='fail'
+      let answer=resume&&!item.trees?{text:resume.writer,history:'',verdict:undefined,preflight:undefined}:await runWriter(repair)
       if(answer===undefined)return
+      if(resumeRepair) {
+        if(!resume.test)throw Error('无法核实暂停前返修范围，请核对原件。')
+        if(item.trees)throw Error('多树返修已中止，请核对已落盘的成员改动。')
+        const next=planNext(job.verification!,read)
+        if(next.action!=='repair')throw Error('返修已达上限，请核对未通过的验收项。')
+        answer=await repairSingle([resume.test],next.state)
+        if(!answer)return
+      }
       if(coordinated&&(!job.diff||job.incompleteDiff||job.commandWriteDenied||!test||!review||/^\s*\[(BLOCKED|UNKNOWN|FAIL)\]/m.test(answer.text))) {
         job.error='开发回报受阻或缺少完整改动、测试或独审条件，请核对方案。'
         outcome='attention'
@@ -3964,28 +4079,56 @@ export class AgentManager {
         }
         const reports:ReturnType<typeof recordReport>[]=[]
         const context=requirement+recheck+isolated+'\n仅验证，禁止提交、推送、发布或删除。已执行阶段的报告，仅供核对：'+answer.text.slice(-12000)
-        if((plan.test||job.flow)&&test) {
+        if(previousTest) {
+          reports.push(recordReport('test',{text:previousTest,verdict:'pass'}))
+          previousTest=undefined
+          if(job.flow)job.flow.at(-1)!.status='done'
+          this.follow(job,'恢复独审','已复验暂停前的原件和成功测试命令')
+        } else if((plan.test||job.flow)&&test) {
+          if(coordinated&&baseline&&testedMaterial&&!revision) {
+            this.editions.rememberVerification(job,baseline,testedMaterial)
+            this.persist(item)
+          }
           const integration=job.flow?.at(-1)
           if(integration)integration.status='running'
           const joint=item.trees?'在当前联测树核对已整合的模块，执行联测，禁止修改文件。':
             integration?'在本项目中按已确认范围执行跨子仓联测，核实接口和端到端行为。':''
           const peer=verification?.material?{material:verification.material,current:verification.current}:undefined
+          const targets=job.flow?.[0].unit?'\n失败时仅列确实需要返修的项，每行「v版号-序号 #成员编号 具体失败依据」，如 v1-1 #2 缺少条目。'+
+            '若归属不清或需要用户决定，写 [BLOCKED] 和原因。成员与实际改动：'+JSON.stringify(job.flow.slice(0,-1).map(step=>
+              ({number:step.number,criteria:step.unit!.criteria,files:step.checkout?.files}))):''
+          const rerun=job.failedTests?.length?'\n须重新运行先前失败的原测试，仍需逐次批准：'+JSON.stringify(job.failedTests.map(row=>row.title)):''
           const runTest=(extra='')=>this.phase(item,{...test,peer},base('test')+context+joint+
-            '\n根据改动选择并运行相关测试。'+verdictRule+(coordinated?criterionInstructions:'')+extra,policy,item.trees?'ask':mode)
-          let result:Parameters<typeof recordReport>[1]=coordinated?await runTest():await this.checkedTest(item,test,runTest)
+            '\n根据改动选择并运行相关测试。'+verdictRule+(coordinated?criterionInstructions+targets+rerun:'')+extra,policy,item.trees?'ask':mode)
+          let result:Parameters<typeof recordReport>[1]&{traceId?:string}=coordinated?await runTest():await this.checkedTest(item,test,runTest)
           if(coordinated) {
             for(let pass=0;pass<2;pass++) {
               if(!verification?.current())throw Error('测试期间改动已变化，请核实原件。')
+              const evidence=this.editions.testEvidence(job,result.traceId)
+              if(/\[BLOCKED\]/i.test(result.text)||job.commandWriteDenied) {
+                job.error='测试受阻，请核对权限或待决问题。'
+                result={...result,verdict:'unknown'}
+                break
+              }
               if(result.verdict==='fail') {
-                if(!/\p{L}/u.test(result.text.replace('[FAIL]','').replace(/v\d+-\d+/g,''))) {
-                  job.error='测试未提供具体失败原因，请先核实。'
+                if(!evidence?.rerun||!failureReport(job,result.text)) {
+                  job.error='测试缺少本版失败命令或具体依据，请先核实。'
                   result={...result,verdict:'unknown'}
+                } else {
+                  job.failedTests??=[]
+                  for(const command of evidence.rerun)if(!job.failedTests.some(row=>row.title===command.title))job.failedTests.push(command)
                 }
                 break
               }
+              if(evidence?.failed) {
+                job.error='测试命令失败，与报告不符，请核实原始回执。'
+                result={...result,verdict:'unknown'}
+                break
+              }
               const missing=missingCriteria(job.confirmedPlan!,result.text)
-              if(!missing.length&&result.verdict==='pass'&&this.editions.testEvidence(job))break
-              const gap=missing.length?'缺少验收依据 '+missing.join('、'):'缺少可核实的成功测试命令或报告'
+              if(!missing.length&&result.verdict==='pass'&&evidence?.passed)break
+              const gap=missing.length?'缺少验收依据 '+missing.join('、'):job.failedTests?.length&&!evidence?.passed?
+                '缺少原测试命令同版本复跑通过的完整依据':'缺少可核实的成功测试命令或报告'
               if(pass||/\[BLOCKED\]/.test(result.text)||job.commandWriteDenied||job.steps.some(step=>step.source==='approval'&&step.title.includes('拒绝'))) {
                 job.error=gap+'，请核实后再继续。'
                 result={...result,verdict:'unknown'}
@@ -4002,6 +4145,8 @@ export class AgentManager {
             integration.output=display(result.text,1000)
             integration.failure=result.verdict==='pass'?undefined:'联测未通过或证据不足'
           }
+          if(coordinated&&baseline&&testedMaterial&&!revision&&result.verdict!=='unknown')
+            this.editions.rememberVerification(job,baseline,testedMaterial)
           reports.push(recordReport('test',result))
           // 对单纯交付，测试已阻塞就直接反馈，无需再跑审核或启动开发返修。
           if(deliveryOnly&&result.verdict!=='pass') {
@@ -4092,47 +4237,40 @@ export class AgentManager {
           }
           job.lastFailure=signature
         }
-        // 并行模块的许可不覆盖整棵联测树。保留失败产物，等用户重新确认返修范围。
+        // 多树返修只认失败联测指向的原成员，绝不给开发成员联测树的写入权。
+        const repairs=item.trees&&coordinated&&reports[0]?.verdict==='fail'?repairTargets(job.flow!,reports[0].text):undefined
         // 已确认方案的独立否决必须先封存，不能在同一尝试里自动改写原件和回执。
         const denied=!!testedMaterial&&job.verification!.checks.review==='fail'
         if(coordinated)job.verification!.maxFixes=Math.min(policy.fixes,job.verification!.maxFixes)
-        const next=planNext(job.verification!,read||!!deliveryOnly||!!item.trees||denied)
+        const next=planNext(job.verification!,read||!!deliveryOnly||!!item.trees&&!repairs||denied)
         if(next.action==='done')break
         if(next.action==='attention') {
           if(coordinated&&!job.error)job.error=denied?'独审否决，保留原件，请确认返修方案。':
-            item.trees?'联测失败，请在原卡核对返修范围。':'返修已达上限，请核对未通过的验收项。'
+            item.trees&&!repairs?'联测失败，请在原卡核对返修范围。':'返修已达上限，请核对未通过的验收项。'
           if(baseline&&job.confirmedPlan&&job.diff&&!job.incompleteDiff)
             editionEvidence=await collect()
           outcome='attention'
           return
         }
-        const previous=job.diff
-        let priorPatch:string|undefined
-        if(coordinated) {
-          if(!baseline||revision||!gitProject(root)||baseline.repositories.some(repo=>repo.dirty.length)||!(await collect()).repositories.length) {
-            job.error='无法确认单仓返修边界，请核对原件和范围。'
-            outcome='attention'
-            return
-          }
-          priorPatch=await repairDiff(root,previous,main)
-          if(!verification?.current())throw Error('测试后原件已变化，请核对范围。')
+        if(repairs) {
+          if(!verification?.current()||!item.trees)throw Error('联测版本已变化，请核实原件。')
+          await verifyIntegrated(item.trees)
+          this.budgets.check(job.taskId!)
+          this.follow(job,'定向返修 '+next.state.attempt+' / '+next.state.maxFixes,problems[0].text)
+          job.verificationResume=undefined
+          checkpoint(next.state)
+          testedMaterial=undefined
+          answer=await runWriter('',repairs)
+          if(!answer)return
+          continue
         }
-        if(coordinated)this.follow(job,'返修 '+next.state.attempt+' / '+next.state.maxFixes,problems.map(report=>report.text).join('、'))
-        checkpoint(next.state)
-        const scope=priorPatch?'\n返修仅限原文件 '+JSON.stringify(filesFromDiff(previous))+'，需要扩大范围时请停止并说明。':''
-        answer=await runWriter(repairPrompt(problems.map(report=>report.text))+scope)
-        if(answer===undefined)return
-        if(priorPatch) {
-          const patch=await repairDiff(root,previous,main)
-          job.diff=patch
-          job.added=(patch.match(/^\+(?!\+\+ )/gm)??[]).length
-          job.removed=(patch.match(/^-(?!-- )/gm)??[]).length
-          if(priorPatch===patch||job.incompleteDiff||job.commandWriteDenied||/^\s*\[(BLOCKED|UNKNOWN|FAIL)\]/m.test(answer.text)) {
-            job.error=priorPatch===patch?'返修没有产生新改动，已停止重复验证。':'返修受阻，请核实原件和范围。'
-            outcome='attention'
-            return
-          }
+        const failures=problems.map(report=>report.text)
+        if(coordinated)answer=await repairSingle(failures,next.state)
+        else {
+          checkpoint(next.state)
+          answer=await runWriter(repairPrompt(failures))
         }
+        if(!answer)return
       }
       if(item.stop.signal.aborted)throw Error('已停止')
       if(baseline) {
@@ -4284,7 +4422,7 @@ export class AgentManager {
       }
       if(job.batch?.version&&outcome==='ended')job.phase='待确认分工'
       let edition=!item.reviewOnly&&job.finished&&outcome!=='paused'?this.editions.prepare(job,item.root,editionEvidence,testedMaterial,editionMain,revision):undefined
-      if((job.delegation||job.flow?.[0].unit)&&job.confirmedPlan&&writer.role!=='test'&&!item.reviewOnly&&outcome!=='paused') {
+      if(needsCriteria(job)&&!item.reviewOnly&&outcome!=='paused') {
         if(edition&&!edition.reason)this.follow(job,'等待本人签收','交付版本已封存，请核对并提交验收。')
         else {
           if(outcome==='ended') {
@@ -4303,7 +4441,7 @@ export class AgentManager {
         let valid=true
         try {this.reviewTrees(job,main,item)}catch {valid=false}
         saveReview=this.editions.prepareReview(job,item.root,original,prior,valid?trace:undefined,main)
-        if(job.delegation||job.flow?.[0].unit) {
+        if(needsCriteria(job)) {
           if(original.stage==='ready')this.follow(job,'等待本人签收','已补齐同版独立审核依据。')
           else this.follow(job,'停止跟进',original.reason??'本版仍缺少审核依据。')
         }

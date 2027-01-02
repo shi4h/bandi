@@ -111,6 +111,11 @@ export class AgentQueue {
     // 审核、测试等阶段可能已换引擎。重开后只读原尝试未结束的档案，旧库无档案时沿用回合记录。
     return this.db.prepare(`SELECT j.id,j.project,json_extract(j.body,'$.taskId') task,json_extract(j.body,'$.cwd') cwd,
       ${treePaths},
+      CASE WHEN j.running=0 AND json_type(j.body,'$.flow[0].unit')='object' THEN
+        (SELECT json_group_array(json_array(json_extract(a.body,'$.engine'),json_extract(a.body,'$.model')))
+          FROM local_projects.agent_traces a JOIN json_each(j.body,'$.flow') step ON json_extract(step.value,'$.id')=json_extract(a.body,'$.unit')
+          WHERE a.job=j.id AND json_extract(a.body,'$.attempt')=json_extract(j.body,'$.attempt') AND json_extract(a.body,'$.finished') IS NULL
+          AND json_extract(step.value,'$.status') IN ('running','interrupted')) END lanes,
       coalesce(json_extract(t.body,'$.engine'),json_extract(j.body,'$.engine')) engine,
       coalesce(json_extract(t.body,'$.model'),json_extract(j.body,'$.model')) model,
       max(1,(SELECT count(*) FROM json_each(j.body,'$.flow') step

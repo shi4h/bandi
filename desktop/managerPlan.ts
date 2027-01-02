@@ -4,7 +4,7 @@ import {ledgerForPrompt,progressLimit,snapshotText} from './ledger'
 import {leadBrief,type LeadBrief} from '../shared/context'
 import {z} from 'zod'
 import {fingerprint} from './queueRecords'
-import {dispatchRoles,mentionsProject} from '../shared/agent'
+import {dispatchRoles,mentionsProject,projectSearchText} from '../shared/agent'
 import type {AgentStart,Assignment,ProjectSummary,Job} from '../shared/agent'
 
 /** 在 queue（当前队尾 Promise<void> 容器）后运行 run（异步判断函数），返回本次 Promise<T>。
@@ -105,7 +105,7 @@ export function managerPrompt(projects:ProjectSummary[],question:string,includeR
       '每个项目可提出一项或多项，总数最多八项。同一项目的任务编号不得重复；补充已有工作写 task 字段（用本轮进度编号，只引用未完成任务），新工作省略 task。',
     batch?'快照中的旧任务、回报和问题只作背景。':
       '决定是否派发时依据 tasks 的 goal、phase、lastResult 与 openQuestions；补充已有任务用 task 编号（与 progress 顺序一致）；编号只在本轮有效。',
-    batch?'仅派发本次新目标。单项目优先整段一项，多项目按行或分号逐项引用，request 原样引用原话，禁止引用历史、改写或指定 task。同一目标内由项目分析再拆分。归属或约束不清先直接澄清。':
+    batch?'仅派发本次新目标。单项目整段一项，多项目按行或分号逐项引用，request 原样引用原话，禁止引用历史、改写或指定 task。同一目标内由项目分析再拆分。归属或约束不清先直接澄清。':
       '只用本轮项目编号。用户点击派发后才启动。没有明确项目时询问目录。',
     '当前本地项目及最近任务：'+JSON.stringify(brief),
     '本次请求：'+question
@@ -158,7 +158,8 @@ export function batchAssignments(job:Job,projects:ProjectSummary[],known:Pick<Pr
       applyAuthorization(item.request).event.kind!=='none')throw Error('分工需逐项核对本轮原话，请按项目分行说明新目标。')
     const line=lines[matches[0]]
     if(line.length>3000||applyAuthorization(line).event.kind!=='none')throw Error('请单独确认交付或维护操作。')
-    const named=known.filter(p=>mentionsProject(line,p.name))
+    const body=projectSearchText(line)
+    const named=known.filter(p=>mentionsProject(body,p.name))
     if(named.length!==1&&projects.length>1||named.some(p=>p.project!==item.project))throw Error('无法唯一核实分工项目，请分别说明目标。')
     used.add(matches[0])
     // 保留同一行的限定语，不能只摘取允许修改的部分。

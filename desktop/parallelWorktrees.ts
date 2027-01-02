@@ -64,8 +64,11 @@ export async function prepareTrees(flow:TreeFlow,register:(repo:Candidate)=>void
     if(step.checkout)continue
     const id=step.folder?step.id:execution
     const target=worktreeTarget(main,id)
+    const scopes=step===joint?steps.slice(0,-1):[step]
+    const details=scopes.filter(row=>row.unit).map(row=>
+      '\n'+row.label+' · '+row.unit!.objective+' · 写入 '+row.folder+'/ · 只读节选 '+(row.unit!.reads.map(read=>read.folder+'/').join('、')||'无'))
     await approve('创建'+step.label+'工作树',base.branch+' · '+base.head+'\n'+target.branch+' · '+target.path+
-      (step.folder?'\n开发目录限 '+step.folder+'/':''))
+      (step.folder?'\n开发目录限 '+step.folder+'/':'')+details.join(''))
     if((await flowBase(main)).identity!==base.identity)throw Error('原仓基线已变化，请重新分析。')
     verifySource(flow)
     const created=await createWorktree(main,id,base.head)
@@ -157,35 +160,59 @@ export async function verifyIntegrated(flow:TreeFlow) {
   }
 }
 
+/** 在临时对象库用相同基线还原新旧两版。只把旧联测树到新版的差量交给用户审批。 */
+async function integrationDelta(scope:ReturnType<typeof flowScope>,before:string,after:string) {
+  const names=(diff:string)=>deliveryChanges(diff).map(row=>row.path).sort()
+  if(JSON.stringify(names(before))!==JSON.stringify(names(after)))throw Error('返修文件范围已变化，请核对原件。')
+  return deliveryCopy(scope.objects,scope.head,async(copy,local)=>{
+    const file=join(local,'revision.patch')
+    const stage=async(diff:string)=>{
+      await git(copy,['read-tree',scope.head])
+      writeFileSync(file,diff)
+      await git(copy,['apply','--cached','--whitespace=nowarn','--',file])
+    }
+    await stage(before)
+    const prior=await git(copy,['write-tree'])
+    await stage(after)
+    return git(copy,['diff','--cached','--full-index','--no-ext-diff','--no-textconv','--no-renames',prior,'--'],true)
+  })
+}
+
 /** 审批只对当前整份补丁生效。使用 Git 的整体应用，保留索引，禁止三方合并、强制或分片接受。 */
-export async function integrateTrees(flow:TreeFlow) {
+export async function integrateTrees(flow:TreeFlow,repairing=false) {
   const joint=flow.steps.at(-1)!,base=joint.base!
-  if(joint.version)return verifyIntegrated(flow)
-  const diff=await patches(flow)
-  const files=deliveryChanges(diff).map(row=>row.path)
+  if(joint.version&&!flow.steps[0].unit)return verifyIntegrated(flow)
   const {repo,scope}=treeScope(flow,joint)
+  const diff=await patches(flow)
+  const byPath=(text:string)=>deliveryChanges(text).map(row=>row.patch).sort().join('')
+  const prior=joint.version?await verifyIntegrated(flow):undefined
+  if(prior&&byPath(prior.diff)===byPath(diff))return prior
+  if(prior&&!repairing)throw Error('联测树与成员回执不一致，请核实整合版本。')
+  const patch=prior?await integrationDelta(scope,prior.diff,diff):diff
+  const files=deliveryChanges(patch).map(row=>row.path)
   const targets=()=>JSON.stringify(files.map(path=>{
     const version=workspaceEditVersion(checkedRoot(repo),path)
     if(!version)throw Error('联测树路径越界或已替换。')
     return version
   }))
-  await treeProduct(flow,joint,true)
+  if(!prior)await treeProduct(flow,joint,true)
   const before=targets()
-  await flow.approve('整合工作树改动到联测树',repo.path+' · '+base.head+'\n修改 '+files.join('、')+'\n'+diff)
+  await flow.approve(prior?'重新整合返修改动到联测树':'整合工作树改动到联测树',repo.path+' · '+base.head+'\n修改 '+files.join('、')+'\n'+patch)
   if(await patches(flow)!==diff||(await flowBase(flow.main)).identity!==base.identity)throw Error('原仓基线或产物已变化。')
-  await treeProduct(flow,joint,true)
+  if(prior)await verifyIntegrated(flow)
+  else await treeProduct(flow,joint,true)
   await deliveryCopy(scope.objects,base.head,async(_,local)=>{
     const file=join(local,'modules.patch')
-    writeFileSync(file,diff,{flag:'wx'})
+    writeFileSync(file,patch,{flag:'wx'})
     treeScope(flow,joint)
-    if(before!==targets())throw Error('联测树文件已变化，拒绝覆盖。')
+    if(before!==targets()||prior&&!prior.current())throw Error('联测树文件已变化，拒绝覆盖。')
     verifySource(flow)
     try {await git(repo,['apply','--whitespace=nowarn','--',file])}
     catch {throw Error('工作树补丁冲突或写入失败，请核实联测树。')}
   })
   const merged=await treeProduct(flow,joint)
-  const byPath=(text:string)=>deliveryChanges(text).map(row=>row.patch).sort().join('')
   if(byPath(merged.diff)!==byPath(diff))throw Error('整合后的实际产物与审批不符，请核实联测树。')
+  joint.pendingIntegration=undefined
   joint.version=merged.version
   joint.checkout!.files=merged.files
   flow.save()

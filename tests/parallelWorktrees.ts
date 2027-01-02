@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import {execFileSync,spawnSync} from 'node:child_process'
+import cp,{execFileSync,spawnSync} from 'node:child_process'
+import {syncBuiltinESMExports} from 'node:module'
+import {setImmediate as tick} from 'node:timers/promises'
+import {peer} from './providerPeer'
 import {randomUUID} from 'node:crypto'
 import {mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs'
 import {writeFile} from 'node:fs/promises'
@@ -7,10 +10,11 @@ import {tmpdir} from 'node:os'
 import {basename,dirname,join} from 'node:path'
 import {test,type TestContext} from 'node:test'
 import {AdaptiveConcurrency} from '../desktop/adaptiveConcurrency'
+import {AgentQueue} from '../desktop/agentQueue'
 import {AgentManager} from '../desktop/agentManager'
 import {Channel} from '../desktop/channel'
 import {LocalProjects} from '../desktop/localProjects'
-import type {AgentRun} from '../desktop/providers/projectAgent'
+import {projectTurn,type AgentRun} from '../desktop/providers/projectAgent'
 import {Records} from '../desktop/records'
 import {defaultPolicy,type AgentCommand,type AgentPolicy} from '../shared/agent'
 import type {EditionDecision,EditionView} from '../shared/workbenchDelivery'
@@ -29,8 +33,8 @@ function git(cwd:string,...args:string[]) {
 
 /** 沿用 planFlow 的主会话和资源夹具。Git 仅操作本例新仓，客户端接收宿主签发的实际目录。 */
 async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:AgentPolicy['roles'],acceptance='联测登录',
-    {task='前端和后端并行开发新增登录功能',scope='前端和后端',areas=['web','api'],units,mode,limit=12,fixes=defaultPolicy.fixes}:
-      {task?:string;scope?:string;areas?:string[];units?:UnitProposal[];mode?:'auto'|'batch';limit?:number;fixes?:number}={}) {
+    {task='前端和后端并行开发新增登录功能',scope='前端和后端',areas=['web','api'],units,mode,pending=false,limit=12,fixes=defaultPolicy.fixes}:
+      {task?:string;scope?:string;areas?:string[];units?:UnitProposal[];mode?:'auto'|'batch';pending?:boolean;limit?:number;fixes?:number}={}) {
   const parent=realpathSync.native(tmpdir())
   const dir=mkdtempSync(join(process.platform==='darwin'&&parent.startsWith('/private/')?process.cwd():parent,'d02-'))
   const root=join(dir,'sample')
@@ -49,7 +53,8 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:
       "  for(const path of "+JSON.stringify(areas)+")if(!fs.readFileSync(path+'/login.ts','utf8').includes('登录'))throw Error(path)",
       '})',''
     ].join('\n'))
-    git(root,'add','login.test.mjs')
+    writeFileSync(join(root,'other.test.mjs'),"import {test} from 'node:test'\ntest('unrelated',()=>{})\n")
+    git(root,'add','login.test.mjs','other.test.mjs')
     writeFileSync(join(dir,'.gitconfig'),'[user]\n name = Fixture\n email = fixture@example.invalid\n')
   }
   git(root,'add',...areas,'.gitattributes')
@@ -99,10 +104,10 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:
   const response=await channel.receive({...request(),op:'agent',command:{kind:'start',plan:true,project,role:'auto',engine:'',
     permission:'ask',test:true,review:true,fresh:false,worktree:!mode,delegation:mode?{mode,projectRevision:0}:undefined,callLimit:mode?limit:undefined}})
   assert.ok(response.agent?.accepted,response.agent?.error??response.error)
-  if(mode==='auto')await t.waitFor(()=>assert.ok(row().confirmedPlan||row().finished),{timeout:5000})
+  if(mode==='auto'&&!pending)await t.waitFor(()=>assert.ok(row().confirmedPlan||row().finished),{timeout:5000})
   else await idle()
   const plan=send({kind:'list'}).view!.jobs[0]
-  assert.equal(plan.proposal?.status,mode==='auto'?'confirmed':'pending',plan.error??row().error)
+  assert.equal(plan.proposal?.status,mode==='auto'&&!pending?'confirmed':'pending',plan.error??row().error)
   function confirm() {
     const result=send({kind:'proposal',project,taskId:plan.taskId!,job:plan.id,version:plan.proposal!.version,action:'confirm'})
     assert.ok(result.accepted,result.error)
@@ -133,7 +138,7 @@ async function project(t:TestContext,turn?:(run:AgentRun)=>Promise<void>,roles?:
     const result=send({kind:'proposal',project,job:draft.id,taskId:taskId!,version:draft.proposal.version,action:'confirm'})
     assert.ok(result.accepted,result.error)
   }
-  return {plan,root,head,calls,send,row,idle,confirm,enter,deliver,repair,sample,restart,instances,db:records.db}
+  return {plan,root,head,calls,send,row,idle,confirm,enter,deliver,repair,sample,restart,instances,scopeId,db:records.db}
 }
 
 for(const input of [
@@ -1347,7 +1352,7 @@ test('总管协调 · 源目录编号、只读冲突、缺项、伪造与循环�
   for(const change of [{role:'lead'},{command:'echo'},{folder:'../'},{write:99},{after:[2]},{read:[98]},{criteria:[3]},{number:1}])
     assert.throws(()=>plan([a,{...b,...change}]))
   assert.throws(()=>plan([a,b],'联测；对照'))
-  for(const evidence of ['通过','未验证','缺少证据','执行联测\nv2-1 旧版'])
+  for(const evidence of ['实际断言失败','[BLOCKED]','通过','未验证','缺少证据','执行联测\nv2-1 旧版'])
     assert.ok(missingCriteria(host.plan.proposal!,'v1-1 '+evidence+'\nv1-2 已对照代码').includes('v1-1'))
   assert.throws(()=>plan([{...a,after:[2]},{...b,after:[1]}]))
 })
@@ -1398,14 +1403,15 @@ for(const mode of ['auto','batch'] as const)test('总管协调 · 简单任务�
   const host=await project(t,async run=>{
     if(run.prompt.includes('运行相关测试')) {
       tests++
-      return run.text('[FAIL]\n缺少审计条目')
+      assert.equal(loginSuite(run),1)
+      return run.text('[FAIL]\nv1-1 缺少审计条目')
     }
     assert.equal(run.permission,'ask')
     assert.doesNotMatch(run.prompt,/当前子步骤/)
     if(++writes===1) {
-      writeFileSync(join(run.cwd,'bravo/login.ts'),'登录\n')
+      writeFileSync(join(run.cwd,'bravo/login.ts'),'待核实\n')
       run.diff(git(run.cwd,'diff','--full-index')+'\n')
-    } else assert.match(run.prompt,/仅核对并修复.*\n.*\n缺少审计/)
+    } else assert.match(run.prompt,/仅核对并修复.*\n.*\nv1-1 缺少审计/)
     run.text('开发完成')
   },dynamicRoles,'联测；核对；复查',{...dynamic,mode})
   if(mode==='batch') {
@@ -1478,9 +1484,12 @@ test('总管协调 · 同文件真实返修后重新联测独审，签收完整�
 test('总管协调 · 高风险项目返修上限为零时只保留失败依据',async t=>{
   let writes=0
   const host=await project(t,async run=>{
-    if(run.prompt.includes('运行相关测试'))return run.text('[FAIL]\nv1-1 登录权限验证未通过')
+    if(run.prompt.includes('运行相关测试')) {
+      assert.equal(loginSuite(run),1)
+      return run.text('[FAIL]\nv1-1 登录权限验证未通过')
+    }
     writes++
-    writeFileSync(join(run.cwd,'auth/login.ts'),'登录\n')
+    writeFileSync(join(run.cwd,'auth/login.ts'),'权限待核实\n')
     run.diff(git(run.cwd,'diff','--full-index')+'\n')
     run.text('登录权限已修改')
   },dynamicRoles,'联测',{...dynamic,areas:['auth'],mode:'auto',fixes:0})
@@ -1490,4 +1499,281 @@ test('总管协调 · 高风险项目返修上限为零时只保留失败依据'
   assert.match(job.error!,/返修已达上限/)
   assert.equal(job.verification?.attempt,0)
   assert.equal(writes,1)
+})
+/** 在联测树真实执行夹具，用同一命令的起止事件绑定退出码。 */
+function loginSuite(run:AgentRun,file='login.test.mjs') {
+  const step={id:'login',title:'node --test '+file}
+  run.step({...step,state:'active',commandStarted:true})
+  const result=spawnSync(process.execPath,['--test',file],{cwd:run.cwd,encoding:'utf8',env:{...process.env,NODE_TEST_CONTEXT:undefined}})
+  assert.ok(result.status===1||result.status===0,result.stderr)
+  run.step({...step,state:result.status?'failed':'done',exitCode:result.status,detail:result.stdout})
+  return result.status
+}
+
+/** 用正式 Codex 适配器回放审批及成对命令事件，退出码取自当前联测树的离线执行。 */
+async function replayLogin(t:TestContext,run:AgentRun) {
+  const port=peer('Codex',run.cwd,'auto')
+  const probe=t.mock.method(cp,'spawn',()=>port.child)
+  syncBuiltinESMExports()
+  try {
+    const turn=projectTurn({...run,client:{...run.client,version:'1.0'}}).catch(error=>error)
+    await tick()
+    const command={type:'commandExecution',command:'node --test login.test.mjs',id:'login',cwd:run.cwd}
+    const decision=new Promise<string>(resolve=>port.child.stdin.on('data',chunk=>{
+      const frame=JSON.parse(String(chunk))
+      if(frame.id==='permit')resolve(frame.result?.decision)
+    }))
+    port.notice('item/started',{item:command})
+    port.send({method:'item/commandExecution/requestApproval',id:'permit',params:{threadId:'thread',turnId:'turn',
+      itemId:command.id,command:command.command,cwd:run.cwd}})
+    assert.equal(await decision,'accept')
+    const result=spawnSync(process.execPath,['--test','login.test.mjs'],{cwd:run.cwd,encoding:'utf8',env:{...process.env,NODE_TEST_CONTEXT:undefined}})
+    assert.ok(result.status===1||result.status===0,result.stderr)
+    port.notice('item/completed',{item:{...command,status:result.status?'failed':'completed',exitCode:result.status,aggregatedOutput:result.stdout}})
+    port.notice('item/completed',{item:{type:'agentMessage',id:'report',phase:'final_answer',text:result.status?
+      '[FAIL]\nv1-1 #2 缺少条目':'[PASS]\nv1-1 两端登录条目联测通过'}})
+    port.end('completed')
+    const failure=await turn
+    if(failure)throw failure
+  } finally {probe.mock.restore();syncBuiltinESMExports()}
+}
+
+for(const scenario of ['通过','整合暂停重启','拒绝后显式重试','拒绝整合','无进展','达到上限','决策','冲突结论','错编号','独审否决','审批时漂移'] as const)
+test('总管返修 · 联测树定向重做与同版核验 · '+scenario,async t=>{
+  const writes=[0,0]
+  let tests=0,reviews=0
+  const host=await project(t,async run=>{
+    assert.ok(run.canSubmit?.())
+    if(run.prompt.includes('当前子步骤')) {
+      const i=basename(run.cwd)==='bravo'?1:0
+      const repair=++writes[i]>1
+      if(repair) {
+        assert.equal(i,1)
+        assert.deepEqual(run.repairFiles,['login.ts'])
+        assert.match(run.prompt,/返修仅限原文件.*bravo\/login.ts/)
+        assert.match(run.prompt,/缺少条目/)
+        if(scenario==='无进展')return run.text('未作更改')
+      }
+      writeFileSync(join(run.cwd,'login.ts'),i&&!repair?'缺少条目\n':repair&&scenario==='达到上限'?'仍缺少条目\n':'登录\n')
+      return run.text(repair?'已修复条目':'已开发')
+    }
+    if(run.prompt.includes('运行相关测试')) {
+      tests++
+      if(scenario==='通过')return replayLogin(t,run)
+      const result=loginSuite(run)
+      if(!result)return run.text('[PASS]\nv1-1 两端登录条目联测通过')
+      if(scenario==='决策')return run.text('[FAIL]\n[BLOCKED] 需要用户决定验收规则')
+      if(scenario==='冲突结论')return run.text('[PASS]\nv1-1 两端登录条目联测通过')
+      if(scenario==='错编号')return run.text('[FAIL]\nv1-1 #99 缺少条目')
+      return run.text('[FAIL]\nv1-1 #2 缺少条目')
+    }
+    assert.equal(run.permission,'read')
+    assert.equal(run.client.engine,'Antigravity')
+    assert.doesNotMatch(run.prompt,/\+缺少条目/)
+    reviews++
+    run.text(scenario==='独审否决'?'[FAIL]\nv1-1 #2 条目语义错误':'[PASS]\nv1-1 逐文件独立核对登录条目')
+  },dynamicRoles,'核实登录',{...dynamic,areas:['alpha/widgets','bravo'],units:[unit(1,3),unit(2,2)],mode:'auto',fixes:scenario==='独审否决'?2:1})
+  for(let n=0;n<3;n++)assert.ok((await permission(t,host,/创建/)).answer().accepted)
+  const initial=await permission(t,host,/整合/)
+  assert.ok(initial.answer().accepted)
+  const before=initial.job.flow!.map(step=>step.receipt)
+  const approveTest=async()=>{
+    const approval=await permission(t,host,/执行此命令/)
+    assert.ok(approval.request.detail.includes('node --test login.test.mjs'))
+    assert.ok(approval.answer().accepted)
+  }
+  if(scenario==='通过')await approveTest()
+  const blocked=['决策','冲突结论','错编号'].includes(scenario)
+  if(!blocked&&scenario!=='无进展') {
+    let approval=await permission(t,host,/重新整合/)
+    if(scenario==='整合暂停重启') {
+      const job=approval.job.id
+      assert.ok(host.send({kind:'control',job,action:'pause'}).accepted)
+      await host.idle()
+      await host.restart()
+      const resume=host.send({kind:'control',job,action:'resume'})
+      assert.ok(resume.accepted,resume.error)
+      const current=await permission(t,host,/重新整合/)
+      assert.notEqual(current.request.id,approval.request.id)
+      assert.ok(approval.answer().error)
+      approval=current
+    }
+    assert.match(approval.request.detail,/bravo\/login.ts/)
+    assert.doesNotMatch(approval.request.detail,/alpha\/widgets/)
+    assert.equal(readFileSync(join(approval.job.cwd,'bravo/login.ts'),'utf8'),'缺少条目\n')
+    if(scenario==='拒绝后显式重试') {
+      assert.ok(approval.answer('拒绝').accepted)
+      await host.idle()
+      assert.deepEqual([tests,reviews],[1,0])
+      await host.restart()
+      const retry=host.send({kind:'control',job:approval.job.id,action:'retry'})
+      assert.ok(retry.accepted,retry.error)
+      approval=await permission(t,host,/重新整合/)
+      assert.equal(approval.job.id,retry.target)
+      assert.deepEqual(writes,[1,2])
+    }
+    if(scenario==='审批时漂移')writeFileSync(join(approval.job.cwd,'bravo/login.ts'),'外部改动\n')
+    assert.ok(approval.answer(scenario==='拒绝整合'?'拒绝':'允许一次').accepted)
+    if(scenario==='通过')await approveTest()
+  }
+  await host.idle()
+  const job=host.row()
+  assert.deepEqual(writes,[1,blocked?1:2],job.error)
+  assert.equal(git(host.root,'status','--porcelain'),'')
+  if(blocked||['拒绝整合','无进展','审批时漂移'].includes(scenario)) {
+    assert.notEqual(job.state,'ended')
+    assert.deepEqual([tests,reviews],[1,0])
+    assert.equal(readFileSync(join(job.cwd,'bravo/login.ts'),'utf8'),scenario==='审批时漂移'?'外部改动\n':'缺少条目\n')
+    if(scenario==='无进展')assert.match(job.error!,/新改动|进展/)
+    return
+  }
+  assert.equal(job.verification?.attempt,scenario==='拒绝后显式重试'?0:1)
+  assert.deepEqual(job.flow![0].receipt,before[0])
+  assert.notEqual(job.flow![1].receipt!.trace,before[1]!.trace)
+  assert.notEqual(job.flow![1].version,before[1]!.version)
+  assert.deepEqual([tests,reviews],[2,scenario==='达到上限'?0:1],job.error)
+  if(scenario==='达到上限')return assert.match(job.error!,/上限/)
+  const cmd={kind:'edition' as const,latest:job.id,taskId:job.taskId!,project:job.project}
+  const view=host.send({...cmd,action:{op:'read'}}).edition!
+  const edition=view.editions.at(-1)!
+  assert.equal(edition.job,job.id)
+  if(scenario==='独审否决') {
+    assert.ok(edition.denied)
+    assert.equal(edition.stage,'blocked')
+    assert.ok(host.send({kind:'control',job:job.id,action:'retry'}).error)
+    return
+  }
+  assert.equal(edition.stage,'ready',edition.reason??job.error)
+  assert.equal(edition.modules?.[1].report.trace,job.flow![1].receipt!.trace)
+  const calls=host.db.prepare('SELECT body FROM local_projects.agent_traces WHERE job=? ORDER BY rowid').all(job.id)
+    .map(row=>JSON.parse(String(row.body))).filter(row=>row.role==='测试验证')
+  assert.equal(calls.length,scenario==='拒绝后显式重试'?1:2)
+  assert.equal(calls.at(-1).dependencies[1].trace,job.flow![1].receipt!.trace)
+  assert.equal(edition.test!.trace,calls.at(-1).id)
+  assert.equal(host.send({kind:'list'}).view!.tasks![0].budget?.used,7)
+  const submitted=host.send({...cmd,action:{op:'submit',edition:edition.id,stamp:view.stamp}}).edition!
+  assert.equal(host.send({...cmd,action:{op:'accept',edition:edition.id,stamp:submitted.stamp}}).edition?.editions.at(-1)?.stage,'accepted')
+})
+for(const stage of ['测试','独审','返修','返修时漂移'] as const)test('总管复核 · 单仓暂停重启后继续原阶段 · '+stage,async t=>{
+  let writes=0,tests=0,reviews=0,paused=false
+  const fixing=stage.startsWith('返修')
+  const host=await project(t,async run=>{
+    const testing=run.prompt.includes('运行相关测试'),reviewing=run.permission==='read'
+    if(!paused&&(stage==='独审'&&reviewing||stage==='测试'&&testing||fixing&&writes===1&&!testing)) {
+      paused=true
+      await new Promise<void>(resolve=>run.signal.addEventListener('abort',()=>resolve(),{once:true}))
+      throw Object.assign(Error('已核停'),{code:'TURN_STOPPED'})
+    }
+    if(testing) {
+      tests++
+      return run.text(loginSuite(run)?'[FAIL]\nv1-1 登录条目缺失':'[PASS]\nv1-1 实际核对登录条目')
+    }
+    if(reviewing) {
+      reviews++
+      return run.text('[PASS]\nv1-1 已独立核对登录条目')
+    }
+    if(writes)assert.match(run.prompt,/返修仅限原文件/)
+    writeFileSync(join(run.cwd,'bravo/login.ts'),++writes===1&&fixing?'待实现\n':'登录\n')
+    run.diff(git(run.cwd,'diff','--full-index')+'\n')
+    run.text('已处理登录入口')
+  },dynamicRoles,'核实登录',{...dynamic,areas:['bravo'],mode:'auto'})
+  await t.waitFor(()=>assert.ok(paused),{timeout:5000})
+  const job=host.row()
+  assert.ok(host.send({kind:'control',job:job.id,action:'pause'}).accepted)
+  await host.idle()
+  await host.restart()
+  if(stage==='返修时漂移')writeFileSync(join(host.root,'bravo/login.ts'),'外部变更\n')
+  const resume=host.send({kind:'control',job:job.id,action:'resume'})
+  assert.ok(resume.accepted,resume.error)
+  await t.waitFor(()=>assert.ok(host.row().finished),{timeout:8000})
+  await host.idle()
+  const next=host.row()
+  if(stage==='返修时漂移') {
+    assert.equal(writes,1)
+    assert.match(next.error!,/已变化/)
+    return
+  }
+  assert.deepEqual([writes,tests,reviews],fixing?[2,2,1]:[1,1,1],next.error)
+  assert.equal(next.state,'ended',next.error)
+  assert.equal(next.verification?.attempt,fixing?1:0)
+  const view=host.send({kind:'edition',project:job.project,taskId:job.taskId!,latest:job.id,action:{op:'read'}}).edition!
+  assert.equal(view.editions[0].stage,'ready',view.editions[0].reason)
+})
+
+test('总管复核 · 受阻后追加同批已完成前序，只重派受阻成员',async t=>{
+  const writes=[0,0]
+  const host=await project(t,async run=>{
+    if(run.prompt.includes('总管只读复查'))return run.text(JSON.stringify({action:'wait',role:'development',after:[2],reason:'需要同伴格式'}))
+    const i=basename(run.cwd)==='bravo'?1:0
+    writes[i]++
+    if(!i&&writes[i]===1)return run.text('[BLOCKED] 缺少同伴格式')
+    if(!i)assert.match(run.prompt,/同伴条目格式/)
+    writeFileSync(join(run.cwd,'login.ts'),'登录\n')
+    return run.text('同伴条目格式')
+  },dynamicRoles,'核实登录',{...dynamic,units:[unit(1,4),unit(2,2)],mode:'auto'})
+  for(let n=0;n<3;n++)assert.ok((await permission(t,host,/创建/)).answer().accepted)
+  const merge=await permission(t,host,/整合/)
+  assert.ok(merge.answer('拒绝').accepted)
+  await host.idle()
+  assert.deepEqual(writes,[2,1])
+  assert.deepEqual(host.row().flow![0].after,[2])
+})
+test('总管复核 · 自主方案有范围限制时整版确认且建树逐次展示读写目录',async t=>{
+  const host=await project(t,undefined,dynamicRoles,'核实登录',{...dynamic,task:'只改 bravo 的登录实现',
+    units:[unit(1,4,[],[3]),unit(2,2)],mode:'auto',pending:true})
+  assert.equal(host.calls.length,1)
+  host.confirm()
+  const approval=await permission(t,host,/创建/)
+  assert.ok(approval.request.detail.includes('写入 alpha/widgets/ · 只读节选 gamma/'),approval.request.detail)
+  assert.ok(approval.answer('拒绝').accepted)
+  await host.idle()
+  assert.equal(host.calls.length,1)
+})
+
+test('总管复核 · 混合文档方案待确认，重启后两个失联成员分引擎保占',async t=>{
+  let count=0
+  const host=await project(t,async()=>{
+    count++
+    await t.waitFor(()=>assert.equal(count,2),{timeout:3000})
+    throw Object.assign(Error('合成断管'),{code:'OUTCOME_UNKNOWN'})
+  },{...dynamicRoles,docs:{engine:'Antigravity',model:''}},'核实登录',{...dynamic,task:'实现登录接口并更新 README',
+    units:[unit(1,4),{...unit(2,2),role:'docs'}],mode:'auto',pending:true})
+  assert.equal(host.calls.length,1)
+  host.confirm()
+  for(let n=0;n<3;n++)assert.ok((await permission(t,host,/创建/)).answer().accepted)
+  await t.waitFor(()=>assert.equal(host.row().state,'interrupted'),{timeout:8000})
+  await host.restart()
+  const [held]=new AgentQueue(host.db,host.scopeId).unresolved()
+  assert.equal(held.slots,2)
+  assert.deepEqual(JSON.parse(String(held.lanes)).map(([engine]:string[])=>engine).sort(),['Antigravity','Codex'])
+  assert.equal(count,2)
+})
+for(const scenario of ['无命令','旧编号','用户决策','漏跑原命令'] as const)test('总管复核 · 只凭原版失败与同命令复验 · '+scenario,async t=>{
+  let writes=0,tests=0,reviews=0
+  const host=await project(t,async run=>{
+    if(run.prompt.includes('运行相关测试')) {
+      tests++
+      if(tests>1) {
+        assert.match(run.prompt,/重新运行先前失败的原测试.*login.test.mjs/)
+        assert.equal(loginSuite(run,'other.test.mjs'),0)
+        return run.text('[PASS]\nv1-1 另一测试通过')
+      }
+      if(scenario!=='无命令')assert.equal(loginSuite(run),1)
+      if(scenario==='旧编号')return run.text('[FAIL]\nv2-1 登录条目缺失')
+      if(scenario==='用户决策')return run.text('[FAIL]\nv1-1 需要用户决定登录方式')
+      return run.text('[FAIL]\nv1-1 登录条目缺失')
+    }
+    if(run.permission==='read') {
+      reviews++
+      return run.text('[PASS]\nv1-1 已核对登录条目')
+    }
+    if(writes)assert.deepEqual(run.repairFiles,['bravo/login.ts'])
+    writeFileSync(join(run.cwd,'bravo/login.ts'),++writes===1?'待实现\n':'登录\n')
+    run.diff(git(run.cwd,'diff','--full-index')+'\n')
+    run.text('已处理')
+  },dynamicRoles,'核实登录',{...dynamic,areas:['bravo'],mode:'auto'})
+  await host.idle()
+  const job=host.row()
+  assert.equal(job.state,'attention',job.error)
+  assert.deepEqual([writes,tests,reviews],scenario==='漏跑原命令'?[2,3,0]:[1,1,0],job.error)
 })

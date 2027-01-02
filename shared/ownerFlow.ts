@@ -6,6 +6,8 @@ const reference=z.int().min(1).max(128)
 const note=z.string().trim().min(1).max(300).regex(/^[^\p{Cc}\p{Cf}]+$/u)
 export const unitProposal=z.strictObject({number:index,role:z.enum(['development','docs']),objective:note,reason:note,
   write:reference,read:z.array(reference).max(16),after:z.array(index).max(7),criteria:z.array(reference).min(1).max(128)})
+export const failedUnit=z.strictObject({criterion:z.string().regex(/^v[1-9]\d*-[1-9]\d*$/),number:index,reason:note})
+export type FailedUnit=z.infer<typeof failedUnit>
 export type UnitProposal=z.infer<typeof unitProposal>
 export type UnitScope={objective:string;reason:string;criteria:string[];reads:{folder:string;identity:string}[];conflicts:number[]}
 export const adjustment=z.strictObject({action:z.enum(['wait','reassign','decision']),after:z.array(index).max(7),
@@ -18,7 +20,7 @@ export type FlowBase={head:string;branch:string;identity:string}
 /** 指向实际完成开发的原调用。继续或重试只复用指针，不复制成新尝试的调用。 */
 export type ModuleReceipt={job:string;attempt:string;trace:string;version:string;seal:string}
 export type FlowStep={id:string;number:number;after:number[];role:'development'|'docs'|'test';label:string;unit?:UnitScope;
-  receipt?:ModuleReceipt;
+  receipt?:ModuleReceipt;pendingIntegration?:string;
   base?:FlowBase;checkout?:{path:string;branch:string;identity:string;scope:string;module?:string;files?:string[]};
   baseline?:DeliveryBaseline;
   folder?:string;identity:string;input:string;initial?:string;version?:string;output?:string;failure?:string;
