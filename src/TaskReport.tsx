@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {confirmedLocalCommit} from '../shared/deliveryEvidence'
 import {editionStatus} from '../shared/workbenchDelivery'
-import {failedRound,type FailedRound,verificationStepPrefix,type AgentTask,type Job} from '../shared/agent'
+import {type GoalDecision,verificationStepPrefix,type AgentTask,type Job} from '../shared/agent'
 import {MessageBody} from './MessageBody'
 
 const verdicts={off:'未运行',pending:'未完成',pass:'通过',fail:'未通过',unknown:'无法判定'}
@@ -45,14 +45,17 @@ export function DeliveryFacts({job}:{job:Job}) {
   </section>
 }
 
-export function FailureNotice({failure,repair,compact=false}:{failure:FailedRound;repair?:()=>void;compact?:boolean}) {
+export function FailureNotice({decision,repair,compact=false}:{decision:GoalDecision;repair?:()=>void;compact?:boolean}) {
+  const {failure,actions,blocker}=decision
+  if(!failure||decision.stage==='history')return null
   const {remaining,incomplete,reasons}=failure
   const summary=reasons.map(reason=><p key={reason}>{reason}</p>)
   return <div className={'failureNotice'+(compact?' compact':'')}>
     <b className="warm">本轮已停止 · 验收未通过 · 任务未完成</b>
     {compact?<details><summary>{reasons.map(reason=>reason.split(' · ')[0]).join('、')}</summary>{summary}</details>:summary}
     <small>自动返修剩余 {remaining} 次{remaining===0?'（已用尽）':''} · 不会自动继续 · 未交付{incomplete?' · 差异采集不完整，请核对工作树':''}</small>
-    {repair&&failure.canRepair&&<button className="btn primary" onClick={repair}>继续修复并复验</button>}
+    {blocker&&(!failure.canRepair||decision.remainingCalls===0)&&<small>{blocker}</small>}
+    {repair&&failure.canRepair&&(actions.includes('return')||actions.includes('repairPlan'))&&<button className="btn primary" onClick={repair}>继续修复并复验</button>}
   </div>
 }
 
@@ -98,11 +101,10 @@ export function TaskReport({job,file,repair,retry,resume,inspectDiff,commit,fini
       <details><summary>完整预检记录</summary><MessageBody text={job.output} file={file}/></details>
     </section>
   }
-  const failure=failedRound(job)
-  if(failure&&check)return <section className="detailCard taskReport" aria-label="任务回报">
+  const failure=job.decision?.failure
+  if(job.decision&&failure&&check)return <section className="detailCard taskReport" aria-label="任务回报">
     <h3>{body?.goal??job.question}</h3>
-    {edition==='history'?<b>历史回合 · 当时验收未通过 · 已有后续回合</b>:<FailureNotice failure={failure} repair={repair}/>}
-    {!failure.canRepair&&edition!=='history'&&<p>请在原任务核对分工与参考资料后继续。</p>}
+    {job.decision.stage==='history'?<b>历史回合 · 当时验收未通过 · 已有后续回合</b>:<FailureNotice decision={job.decision} repair={repair}/>}
     {job.error&&<p className="warm">{job.error}</p>}
     <div className="row reportActions">
       {inspectEdition&&<button className="btn" onClick={inspectEdition}>核对交付版本</button>}
@@ -114,12 +116,12 @@ export function TaskReport({job,file,repair,retry,resume,inspectDiff,commit,fini
       <MessageBody text={job.output} file={file}/>
     </details>
   </section>
-  const passed=!writeDenied&&check?.verified&&check.checks.test==='pass'&&check.checks.review==='pass'
-  const unknown=check?.checks.test==='unknown'||check?.checks.review==='unknown'
+  const passed=job.decision?job.decision.outcome==='验证通过':!writeDenied&&check?.verified&&check.checks.test==='pass'&&check.checks.review==='pass'
+  const unknown=job.decision?job.decision.outcome==='需核实':check?.checks.test==='unknown'||check?.checks.review==='unknown'
   const status=edition==='history'?editionStatus.history:unknown?'验证结果需核实 · 任务未完成':edition?(passed&&edition==='ready'?'验证通过 · 待核对':editionStatus[edition]):job.state==='ended'?passed?'验证通过 · 待验收':'执行结束 · 待核验':'执行未完成 · 需要核实'
   return <section className="detailCard taskReport" aria-label="任务回报">
     <div className="spread"><b>{status}</b>{check?.assessment&&<small>风险{risk[check.risk]} · 返修 {check.attempt} 次</small>}</div>
-    {job.error&&<div role="alert" className="warm">
+    {job.error&&(!job.decision||job.decision.stage==='history')&&<div role="alert" className="warm">
       <b>{reviewFailed?'审核中断'+(check?.checks.test==='pass'?' · 测试已通过':''):'执行中断'}{!delivery?' · 未发起交付':''}</b>
       <p>{job.error}</p>
       {reviewFailed&&<p>{edition==='blocked'&&inspectEdition?'请打开「核对交付版本」，查看独审条件或退回原卡。':'请在项目设置核对「代码审核」客户端和原回合记录。'}</p>}

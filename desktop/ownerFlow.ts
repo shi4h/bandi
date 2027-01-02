@@ -2,16 +2,16 @@ import {randomUUID} from 'node:crypto'
 import {lstatSync} from 'node:fs'
 import {join} from 'node:path'
 import type {DatabaseSync} from 'node:sqlite'
-import {proposalBody,type CallTrace,type Job} from '../shared/agent'
+import {agentRoles,proposalBody,type CallTrace,type Job} from '../shared/agent'
 import {z} from 'zod'
 import {checkedDependencies,flowChoice,type FlowStep,type ModuleReceipt} from '../shared/ownerFlow'
 import type {Candidate} from '../shared/projectIndex'
 import {checkedRoot,git,gitChangedFiles,gitProject,sameChangedFiles} from './agentWorkspace'
 import {digest,gitScope,linked} from './checkoutGitScope'
 import {queryOptions} from './workbenchGit'
-import {readCheckoutTextSync} from './checkoutFiles'
+import {readCheckoutTextSync,resolveCheckoutItem} from './checkoutFiles'
 import {directory} from './projectIndex'
-import {parseProposal} from './proposal'
+import {parseProposal,proposalValue} from './proposal'
 import {fingerprint} from './queueRecords'
 
 const modules=[
@@ -98,7 +98,7 @@ export function flowPrompt(steps?:FlowStep[]) {
 export function flowProposal(text:string,steps?:FlowStep[]) {
   if(!steps)return {body:parseProposal(text)}
   try {
-    const parsed=proposalBody.extend({steps:z.array(flowChoice).max(5).optional()}).parse(JSON.parse(text.trim().replace(/^```json\s*([\s\S]*?)\s*```$/i,'$1')))
+    const parsed=proposalBody.extend({steps:z.array(flowChoice).max(5).optional()}).parse(proposalValue(text))
     const {steps:choices,...proposal}=parsed
     const body=parseProposal(JSON.stringify(proposal))
     if(choices)for(const choice of checkedDependencies(choices,steps.length))steps[choice.number-1].after=choice.after
@@ -113,6 +113,16 @@ export function flowProposal(text:string,steps?:FlowStep[]) {
 
 /** 核对 root（已授权项目）与 step（宿主子步骤）的绑定，返回实际 Candidate。拒绝目录更换与非白名单路径。 */
 export function stepRoot(root:Candidate,step:FlowStep,moduleIdentity?:string|null) {
+  if(step.unit&&step.folder&&moduleIdentity!==undefined) {
+    const base=checkedRoot(root)
+    const child=directory(resolveCheckoutItem(base,step.folder))
+    if(moduleIdentity!==null&&child.identity!==moduleIdentity)throw Error('模块目录已更换，请重新核实方案。')
+    for(const read of step.unit.reads) {
+      const current=directory(resolveCheckoutItem(base,read.folder))
+      if(moduleIdentity===step.identity&&current.identity!==read.identity)throw Error('只读目录已变化，请重新分析。')
+    }
+    return child
+  }
   if(!step.folder||!modules.some(item=>item.label===step.label&&item.folders.includes(step.folder!)))throw Error('子仓范围无效。')
   const child=directory(join(checkedRoot(root),step.folder))
   const marker=lstatSync(join(child.path,'.git'),{throwIfNoEntry:false})
@@ -132,7 +142,7 @@ function moduleCall(db:DatabaseSync,scope:string,job:Job,step:FlowStep,source:st
   if(!row)return
   const trace:CallTrace=JSON.parse(String(row.body))
   if(!trace?.finished||!trace.reply||!trace.attempt||trace.failed||trace.stopped||trace.truncated||trace.id!==id||
-    trace.role!==job.role||trace.stage!==job.role+' · '+step.folder)return
+    step.unit&&trace.unit!==step.id||trace.role!==agentRoles[step.role]||trace.stage!==trace.role+' · '+step.folder)return
   const seal=fingerprint([source,step.input,step.id,step.version,step.output,step.checkout,trace])
   return {trace,seal,original:row.original}
 }
@@ -149,6 +159,12 @@ export function moduleTrace(db:DatabaseSync,scope:string,job:Job,step:FlowStep):
   if(step.status!=='done'||!receipt||receipt.version!==step.version)return
   const call=moduleCall(db,scope,job,step,receipt.job,receipt.trace)
   if(!call||call.trace.attempt!==receipt.attempt||call.seal!==receipt.seal)return
+  if(step.unit&&step.after.some(number=>{
+    const source=job.flow?.[number-1]
+    const receipt=source?.receipt
+    return !receipt||!call.trace.dependencies?.some(dep=>dep.from===source.id&&dep.to===step.id&&
+      dep.version===receipt.version&&dep.trace===receipt.trace&&dep.attempt===receipt.attempt)
+  }))return
   // 复用和签收都回查来源回合。暂停继续可换尝试，原模块仍须指向落盘时的同一份回执。
   const original:Job=JSON.parse(String(call.original))
   const completed=original.flow?.find(item=>item.id===step.id)
@@ -158,10 +174,10 @@ export function moduleTrace(db:DatabaseSync,scope:string,job:Job,step:FlowStep):
   return call.trace
 }
 
-/** 只给确认的直接下游汇总一次。整体验证失败后的返修没有新模块回执，不能重发旧结论。 */
+/** 只给确认的直接下游汇总一次。受托返修必须以最新模块回执重建通知。 */
 export function dependencyNotice(db:DatabaseSync,scope:string,job:Job,recipient:FlowStep|undefined,
     products:Map<string,()=>boolean>|undefined) {
-  if(!recipient?.after.length||job.verification?.attempt)return
+  if(!recipient?.after.length||job.verification?.attempt&&!job.flow?.[0].unit)return
   const sources=recipient.after.map(number=>job.flow![number-1])
   const dependencies=sources.map(source=>{
     if(!source.receipt)throw Error('上游回执不完整，请重新核实。')

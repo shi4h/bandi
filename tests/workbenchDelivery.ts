@@ -1017,14 +1017,54 @@ test('D04 默认返修额度不能在同一尝试覆盖独立否决，退回后�
   await h.independent(defaultPolicy.fixes)
   const job=await h.develop()
   assert.equal(h.calls.filter(call=>call.prompt.includes('本轮职责：主力开发')).length,1)
-  const [denied]=(await h.read()).editions
+  const initial=await h.read()
+  const [denied]=initial.editions
+  assert.equal(initial.decision?.stage,'blocked')
+  assert.ok(initial.decision?.failure?.canRepair)
+  assert.deepEqual(initial.decision?.actions,['return'])
+  const historical=(await h.send({kind:'list',history:true,taskId:job.taskId})).view!.jobs.at(-1)!
+  assert.equal(historical.decision?.stage,'history')
+  assert.deepEqual(historical.decision?.actions,[])
+  assert.equal(historical.decision?.failure,undefined)
   assert.equal(denied.stage,'blocked')
   assert.equal(denied.review?.text,options.review)
   assert.ok(denied.files.length)
   assert.ok((await h.send({kind:'control',job:job.id,action:'retry'})).error)
-  assert.ok((await h.act(await h.read(),{op:'return',reasons:['调整电话位置']})).accepted)
+  const back={op:'return' as const,reasons:['调整电话位置']}
+  assert.ok((await h.act(initial,back)).accepted)
+  await h.reopen()
+  const returned=await h.read()
+  assert.equal(returned.decision?.stage,'returned')
+  assert.deepEqual(returned.decision?.actions,['repairPlan'])
+  assert.ok((await h.act(initial,back)).error)
+  const before=h.calls.length
+  for(const restriction of [{permission:'read' as const},{review:false},{test:false}]) {
+    const policy={...defaultPolicy,...restriction}
+    assert.ok((await h.send({kind:'save',project:h.project,policy})).accepted)
+    const locked=(await h.read()).decision!
+    assert.deepEqual(locked.actions,[])
+    assert.match(locked.blocker!,/返修需要/)
+    assert.deepEqual((await h.list()).tasks![0].decision,locked)
+  }
+  await h.independent(defaultPolicy.fixes)
+  assert.deepEqual((await h.read()).decision,returned.decision)
+  assert.equal(h.calls.length,before)
   options.review='[PASS]\n复核通过'
-  await h.develop(job.taskId)
+  const revise=()=>h.start('修改导出模板',{taskId:job.taskId,expected:job.id})
+  assert.ok((await revise()).accepted)
+  const proposal=await h.idle()
+  const count=h.calls.length
+  assert.ok((await revise()).error)
+  assert.equal(h.calls.length,count)
+  const prior=(await h.list()).jobs.find(item=>item.id===job.id)!
+  assert.equal(prior.decision?.stage,'history')
+  assert.deepEqual(prior.decision?.actions,[])
+  const confirm={kind:'proposal' as const,project:h.project,job:proposal.id,taskId:job.taskId!,version:proposal.proposal!.version,action:'confirm' as const}
+  const next=await h.send(confirm)
+  assert.ok(next.accepted,next.error)
+  assert.equal((await h.send(confirm)).target,next.target)
+  await h.idle()
+  assert.equal(h.calls.filter(call=>call.prompt.includes('本轮职责：主力开发')).length,2)
   const current=(await h.read()).editions.at(-1)!
   assert.equal(current.stage,'ready',current.reason)
 })
@@ -1561,6 +1601,7 @@ test('P0 原卡返修 · 差异不完整、预算用尽，追加后保留 24 项
   assert.equal(job.verification?.attempt,1)
   const task=(await h.list()).tasks![0]
   assert.equal(task.budget?.remaining,0)
+  assert.deepEqual(task.decision?.actions,['return'])
   assert.equal(task.failure?.remaining,0)
   assert.ok(task.failure?.incomplete)
   const view=await h.read()
@@ -1568,6 +1609,8 @@ test('P0 原卡返修 · 差异不完整、预算用尽，追加后保留 24 项
   assert.match(view.repair!.reports.join(' '),/本轮缺少版本.*本轮遗漏撤权/)
   const returned=await h.act(view,{op:'return',reasons:view.repair!.reasons})
   const request={kind:'repairPlan',project:h.project,taskId:task.id,latest:job.id,stamp:returned.edition!.repair!.stamp} as const
+  assert.deepEqual(returned.edition?.decision?.actions,[])
+  assert.equal(returned.edition?.decision?.remainingCalls,0)
   assert.match((await h.send(request)).error!,/预算/)
   assert.equal(h.calls.length,7)
   assert.ok((await h.send({kind:'budget',project:h.project,taskId:task.id,latest:job.id,revision:task.budget!.revision,amount:2})).accepted)
@@ -1587,4 +1630,54 @@ test('P0 原卡返修 · 差异不完整、预算用尽，追加后保留 24 项
     assert.doesNotMatch(run.prompt,/旧测试意见|旧审核意见/)
   }
   assert.equal((await h.list()).tasks!.length,1)
+})
+
+test('P0 原卡返修 · 退回后成员权限版本变化，旧授权和新读票均不能拟案',async t=>{
+  const h=fixture(t,{review:'[FAIL]\n仍缺字段'})
+  await h.independent()
+  const job=await h.develop()
+  const view=await h.read()
+  const returned=await h.act(view,{op:'return',reasons:view.repair!.reasons})
+  assert.deepEqual(returned.edition?.decision?.actions,['repairPlan'])
+  const count=h.calls.length
+  const project=h.project
+  const roster=(await h.send({kind:'team',project})).team!
+  const result=await h.send({kind:'team',project,edit:{revision:roster.revision,
+    change:{op:'assign',role:'architect',postId:job.actor!.postId,enabled:true}}})
+  assert.ok(result.team,result.error)
+  const revoked=await h.send({kind:'team',project,edit:{revision:result.team.revision,
+    change:{op:'assign',role:'architect',postId:job.actor!.postId,enabled:false}}})
+  assert.ok(revoked.team,revoked.error)
+  assert.notEqual(revoked.team.members.find(m=>m.postId===job.actor!.postId)?.permissionVersion,job.actor!.permissionVersion)
+  const current=await h.read()
+  assert.deepEqual(current.decision?.actions,[])
+  assert.equal((await h.list()).tasks![0].failure?.canRepair,false)
+  for(const stamp of [returned.edition!.repair!.stamp,current.repair!.stamp]) {
+    const reply=await h.send({kind:'repairPlan',project,taskId:job.taskId!,latest:job.id,stamp})
+    assert.ok(reply.error)
+  }
+  assert.equal(h.calls.length,count)
+  assert.equal((await h.list()).tasks![0].latest,job.id)
+})
+
+test('P0 原卡返修 · 仅补审明确否决后可凭本版意见拟案，仍不能重放执行',async t=>{
+  let reviews=0
+  const h=fixture(t,{review:'[FAIL]\n补审发现遗漏',duringReview:()=>{
+    if(++reviews===1)throw Object.assign(Error('审核客户端未启动'),{code:'CLI_START'})
+  }})
+  await h.independent()
+  const job=await h.develop()
+  assert.ok((await h.act(await h.read(),{op:'review'})).accepted)
+  const denied=await h.idle()
+  assert.equal(denied.replayable,false)
+  assert.ok((await h.send({kind:'control',job:job.id,action:'retry'})).error)
+  const view=await h.read()
+  assert.ok(view.decision?.failure?.canRepair)
+  assert.match(view.repair!.reports.join(''),/补审发现遗漏/)
+  const returned=await h.act(view,{op:'return',reasons:view.repair!.reasons})
+  const result=await h.send({kind:'repairPlan',project:h.project,taskId:job.taskId!,latest:job.id,stamp:returned.edition!.repair!.stamp})
+  assert.ok(result.accepted,result.error)
+  const draft=await h.idle()
+  assert.deepEqual(draft.repairContext?.criteria,job.confirmedPlan!.criteria)
+  assert.equal(draft.proposal?.status,'pending')
 })

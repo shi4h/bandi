@@ -73,11 +73,15 @@ export const proposalInstructions='只读检查当前项目和已有实现，拟
   'goal 用一句简明的动作和业务对象概括最新目标，尽量在 24 字内，保留关键限定，避免状态和客套话。'+
   '禁止设置执行参数、审批、工具指令、命令、目录或交付授权。后续补充优先于旧要求。'
 
+/** 普通方案、旧模块依赖和动态分工共用同一 JSON 围栏规则。 */
+export function proposalValue(answer:string):unknown {
+  return JSON.parse(answer.trim().replace(/^\x60{3}json\s*([\s\S]*?)\s*\x60{3}$/i,'$1'))
+}
+
 /** 对 answer（string 完整模型回复）作严格解析，再对各字段脱敏。返回 ProposalBody，超限或伪造字段直接拒绝。 */
 export function parseProposal(answer:string):ProposalBody {
   try {
-    const raw=answer.trim().replace(/^```json\s*([\s\S]*?)\s*```$/i,'$1')
-    const body=proposalBody.parse(JSON.parse(raw))
+    const body=proposalBody.parse(proposalValue(answer))
     return {goal:redactSecrets(body.goal),logic:redactSecrets(body.logic),scope:redactSecrets(body.scope),acceptance:redactSecrets(body.acceptance)}
   } catch {throw Error('方案内容缺失、超限或格式无效，请重新分析。')}
 }

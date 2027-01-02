@@ -1,6 +1,6 @@
 import {useLayoutEffect,useRef,useState} from 'react'
 import {X} from 'lucide-react'
-import type {AgentCommand,AgentReply,AgentTask} from '../shared/agent'
+import {allowsGoal,type AgentCommand,type AgentReply,type AgentTask} from '../shared/agent'
 import {editionPath,editionStatus,type EditionDecision,type EditionView,type WorkbenchEdition} from '../shared/workbenchDelivery'
 
 function Evidence({edition}:{edition:WorkbenchEdition}) {
@@ -47,7 +47,7 @@ export function EditionDialog({task,agent,close,repair,repairMode,started}:{task
   const edited=useRef(false)
   const [planning,setPlanning]=useState(!!repairMode)
   const current=view?.editions.at(-1)
-  const editable=current?.job===task.latest&&!task.closed&&current.stage!=='accepted'&&current.stage!=='returned'
+  const editable=current?.job===task.latest&&!!view&&allowsGoal(view,'return')&&!task.closed&&current.stage!=='accepted'&&current.stage!=='returned'
   const unresolved=current?.issues.filter(issue=>!issue.resolution)??[]
   async function run(decision?:EditionDecision) {
     if(decision&&submitting.current)return
@@ -71,7 +71,7 @@ export function EditionDialog({task,agent,close,repair,repairMode,started}:{task
     }
   }
   async function propose() {
-    if(!view?.repair||submitting.current)return
+    if(!view?.repair||!allowsGoal(view,'repairPlan')||submitting.current)return
     submitting.current=true
     setBusy(true)
     try {
@@ -106,13 +106,15 @@ export function EditionDialog({task,agent,close,repair,repairMode,started}:{task
   const invalidReasons=!lines.length||lines.length>12||lines.some(line=>line.length>500||!/[\p{L}\p{N}]/u.test(line))
   const title=planning?'继续修复并复验':'核对交付版本'
   const context=view?.repair
-  const exhausted=task.budget&&task.budget.remaining<=0
+  const exhausted=view?.decision?.remainingCalls===0
   return <dialog ref={dialog} className="engineSettings deliverDialog editionDialog" aria-label={title}
     onCancel={event=>{event.preventDefault();if(!busy)close()}}>
     <div className="spread"><h2>{title}</h2><button disabled={busy} aria-label="关闭" onClick={close}><X/></button></div>
     <p>{task.displayTitle??task.title}</p>
     {error&&<p role="alert">{error} <button className="link" disabled={busy} onClick={()=>void run()}>重新核对</button></p>}
     {busy&&<p role="status">正在核对…</p>}
+    {view?.decision?.blocker&&view.decision.blocker!==current?.reason&&view.decision.blocker!==view.reviewBlock&&
+      <p className="warm">{view.decision.blocker}</p>}
     {planning&&view&&!context&&<p role="alert">当前回合缺少有效返修依据，请核对最新任务与交付版本。</p>}
     {planning&&context&&<>
       <p>{current?'交付版本 v'+current.version+' · '+editionStatus[current.stage]:'本轮没有封存版本'} · 任务未完成</p>
@@ -132,7 +134,7 @@ export function EditionDialog({task,agent,close,repair,repairMode,started}:{task
       <div className="engineDone row">
         {editable?<button className="btn primary" disabled={busy||invalidReasons}
           onClick={()=>void run({op:'return',reasons:lines})}>确认退回原卡</button>:
-          <button className="btn primary" disabled={busy||exhausted} onClick={()=>void propose()}>授权拟定返修方案</button>}
+          <button className="btn primary" disabled={busy||exhausted||!view||!allowsGoal(view,'repairPlan')} onClick={()=>void propose()}>授权拟定返修方案</button>}
       </div>
     </>}
     {!planning&&<>
@@ -145,12 +147,12 @@ export function EditionDialog({task,agent,close,repair,repairMode,started}:{task
         <p>{view.peer.text}</p>
         <small>测试成员的意见仅供参考，仍需独立审核和本人签收。</small>
       </section>}
-      {editable&&current.stage==='blocked'&&view?.canReview&&<div className="deliverSummary">
+      {editable&&current.stage==='blocked'&&view?.canReview&&allowsGoal(view,'review')&&<div className="deliverSummary">
         <p>沿用本版文件、开发回执和测试结果，仅发起一次只读审核。通过后仍需提交验收和本人签收。</p>
         <button className="btn primary" disabled={busy||!!lines.length} onClick={()=>void run({op:'review'})}>仅重新独立审核</button>
       </div>}
       {editable&&view?.reviewBlock&&view.reviewBlock!==current.reason&&<p>{view.reviewBlock}</p>}
-      {editable&&current.stage==='ready'&&unresolved.map(issue=>issue.reply&&issue.test&&issue.review?
+      {editable&&current.stage==='ready'&&allowsGoal(view,'resolve')&&unresolved.map(issue=>issue.reply&&issue.test&&issue.review?
         <form className="deliverSummary" key={issue.id} onSubmit={event=>{
           event.preventDefault()
           const data=new FormData(event.currentTarget)
@@ -176,15 +178,15 @@ export function EditionDialog({task,agent,close,repair,repairMode,started}:{task
         <div className="engineDone row">
           <button className="btn" disabled={busy||invalidReasons}
             onClick={()=>void run({op:'return',reasons:lines})}>退回原卡</button>
-          {current.stage==='ready'&&<button className="btn primary" disabled={busy||!!unresolved.length||!!lines.length} onClick={()=>void run({op:'submit'})}>提交验收</button>}
-          {current.stage==='pending'&&<button className="btn primary" disabled={busy||!!lines.length} onClick={()=>void run({op:'accept'})}>本人签收</button>}
+          {current.stage==='ready'&&allowsGoal(view,'submit')&&<button className="btn primary" disabled={busy||!!unresolved.length||!!lines.length} onClick={()=>void run({op:'submit'})}>提交验收</button>}
+          {current.stage==='pending'&&allowsGoal(view,'accept')&&<button className="btn primary" disabled={busy||!!lines.length} onClick={()=>void run({op:'accept'})}>本人签收</button>}
         </div>
       </>}
       {view?.editions.slice(0,-1).reverse().map(edition=><details key={edition.id}>
         <summary>v{edition.version} · {editionStatus[edition.stage]} · 历史记录</summary><Evidence edition={edition}/>
       </details>)}
     </>}
-    {view&&!task.closed&&(current?.stage==='returned'||current?.job!==task.latest)&&!task.proposal&&
+    {view&&allowsGoal(view,'repairPlan')&&!task.closed&&(current?.stage==='returned'||current?.job!==task.latest)&&!task.proposal&&
       <button disabled={busy} className="btn primary" onClick={()=>{if(context)setPlanning(true);else {close();repair()}}}>在原卡拟定返修方案</button>}
     </>}
   </dialog>

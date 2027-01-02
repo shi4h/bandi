@@ -6,7 +6,7 @@ import {pendingOutcome,retryableStates,type AgentStart,type CallTrace,type Job,t
 export {retryableStates} from '../shared/agent'
 
 export type RunSpec={assignees?:Job['assignees'];verification?:Job['verification'];cmd:AgentStart;task:string;choice?:TurnChoice;role:keyof typeof agentRoles;
-  identity:string;projectRevision?:number;settings?:string;policySnapshot?:Job['policySnapshot'];proposalFingerprint?:string}
+  identity:string;delegation?:Job['delegation'];projectRevision?:number;settings?:string;policySnapshot?:Job['policySnapshot'];proposalFingerprint?:string}
 export type QueueEntry={job:Job;spec:RunSpec}
 
 /** 进度、阶段回执和最终结算使用同一归属。无方案的只读任务和独立会话按空值匹配。 */
@@ -112,6 +112,11 @@ export class AgentQueue {
     // 审核、测试等阶段可能已换引擎。重开后只读原尝试未结束的档案，旧库无档案时沿用回合记录。
     return this.db.prepare(`SELECT j.id,j.project,json_extract(j.body,'$.taskId') task,json_extract(j.body,'$.cwd') cwd,
       ${treePaths},
+      CASE WHEN j.running=0 AND json_type(j.body,'$.flow[0].unit')='object' THEN
+        (SELECT json_group_array(json_array(json_extract(a.body,'$.engine'),json_extract(a.body,'$.model')))
+          FROM local_projects.agent_traces a JOIN json_each(j.body,'$.flow') step ON json_extract(step.value,'$.id')=json_extract(a.body,'$.unit')
+          WHERE a.job=j.id AND json_extract(a.body,'$.attempt')=json_extract(j.body,'$.attempt') AND json_extract(a.body,'$.finished') IS NULL
+          AND json_extract(step.value,'$.status') IN ('running','interrupted')) END lanes,
       coalesce(json_extract(t.body,'$.engine'),json_extract(j.body,'$.engine')) engine,
       coalesce(json_extract(t.body,'$.model'),json_extract(j.body,'$.model')) model,
       max(1,(SELECT count(*) FROM json_each(j.body,'$.flow') step
@@ -258,12 +263,12 @@ export class AgentQueue {
 
   /** 返回 scope 内尚未执行的工作量和队首状态，按任务编号索引。 */
   counts() {
-    const rows=this.db.prepare(`SELECT r.task,q.n,q.urgent,r.state,json_extract(j.body,'$.phase') phase,
+    const rows=this.db.prepare(`SELECT j.id,r.task,q.n,q.urgent,r.state,json_extract(j.body,'$.phase') phase,
       json_extract(j.body,'$.actor') actor,json_extract(j.body,'$.role') role
       FROM local_projects.agent_runs r JOIN local_projects.jobs j ON j.seq=r.seq JOIN
       (SELECT task,count(*) n,max(priority) urgent,min(seq) first FROM local_projects.agent_runs
       WHERE scope=? AND state IN ('queued','paused') GROUP BY task) q ON r.seq=q.first`).all(this.scope)
-    return new Map(rows.map(row=>[String(row.task),{pending:Number(row.n),priority:!!row.urgent,head:String(row.state),phase:String(row.phase),
+    return new Map(rows.map(row=>[String(row.task),{id:String(row.id),pending:Number(row.n),priority:!!row.urgent,head:String(row.state),phase:String(row.phase),
       actor:row.actor?JSON.parse(String(row.actor)) as Job['actor']:undefined,role:row.role?String(row.role):undefined}]))
   }
 }

@@ -31,7 +31,10 @@ if(scene==='repairFailure') {
   Object.assign(first,{state:'attention',phase:'需处理验证意见',source:'user',finished:2200,origin:'home',plan:true,steps,
     attempt:'latest',replayable:true,incompleteDiff:true,confirmedPlan:{version:1,criteria,body:{goal:'成员身份与调度',acceptance:'24 项'}},
     verification:{assessment:true,verified:false,attempt:1,maxFixes:1,checks:{test:'fail',review:'fail'}}})
-  Object.assign(tasks[0],{status:'待处理',phase:first.phase,latest:first.id,edition:'blocked',failure:failedRound(first)})
+  const decision={taskId:first.taskId,latest:first.id,job:first.id,stage:'exhausted',next:'核对交付版本并退回原卡',
+    actions:['return'],willContinue:false,remainingFixes:0,failure:failedRound(first)}
+  first.decision=decision
+  Object.assign(tasks[0],{status:'待处理',phase:first.phase,latest:first.id,edition:'blocked',decision,failure:decision.failure})
 }
 if(scene==='claim') {
   Object.assign(first,{state:'queued',phase:'排队中'})
@@ -149,13 +152,17 @@ if(scene==='treeProposal') {
     authorization:{commit:true,push:false},question:'修改前端和后端登录，完成后提交',
     proposal:{body,status:'pending',version:4,role:'development',permission:'edit',worktree:true}})
 }
-if(['proposal','singleTreeProposal','result','resultHistory'].includes(scene)) {
+if(['proposal','lockedProposal','singleTreeProposal','result','resultHistory'].includes(scene)) {
   if(scene==='resultHistory') {
     Object.assign(tasks[0],{latest:'newer',edition:'ready'})
     Object.assign(tasks[1],{latest:last.id,edition:'blocked'})
   }
   const body={goal:'登录支持验证码',logic:'校验手机号',scope:'登录页',acceptance:'使用已过期验证码登录'}
-  if(scene==='proposal'||scene==='singleTreeProposal') {
+  if(scene==='proposal'||scene==='singleTreeProposal'||scene==='lockedProposal') {
+    if(scene==='lockedProposal') {
+      first.decision=tasks[0].decision={taskId:first.taskId,latest:first.id,job:first.id,version:2,stage:'proposal',
+        willContinue:false,next:'核对本版方案',remainingCalls:0,actions:['revise','cancel'],blocker:'调用预算已用尽'}
+    }
     Object.assign(tasks[0],{proposal:true,status:'待确认',latest:first.id,phase:'待确认方案'})
     Object.assign(first,{state:'attention',phase:'待确认方案',role:'需求分析',cwd:'/demo/server',
       proposal:{body,status:'pending',version:2,role:'development',permission:'ask',worktree:scene==='singleTreeProposal'}})
@@ -272,6 +279,21 @@ if(scene==='notice') {
   last.approvals.push({...last.approvals[0]})
 }
 if(scene==='pending')Object.assign(first,{state:'paused',phase:policyPending,error:'审核：关→开',replayable:true})
+if(scene==='goalRepair') {
+  const decision={taskId:first.taskId,latest:first.id,job:first.id,stage:'repairing',next:'执行本版返修',
+    willContinue:true,remainingFixes:0,remainingCalls:3,actions:['pause','stop']}
+  Object.assign(first,{decision,origin:'home',state:'running',phase:'主力开发',tree:'joint',replayable:true})
+  Object.assign(tasks[0],{decision,latest:first.id,active:first.id,tree:first.tree})
+  const stopped={taskId:last.taskId,latest:last.id,job:last.id,stage:'exhausted',willContinue:false,
+    next:'核对交付版本并退回原卡',blocker:'返修已达上限',actions:['return']}
+  Object.assign(last,{decision:stopped,state:'attention',replayable:true,finished:2233})
+  Object.assign(tasks[1],{decision:stopped,latest:last.id,status:'待处理',edition:'blocked'})
+}
+if(scene==='batch') {
+  jobs.push({...last,id:'plan',manager:true,project:'home',taskId:undefined,phase:'待确认分工',
+    batch:{mode:'batch',version:'b'.repeat(64),revision:1,state:'pending'},
+    assignments:[{id:'send',project:'proj',name:'server',request:'新增登录入口'}]})
+}
 if(scene==='dispatch'||scene==='unique') {
   Object.assign(first,{state:'running',origin:'home'})
   jobs.push({...last,id:'plan',manager:true,project:'home',taskId:undefined,
@@ -432,7 +454,8 @@ function Workbench() {
       if(window.stale)return {error:'任务已有新进展，请重新核对。'}
       const task=tasks[0],reasons=task.failure.reasons
       if(command.action.op==='return')task.edition='returned'
-      return {edition:{stamp:task.edition,repair:{stamp:'repair-'+task.edition,reasons,reports:reasons,criteria:first.confirmedPlan.criteria,incomplete:true},
+      const decision=task.edition==='returned'?{...first.decision,stage:'returned',actions:['repairPlan']}:first.decision
+      return {edition:{decision,stamp:task.edition,repair:{stamp:'repair-'+task.edition,reasons,reports:reasons,criteria:first.confirmedPlan.criteria,incomplete:true},
         editions:[{id:'version1',version:1,job:first.id,stage:task.edition,issues:[]}]}}
     }
     if(scene==='repairFailure'&&command.kind==='repairPlan')return {accepted:true,target:'newRound'}

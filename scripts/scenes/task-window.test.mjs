@@ -30,6 +30,14 @@ async function fixture(t,scene) {
   for(const path of [profile,project,bin])mkdirSync(path,{recursive:true})
   writeFileSync(join(profile,'fiction.scope'),'oncue-workbench-1')
   writeFileSync(join(project,'app.ts'),'// 合成项目')
+  if(scene==='delegated') {
+    writeFileSync(join(project,'login.test.mjs'),"import {readFileSync} from 'node:fs'\nimport assert from 'node:assert/strict'\nassert.match(readFileSync('app.ts','utf8'),/完成校验/)\n")
+    const git=(...args)=>execFileSync('/usr/bin/git',['-c','core.hooksPath=/dev/null','-c','user.name=Fixture',
+      '-c','user.email=fixture@example.invalid',...args],{cwd:project,env:{HOME:root,PATH:'/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1'}})
+    git('init','-q','--template=','-b','dev')
+    git('add','app.ts','login.test.mjs')
+    git('commit','-qm','fixture')
+  }
   writeFileSync(join(root,'scene'),scene)
   writeFileSync(join(root,'calls'),'')
   const roles=Object.fromEntries(['analysis','development','test','review'].map(model=>[model,{engine:'Codex',model}]))
@@ -92,7 +100,23 @@ async function fixture(t,scene) {
       const draft=page.getByLabel('草稿',{exact:true})
       await draft.waitFor()
       dbIdentity??=lstatSync(database).ino
-      try {await work(page,draft)} catch(error) {
+      try {await work(page,draft,async mode=>{
+        await app.evaluate(({dialog},directory)=>{
+          dialog.showOpenDialog=async(_owner,options)=>{
+            if(options.title!=='添加本地项目')throw Error(options.title)
+            return {canceled:false,filePaths:[directory]}
+          }
+        },project)
+        await button(page,'添加项目').click()
+        await page.locator('.cueProjects').getByText('demo',{exact:true}).first().waitFor()
+        await button(page,'主会话').click()
+        await button(page,'本轮选项').click()
+        await page.getByLabel('执行项目',{exact:true}).selectOption({label:'demo'})
+        await page.getByLabel('总管派发',{exact:true}).selectOption(mode)
+        await page.getByLabel('累计调用上限',{exact:true}).fill('12')
+        if(mode==='auto')await page.getByRole('checkbox',{name:/授权本次自主派发/}).check()
+        await page.keyboard.press('Escape')
+      })} catch(error) {
         t.diagnostic(JSON.stringify(calls().map(row=>row.role)))
         t.diagnostic((await page.locator('body').innerText()).slice(-900))
         throw error
@@ -118,8 +142,16 @@ async function pending(page,count) {
   return cards
 }
 
-const reasons=['测试验证未通过 · 本轮测试缺项','代码审核未通过 · 本轮审核否决']
-async function inspectFailure(page,entry) {
+async function approve(page,expected) {
+  const card=page.locator('.agentJob').filter({has:button(page,'允许一次')})
+  await card.waitFor()
+  assert.ok((await card.innerText()).includes(expected))
+  await button(card,'允许一次').click()
+  await card.waitFor({state:'hidden'})
+}
+
+const dualReasons=['测试验证未通过 · 本轮测试缺项','代码审核未通过 · 本轮审核否决']
+async function inspectFailure(page,entry,reasons) {
   await checkFailure(entry,reasons)
   await button(entry,'继续修复并复验').click()
   const dialog=page.getByRole('dialog',{name:'继续修复并复验'})
@@ -128,9 +160,13 @@ async function inspectFailure(page,entry) {
   return dialog
 }
 
-test('主会话实窗 · 自动返修只派一次，双否决后三入口一致，退回、重开、再授权沿原卡',mac,async t=>{
-  const {root,open,calls,snapshot}=await fixture(t,'repair')
-  const stages=['analysis','development','test','review','development']
+for(const mode of ['manual','batch','auto'])
+test('主会话实窗 · '+mode+' · 自动返修只派一次，验收失败后三入口一致，退回、重开、再授权沿原卡',mac,async t=>{
+  const delegated=mode!=='manual'
+  const {root,open,calls,snapshot}=await fixture(t,delegated?'delegated':'repair')
+  const checks=delegated?['test']:['test','review']
+  const reasons=delegated?['测试验证未通过 · v1-24 本轮测试缺项']:dualReasons
+  const stages=['analysis','development',...checks,'development']
   // 分阶段取样，退出后统一断言，旧卡上的冗余操作也不能遮蔽后续重启、调用次数检查。
   const historicalActions={}
   async function recordHistory(page,stage,latest) {
@@ -190,11 +226,22 @@ test('主会话实窗 · 自动返修只派一次，双否决后三入口一致�
     t.diagnostic(stage+' · 旧方案入口核对 '+JSON.stringify(clicked))
   }
   let failed,proposal
-  await open(async(page,draft)=>{
-    await draft.fill('~/demo 修改登录入口的校验功能')
+  await open(async(page,draft,delegate)=>{
+    if(mode!=='manual')await delegate(mode)
+    await draft.fill((mode==='manual'?'~/demo ':'')+'修改登录入口的校验功能')
     await button(page,'发送').click()
-    await button(page,'确认执行').click()
+    if(mode!=='auto')await button(page,mode==='batch'?'确认整版并派发':'确认执行').click()
+    if(delegated) {
+      await approve(page,'app.ts')
+      await approve(page,'node --test login.test.mjs')
+    }
     await t.waitFor(()=>assert.deepEqual(calls().map(row=>row.role),stages),{timeout:15000})
+    // 客户端收到正文早于宿主落盘阶段切换。等实际返修占用落盘后再采集逐次点击基线。
+    await t.waitFor(()=>{
+      const job=snapshot().jobs.at(-1)
+      assert.equal(job.verification.repairing,true)
+      assert.match(job.phase,/主力开发/)
+    },{timeout:10000})
     const running=page.locator('.agentJob').filter({has:page.getByLabel('实时进展')})
     await checkActions(running)
     await recordHistory(page,'自动返修',page.getByLabel('实时进展'))
@@ -205,21 +252,27 @@ test('主会话实窗 · 自动返修只派一次，双否决后三入口一致�
     await checkActions(running)
     assert.deepEqual(calls().map(row=>row.role),stages)
     writeFileSync(join(root,'release'),'1')
+    if(delegated) {
+      await approve(page,'app.ts')
+      await approve(page,'node --test login.test.mjs')
+    }
     const report=page.getByLabel('任务回报',{exact:true})
-    const details=await inspectFailure(page,report)
+    const details=await inspectFailure(page,report,reasons)
     await button(details,'关闭').click()
     await recordHistory(page,'验收未通过',report)
-    const context=await inspectFailure(page,current(page))
+    const context=await inspectFailure(page,current(page),reasons)
     await button(context,'关闭').click()
-    const dialog=await inspectFailure(page,await pending(page,1))
+    const dialog=await inspectFailure(page,await pending(page,1),reasons)
     await button(dialog,'确认退回原卡').click()
     await button(dialog,'授权拟定返修方案').waitFor()
-    assert.deepEqual(calls().map(row=>row.role),[...stages,'test','review'])
+    assert.deepEqual(calls().map(row=>row.role),[...stages,...checks])
     failed=snapshot()
     assert.equal(failed.jobs.length,2)
+    assert.equal(failed.jobs[1].delegation?.mode??'manual',mode)
+    assert.equal(!!failed.jobs[1].confirmedPlan.automatic,mode==='auto')
     assert.equal(failed.jobs[1].state,'attention')
     assert.equal(failed.jobs[1].verification.attempt,1)
-    assert.deepEqual(failed.jobs[1].verification.checks,{test:'fail',review:'fail'})
+    assert.deepEqual(failed.jobs[1].verification.checks,{test:'fail',review:delegated?'pending':'fail'})
   })
   await open(async page=>{
     const report=page.getByLabel('任务回报',{exact:true})
@@ -238,9 +291,14 @@ test('主会话实窗 · 自动返修只派一次，双否决后三入口一致�
     assert.equal(next.proposal.status,'pending')
     assert.deepEqual(next.proposal.criteria.map(item=>item.text),failed.jobs[1].confirmedPlan.criteria.map(item=>item.text))
     assert.equal(next.proposal.criteria.length,24)
+    assert.ok(!next.delegation&&!next.confirmedPlan)
+    if(delegated) {
+      assert.equal(next.repairContext.requiresCriteria,true)
+      assert.equal(next.repairContext.failedTests[0].title,'node --test login.test.mjs')
+    }
     assert.equal(next.authorization.commit,false)
     assert.equal(next.authorization.push,false)
-    assert.deepEqual(calls().map(row=>row.role),[...stages,'test','review','analysis'])
+    assert.deepEqual(calls().map(row=>row.role),[...stages,...checks,'analysis'])
     assert.equal(calls().at(-1).approval,'never')
     assert.deepEqual(calls().at(-1).sandbox,{type:'readOnly',networkAccess:false})
   })

@@ -1,9 +1,9 @@
 import {contextBoardCommand,type BoardEntry,type BoardGrant,type ContextBoardView} from './contextBoard'
 import {editionCommand,type EditionView,type WorkbenchEdition} from './workbenchDelivery'
 import type {ScheduleAdvice} from './schedulingAdvice'
-import type {FlowStep} from './ownerFlow'
+import type {Adjustment,FlowStep} from './ownerFlow'
 import type {PlanCriterion} from './planCriteria'
-import type {DeliveryAudit} from './deliveryEvidence'
+import type {DeliveryAudit,DeliveryBaseline} from './deliveryEvidence'
 import type {PolicySnapshot} from './policy'
 import type {Bot,BotProfile,Post} from './org'
 import {memoryCommand,type MemoryView,type MemoryUse} from './projectMemory'
@@ -38,12 +38,17 @@ const managerScope=z.strictObject({
 const advice=z.string().trim().min(1).max(1200)
 export const proposalBody=z.strictObject({goal:advice,logic:advice,scope:advice,acceptance:advice})
 export type ProposalBody=z.infer<typeof proposalBody>
-export type ProposalRecord={version:number;status:'drafting'|'pending'|'confirmed'|'superseded'|'cancelled';
+export type ProposalRecord={version:number;automatic?:true;scopeReview?:true;status:'drafting'|'pending'|'confirmed'|'superseded'|'cancelled';
   criteria?:PlanCriterion[];
   role:'development'|'docs'|'test';permission:AgentPolicy['permission'];worktree:boolean;body?:ProposalBody;execution?:string;delivery?:DeliveryRequest;coordinate?:boolean}
 export const concurrencyLimit=z.int().min(1).max(64)
 export const callAmount=z.int().positive()
 export type CallBudget={id:string;revision:number;limit:number;used:number;held:number;remaining:number;permission:AgentPolicy['permission']}
+export const delegation=z.strictObject({mode:z.enum(['batch','auto']),projectRevision:z.int().nonnegative().optional()})
+export type Delegation=z.infer<typeof delegation>
+export type LeadBatch={mode:Delegation['mode'];version:string;revision:number;state:'pending'|'active'|'paused'|'stopped';
+  projects:{project:string;revision:number;policy:string}[]}
+export type FollowUp={action:string;reason:string;attempt:string;remaining?:number}
 const memberRole=z.enum(Object.keys(agentRoles) as (keyof typeof agentRoles)[])
 const memberIdentity={botId:z.union([z.uuid(),z.literal('research')]).optional(),postId:z.uuid().optional(),
   permissionVersion:z.int().positive().optional()}
@@ -98,11 +103,13 @@ export const agentCommand=z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('trace'),job}),
   z.strictObject({kind:z.literal('audit'),project,taskId:job,latest:job}),
   z.strictObject({kind:z.literal('advice'),project,action:z.enum(['list','clear'])}),
+  z.strictObject({kind:z.literal('batch'),job,version:z.string().regex(/^[a-f0-9]{64}$/),revision:z.int().positive(),
+    action:z.enum(['confirm','pause','resume','stop'])}),
   z.strictObject({kind:z.literal('dispatch'),job,assignment:z.uuid()}),
   z.strictObject({kind:z.literal('proposal'),project,taskId:job,job,version:z.int().positive(),action:z.enum(['confirm','cancel'])}),
   z.strictObject({kind:z.literal('save'),project,stamp:z.string().regex(/^[a-f0-9]{64}$/).optional(),policy:agentPolicy}),
   z.strictObject({kind:z.literal('start'),project:z.union([project,z.literal('draft'),z.literal('manager')]),role:z.enum(['auto',...dispatchRoles]),
-    ...memberIdentity,managerScope:managerScope.optional(),callLimit:callAmount.optional(),
+    ...memberIdentity,delegation:delegation.optional(),managerScope:managerScope.optional(),callLimit:callAmount.optional(),
     reference:project.optional(),tree:job.optional(),taskId:job.optional(),infer:z.boolean().optional(),unfocused:z.literal(true).optional(),
     plan:z.literal(true).optional(),manual:z.literal(true).optional(),reopen:job.optional(),expected:job.optional(),deliveryFor:job.optional(),
     fresh:z.boolean(),worktree:z.boolean(),engine:z.enum(['',...cliEngines]),model:modelRoute.shape.model.optional(),
@@ -133,19 +140,20 @@ export const verificationStepPrefix='verification:'
 export const allowTaskFiles='始终允许'
 export const pendingOutcome='原回合结果待核实，仍占用执行名额和目录。请核对原调用、文件差异及客户端退出记录，避免重复执行。'
 export const retryableStates=['failed','stopped','attention','cancelled']
-export type Approval={id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';command?:boolean}
-export type AssignmentEvidence={taskId:string;latest:string;goal:string;scope:string;criteria:PlanCriterion[];version:number;
+export type Approval={actor?:Actor;id:string;title:string;detail:string;options:string[];input?:boolean;fileScope?:'task'|'turn';command?:boolean}
+export type AssignmentEvidence={followUp?:FollowUp;taskId:string;latest:string;goal:string;scope:string;criteria:PlanCriterion[];version:number;
   permission:AgentPolicy['permission'];status:ProposalRecord['status'];edition?:{version:number;stage:WorkbenchEdition['stage'];
     execution?:string;test?:string;review?:string;command?:string;reason?:string;files:number;unresolved?:number}}
-export type Assignment={evidence?:AssignmentEvidence;delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;projectRevision?:number;
+export type Assignment={decision?:GoalDecision;evidence?:AssignmentEvidence;delivery?:string;deliveryActions?:Action[];authorizationRuleVersion?:number;projectRevision?:number;
   id:string;project:string;name:string;request:string;started?:boolean;phase?:string;result?:string;taskId?:string;tree?:string}
 export type LedgerTask={index:number;id:string;title:string;status:string;closed:boolean;goal?:string;phase:string;
   pending?:number;risk?:'low'|'medium'|'high';openQuestions?:number;lastResult?:string}
 export function taskStatusLabel(task:AgentTask) {
-  if(task.failure)return '验收未通过'
+  if(task.decision?.failure)return '验收未通过'
   if(task.active&&task.status==='待确认')return '待审批'
-  if(task.outcome==='需核实')return '需核实'
-  if(task.outcome==='验证通过')return '验证通过 · '+task.status
+  if(task.decision?.outcome==='需核实')return '需核实'
+  if(task.decision?.stage==='accepted')return '已签收'
+  if(task.decision?.outcome==='验证通过')return '验证通过 · '+task.status
   return task.status
 }
 export type ProjectSummary={tasks?:LedgerTask[];project:string;name:string;count:number;question?:string;phase?:string;result?:string;progress?:Pick<AgentTask,'id'|'title'|'status'|'closed'|'tree'>[]}
@@ -159,22 +167,26 @@ export function historyText(text:string):string {
     .replace(/((?:password|passwd|api[_-]?key|secret|token|密码)["']?\s*[:=：]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,'$1[已隐藏]')
 }
 
-export type CallTrace={actor?:Actor;clientIdentity?:{instance:string;program:string};id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
+export type CallTrace={actor?:Actor;unit?:string;clientIdentity?:{instance:string;program:string};id:string;role:string;engine:string;model:string;created:number;finished?:number;prompt:string;reply?:string;
   dependencies?:{from:string;to:string;label:string;version:string;attempt:string;trace:string}[];
   reviewSnapshot?:string;reviewReads?:{file:string;blob:string}[];
   finalReply?:string;attempt?:string;closedAt?:number;closeReason?:string;posted?:boolean;
   stage:string;permission:AgentPolicy['permission'];failed?:boolean;stopped?:boolean;truncated?:boolean;tokens?:number}
 export type Job={attemptActor?:Actor;actor?:Actor;deliveryOwner?:Actor;assignees?:Partial<Record<MemberRole,Actor>>;
-  authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
+  decision?:GoalDecision;authorization?:Authorization;authorizationVersion?:number;authorizationRuleVersion?:number;authorizationQuotes?:Quotes;id:string;taskId?:string;project:string;name:string;origin:string;created:number;question:string;role:string;
   replies?:ReplySection[];elapsedMs?:number;runningSince?:number;hasTrace?:boolean;
   activity?:{stage:string;since:number;updated?:number;action?:string;operations:number;writing?:boolean};
   nominated?:boolean;experienceRevision?:number;consultation?:boolean;consultationParent?:string;consultationRevision?:number;cardTitle?:string;flow?:FlowStep[];
+  batch?:LeadBatch;batchParent?:string;delegation?:Delegation&{parent?:string;version?:string;policy?:string;authority?:number};groupPaused?:boolean;
+  followUps?:FollowUp[];adjustments?:Adjustment[];
   coordination?:{source:'rule'|'owner';role:typeof dispatchRoles[number]|'owner';reason:string};
   plan?:boolean;planPermission?:AgentPolicy['permission'];proposal?:ProposalRecord;repair?:boolean;
   repairContext?:RepairContext;
-  confirmedPlan?:{job:string;version:number;body:ProposalBody;criteria?:PlanCriterion[];execution:string;delivery?:DeliveryRequest};
+  confirmedPlan?:{job:string;automatic?:true;version:number;body:ProposalBody;criteria?:PlanCriterion[];execution:string;delivery?:DeliveryRequest};
   memoryUse?:MemoryUse;added?:number;removed?:number;deliveryRequest?:{actions:string;offset:number};
   audit?:DeliveryAudit;advice?:ScheduleAdvice;lastFailure?:string;
+  failedTests?:{title:string;stamp:string}[];
+  verificationResume?:{baseline:DeliveryBaseline;material:string;traces:string[];seal:string};
   testProof?:{key:string;source:string;trace:string;report:string};
   deliveryIssue?:{reason:string;kind:'check'|'scope'|'revoked'};
   manager?:boolean;managerScoped?:boolean;sourceQuestion?:string;assignments?:Assignment[];source?:'user'|'assignment'|'schedule';
@@ -186,7 +198,7 @@ export type Job={attemptActor?:Actor;actor?:Actor;deliveryOwner?:Actor;assignees
   policySnapshot?:PolicySnapshot;verification?:VerificationState;riskFiles?:string[];incompleteDiff?:boolean;
   commandWriteDenied?:boolean;
   output:string;steps:Step[];diff:string;approvals:Approval[];tokens:number;cwd:string;tree?:string;treeIdentity?:string;git?:string;error?:string;scheduled?:boolean}
-export type RepairContext={source:string;attempt:string;goal:string;scope?:string;acceptance?:string;
+export type RepairContext={requiresCriteria?:true;failedTests?:Job['failedTests'];source:string;attempt:string;goal:string;scope?:string;acceptance?:string;
   criteria:PlanCriterion[];reports:string[];incomplete:boolean}
 export type FailedRound={remaining:number;incomplete:boolean;reasons:string[];canRepair:boolean}
 
@@ -195,7 +207,9 @@ export function failedRound(job:Job):FailedRound|undefined {
   const check=job.verification
   if(!job.finished||job.state!=='attention'||!check?.assessment||check.verified||job.deliveryRequest||job.confirmedPlan?.delivery)return
   const states=Object.values(check.checks)
-  if(!states.includes('fail')||states.includes('unknown')||states.includes('pending'))return
+  // 协调任务须先通过联测才能启动独审。未启动的审核不抵消本版明确的测试失败。
+  const awaitingReview=needsCriteria(job)&&check.checks.test==='fail'&&check.checks.review==='pending'
+  if(!states.includes('fail')||states.includes('unknown')||states.includes('pending')&&!awaitingReview)return
   const reasons:string[]=[]
   for(const kind of ['test','review'] as const) {
     if(check.checks[kind]!=='fail')continue
@@ -205,11 +219,26 @@ export function failedRound(job:Job):FailedRound|undefined {
     const text=historyText(detail||'').replace(/^\s*\[FAIL\]/,'').replace(/[*#`]/g,'').trim().split(/\r?\n/)[0]
     reasons.push(label+'未通过 · '+(text.slice(0,150)||'请核对本轮报告'))
   }
+  // 补审不能重放原执行，但有当前独审任职和原版确认时仍能另行授权只读拟案。
+  const canPlan=job.replayable||job.confirmedPlan&&job.attemptActor?.role==='review'
   return {remaining:Math.max(0,check.maxFixes-check.attempt),incomplete:!!(job.incompleteDiff||check.incompleteDiff),reasons,
-    canRepair:!!job.attempt&&!!job.taskId&&!!job.replayable&&(job.source==='user'||job.source==='assignment'&&!!job.confirmedPlan)&&!job.usedReference&&!job.approvals.length}
+    canRepair:!!job.attempt&&!!job.taskId&&!!canPlan&&
+      (job.source==='user'||job.source==='assignment'&&!!job.confirmedPlan)&&!job.usedReference&&!job.approvals.length}
 }
 
-export type AgentTask={outcome?:'需核实'|'验证通过';failure?:FailedRound;actor?:Actor;deliveryOwner?:Actor;budget?:CallBudget;edition?:WorkbenchEdition['stage']|'history'|'unsealed';id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
+/** 只在宿主读取时投影。latest 是任务尾轮，job 是当前占用或排队的实际回合。 */
+export type GoalAction='pause'|'stop'|'resume'|'cancel'|'prioritize'|'answer'|'confirm'|'revise'|'retry'|'confirmStopped'|
+  'return'|'repairPlan'|'review'|'resolve'|'submit'|'accept'|'inspectGit'|'finish'
+export type GoalDecision={outcome?:'需核实'|'验证通过';taskId:string;latest:string;job:string;attempt?:string;version?:number;batchVersion?:string;editionVersion?:number;
+  stage:'queued'|'running'|'repairing'|'approval'|'proposal'|'paused'|'interrupted'|'stopped'|'blocked'|'exhausted'|
+    'returned'|'ready'|'pending'|'accepted'|'delivery'|'history';
+  willContinue:boolean;next:string;blocker?:string;actions:GoalAction[];remainingCalls?:number;remainingFixes?:number;failure?:FailedRound}
+
+export function allowsGoal(subject:{decision?:GoalDecision},action:GoalAction) {
+  return subject.decision?.actions.includes(action)??true
+}
+
+export type AgentTask={decision?:GoalDecision;failure?:FailedRound;actor?:Actor;deliveryOwner?:Actor;budget?:CallBudget;edition?:WorkbenchEdition['stage']|'history'|'unsealed';id:string;project:string;title:string;consultation?:boolean;displayTitle?:string;deliveryStage?:string;coordination?:Job['coordination'];tree?:string;choice?:TurnChoice;latest:string;rounds:number;
   offer?:QueueOffer;elapsedMs?:number;runningSince?:number;verificationHint?:string;relatedTaskId?:string;
   proposal?:boolean;
   role?:string;engine?:string;added?:number;removed?:number;
@@ -230,6 +259,11 @@ export type AgentReply={team?:TeamView;boardAccess?:BoardGrant;contextBoard?:Con
   offers?:QueueOffer[];attempt?:string;edition?:EditionView;advice?:ScheduleAdvice[];audit?:DeliveryAudit;
   memory?:MemoryView;view?:AgentView;traces?:CallTrace[];replacement?:Assignment;error?:string;file?:string;location?:string;
   attachment?:{path:string;name:string};gitInspect?:GitInspectResult;gitCommit?:GitCommitResult;accepted?:boolean;target?:string;project?:string}
+
+/** 受托改动与同仓动态分工都要验证逐项依据。 */
+export function needsCriteria(job:Job) {
+  return !!job.confirmedPlan&&!job.confirmedPlan.delivery&&!!(job.repairContext?.requiresCriteria||job.delegation||job.batchParent||job.flow?.[0].unit)&&job.role!==agentRoles.test
+}
 
 /** 按 jobs（回合快照数组）的顺序返回回合与审批配对列表。merge（boolean）只合并同一回合内同一请求的重复提醒。 */
 export function approvalNotices<T extends Pick<Job,'id'|'approvals'>>(jobs:T[],merge:boolean) {
@@ -360,7 +394,7 @@ export function resolveRole(question:string,mode:AgentStart['role']):Exclude<Age
   if(mentioned)return mentioned
   if(/^(?:帮我|请|先|再|给我|\s)*(?:审核|审查|review|复核)/i.test(question))return 'review'
   if(/^(?:帮我|请|先|再|\s)*(?:执行测试|运行测试|跑测试|测试一下)/.test(question))return 'test'
-  if(/(?:写|更新|整理|生成)(?:一份|一下)?(?:文档|README|说明书)/i.test(question))return 'docs'
+  if(/(?:写|更新|整理|生成)(?:一份|一下)?\s*(?:文档|README|说明书)/i.test(question))return 'docs'
   if(/(?:分析|介绍|做什么|怎么用|如何使用|解释|看一下|看看|查看)/.test(question)&&!/(?:修改|实现|改造|修复|推送|提交|开发|新增|添加|删除|更新|调整|重构|优化|适配)/.test(question))return 'analysis'
   if(!/实现|修复|修改|新增代码/.test(question)) {
     if(/架构|技术方案|模块设计/.test(question))return 'architect'

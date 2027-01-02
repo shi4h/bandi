@@ -2,13 +2,13 @@ import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {z} from 'zod'
-import {failedRound,agentRoles,historyText,type CallTrace,type Job} from '../shared/agent'
+import {failedRound,agentRoles,historyText,needsCriteria,type CallTrace,type Job} from '../shared/agent'
 import {moduleTrace} from './ownerFlow'
-import {planCriteria} from '../shared/planCriteria'
+import {missingCriteria,planCriteria} from '../shared/planCriteria'
 import {editionPath,type EditionFile} from '../shared/workbenchDelivery'
 import type {EditionIssue,EditionReport,EditionCommand,EditionView,WorkbenchEdition} from '../shared/workbenchDelivery'
 import {checkProjectInput} from './workbenchPlatform'
-import type {DeliveryEvidence} from '../shared/deliveryEvidence'
+import type {DeliveryEvidence,DeliveryBaseline} from '../shared/deliveryEvidence'
 import type {Candidate} from '../shared/projectIndex'
 import {checkedRoot,gitProject} from './agentWorkspace'
 import {gitScope} from './checkoutGitScope'
@@ -64,6 +64,14 @@ function materialStamp(root:Candidate,diff:string,main?:Candidate,files:EditionF
 }
 
 const testCommand=/^(?:(?:\/bin\/)?(?:z?sh|bash) -[a-z]*c ['"])?(?:node\s+--test\s|(?:npm|pnpm|yarn|bun) (?:run )?test(?:[:\s'"]|$))/
+
+function testReceipt(job:Job,tester:CallTrace) {
+  const commands=job.steps.filter(step=>step.source==='tool'&&step.id.startsWith(tester.id)&&testCommand.test(step.title))
+  const failures=commands.filter(step=>step.state==='failed'||step.exitCode!==undefined&&step.exitCode!==0)
+  const successes=commands.filter(step=>step.state==='done'&&step.exitCode===0&&step.commandStamp&&step.commandStamp===testStamp(step.title,job.cwd))
+  const outstanding=job.failedTests?.some(test=>!successes.some(step=>step.title===test.title&&step.commandStamp===test.stamp))
+  return {receipt:successes[0],failed:failures.length>0||!!outstanding,failures}
+}
 
 export function testStamp(command:string,cwd:string) {
   if(!testCommand.test(command))return
@@ -135,7 +143,11 @@ function checkedNote(text:string) {
 }
 
 type Reviewer=Pick<CallTrace,'engine'|'clientIdentity'|'actor'>
-function independent(reviewer:Reviewer,executor:CallTrace) {
+function isAuthor(job:Job,row:CallTrace) {
+  return job.flow?job.flow.some(step=>step.receipt?.trace===row.id):row.role===job.role
+}
+
+export function independent(reviewer:Reviewer,executor:Reviewer) {
   // 历史回执仍核对原客户端。有成员快照时，切换引擎也不能复核本人工作。
   if(reviewer.actor&&reviewer.actor.botId===executor.actor?.botId)return false
   const a=reviewer.clientIdentity,b=executor.clientIdentity
@@ -223,11 +235,50 @@ export class WorkbenchDelivery {
   }
 
   private traces(job:Job) {
+    const prior=job.verificationResume?.traces
     const current=this.db.prepare('SELECT body FROM local_projects.agent_traces WHERE job=? ORDER BY rowid')
-      .all(job.id).map(row=>JSON.parse(String(row.body)) as CallTrace).filter(row=>row.attempt===job.attempt)
+      .all(job.id).map(row=>JSON.parse(String(row.body)) as CallTrace).filter(row=>row.attempt===job.attempt||prior?.includes(row.id))
     if(!job.flow)return current
     const authors=job.flow.slice(0,-1).map(step=>moduleTrace(this.db,this.scope,job,step)).filter(trace=>!!trace)
-    return [...authors,...current.filter(row=>row.role!==job.role)]
+    return [...authors,...current.filter(row=>row.role!==job.role&&row.role!==agentRoles.docs)]
+  }
+
+  private resumeSeal(job:Job,baseline:DeliveryBaseline,material:string,traces:CallTrace[]) {
+    const commands=job.steps.filter(step=>step.commandStamp&&traces.some(trace=>step.id.startsWith(trace.id)))
+    return fingerprint([job.id,job.taskId,job.project,job.confirmedPlan,job.diff,baseline,material,traces,commands,job.failedTests])
+  }
+
+  /** 只保存已完成的开发和测试依据。恢复不接管中断的原生调用。 */
+  rememberVerification(job:Job,baseline:DeliveryBaseline,material:string) {
+    const traces=this.traces(job).filter(row=>(isAuthor(job,row)||row.role===agentRoles.test)&&row.finished&&!row.failed&&!row.stopped)
+    const seal=this.resumeSeal(job,baseline,material,traces)
+    job.verificationResume={baseline,material,traces:traces.map(row=>row.id),seal}
+  }
+
+  resumeVerification(job:Job,root:Candidate,main?:Candidate) {
+    const saved=job.verificationResume!
+    const traces=this.traces(job).filter(row=>saved.traces.includes(row.id))
+    const writer=traces.filter(row=>isAuthor(job,row)).at(-1)
+    const test=traces.filter(row=>row.role===agentRoles.test).at(-1)
+    const check=job.verification!.checks.test
+    if(!writer?.finalReply||writer.truncated||saved.traces.length!==traces.length||
+      materialStamp(root,job.diff,main)!==saved.material||this.resumeSeal(job,saved.baseline,saved.material,traces)!==saved.seal)
+      throw Error('暂停前的原件或开发依据已变化，请核实后继续。')
+    if(check!=='pending') {
+      const evidence=this.testEvidence(job,test?.id)
+      if(!test?.finalReply||(check==='pass'?!evidence?.passed:!evidence?.rerun))throw Error('暂停前的测试依据已变化，请核实。')
+    }
+    return {writer:writer.finalReply,test:test?.finalReply}
+  }
+
+  testEvidence(job:Job,id?:string) {
+    const tester=this.traces(job).filter(row=>row.role===agentRoles.test).at(-1)
+    if(!tester?.finished||tester.id!==id||tester.failed||tester.truncated||tester.stopped||!tester.finalReply)return
+    const {receipt,failed,failures}=testReceipt(job,tester)
+    const broken=failures.filter(step=>step.exitCode!==undefined&&step.exitCode>0&&step.commandStamp&&step.commandStamp===testStamp(step.title,job.cwd))
+    const repairable=failures.length>0&&broken.length===failures.length&&/^\s*\[FAIL\]\s*\n/.test(tester.finalReply)
+    return {passed:!!receipt&&!failed&&passed(tester.finalReply),failed:failures.length>0,
+      rerun:repairable?broken.map(step=>({title:step.title,stamp:step.commandStamp!})):undefined}
   }
 
   /** 仅用本次尝试的最终回执补充摘要。客户端工具输出和过往轮次不进入退回框。 */
@@ -254,7 +305,8 @@ export class WorkbenchDelivery {
       reports.push(role+'：'+(plain.length>4000?plain.slice(0,4000)+'…【节选，需核对原文】':plain))
     }
     const plan=job.confirmedPlan
-    const context={source:job.id,attempt:job.attempt,goal:plan?.body.goal??job.question,scope:plan?.body.scope,
+    const context={requiresCriteria:needsCriteria(job)?true as const:undefined,failedTests:job.failedTests,
+      source:job.id,attempt:job.attempt,goal:plan?.body.goal??job.question,scope:plan?.body.scope,
       acceptance:plan?.body.acceptance,criteria:planCriteria(plan),reports,incomplete:failure.incomplete}
     view.repair={stamp:fingerprint([view.stamp,context,job.verification]),reasons,criteria:context.criteria,reports,incomplete:context.incomplete}
     return context
@@ -268,8 +320,9 @@ export class WorkbenchDelivery {
 
   private proof(job:Job,traces:CallTrace[],material?:string,command?:string) {
     const project=this.db.prepare('SELECT revision FROM chats WHERE scope=? AND id=?').get(this.scope,job.project)
+    const rerun=job.failedTests?.map(test=>[test.title,test.stamp,testStamp(test.title,job.cwd)])
     return fingerprint([project?.revision,job.project,job.taskId,job.origin,job.tree,job.id,job.attempt,job.state,
-      job.confirmedPlan,job.flow,job.role,job.engine,job.model,job.verification,job.steps,material,command,traces,...(job.actor?[job.actor,job.deliveryOwner]:[])])
+      job.confirmedPlan,job.flow,job.role,job.engine,job.model,job.verification,job.steps,material,command,traces,...(job.actor?[job.actor,job.deliveryOwner]:[]),...(rerun?[rerun]:[])])
   }
 
   /** 仅在原执行终态的事务内封存。同一任务沿用版号顺序，重开只读已保存的证据。 */
@@ -277,7 +330,7 @@ export class WorkbenchDelivery {
     const {taskId,attempt,confirmedPlan:plan}=job
     if(!taskId||!attempt||!plan||plan.delivery)return
     // 空目录内未使用工具也没有改动的纯文字答复仍可归档。
-    if(!job.diff&&job.state==='ended'&&!job.steps.some(step=>step.source==='tool')&&emptyWorkspace(root))return
+    if(!job.delegation&&!job.diff&&job.state==='ended'&&!job.steps.some(step=>step.source==='tool')&&emptyWorkspace(root))return
     const traces=this.traces(job)
     const report=(row?:CallTrace)=>{
       const text=row?.finalReply??row?.reply
@@ -287,7 +340,7 @@ export class WorkbenchDelivery {
     const files=original?.files??evidence?.repositories.flatMap(({repository,identity,branch,head,files})=>files.map(file=>({
       repository,identity,branch,head,path:file.path,before:file.before.slice(7),headBefore:file.headBefore?.slice(7),after:file.after.slice(7)})))??[]
     const retained=this.retained(job,root,main,revision)
-    const authors=traces.filter(row=>row.role===job.role&&row.stage!=='执行交付')
+    const authors=traces.filter(row=>isAuthor(job,row)&&row.stage!=='执行交付')
     const modules=job.flow?.slice(0,-1).flatMap(step=>{
       const source=step.receipt
       const evidence=report(authors.find(row=>row.id===source?.trace&&row.attempt===source.attempt))
@@ -299,12 +352,12 @@ export class WorkbenchDelivery {
     const reviewer=traces.filter(row=>row.role===agentRoles.review&&row.stage!=='资料补审').at(-1)
     const execution=report(author),test=report(tester),review=report(reviewer)
     const {report:cleanTest,opinions}=separateNotes(test?.text??'')
-    const testPassed=test&&passed(test.text)
-    const reviewPassed=review&&passed(review.text,opinions)
+    const coordinated=needsCriteria(job)
+    const testPassed=test&&passed(test.text)&&(!coordinated||!missingCriteria(plan,cleanTest).length)
+    const reviewPassed=review&&passed(review.text,opinions)&&(!coordinated||!missingCriteria(plan,separateNotes(review.text,opinions).report).length)
     if(review)review.text=separateNotes(review.text,opinions).report
     if(test)test.text=cleanTest
-    const commands=job.steps.filter(step=>tester&&step.source==='tool'&&step.id.startsWith(tester.id)&&testCommand.test(step.title))
-    const receipt=commands.find(step=>step.state==='done'&&step.exitCode===0&&step.commandStamp&&step.commandStamp===testStamp(step.title,job.cwd))
+    const {receipt,failed}=tester?testReceipt(job,tester):{receipt:undefined,failed:false}
     const command=receipt?.title
     const stable=before&&before===materialStamp(root,job.diff,main,files)
     const proof=this.proof(job,traces,before,receipt?.commandStamp)
@@ -317,9 +370,9 @@ export class WorkbenchDelivery {
     const checks=job.verification?.checks
     const blocked=!stable||!files.length?'缺少可核实的实际改动。':
       denied||previouslyDenied?'本版已被否决或未覆盖退回文件，请按意见修改后重新验证。':
-      !author||!execution||authors.some(row=>row.engine!==job.engine)||job.commandWriteDenied||
+      !author||!execution||authors.some(row=>row.role===job.role&&row.engine!==job.engine)||job.commandWriteDenied||
       job.flow&&(modules?.length!==job.flow.length-1||job.flow.some(step=>step.status!=='done'))?'缺少本版开发回执。':
-      !tester||!testPassed||checks?.test!=='pass'||!command||commands.some(step=>step.state==='failed')?
+      !tester||!testPassed||checks?.test!=='pass'||!command||failed?
         '缺少本版测试命令成功回执或有效报告。':
       traces.indexOf(author)>=traces.indexOf(tester)?'无法核实开发与测试顺序。':undefined
     const priorVersion=original?original.version-1:revision?.prior.version
@@ -459,10 +512,10 @@ export class WorkbenchDelivery {
         const original=old.files.find(item=>editionPath(item)===path)
         if(!original||fingerprint(original)!==fingerprint(file))return false
         if(!changed.has(path))continue
-        const step=source.flow?.find(item=>item.role==='development'&&
+        const step=source.flow?.find(item=>item.role!=='test'&&
           (item.checkout?item.checkout.files?.includes(path):item.folder===file.repository))
         const id=source.flow?step?.receipt?.trace:old.execution?.trace
-        const author=traces.find(trace=>trace.id===id&&trace.role===source.role)
+        const author=traces.find(trace=>trace.id===id&&isAuthor(source,trace))
         if(!author||!independent(reviewer,author))return false
         pending.delete(path)
       }
@@ -525,7 +578,7 @@ export class WorkbenchDelivery {
   peerPrompt(job:Job,material:string,trace:string,member:Reviewer) {
     if(!job.confirmedPlan||job.usedReference||job.incompleteDiff||job.commandWriteDenied||job.flow&&job.verification?.attempt||
       historyText(job.diff)!==job.diff)return ''
-    const authors=this.traces(job).filter(row=>row.role===job.role)
+    const authors=this.traces(job).filter(row=>isAuthor(job,row))
     if(!authors.length||job.flow&&authors.length!==job.flow.length-1||
       authors.some(author=>!independent(member,author)))return ''
     return peerRequest(job,material,trace).prompt
@@ -567,7 +620,7 @@ export class WorkbenchDelivery {
     if(checked?.blocked)return checked.blocked
     if(!checked||checked.proof!==edition.proof||this.uncoveredIssues(job,edition.issues,edition)?.length!==0)
       return '原件、调用记录或测试依据已变化，请退回原卡重新验证。'
-    const participants=this.traces(job).filter(row=>row.role===job.role||row.role===agentRoles.test)
+    const participants=this.traces(job).filter(row=>isAuthor(job,row)||row.role===agentRoles.test)
     if(participants.some(row=>!independent(reviewer,row))||!this.retainedIndependent(job,edition.files,edition.version-1,reviewer))
       return '请在项目设置选择独立于开发和测试的代码审核客户端。'
   }

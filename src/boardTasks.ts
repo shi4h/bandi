@@ -59,8 +59,9 @@ export function boardTasks(tasks:AgentTask[],jobs:Job[]) {
   const records=new Map(jobs.map(job=>[job.id,job]))
   const requests:RequestRow[]=approvalNotices(jobs.filter(job=>!job.manager),true)
     .map(({job,approval})=>{
-      const {actor,role}=stageOwner(job)
-      return {job,approval,actor,member:actor?actorLabel(actor):roleLabel(role)}
+      const owner=stageOwner(job)
+      const actor=approval.actor??owner.actor
+      return {job,approval,actor,member:actor?actorLabel(actor):roleLabel(owner.role)}
     })
   const hasRequest=new Set(requests.map(({job})=>job.taskId))
   const rows:BoardTask[]=tasks.map(task=>{

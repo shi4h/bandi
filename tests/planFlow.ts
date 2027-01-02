@@ -788,6 +788,9 @@ test('已完成开发后输入纯交付句，原卡重开、宿主确认、只�
   assert.equal(calls[initial].permission,'read')
   assert.match(calls.at(-1)!.prompt,/目标分支：dev-20261228/)
   assert.match(result.deliveryRequest!.actions,/提交.*推送/)
+  assert.equal(result.decision?.stage,'delivery')
+  assert.equal(result.decision?.willContinue,false)
+  assert.ok(!result.decision?.actions.includes('repairPlan'))
   const tasks=send({kind:'list'}).view!.tasks!
   assert.equal(tasks.length,1)
   assert.equal(tasks[0].closed,false)
