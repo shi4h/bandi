@@ -7,6 +7,7 @@ import {pathToFileURL} from 'node:url'
 import {build} from 'esbuild'
 import electron from 'electron'
 import {_electron} from 'playwright'
+import {checkFailure} from './task-actions.mjs'
 
 const root=mkdtempSync(join(tmpdir(),'bandi-scene-ui-'))
 const html=join(root,'index.html')
@@ -155,13 +156,13 @@ test('V1 · 方案修订保留草稿并绑定原任务，取消按原版本',asy
   assert.equal((await lastCommand()).version,2)
 })
 
-for(const entry of ['任务回报','当前任务','待我确认'])test('P0 返修 · 本轮停止、退回和额外授权 · '+entry,async()=>{
+async function openFailedRound(entry) {
   await open('repairFailure',1120)
   if(entry==='待我确认')await button(entry).click()
-  const card=entry==='待我确认'?page.locator('.pendingCard').first():page.getByLabel(entry,{exact:true})
+  const card=entry==='待我确认'?page.locator('.pendingCard'):page.getByLabel(entry,{exact:true})
+  await checkFailure(card,['测试验证未通过 · 重关联须重置权限','代码审核未通过 · 点名缺少权限版本'])
   const notice=await card.innerText()
-  assert.match(notice,/本轮已停止 · 验收未通过 · 任务未完成/)
-  assert.match(notice,/剩余 0 次（已用尽） · 不会自动继续 · 未交付 · 差异采集不完整/)
+  assert.match(notice,/差异采集不完整/)
   assert.doesNotMatch(notice,/标记完成|提交代码|验收通过/)
   await card.getByRole('button',{name:'继续修复并复验'}).click()
   const dialog=page.getByRole('dialog',{name:'继续修复并复验'})
@@ -169,20 +170,37 @@ for(const entry of ['任务回报','当前任务','待我确认'])test('P0 返�
   assert.match(reasons,/重关联须重置权限.*\n.*点名缺少权限版本/)
   assert.doesNotMatch(reasons,/已过期|旧意见/)
   assert.match(await dialog.innerText(),/原方案验收项 · 24 项/)
-  if(entry==='当前任务') {
+  return dialog
+}
+
+for(const entry of ['任务回报','当前任务','待我确认']) {
+  test('P0 返修 · 退回后只提交一次只读拟案 · '+entry,async()=>{
+    const dialog=await openFailedRound(entry)
+    await button('确认退回原卡').click()
+    const authorize=button('授权拟定返修方案')
+    await authorize.waitFor()
+    assert.equal((await lastCommand()).action.op,'return')
+    await authorize.evaluate(node=>{node.click();node.click()})
+    await dialog.waitFor({state:'detached'})
+    assert.deepEqual(await page.evaluate(()=>window.commands.filter(c=>c.kind!=='edition'&&c.kind!=='audit')),
+      [{kind:'repairPlan',project:'proj',taskId:'task0',latest:'job0',stamp:'repair-returned'}])
+  })
+
+  test('P0 返修 · 已打开的旧卡退回被拒，保留意见且不派发 · '+entry,async()=>{
+    const dialog=await openFailedRound(entry)
+    const note=dialog.getByLabel('退回意见')
+    await note.fill('保留我补充的核对意见')
     await page.evaluate(()=>{window.stale=true})
     await button('确认退回原卡').click()
     await dialog.getByText(/任务已有新进展/).waitFor()
     assert.equal(await button('授权拟定返修方案').count(),0)
-    return
-  }
-  await button('确认退回原卡').click()
-  assert.equal((await lastCommand()).action.op,'return')
-  await button('授权拟定返修方案').evaluate(node=>{node.click();node.click()})
-  await dialog.waitFor({state:'detached'})
-  assert.deepEqual(await page.evaluate(()=>window.commands.filter(c=>['start','repairPlan','proposal'].includes(c.kind))),
-    [{kind:'repairPlan',project:'proj',taskId:'task0',latest:'job0',stamp:'repair-returned'}])
-})
+    await page.evaluate(()=>{window.stale=false})
+    await button('重新核对').click()
+    assert.equal(await note.inputValue(),'保留我补充的核对意见')
+    assert.deepEqual(await page.evaluate(()=>window.commands.filter(c=>c.kind!=='audit').map(c=>[c.kind,c.action?.op,c.latest])),
+      [['edition','read','job0'],['edition','return','job0'],['edition','read','job0']])
+  })
+}
 
 test('V1 · 核验成功和失败的任务回报分别展示方法、自测与未完成项',async()=>{
   await open('result')
